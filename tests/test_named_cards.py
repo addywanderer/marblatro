@@ -1140,8 +1140,11 @@ class StencilTests(GameTestCase):
 
     def test_stencil_alone_in_five_slots_multiplies_by_five(self):
         # The user's example: only the Stencil, five card slots in all, so all
-        # five count (its own slot included) and the multiplier goes x5.
-        self.assertEqual(self.game.max_cards, 5)
+        # five count (its own slot included) and the multiplier goes x5. The five
+        # are MAX_CARDS — the area the card's rule was written against: the
+        # player may hold any number of cards now, so counting the real area
+        # would multiply the score by a near-endless number.
+        self.assertEqual(main.MAX_CARDS, 5)
         self._start(main.Card.STENCIL)
         self.assertEqual(self.game.score_mult, 5)
 
@@ -1218,7 +1221,7 @@ class StencilTests(GameTestCase):
         self.game.cards = _own(main.Card.STENCIL, main.Card.COUPON,
                                main.Card.MARKET, main.Card.MINESHAFT,
                                main.Card.GARDEN)
-        self.assertEqual(len(self.game.cards), self.game.max_cards)
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS)
         self.assertEqual(main.cards.stencil_units(self.game), 0)
         self.game.score_mult = 1
         self.game.score_particles.clear()
@@ -1227,17 +1230,20 @@ class StencilTests(GameTestCase):
         self.assertEqual(self.game.score_mult, 1)
         self.assertEqual(len(self.game.score_particles), 0)
 
-    def test_essence_takes_a_slot_away_from_the_count(self):
-        # Essence shrinks the card area itself (Game.max_cards), so the Stencil
-        # counts one slot fewer: with Essence beside it there are three slots
-        # that no other card is filling, so the multiplier goes x3.
+    def test_essence_no_longer_takes_a_slot_away(self):
+        # Essence used to shrink the card area by one. The player may hold any
+        # number of cards now (user request: "make the player able to have any
+        # number of cards"), so there is no slot to trade: the card's $10 a run
+        # and its two Spirit tokens when sold are all it does, and the Stencil
+        # beside it counts the same fixed five slots either way.
         self.game.cards = _own(main.Card.STENCIL, main.Card.ESSENCE)
-        self.assertEqual(self.game.max_cards, 4)
-        self.assertEqual(main.cards.stencil_units(self.game), 2)
+        self.assertEqual(self.game.max_cards, main.CARD_SLOTS_UNLIMITED)
+        self.assertEqual(main.cards.stencil_units(self.game), 3)
         self.game.score_mult = 1
         self.game._apply_cards()
         self.game._flush_run_xmult()
-        self.assertEqual(self.game.score_mult, 3)
+        self.assertEqual(self.game.score_mult, 4)
+        self.assertNotIn("card slot", main.Card.description(main.Card.ESSENCE))
 
     def test_a_second_stencil_multiplies_by_the_same_number_again(self):
         self._start(main.Card.STENCIL, main.Card.STENCIL)

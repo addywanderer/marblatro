@@ -631,14 +631,16 @@ class PackKeepTests(GameTestCase):
         self.assertIsNot(self.game.open_pack, pack)       # the pick went through
         self.assertTrue(self.game.toolbox.contains(part))
 
-    def test_a_full_card_area_refuses_a_card(self):
+    def test_the_card_area_never_refuses_a_card(self):
+        # User request: "make the player able to have any number of cards": a
+        # pack's card always fits, however many the player already holds.
         card = main.CardItem(main.Card.GARDEN, 36)
         pack = self._open([card], main.Pack.CARD)
-        while len(self.game.cards) < self.game.max_cards:
+        while len(self.game.cards) < main.MAX_CARDS + 3:
             self.game.cards.append(main.CardItem(main.Card.JOKER, 24))
         self.game._keep_pack_option(0)
-        self.assertEqual(pack.options, [card])
-        self.assertIn("only hold", self.game.shop_message)
+        self.assertEqual(pack.options, [])                # the pick went through
+        self.assertIn(card, self.game.cards)
 
 
 class PackActionRuleTests(GameTestCase):

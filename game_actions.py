@@ -151,7 +151,15 @@ class ActionsMixin:
         the question is the general one — what an action may be aimed
         at — which is what the selection highlight and the tool prompt ask.
         """
-        if item is None or getattr(item, "kind", None) == "action":
+        if item is None:
+            return False
+        if Action.targets_used(getattr(action, "value", None)):
+            # The Lacquer is aimed at something the player USES UP — an action
+            # or a tool — which is the one case where an action may be a target
+            # (see Action.USED_TARGET). A whole card is never played, so it is
+            # refused even here.
+            return getattr(item, "kind", None) in ("action", "tool")
+        if getattr(item, "kind", None) == "action":
             return False
         if Action.targets_structures(getattr(action, "value", None)):
             return self.is_structure(item)
@@ -320,6 +328,10 @@ class ActionsMixin:
             applied = self._action_stormcloud(action, subject)
         elif action.value == Action.FLOOR_PLANS:
             applied = self._action_floor_plans(action)
+        elif action.value == Action.TOAD_JUICE:
+            applied = self._action_toad_juice(action, subject)
+        elif action.value == Action.LACQUER:
+            applied = self._action_lacquer(action, subject)
         else:
             self._set_shop_message("That action does nothing yet")
             return False
@@ -383,16 +395,22 @@ class ActionsMixin:
         $0 — while v2 spares it. The cards come from the same pool a converted
         card does (see _draw_random_card_value): a card the player does not
         already own while one is left, so the sweep is not wasted on a
-        duplicate. Refused while the card area is full, because then there is
-        nothing to sweep and the cash would go for nothing.
+        duplicate.
+
+        The sweep fills the FIVE-SLOT AREA its rule was written against
+        (MAX_CARDS), not the card area's size: the player may hold any number of
+        cards now (see Game.max_cards), so "every empty slot" would otherwise be
+        every card left in the pool, for one price. Refused once the player holds
+        that many, because then there is nothing to sweep and the cash would go
+        for nothing.
         """
-        if len(self.cards) >= self.max_cards:
-            self._set_shop_message(f"You can only hold {self.max_cards} cards — nothing to sweep")
+        if len(self.cards) >= MAX_CARDS:
+            self._set_shop_message(f"You can only hold {MAX_CARDS} cards — nothing to sweep")
             return False
         spent = 0 if action.version >= 2 else self.cash
         self.cash -= spent
         drawn = 0
-        while len(self.cards) < self.max_cards:
+        while len(self.cards) < MAX_CARDS:
             value = self._draw_random_card_value()
             if value is None:
                 break
@@ -502,66 +520,54 @@ class ActionsMixin:
         return True
 
     def _action_inaction(self, action):
-        """Inaction does nothing — but five of them win a card slot.
+        """Inaction does nothing — but two of them buy a point of run energy.
 
-        A v1 use is banked (see Game.inaction_used) and every
-        INACTION_USES_PER_SLOT of them let the player hold one more card, for
-        the rest of the game (saved). A v2 use HANDS THE SLOT OVER at once
-        instead: the upgrade buys the fifth use, not a better nothing.
-
-        Nothing refuses a use for want of room any more: a card lies on a board
-        square (see Game.ensure_board_cells), so there is no tray to fill.
+        User request: "after using 2 of the 'inaction' card, make the player gain
+        1 max energy". A v1 use is banked (see Game.inaction_used) and every
+        INACTION_USES_PER_ENERGY of them raise the player's energy budget by
+        MAGNITUDES.INACTION_ENERGY for the rest of the game (saved, and read by
+        Game.max_energy). A v2 use BUYS THE POINT at once instead: the upgrade
+        pays the second use, not a better nothing.
         """
         if action.version >= 2:
-            self.card_slots_won += 1
+            self.inaction_used += INACTION_USES_PER_ENERGY
             self._set_shop_message(
-                f"{action.name} did nothing, and handed over a card slot "
-                f"(you may hold {self.max_cards} cards)")
+                f"{action.name} did nothing, and bought a point of energy "
+                f"({self.max_energy} a run)")
             sounds.play_coin()
             return True
-        gains = 1
-        completes = ((self.inaction_used + gains) // INACTION_USES_PER_SLOT
-                     > self.card_slot_bonus)
-        self.inaction_used += gains
+        before = self.max_energy
+        self.inaction_used += 1
         used = self.inaction_used
-        left = INACTION_USES_PER_SLOT - (used % INACTION_USES_PER_SLOT)
-        if completes:
+        if self.max_energy > before:
             self._set_shop_message(
-                f"{action.name} did nothing {used} times — you may hold "
-                f"{self.max_cards} cards now")
+                f"{action.name} did nothing {used} times — you have "
+                f"{self.max_energy} energy a run now")
             sounds.play_coin()
         else:
+            left = INACTION_USES_PER_ENERGY - (used % INACTION_USES_PER_ENERGY)
             self._set_shop_message(
-                f"{action.name} did nothing ({used} uses — {left} more for a "
-                "card slot)")
+                f"{action.name} did nothing ({used} use"
+                f"{'' if used == 1 else 's'} — {left} more for a point of "
+                "energy)")
         return True
 
     def _action_foresight(self, action):
-        """Foresight lets the player hold more actions — for good.
+        """Foresight draws one more item every run — for good.
 
-        A v1 adds FORESIGHT_ACTION_SLOTS slot to the game's own MAX_ACTIONS (see
-        Game.max_actions), so every path that checks whether there is room for
-        an action — a purchase, a 1000-handed grant, a Brain Loop roll — asks
-        the game rather than the constant. A v2 removes the limit ALTOGETHER:
-        Game.action_slots_unlimited is set, so nothing ever refuses an action
-        again. A v2 is refused (and kept) only when the limit is already gone.
+        User request: "after using the card 'foresight', make the player draw 1
+        extra item each run". Each use banks FORESIGHT_EXTRA_DRAWS in
+        Game.foresight_draws (saved), which Game.draw_count adds to
+        DECK_DRAW_SIZE, so every hand the deck deals from then on — the one a new
+        run is built from, and the one a saved game comes back with — is that much
+        wider. A v2 hands over TWO uses' worth, so the upgraded card is twice the
+        card.
         """
-        if action.version >= 2:
-            if self.action_slots_unlimited:
-                self._set_shop_message(
-                    "You can already hold as many actions as you like — kept")
-                return False
-            self.action_slots_unlimited = True
-            self._set_shop_message(
-                f"{action.name} removed the limit on actions: hold as many as "
-                "you like")
-            sounds.play_coin()
-            return True
-        self.action_slots_won += FORESIGHT_ACTION_SLOTS
+        gains = FORESIGHT_EXTRA_DRAWS * (2 if action.version >= 2 else 1)
+        self.foresight_draws += gains
         self._set_shop_message(
-            f"{action.name} added {FORESIGHT_ACTION_SLOTS} action slot"
-            f"{'s' if FORESIGHT_ACTION_SLOTS != 1 else ''} — "
-            f"{self.max_actions} in all")
+            f"{action.name} added {gains} item{'s' if gains != 1 else ''} to "
+            f"every run's draw — {self.draw_count()} a run now")
         sounds.play_coin()
         return True
 
@@ -627,8 +633,10 @@ class ActionsMixin:
         the player's items on the board (ready to open). The structure is taken
         off the level for this visit — marked SPENT exactly as an opened one is
         (see _consume_structure), so laying the level out again cannot bring it
-        back — and its square is left empty. A level with nothing left standing
-        still hands the pack over: there is simply nothing to pull down.
+        back — and its square is left empty. A structure the Hoard card is
+        pinning is never picked (see takeable_structures), and a level with
+        nothing left standing still hands the pack over: there is simply nothing
+        to pull down.
         """
         packs = max(1, int(getattr(action, "amount", 1) or 1))
         made = []
@@ -640,9 +648,11 @@ class ActionsMixin:
             self._discover_pack(pack.pack_type)
             made.append(pack.name)
         destroyed = []
+        kept = 0
         for _ in range(packs):
-            standing = self.level_structures()
+            standing = self.takeable_structures()
             if not standing:
+                kept = len(self.level_structures())
                 break
             victim = random.choice(standing)
             destroyed.append(self._item_name(victim).lower())
@@ -652,6 +662,9 @@ class ActionsMixin:
             plural = "" if len(destroyed) == 1 else "s"
             message += (f", pulling down the {', '.join(destroyed)} "
                         f"(structure{plural} gone for this level)")
+        elif kept:
+            message += (f" — Hoard kept the {kept} structure"
+                        f"{'' if kept == 1 else 's'} still standing")
         else:
             message += " — no structure was left to pull down"
         self._set_shop_message(message)
@@ -687,7 +700,11 @@ class ActionsMixin:
     def _action_death(self, action, subject):
         """Death sells a chosen block or card for 1.5x (v1) / 6x (v2) its price."""
         if self._unsellable(subject):
-            self._set_shop_message("Your last Start or Finish block can't be sold")
+            if self.is_enemy_item(subject):
+                self._set_shop_message(
+                    f"The level's {self._item_name(subject)} can't be sold")
+            else:
+                self._set_shop_message("Your last Start or Finish block can't be sold")
             return False
         multiplier = 6 if action.version >= 2 else 1.5
         if getattr(subject, "kind", None) == "card":
@@ -757,6 +774,14 @@ class ActionsMixin:
         # v1: duplicate a block.
         if getattr(subject, "kind", None) == "card":
             self._set_shop_message("v1 Recognition targets a block")
+            return False
+        if self.is_enemy_item(subject):
+            # An enemy is the LEVEL's block: copying one would put a block with
+            # an enemy scorer in the player's deck (user request: "they cannot be
+            # destroyed by cards that can destroy the player's own items" — and a
+            # copy would be a second, far worse hole).
+            self._set_shop_message(
+                f"The level's {self._item_name(subject)} can't be copied")
             return False
         if isinstance(subject, Block):
             # A placed block is duplicated for its own stored price, matching
@@ -894,8 +919,12 @@ class ActionsMixin:
         the board AND in the inventory, so it needs no single good target.
         """
         if action.version >= 2:
+            # The level's own cast is not the player's to bless: an enemy is a
+            # block whose scorer is one of Scorer.ENEMY_SCORERS, and handing it a
+            # gondola would quietly turn a Slime into a Drifter.
             targets = [b for b in self.board_blocks()
-                       if b.scorer not in (Scorer.START, Scorer.FINISH)]
+                       if b.scorer not in (Scorer.START, Scorer.FINISH)
+                       and not getattr(b, "is_enemy", False)]
             # A placed block's item is that same block (see _place_block_at), so
             # its item is not a second target — one block gets one effect.
             targets += [i for i in self.toolbox.items
@@ -1238,10 +1267,11 @@ class ActionsMixin:
         one just opened is already off the board, so a card can never open and
         destroy the same door — is torn down through _consume_structure with
         discover=False, because a structure is revealed by OPENING it and this
-        one never was (see _action_deep_pockets). With nothing else left
-        standing, the opening still happens and says so. A golem, a structure
-        the four verbs cannot open and a missing target are refused before
-        anything is spent.
+        one never was (see _action_deep_pockets). A structure the Hoard card is
+        pinning is never picked (see takeable_structures). With nothing else left
+        standing, the opening still happens and says so. A golem, a structure the
+        four verbs cannot open and a missing target are refused before anything
+        is spent.
         """
         if not self.is_structure(subject):
             self._set_shop_message(
@@ -1272,9 +1302,11 @@ class ActionsMixin:
         made = Pack.name(value) if kind == "pack" else Action.name(value)
         # The storm's own damage: structures still standing, chosen at random.
         torn = []
+        kept = 0
         for _ in range(max(0, int(action.amount))):
-            standing = self.level_structures()
+            standing = self.takeable_structures()
             if not standing:
+                kept = len(self.level_structures())
                 break
             victim = random.choice(standing)
             torn.append(self._item_name(victim).lower())
@@ -1284,6 +1316,9 @@ class ActionsMixin:
             plural = "" if len(torn) == 1 else "s"
             message += (f", and tore down the {', '.join(torn)} "
                         f"(structure{plural} gone for this level)")
+        elif kept:
+            message += (f" — Hoard kept the {kept} structure"
+                        f"{'' if kept == 1 else 's'} still standing")
         else:
             message += " — no other structure was left to tear down"
         self._set_shop_message(message)
@@ -1327,6 +1362,92 @@ class ActionsMixin:
             f"{'' if len(drawn) == 1 else 's'}: {names}"
             + (" (the deck has no more blocks)" if len(drawn) < int(action.amount)
                else ""))
+        sounds.play_mech()
+        return True
+
+    def _action_toad_juice(self, action, subject):
+        """Toad juice: destroy one of the player's items, for good.
+
+        User request: "add a card, 'toad juice': destroy selected item. costs 1
+        energy". It is the one action that simply TAKES an item away, so it is
+        aimed at ANY of the player's items (see Action.ANY_TARGET, like
+        Recycling) rather than at a block or a card: what the player is buying is
+        the removal itself — clearing a card out of the deck, feeding a discard
+        payoff, or getting rid of an item that hurts them.
+
+        The target leaves through the ordinary discard door (see _discard_item),
+        which is the same one Wasteful and a used card go through: a placed block
+        comes off the board and takes the item it was built from with it, a
+        Portal or Key/Lock block takes its partner along (neither half can exist
+        alone), and the run counts the discard (the Trash Can whole card pays for
+        those). What it will NOT touch is the level's own things — a foe is
+        immune to everything but a marble (user request: "they cannot be
+        destroyed by cards that can destroy the player's own items") and its
+        furniture is not the player's — nor the player's LAST Start or Finish
+        block, which would leave the game with no run to play.
+        """
+        if isinstance(subject, Block):
+            if getattr(subject, "is_level_prop", False):
+                self._set_shop_message(
+                    f"The level's {self._item_name(subject).lower()} stays where "
+                    f"it is — kept")
+                return False
+            if self.is_enemy_item(subject):
+                self._set_shop_message(
+                    f"{self._item_name(subject)} is one of the level's — only a "
+                    f"marble destroys it")
+                return False
+        elif subject is None or not self.owns_item(subject):
+            self._set_shop_message(
+                f"{action.name} needs one of your own items to destroy — kept")
+            return False
+        if self._unsellable(subject):
+            self._set_shop_message(
+                "Your last Start or Finish block can't be destroyed")
+            return False
+        name = self._item_name(subject)
+        if not self._discard_item(subject):
+            self._set_shop_message(
+                f"{action.name} could not destroy {name} — kept")
+            return False
+        self._set_shop_message(
+            f"{action.name} destroyed {name} — it is gone for good")
+        sounds.play_mech()
+        return True
+
+    def _action_lacquer(self, action, subject):
+        """Lacquer: make one of the player's actions or tools reusable, for good.
+
+        User request: a card that turns a one-shot into an engine. The keyword
+        already exists and is already obeyed — a used card is discarded UNLESS
+        it is reusable (see Game._discard_used_card), and a tool is used up
+        unless its keyword says consume (see Game._use_up_tool) — so this card
+        only has to pour Modifier.REUSABLE on. `Keyword.of` prints the word from
+        that same modifier, which is what keeps the card's face and the rule in
+        step.
+
+        It is aimed at one of the player's ACTIONS or TOOLS (see
+        Action.USED_TARGET): those are the two kinds whose use spends them, so
+        they are the two a keyword can change. A whole card is never played
+        (unplayable), and a block or a part is not used up at all, so each is
+        refused and the card and its energy are kept.
+        """
+        if getattr(subject, "kind", None) not in ("action", "tool"):
+            self._set_shop_message(
+                f"{action.name} needs one of your actions or tools — kept")
+            return False
+        if not self.owns_item(subject):
+            self._set_shop_message(
+                f"{action.name} needs one of your own items — kept")
+            return False
+        if Modifier.has(subject, Modifier.REUSABLE):
+            self._set_shop_message(
+                f"{self._item_name(subject)} is already reusable — kept")
+            return False
+        name = self._item_name(subject)
+        Modifier.add(subject, Modifier.REUSABLE, 1)
+        self._set_shop_message(
+            f"{action.name} made {name} reusable — it is never used up now")
         sounds.play_mech()
         return True
 
@@ -1396,7 +1517,11 @@ class ActionsMixin:
         that scorer at the start of each run: the next 2 runs for v1, every run
         for v2. Nothing is paid out now, so the block is not "sold" — it is
         sacrificed. The roles are refused (destroying a Start block would end
-        the game) and so is a scorerless block (there is nothing to keep).
+        the game), so is a scorerless block (there is nothing to keep), and so is
+        the LEVEL's enemy: an enemy is a block whose scorer is one of
+        Scorer.ENEMY_SCORERS, and nothing that destroys the player's own items
+        may remove one (user request: "they cannot be destroyed by cards that can
+        destroy the player's own items").
         """
         if isinstance(subject, Block):
             if self.grid.get((subject.x, subject.y)) is not subject:
@@ -1408,6 +1533,10 @@ class ActionsMixin:
                 return False
         else:
             self._set_shop_message("Spirit targets a block")
+            return False
+        if self.is_enemy_item(subject):
+            self._set_shop_message(
+                f"The level's {self._item_name(subject)} can't be sacrificed")
             return False
         if subject.scorer in (Scorer.START, Scorer.FINISH):
             self._set_shop_message("The run roles can't be sacrificed")
@@ -1752,7 +1881,7 @@ class ActionsMixin:
             self.toolbox.remove(structure)
         if structure in self.shop.items:
             self.shop.items.remove(structure)
-            slot = self.shop.slot_key(structure)
+            slot = self.hold_key(structure)
             if slot in self.shop.locked:
                 self.shop.locked.remove(slot)
         if cell is not None:
@@ -2053,8 +2182,14 @@ class ActionsMixin:
         Cards and actions join their own lists and everything else the toolbox
         (the same doors a purchase uses, see _unlock_offer); an item that already
         stands on a square keeps it (see _on_item_gained).
+
+        What a structure hands over is revealed in the collection HERE, at the
+        door every opening goes through (a tool, a sweep and Stormcloud alike):
+        the reward is the player's, so its pack type or action joins the codex
+        even though nothing was bought.
         """
         if getattr(item, "kind", None) == "pack":
             self._adopt_pack(item)
         else:
             self._adopt_action(item)
+            self._discover_action(item.value)

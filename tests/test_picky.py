@@ -29,9 +29,10 @@ class EnemyHalvingTests(GameTestCase):
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.grid[(0, 10)] = main.Block(0, 10, scorer=main.Scorer.FINISH)
         self.assertTrue(self.game.reset_run(False))
-        # A devourer eats the marble it touches, so it cannot show a halving.
+        # A devourer would eat the marble it touches, so it cannot show a
+        # halving: the marble has to survive the blow.
         enemy = next((block for block in self.game.live_enemies()
-                      if block.kind != main.EnemyKind.DEVOURER), None)
+                      if not main.Scorer.is_muncher(block.scorer)), None)
         if enemy is None:
             self.skipTest("this level has no enemy a marble survives")
         return enemy, self.game.marbles[0]
@@ -110,8 +111,14 @@ class PickyStructureTests(GameTestCase):
     def _open_bonus(self):
         """Open the Picky structure the way the player does (tool, then S).
 
+        The roll is forced to a pit first: a golem-type structure takes TWO items
+        to open, which is a different test's business.
+
         Returns the plan entry it stood for, and the square it gave up.
         """
+        self.game.bonus_structure_values = [main.Structure.PIT]
+        self.game._place_bonus_structures(self.game.current_level(),
+                                          self.game._player_block_cells())
         extra = self._bonus()[0]
         index, cell = extra.bonus_index, self.game.item_cell(extra)
         tool = self._tool_for(extra)

@@ -363,9 +363,11 @@ class RunsTests(GameTestCase):
 
 
     def test_reset_run_applies_marble_type_to_spawned_marbles(self):
-        # Spawned marbles inherit the save's marble type; rubber balls get two
-        # random (distinct) half-colors and the bouncy flag.
+        # Spawned marbles inherit the marble the roll loaded (the tray's own
+        # marble, or the save's type when the tray is empty); rubber balls get
+        # two random (distinct) half-colors and the bouncy flag.
         self.game.marble_type = main.MarbleType.RUBBER_BALL
+        self.game.marbles_owned = [main.MarbleType.RUBBER_BALL]
         self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
         self.assertEqual(len(self.game.marbles), 1)
@@ -380,6 +382,7 @@ class RunsTests(GameTestCase):
         # restitution) and wear two distinct half-colors, but do not use the
         # rubber ball's full bouncy flag.
         self.game.marble_type = main.MarbleType.PING_PONG
+        self.game.marbles_owned = [main.MarbleType.PING_PONG]
         self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
         m = self.game.marbles[0]
@@ -434,7 +437,13 @@ class RunsTests(GameTestCase):
         self.game.run_time = 3.0
         self.game.score_chips = 1000000
         self.game.score_mult = 100
+        # A level that owes a kill it did not get: the foe is still standing and
+        # the debt is unpaid (see Game.enemies_owed).
+        self.game.level_enemies_required = self.game.enemies_defeated + 1
         self.game.grid[(1, 1)] = main.Enemy(1, 1)
+        # With marbles still in the tray this roll would simply be followed by
+        # another (see Game._end_roll), so the loss needs the tray empty.
+        self._out_of_marbles()
 
         self.game._handle_block_contacts([])
 

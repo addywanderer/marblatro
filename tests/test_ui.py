@@ -426,9 +426,12 @@ class UiTests(GameTestCase):
         # Every scorer's color must be clearly distinct from every other's:
         # each pair has to differ by at least 50 in at least one RGB channel
         # (e.g. two near-identical grays like old Rubble/Drill, or three
-        # same-family blues like +Mult/Random/Summit, would fail this).
+        # same-family blues like +Mult/Random/Summit, would fail this). The
+        # ENEMY scorers count too — they are kept out of the player's catalogue
+        # but they are scorers all the same, and a block wearing one is drawn in
+        # its colour.
         colors = main.Scorer.COLORS
-        scorers = list(main.Scorer.ORDER)
+        scorers = list(main.Scorer.ORDER) + list(main.Scorer.ENEMY_SCORERS)
         worst = None
         worst_gap = 256
         for i, a in enumerate(scorers):
@@ -2323,17 +2326,20 @@ class UiTests(GameTestCase):
         self.assertNotIn((255, 215, 0), body)      # no padlock
         self.assertIn("Free", self.game._action_hint(structure, "shop"))
 
-    def test_a_held_shop_offer_says_it_is_held(self):
+    def test_a_hoarded_structure_says_it_is_hoarded(self):
         self._stock_shelf(3)
-        # Hoard's held offer is the one the next refresh leaves alone. Every
-        # unbought offer is padlocked, so the HELD state is what the hover hint
-        # adds (see Game._action_hint).
+        self.game.ensure_board_cells()
+        # Hoard's pin is the structure no card pulls down at random. Every
+        # unbought offer is padlocked, so the HOARDED state is what the hover
+        # hint adds (see Game._action_hint).
         self.game.cards.append(main.CardItem(main.Card.HOARD, 36))
         held = self.game.shop.items[0]
         before = self.game._action_hint(held, "shop")
 
-        self.game.shop.locked = [self.game.shop.slot_key(held)]
+        key = self.game.hold_key(held)
+        self.assertIsNotNone(key, "the offer stands on no board square")
+        self.game.shop.locked = [key]
         after = self.game._action_hint(held, "shop")
 
         self.assertNotEqual(before, after)
-        self.assertIn("held", after.lower())
+        self.assertIn("hoarded", after.lower())

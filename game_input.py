@@ -39,6 +39,7 @@ from components import (
     Difficulty,
     Effect,
     MarbleType,
+    Mode,
     Pack,
     Rarity,
     Scorer,
@@ -237,25 +238,30 @@ class InputMixin:
                     self.title_screen = True
                 continue
             elif self.marble_selecting:
-                # The new-save screen accepts a difficulty button, a marble card
-                # (which begins the game with the chosen difficulty), the
-                # upgrade toggle, or the BACK button (or QUIT).
+                # The new-save screen accepts a mode button, a difficulty
+                # button, the START button (which begins the game with the
+                # chosen mode and difficulty), the upgrade toggle, or the BACK
+                # button (or QUIT). There is no marble to pick any more: a save
+                # is dealt a TRAY of marbles and a ball pack every run (see
+                # Game.marbles_owned / _place_ball_pack).
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     if MARBLE_UPGRADES_TOGGLE_RECT.collidepoint(mouse_pos):
                         self.upgrades_enabled = not self.upgrades_enabled
+                    elif MARBLE_MODE_ADVENTURE_RECT.collidepoint(mouse_pos):
+                        self.mode = Mode.ADVENTURE
+                    elif MARBLE_MODE_ENDLESS_RECT.collidepoint(mouse_pos):
+                        self.mode = Mode.ENDLESS
                     elif MARBLE_BACK_BUTTON_RECT.collidepoint(mouse_pos):
                         self.marble_selecting = False
                         self.save_slot = None
                         self.title_screen = True
+                    elif MARBLE_START_BUTTON_RECT.collidepoint(mouse_pos):
+                        save_system.start_new_game_with_marble(
+                            self, self.marble_type)
                     else:
                         level = self._difficulty_at(mouse_pos)
                         if level is not None:
                             self.difficulty = level
-                        else:
-                            for i, mt in enumerate(MarbleType.ORDER):
-                                if self.marble_card_rect(i).collidepoint(mouse_pos):
-                                    save_system.start_new_game_with_marble(self, mt)
-                                    break
                 continue
             elif self.upgrades_open:
                 # The UPGRADES tab accepts buying an upgrade card or the return
@@ -292,15 +298,19 @@ class InputMixin:
                 elif event.key == pygame.K_SPACE:
                     self.paused = not self.paused
                 elif event.key == pygame.K_r:
-                    # Restart the current run, keeping its trial. A restart is
-                    # a reset, so the run's marble goes with it (see
-                    # _discard_run): the build phase has no marble in it.
-                    if self.reset_run():
+                    # R undoes the last ROLL (user request: "pressing r should
+                    # reset to the last roll, instead of the entire run"): the
+                    # marble goes back to the hole, its damage is undone, and the
+                    # trial, the build and the run's earlier rolls all stay. A
+                    # run that has not rolled yet has nothing to rewind, so R
+                    # falls back to resetting the run (see rewind_roll).
+                    if self.rewind_roll():
                         sounds.play_reset()
                     self._discard_run()
                 elif event.key == pygame.K_t:
-                    # Start a fresh run: exactly one new trial is chosen.
-                    if self.reset_run():
+                    # T rolls the marble loaded in the hole — which is also what
+                    # starts the run (see start_roll).
+                    if self.start_roll():
                         sounds.play_run_start()
                 elif event.key == pygame.K_v:
                     # Move every placed block back onto the board as a portable
@@ -309,7 +319,7 @@ class InputMixin:
                     # blocks are left where the player laid them out.
                     for cell, item in list(self.grid.items()):
                         if (isinstance(item, Block)
-                                and not getattr(item, "is_enemy", False)
+                                and not self.is_level_enemy(item)
                                 and not getattr(item, "is_level_prop", False)):
                             self._erase_block_at(*cell)
                     self.marbles = []
@@ -343,17 +353,34 @@ class InputMixin:
                             self._assemble_block()
                         else:
                             self._disassemble_block()
+                elif event.key == pygame.K_f:
+                    # F takes the selected block apart — the one key the board's
+                    # own messages promise ("F takes it apart", see
+                    # _erase_block_at). It is the same door S reaches when no
+                    # parts are assigned (see _disassemble_block), which is what
+                    # makes an ENEMY's parts available: the level's cast has no
+                    # ability to fire, so S on one lands here too (user report: "I
+                    # can't disassemble enemies" — F was never bound).
+                    self._disassemble_block()
                 elif event.key == pygame.K_d:
-                    # U: pay cash to raise the selected block's trigger limit.
+                    # D pays cash to raise the selected block's trigger limit.
                     self._upgrade_trigger_limit()
                 elif event.key == pygame.K_y:
-                    # Y moves on: past a finished level it continues the game,
-                    # and DURING a level it gives up on it, which counts the
+                    # Y moves on: past a finished run it continues the game, and
+                    # anywhere else in a level it gives up on it, which counts the
                     # level as lost (see _give_up_level).
-                    if self.run_active and not self.awaiting_after_run:
-                        self._give_up_level()
-                    else:
-                        self._continue_run()
+                    #
+                    # Giving up works BETWEEN the rolls too. A run is rolled more
+                    # than once now (see start_roll), so after a roll comes home
+                    # the level is still the same level but nothing is in flight —
+                    # and a player who wants to move on must not have to roll
+                    # another marble just to make Y wake up (user report: "I
+                    # can't press y to continue to the next run").
+                    if not self.game_over:
+                        if self.awaiting_after_run:
+                            self._continue_run()
+                        else:
+                            self._give_up_level()
                 elif event.key == pygame.K_p:
                     # Save the current game to the active save slot.
                     self._retry_run()
@@ -405,6 +432,14 @@ class InputMixin:
                             # _click_pack) until the pack is closed.
                             self._click_pack(mouse_pos)
                             continue
+                        if self.begin_marble_drag(mouse_pos):
+                            # The marble box and the hole are DRAG targets: a
+                            # marble is carried from the box into the hole, and
+                            # only a loaded hole can be rolled (user request:
+                            # "Make the player actually need to select and drag a
+                            # marble into the hole for the roll to start").
+                            # Dropping it is handled on MOUSEBUTTONUP.
+                            continue
                         if (self.run_complete and self.awaiting_after_run):
                             self._retry_run()
                         # Every item on the board — the player's, and the shop's
@@ -412,11 +447,12 @@ class InputMixin:
                         # by the square it lies on.
                         cell = (grid_x, grid_y) if inside_grid else None
                         board_item = self.item_at_cell(cell) if cell else None
-                        # An ENEMY or a level PROP is not an item: clicking one
-                        # selects nothing (it counts as empty board, so it
-                        # clears the selection like any other non-item square).
-                        if (getattr(board_item, "is_enemy", False)
-                                or getattr(board_item, "is_level_prop", False)):
+                        # A level PROP is not an item: clicking one selects
+                        # nothing (it counts as empty board, so it clears the
+                        # selection like any other non-item square). An ENEMY is
+                        # an item now — a block the player can pick up, move and
+                        # take apart (user request) — so it is left in place here.
+                        if getattr(board_item, "is_level_prop", False):
                             board_item = None
                         # A press on board space that holds no item starts a
                         # PAN: with the board infinitely large, dragging empty
@@ -464,8 +500,7 @@ class InputMixin:
                                 # Unlocking edits the board like placing a block:
                                 # any active run is reset back to build state,
                                 # marble and all (see _discard_run).
-                                self.reset_run(False)
-                                self._discard_run()
+                                self._reset_run_for_edit()
                             else:
                                 self._set_shop_message(
                                     f"Locked square — buy a Board Unit "
@@ -508,14 +543,18 @@ class InputMixin:
                     offer = self.shop.offer_at_cell((grid_x, grid_y))
                     if offer is not None:
                         self._buy_shop_item(offer)
-                # Middle-click is the Hoard card's: it holds an offer in place
-                # through the next refresh (see _toggle_shop_lock). Right-click
-                # is the buy click now, so the hold needed a button of its own.
+                # Middle-click is the Hoard card's: it pins a structure so no card
+                # pulls it down at random (see _toggle_shop_lock). Right-click is
+                # the buy click now, so the pin needed a button of its own.
                 elif (event.button == 2 and not self.game_over
                       and self.open_pack is None and inside_grid):
                     self._toggle_shop_lock(mouse_pos)
 
             elif event.type == pygame.MOUSEMOTION:
+                # Carrying a marble: the box body follows the cursor until it is
+                # dropped on the hole (see Game.end_marble_drag).
+                if self.dragging_marble is not None:
+                    self.drag_marble_to(mouse_pos)
                 # Dragging the view: the board follows the cursor (see
                 # Game.pan_board). Only a press that began on board space with
                 # no item on it pans — pressing an item picks the item up
@@ -532,6 +571,10 @@ class InputMixin:
 
             elif event.type == pygame.MOUSEBUTTONUP:
                 if event.button == 1:
+                    # A carried marble is dropped where the release happened:
+                    # into the hole if it landed there, back in the box if not.
+                    if self.dragging_marble is not None:
+                        self.end_marble_drag(mouse_pos)
                     self.drawing = False
                     self.panning = False
 
@@ -546,5 +589,4 @@ class InputMixin:
                 # Building/editing the board keeps the current run's trial, and
                 # throws the run (and its marble) away ? the build phase is for
                 # building (see _discard_run).
-                self.reset_run(False)
-                self._discard_run()
+                self._reset_run_for_edit()

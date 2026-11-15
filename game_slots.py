@@ -254,6 +254,11 @@ class SlotsMixin:
             return item.name
         if getattr(item, "kind", None) == "resource":
             return f"{item.name} ({Scorer.name(item.scorer)})"
+        if getattr(item, "is_enemy", False):
+            # An enemy is named for itself — "Slime", "Beetle", "Maw" — not for
+            # the parts it happens to be made of: the player fights a foe, not a
+            # "Rect Foe v1" (see components.ENEMY_PARTS).
+            return getattr(item, "name", None) or "Enemy"
         tier = Quality.title(item)
         if isinstance(item, Block) or getattr(item, "kind", None) == "block":
             effects = " ".join(Effect.name(e) for e in item.effects if e != Effect.NONE)
@@ -365,81 +370,114 @@ class SlotsMixin:
                 and cards.effective_card_value(self, i) == value]
 
     def shop_lock_cap(self):
-        """How many shop offers the player may hold across rerolls.
+        """How many structures the player may hoard, and how many hold pins.
 
-        The Hoard whole card holds one offer per copy — none at all without it
-        — so the cap is simply the card's own count: a second Hoard pins a
-        second offer. See Game._toggle_shop_lock and Shop.refresh.
+        The Hoard whole card hoards one structure per copy — none at all without
+        it — so the cap is simply the card's own count: a second Hoard pins a
+        second structure. See Game._toggle_shop_lock and Game.is_hoarded.
         """
         return self._card_count(Card.HOARD)
 
+    def hold_key(self, item):
+        """How the Hoard card names the thing it pins: the square it stands on.
+
+        Structures are the only thing left to hoard, and a structure lies on a
+        board square — that square is its identity for as long as the level
+        lays it out. A shop panel cell (see Shop.slot_key) said the same thing
+        back when the shelf still sold offers.
+        """
+        cell = self.item_cell(item)
+        if cell is None:
+            return None
+        return (int(cell[0]), int(cell[1]))
+
+    def is_hoarded(self, item):
+        """True when the Hoard card is pinning ``item`` (see _toggle_shop_lock).
+
+        A hoarded structure is never the one a card pulls down at random (see
+        takeable_structures), so the pin is how the player protects the door
+        they mean to open later. The pin lives in the same Shop.locked set the
+        hold has always used, so a Hoard the Card cutter cuts releases its pins
+        with it (see _clip_shop_locks).
+        """
+        if self.shop_lock_cap() <= 0:
+            return False
+        key = self.hold_key(item)
+        return key is not None and key in self.shop.locked
+
+    def takeable_structures(self):
+        """The level's structures a card may pull down at random.
+
+        Left out are the ones Hoard has pinned (see is_hoarded): Stormcloud and
+        Deep Pockets pick their victim from what is left, so a hoarded structure
+        survives them. A structure the player opens with a tool is still theirs
+        to spend — hoarding only stops the RANDOM take-downs.
+        """
+        return [structure for structure in self.level_structures()
+                if not self.is_hoarded(structure)]
+
     @property
     def max_cards(self):
-        """How many cards the player may own: MAX_CARDS, or one fewer.
+        """How many cards the player may own — any number of them.
 
-        The Essence whole card trades a slot away, and its own slot counts, so
-        while it is owned the limit is MAX_CARDS - 1 cards in all (Essence plus
-        the rest). Every path that adds a card — a shop purchase, a random grant,
-        a Recognition copy — asks this (or _card_capacity_for, when the card being
-        added may be Essence itself) before adding, so no card is left over.
+        User request: "make the player able to have any number of cards". A card
+        is a board square (see Game.ensure_board_cells), so the board's own
+        squares are the only thing that bounds them, and the card area no longer
+        refuses anything: CARD_SLOTS_UNLIMITED is what every capacity check
+        compares against (see _card_capacity_for).
 
-        Two things can win slots back: every INACTION_USES_PER_SLOT uses of the
-        Inaction action, and each v2 use of it outright (see card_slot_bonus).
-        A card is a board square now rather than a tray slot, so nothing beyond
-        this limit caps how many the player may hold.
+        The two cards whose RULE was written against a five-slot area read
+        MAX_CARDS directly instead of this: Stencil counts empty slots and
+        Cleansweep sweeps them, and counting to a limit that no longer exists
+        would make both pay off forever (see cards.stencil_units and
+        Game._action_cleansweep).
         """
-        return max(1, self._card_slots_wanted())
-
-    def _card_slots_wanted(self):
-        """The card slots the player has EARNED."""
-        essence_cost = 1 if self._has_card(Card.ESSENCE) else 0
-        return MAX_CARDS - essence_cost + self.card_slot_bonus
-
-    @property
-    def card_slot_bonus(self):
-        """The card slots Inaction has won: one per INACTION_USES_PER_SLOT uses.
-
-        A v2 Inaction is the fifth use, handed over at once rather than counted
-        (see Game._action_inaction), so its slots are banked in card_slots_won.
-        """
-        return (self.card_slots_won
-                + self.inaction_used // INACTION_USES_PER_SLOT)
-
-    def card_slot_room(self):
-        """How many more card slots could be won.
-
-        Nothing caps the card slots any more: a card lies on a board square, so
-        the counting actions (Inaction) always have room to hand one over.
-        """
-        return 1
+        return CARD_SLOTS_UNLIMITED
 
     @property
     def max_actions(self):
-        """How many actions the player may own.
+        """How many actions the player may own: MAX_ACTIONS.
 
-        MAX_ACTIONS plus what Foresight has won (see Game._action_foresight) —
-        or ACTION_SLOTS_UNLIMITED, which its v2 sets: from then on nothing ever
-        refuses an action for lack of room.
+        Foresight used to widen this; it hands over an extra item drawn every run
+        instead (see Game._action_foresight), so nothing moves the action area
+        now and every path that checks for room — a purchase, a 1000-handed
+        grant, a Brain Loop roll — has the same answer.
         """
-        if self.action_slots_unlimited:
-            return ACTION_SLOTS_UNLIMITED
-        return MAX_ACTIONS + self.action_slots_won
+        return MAX_ACTIONS
+
+    def draw_count(self):
+        """How many items a run draws from the deck (see draw_deck_hand).
+
+        DECK_DRAW_SIZE, plus one for every Foresight the player has used (two for
+        a v2 use): user request: "after using the card 'foresight', make the
+        player draw 1 extra item each run".
+        """
+        return DECK_DRAW_SIZE + self.foresight_draws
 
     def action_slot_room(self):
-        """How many more action slots could be won (always some: see max_actions)."""
+        """How many more action slots could be won.
+
+        Nothing wins action slots any more — Foresight, the one action that used
+        to, hands over an extra drawn item instead (see Game._action_foresight) —
+        but the action area lies on the board's own squares, so a use that fills
+        the last one is never refused for want of a panel.
+        """
         return 1
 
     def _card_capacity_for(self, value):
-        """The card area's size once ``value`` is owned (Essence shrinks it).
+        """The card area's size once ``value`` is owned — any number of cards.
 
-        Buying or finding Essence is what takes the slot away, so a path adding
-        Essence has to have room for the SMALLER area, not the one it is looking
-        at now: at MAX_CARDS - 1 cards the last slot is exactly the one it
-        would give up, and adding it there would put a card outside the area.
+        User request: "make the player able to have any number of cards". The
+        area has no cap, so this is CARD_SLOTS_UNLIMITED whatever is being added;
+        it is kept as the one place every path that adds a card asks (a purchase,
+        a pack's pick, a random grant, a Recognition copy), because a card still
+        needs a board square to lie on and this is where that is checked.
+
+        ``value`` is unused: it existed for Essence, whose "-1 slot" has nothing
+        to shrink now that there is no limit (see Card.DESCRIPTIONS). The
+        parameter is kept because every caller passes the card it is adding.
         """
-        if value == Card.ESSENCE and not self._has_card(Card.ESSENCE):
-            return self.max_cards - 1
-        return int(self.max_cards)
+        return CARD_SLOTS_UNLIMITED
 
     def _card_sold_message(self, card, message):
         """``message`` plus whatever the card does when it LEAVES by sale.

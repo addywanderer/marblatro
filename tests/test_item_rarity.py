@@ -191,8 +191,7 @@ class ItemRarityTests(GameTestCase):
         # They are not the player's items and have no price to be tiered by.
         prop = main.Block(0, 0, shape=main.Shape.RECT, scorer=main.Scorer.NONE)
         prop.is_level_prop = True
-        enemy = main.Block(0, 0, shape=main.Shape.RECT, scorer=main.Scorer.NONE)
-        enemy.is_enemy = True
+        enemy = main.Enemy(0, 0)
         for label, item in (("prop", prop), ("enemy", enemy),
                             ("cash readout", main.CASH_BREAKDOWN),
                             ("energy readout", main.ENERGY_READOUT),

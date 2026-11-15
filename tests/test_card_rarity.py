@@ -118,9 +118,9 @@ class CardRarityTests(GameTestCase):
         counted = collections.Counter(main.Card.rarity(value) for value in draws)
         entries = {tier: len(main.card_offer_entries(tier))
                    for tier in components.Rarity.ORDER}
-        # 49 whole cards + 28 groups (one per real effect), and the tiers are
+        # 53 whole cards + 28 groups (one per real effect), and the tiers are
         # very unevenly sized.
-        self.assertEqual(sum(entries.values()), 77)
+        self.assertEqual(sum(entries.values()), 81)
         self.assertEqual(entries[components.Rarity.COMMON], 47)
         # The tiers are wildly different sizes, so a count-driven draw would
         # show a different pattern: assert the ratio is what decides.

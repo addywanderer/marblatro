@@ -66,14 +66,22 @@ from rolling import *
 
 
 
-def random_action_version():
+def random_action_version(value=None):
     """The version a newly created action starts at: v1, or v2 rarely.
 
     Every action the shop offers (and every one granted by a conversion or a
     card) is rolled here, so ACTION_V2_CHANCE of them arrive already upgraded —
     a free saving of ACTION_UPGRADE_COST. Actions loaded from a save keep the
     version they were saved with (save_system never rolls).
+
+    ``value`` is the action being created. An action with no upgrade (see
+    Action.can_upgrade) only ever has one version, so it is never rolled as v2:
+    the windfall would be a version that changes nothing and a card wearing a
+    version it can never leave (user request: "only show the 'v1' UI on a card
+    if that card can be upgraded"). None asks for the roll alone.
     """
+    if value is not None and not Action.can_upgrade(value):
+        return 1
     return 2 if random.random() < ACTION_V2_CHANCE else 1
 
 

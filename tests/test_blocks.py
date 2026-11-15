@@ -791,7 +791,9 @@ class BlocksTests(GameTestCase):
         block.triggers_left = 1
         self.game.grid[(1, 1)] = block
         marble = self._add_marble()
-        marble.marble_type = main.MarbleType.EIGHT_BALL
+        # The type sets the marble up the way a run does (see
+        # marble._configure_marble_type): its own rules, colours and numbers.
+        main._configure_marble_type(marble, main.MarbleType.EIGHT_BALL)
         self.game.run_active = True
         marble.collisions_this_tick = [block]
         marble.collisions_last_tick = []
@@ -808,7 +810,7 @@ class BlocksTests(GameTestCase):
         block.triggers_left = 1
         self.game.grid[(1, 1)] = block
         marble = self._add_marble()
-        marble.marble_type = main.MarbleType.EIGHT_BALL
+        main._configure_marble_type(marble, main.MarbleType.EIGHT_BALL)
         self.game.run_active = True
         marble.collisions_this_tick = [block]
         marble.collisions_last_tick = []
@@ -873,6 +875,7 @@ class BlocksTests(GameTestCase):
     def test_t_key_starts_a_run_with_a_sound(self):
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         with mock.patch("main.sounds.play_run_start") as play:
+            self.game._load_hole_marble(0)
             self._press(main.pygame.K_t)
         play.assert_called_once()
         self.assertTrue(self.game.run_active)

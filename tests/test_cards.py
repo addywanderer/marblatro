@@ -615,32 +615,31 @@ class CardsTests(GameTestCase):
         self.assertIn(main.Card.ESSENCE, main.Card.COLORS)
         self.assertIn(main.Card.ESSENCE, main.Card.GLYPHS)
         description = main.Card.description(main.Card.ESSENCE)
-        for part in ("$10", "card slot", "2", "Spirit token"):
+        for part in ("$10", "every run", "2", "Spirit token"):
             self.assertIn(part, description)
+        # There is no card cap to trade away any more (user request: "make the
+        # player able to have any number of cards").
+        self.assertNotIn("card slot", description)
         # Every whole card is indivisible: no (condition, scorer) rebuilds it.
         self.assertFalse(components.is_splittable_card(main.Card.ESSENCE))
 
 
-    def test_essence_takes_a_card_slot_away(self):
-        # The player may hold MAX_CARDS cards; Essence trades one away and its
-        # own slot counts, so it needs room for the SMALLER area to be bought.
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS)
+    def test_the_card_area_holds_any_number_of_cards(self):
+        # User request: "make the player able to have any number of cards" —
+        # Essence used to trade a slot away, and there is no slot to trade now,
+        # so it fits at any time and the area never refuses a card.
+        self.assertEqual(self.game.max_cards, main.CARD_SLOTS_UNLIMITED)
         self.assertEqual(self.game._card_capacity_for(main.Card.ESSENCE),
-                         main.MAX_CARDS - 1)
-        self.game.cash = 1000
-        # At MAX_CARDS - 1 cards there is no room for it at all.
-        self.game.cards = self._card_fillers(main.MAX_CARDS - 1)
+                         main.CARD_SLOTS_UNLIMITED)
+        self.game.cash = 100000
+        self.game.cards = self._card_fillers(main.MAX_CARDS)
         self.game._buy_shop_item(main.CardItem(main.Card.ESSENCE, 48))
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS - 1)
-        self.assertTrue(self.game.shop_message)
-        # One slot free and it fits: the cap is now a slot smaller.
-        self.game.cards = self._card_fillers(main.MAX_CARDS - 2)
-        self.game._buy_shop_item(main.CardItem(main.Card.ESSENCE, 48))
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS - 1)
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS - 1)
-        # ...so nothing else fits either.
-        self.game._buy_shop_item(self._card_fillers(1)[0])
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS - 1)
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS + 1)
+        self.assertIn(main.Card.ESSENCE, [c.value for c in self.game.cards])
+        # ...and the area keeps taking cards past the old cap.
+        for _ in range(3):
+            self.assertTrue(self.game._grant_random_card())
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS + 4)
 
 
     def test_essence_pays_ten_at_the_end_of_every_run(self):
@@ -651,6 +650,8 @@ class CardsTests(GameTestCase):
         self.game.cards = [main.CardItem(main.Card.ESSENCE, 48)]
         self.game.cash = 100
         self.game.reset_run()
+        # The run's last roll (see Game._end_roll).
+        self._out_of_marbles()
         frames = 0
         while not self.game.run_complete and frames < 300:
             self.game.update()
@@ -675,6 +676,7 @@ class CardsTests(GameTestCase):
         self.game.awaiting_after_run = False
         self.game.cash = 100
         self.game.reset_run()
+        self._out_of_marbles()
         self.game.run_time = main.TIME_IDEAL
         for _ in range(300):
             self.game.update()
@@ -1291,8 +1293,8 @@ class CardsTests(GameTestCase):
             self.assertIn(value, main.Card.GLYPHS)
             self.assertIn(value, main.Card.COLORS)
         self.assertEqual(main.Card.description(main.Card.SHOWMAN),
-                         "Lets cards you already own show up in the shop again, "
-                         "so you can own more than one of the same card")
+                         "Cards you already own can turn up as pack options "
+                         "again, so you can own more than one of the same card")
         # The three passive whole cards keep their exact descriptions.
         self.assertIn("+6 mult", main.Card.description(main.Card.GARDEN))
         self.assertIn("+xMult 3x more often",
@@ -2642,16 +2644,14 @@ class CardsTests(GameTestCase):
         self.assertEqual(self.game.score_mult, before + 8)
 
 
-    @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
-    def test_card_area_caps_at_five(self):
-        self.game.cash = 100000
-        # Own Showman so duplicate Jokers can be bought; the card area still
-        # caps at MAX_CARDS.
-        self.game.cards.append(main.CardItem(main.Card.SHOWMAN, 100))
-        for _ in range(main.MAX_CARDS + 2):
-            self.game._buy_shop_item(main.CardItem(main.Card.JOKER, 20))
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS)  # Showman + 4 Jokers
-        self.assertTrue(self.game.shop_message)
+    def test_the_card_area_never_caps(self):
+        # User request: "make the player able to have any number of cards" — the
+        # old five-slot cap is gone, so a grant keeps landing past it.
+        self.game.cards.clear()
+        for _ in range(main.MAX_CARDS + 3):
+            self.assertTrue(self.game._grant_random_card())
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS + 3)
+        self.assertNotIn("only hold", self.game.shop_message)
 
 
     def test_a_granted_card_is_not_one_the_player_already_owns(self):

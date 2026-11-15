@@ -342,6 +342,13 @@ class InventoryMixin:
         if action is None or action not in self.actions:
             self._set_shop_message("Select an action to upgrade")
             return
+        if not Action.can_upgrade(action.value):
+            # The card has one version only, so there is nothing to buy — and
+            # the UPGRADE button and the "v1" tag are not shown for it either
+            # (user request: "only show the 'v1' UI on a card if that card can
+            # be upgraded").
+            self._set_shop_message(f"{action.name} has no upgrade")
+            return
         if action.version >= 2:
             self._set_shop_message(f"{action.name} is already v2")
             return
@@ -397,16 +404,24 @@ class InventoryMixin:
         return count
 
     def _unsellable(self, item):
-        """True when selling the item would take the player's LAST run role.
+        """True when the item may not be sold at all.
 
-        Start and Finish blocks are ordinary goods now: the shop sells them
-        (as plain Rect blocks, see Shop._scorer_offer), so a SPARE role can be
-        sold back. The last one cannot — selling it would leave the player
-        unable to start (or finish) a run, and the shop may never offer
-        another. Both plain sales and the Death action refuse it, and the
-        Start/Finish SCORER components are held to the same count because they
-        can be assembled back into a role block.
+        One reason is the player's LAST run role: Start and Finish blocks are
+        ordinary goods now (the shop sells them as plain Rect blocks, see
+        Shop._scorer_offer), so a SPARE role can be sold back, but selling the
+        last one would leave the player unable to start (or finish) a run and the
+        shop may never offer another. Both plain sales and the Death action
+        refuse it, and the Start/Finish SCORER components are held to the same
+        count because they can be assembled back into a role block.
+
+        The other is that the item is not the player's at all: the LEVEL's
+        enemies are blocks whose scorer is one of Scorer.ENEMY_SCORERS (user
+        request: "make enemies a scorer"), and nothing that sells or destroys the
+        player's own items may touch them (user request: "they cannot be
+        destroyed by cards that can destroy the player's own items").
         """
+        if self.is_enemy_item(item):
+            return True
         if isinstance(item, Block) or getattr(item, "kind", None) == "block":
             scorer = getattr(item, "scorer", None)
         elif getattr(item, "kind", None) == Component.SCORER:

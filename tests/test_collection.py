@@ -159,6 +159,115 @@ class CollectionCoverageTests(GameTestCase):
         self.assertTrue(collection.is_passive_discovered(main.Passive.CONCRETE))
         self.assertTrue(collection.is_structure_discovered(main.Structure.MINT))
 
+    # --- every door that hands an item over reveals it ----------------------
+    #
+    # A discovery that never happened is indistinguishable from one that did not
+    # save: the entry stays "???" for good. The shop's own doors (buying an
+    # offer, keeping a pack option) revealed their goods; these tests cover the
+    # doors that did NOT, which is what "the unlocking of some items in the
+    # collection don't save" was.
+
+    def test_a_converted_component_reveals_itself(self):
+        # Shreds/Rubble/Ideas convert a point into a part outside any pack.
+        self.game._grant_random_component()
+
+        granted = self.game.toolbox.items[-1]
+        self.assertTrue(
+            collection.is_component_discovered(granted.kind, granted.value),
+            "the converted part was never revealed")
+
+    def test_an_action_kept_from_an_action_pack_reveals_itself(self):
+        # An ACTION pack's actions are USED rather than shelved (see
+        # _keep_action_from_pack), so they never pass through _adopt_action --
+        # the door that reveals an adopted action. Every action in play comes
+        # out of one of these packs, so this is the one that matters most.
+        value = main.Action.STRENGTH
+        option = main.ActionItem(value, main.Action.PRICES[value])
+        self.game.open_pack = main.ItemPack(
+            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [option], 10)
+        self.assertFalse(collection.is_action_discovered(value))
+
+        taken, _message = self.game._receive_pack_item(option)
+
+        self.assertTrue(taken)
+        self.assertTrue(collection.is_action_discovered(value))
+
+    def test_a_pack_pulled_out_of_a_structure_reveals_its_type(self):        # Opening a Pit hands over a Part Pack; the shelf sells nothing, so this
+        # is the ONLY way the packs section can be filled in play.
+        self.assertFalse(collection.is_pack_discovered(main.Pack.PART))
+
+        self.game._adopt_reward(self.game._structure_reward("pack", main.Pack.PART))
+
+        self.assertTrue(collection.is_pack_discovered(main.Pack.PART))
+
+    def test_a_pack_from_deep_pockets_reveals_its_type(self):
+        action = main.ActionItem(main.Action.DEEP_POCKETS, 30)
+        self.game._adopt_action(action)
+        self.game.energy = self.game.max_energy
+        self.game.selection = [action]
+        self.game._refresh_actor()
+
+        self.assertTrue(self.game._apply_action())
+
+        self.assertTrue(any(collection.is_pack_discovered(value)
+                            for value in main.Pack.ORDER),
+                        "the pack Deep Pockets made was never revealed")
+
+    def test_an_action_pulled_out_of_a_structure_reveals_itself(self):
+        # A Crystal Pool or a Mirror hands over an action nobody bought.
+        value = main.Action.EXPANSION
+        self.assertFalse(collection.is_action_discovered(value))
+
+        self.game._adopt_reward(self.game._structure_reward("action", value))
+
+        self.assertTrue(collection.is_action_discovered(value))
+
+    def test_assembling_a_block_reveals_the_parts_it_is_made_of(self):
+        # A wall built with nothing assigned is the free default — a plain Rect
+        # with no scorer — and the player owns it, so its parts are known.
+        self.assertFalse(collection.is_component_discovered(
+            main.Component.SHAPE, main.Shape.RECT))
+
+        self.game._clear_toolbox_selection()
+        self.game.selection = []
+        self.game._assemble_block()
+
+        self.assertTrue(collection.is_component_discovered(
+            main.Component.SHAPE, main.Shape.RECT))
+        self.assertTrue(collection.is_component_discovered(
+            main.Component.SCORER, main.Scorer.NONE))
+
+    def test_a_kept_key_lock_pair_reveals_both_shapes(self):
+        value = main.Shape.KEY
+        other = main.paired_shape(value)
+        option = main.BlockItem(0, 0, value, main.Effect.NONE,
+                                main.Scorer.CHIPS_ADD, 1, 10, "Key Chips")
+
+        self.game._receive_pack_item(option)
+
+        self.assertTrue(collection.is_component_discovered(
+            main.Component.SHAPE, value))
+        self.assertTrue(collection.is_component_discovered(
+            main.Component.SHAPE, other))
+
+    def test_every_revealing_door_survives_a_reload(self):
+        self.game._grant_random_component()
+        granted = self.game.toolbox.items[-1]
+        part = (granted.kind, granted.value)
+        self.game._adopt_reward(self.game._structure_reward("pack", main.Pack.PART))
+        self.game._adopt_reward(self.game._structure_reward("action", main.Action.EXPANSION))
+        self.game._clear_toolbox_selection()
+        self.game.selection = []
+        self.game._assemble_block()
+
+        collection.reset()          # the next game reads the file again
+
+        self.assertTrue(collection.is_component_discovered(*part))
+        self.assertTrue(collection.is_pack_discovered(main.Pack.PART))
+        self.assertTrue(collection.is_action_discovered(main.Action.EXPANSION))
+        self.assertTrue(collection.is_component_discovered(
+            main.Component.SHAPE, main.Shape.RECT))
+
     def test_the_unlock_button_reveals_every_item_kind(self):
         self.game._unlock_entire_collection()
         for value in main.Tool.ORDER:

@@ -208,8 +208,11 @@ class HorseshoeDiscardTests(GameTestCase):
         wall = main.Block(2, 7, shape=main.Shape.RECT)
         wall.is_level_prop = True
         self.game.grid[(2, 7)] = wall
-        foe = main.Block(6, 7, shape=main.Shape.RECT)
-        foe.is_enemy = True
+        foe = main.Enemy(6, 7)
+        # A CAST enemy: the level's, identified by the plan entry it stands for
+        # (an enemy the player REBUILT has none, and is one of their items, so it
+        # cycles with the rest of the hand — see is_level_enemy).
+        foe.plan_index = 0
         self.game.grid[(6, 7)] = foe
 
         self._use(self._horseshoe())

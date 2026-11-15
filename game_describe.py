@@ -67,6 +67,9 @@ from components import (
     match_group_card_meta,
     match_group_label,
     match_group_trigger,
+    marble_pack_copies,
+    marble_pack_name,
+    marble_rarity,
     pack_price,
     paired_shape,
     points_text,
@@ -405,15 +408,47 @@ class DescribeMixin:
         live = self._live_payoff_row(item)
         if getattr(item, "is_enemy", False):
             # An enemy is the level's, not the player's: it reads out what it is,
-            # how it behaves and how much fight it has left.
+            # the SCORER that makes it an enemy (user request: "make enemies a
+            # scorer" — the rule a player cannot take off a hard one lives
+            # there), how it behaves and how much fight it has left.
+            rule = Scorer.ENEMY_RULES.get(item.scorer, "")
             return [
                 (f"Enemy - {item.name}", item.description),
+                ("Scorer", f"{Scorer.name(item.scorer)} — {rule}"
+                           if rule else Scorer.name(item.scorer)),
                 ("Health", f"{_hit_points(item.hp)} of "
                            f"{_hit_points(item.max_hp)} left"),
                 ("Damage", "The marble that touches it deals its chips x mult "
                            "as damage, and both are then halved"),
             ]
         if getattr(item, "kind", None) == "pack":
+            pack_type = getattr(item, "pack_type", None)
+            if isinstance(pack_type, str):
+                # A BALL or MARBLE pack is not one of the shelf's packs (see
+                # items.OfferPack), so it says what its own options are: a choice
+                # of rarities, or the marbles of one tier.
+                count = len(item.options)
+                if pack_type == "ball":
+                    return [
+                        ("Pack - Ball pack",
+                         "A choice of one marble pack per rarity, from Common up "
+                         "to Legendary. Press S to open it and keep one."),
+                        ("Deals", f"{count} options, keep 1"),
+                        ("Note", "The marble pack it hands over goes onto the "
+                                 "board — open that one to pick a marble"),
+                    ]
+                copies = (marble_pack_copies(item.rarity)
+                          if item.rarity is not None else 1)
+                plural = "" if copies == 1 else "s"
+                return [
+                    (f"Pack - {item.name}",
+                     f"A choice of marbles from the "
+                     f"{Rarity.name(item.rarity)} tier. Press S to open it and "
+                     f"keep one."),
+                    ("Deals", f"{count} options, keep 1"),
+                    ("Copies", (f"{copies} marble{plural} of the type you pick, "
+                                f"into the top bar's tray")),
+                ]
             # A pack describes itself by what it holds and by its size's rule:
             # how many options it deals out and how many of them are kept.
             return [
@@ -422,7 +457,19 @@ class DescribeMixin:
                 (f"Size - {Pack.size_name(item.size)}",
                  (f"{Pack.options(item.size)} options, "
                   f"{Pack.size_description(item.size)}")),
-                ("Kept", f"{item.kept} of {item.keep} kept so far"),
+                ("Kept", f"{item.kept} of {self.pack_keep(item)} kept so far"),
+            ]
+        if getattr(item, "kind", None) == "marble":
+            # A marble is what a marble pack hands over: what it rolls like, the
+            # tier whose pack deals it, and what a roll costs the player.
+            rarity = marble_rarity(item.value)
+            return [
+                (f"Marble - {MarbleType.name(item.value)}",
+                 MarbleType.description(item.value)),
+                ("Tier", f"{Rarity.name(rarity)} — from a "
+                         f"{marble_pack_name(rarity)}"),
+                ("Copies", f"{item.amount} per pick"),
+                ("Roll", "Load it into the hole and press T: the roll spends it"),
             ]
         if getattr(item, "kind", None) == "resource":
             # A resource option is POINTS rather than a component, so it says
@@ -575,8 +622,13 @@ class DescribeMixin:
             # The version row is the whole point of an action's info box: v1
             # still has the upgrade to buy, while a v2 (whether the player paid
             # for it or the shop rolled it already upgraded — see
-            # random_action_version) has nothing left to spend on it.
-            if version >= 2:
+            # random_action_version) has nothing left to spend on it. An action
+            # with NO upgrade has only ever had one version, so it says nothing
+            # about versions at all (user request: "only show the 'v1' UI on a
+            # card if that card can be upgraded").
+            if not Action.can_upgrade(item.value):
+                version_text = None
+            elif version >= 2:
                 version_text = "v2 — fully upgraded (the strongest version)"
             else:
                 version_text = ("v1 — upgrade to v2 for "
@@ -588,7 +640,8 @@ class DescribeMixin:
                      Action.description(item.value, version,
                                         getattr(item, "amount", 0)))]
             rows += self._keyword_rows(item)
-            rows.append(("Version", version_text))
+            if version_text is not None:
+                rows.append(("Version", version_text))
             if getattr(item, "amount", 0):
                 # An action that carries a magnitude states the number it is
                 # holding, so a Lantern a golem doubled reads out the draws it
@@ -764,11 +817,12 @@ class DescribeMixin:
             else:
                 hint = (f"Right-click to buy for ${self._buy_price(item)} | "
                         f"click to pick it up and move it")
-            # The Hoard card's middle-click pins an offer in place, and the only
-            # thing that says so while the tile itself wears the unbought lock is
-            # this line (see Game._toggle_shop_lock).
-            if self.shop.slot_key(item) in self.shop.locked:
-                hint = f"Held through the next refresh — middle-click to release | {hint}"
+            # The Hoard card's middle-click hoards an offer, and the only thing
+            # that says so while the tile itself wears the unbought lock is this
+            # line (see Game._toggle_shop_lock).
+            if self.is_hoarded(item):
+                hint = ("Hoarded — no card pulls it down at random | "
+                        "middle-click to release | " + hint)
             return hint
         if source == "deck":
             # The deck overlay's tiles: these are the items waiting in the deck
@@ -800,15 +854,21 @@ class DescribeMixin:
                 what = f"this {part}"
             hint = f"Left-click to keep {what}"
             pack = self.open_pack
-            if pack is not None and pack.remaining > 0:
-                plural = "" if pack.remaining == 1 else "s"
-                hint += (f" ({pack.remaining} pick{plural} left) | "
+            if pack is not None and self.pack_remaining(pack) > 0:
+                left = self.pack_remaining(pack)
+                plural = "" if left == 1 else "s"
+                hint += (f" ({left} pick{plural} left) | "
                          f"SKIP to leave the rest")
             return hint
         if source == "tokens":
             if item.fires_at_end:
                 return "Fires at the end of each run it covers (xMult)"
             return "Fires at the start of each run it covers"
+        if source == "tray":
+            # The marble tray and its hole (see ui.draw_marble_tray): the one
+            # thing to know is how a marble gets rolled.
+            return ("Drag it into the hole | T rolls a loaded marble, "
+                    "and the roll spends it")
         if source == "energy":
             # The bar is a resource, not an item: its hint is the one thing the
             # player needs to know when it runs dry.
@@ -863,6 +923,14 @@ class DescribeMixin:
                             f"{Action.MAGNITUDE[Action.FLOOR_PLANS]:g} blocks out "
                             f"of the deck "
                             f"({Action.energy(Action.FLOOR_PLANS)} energy)")
+                if getattr(item, "value", None) == Action.TOAD_JUICE:
+                    return ("Click the item to destroy, then press S: it leaves "
+                            "the game for good "
+                            f"({Action.energy(Action.TOAD_JUICE)} energy)")
+                if getattr(item, "value", None) == Action.LACQUER:
+                    return ("Click an action or a tool, then press S: it becomes "
+                            "reusable and is never used up "
+                            f"({Action.energy(Action.LACQUER)} energy)")
                 if Action.optional_target(getattr(item, "value", None)):
                     return ("Press S with nothing selected to open the board, "
                             "or click a structure to dig or reveal it")
@@ -879,10 +947,10 @@ class DescribeMixin:
             elif (isinstance(item, Block)
                     or getattr(item, "placed_cell", None) is not None):
                 hint = ("Click to pick the block up and move it "
-                        "(V takes every block up)")
+                        "(V takes every block up) | F to disassemble")
             elif kind == "block":
                 hint = ("Click to select it, then click a square to build it "
-                        "| D to disassemble")
+                        "| F to disassemble")
             else:
                 hint = "Click to select it for the next block | S to assemble"
             # Odyssey's own verb, where the player is looking when they use it.

@@ -81,7 +81,14 @@ GRID_SIZE = 40  # Size of each grid cell in pixels
 # large enough that a shaky click never scrolls the board.
 PAN_THRESHOLD = 4
 
-MAX_CARDS = 5  # Maximum owned cards the card area can hold at once
+# How many cards the player may own. The player may now hold ANY NUMBER of them
+# (user request: "make the player able to have any number of cards"), so
+# Game.max_cards answers CARD_SLOTS_UNLIMITED and nothing ever refuses a card for
+# want of room. MAX_CARDS stays as the FIVE-SLOT AREA the two cards whose rule
+# was written against it still read — Stencil's empty slots and Cleansweep's
+# sweep — so those keep the numbers they promise instead of counting to infinity.
+MAX_CARDS = 5
+CARD_SLOTS_UNLIMITED = 999
 MAX_ACTIONS = 2  # Maximum owned actions the action area can hold at once
 
 MARGIN_TOP = 0
@@ -302,8 +309,7 @@ FIRE_RISE_SPEED = 2.0  # fire strength gained per second while passing the run
 FIRE_DECAY_SPEED = 1.5  # fire strength lost per second after the run ends
 # Fixed UI button/overlay rects. These used to be Game methods returning a
 # constant rect; they are now module-level constants (the parameterized
-# marble_card_rect / upgrade_card_rect methods stay, since they depend on an
-# index).
+# upgrade_card_rect method stays, since it depends on an index).
 # COMMENTED OUT: shop rerolling (user request: "comment out shop rerolling for
 # now"). The reroll button is not drawn and its click is not wired (see
 # ui.draw_bar_readouts / InputMixin.handle_events).
@@ -343,6 +349,42 @@ TRIAL_BOX_RECT = pygame.Rect(TRIAL_BOX_COORDS)
 MAX_ENERGY = 3
 ENERGY_BAR_RECT = pygame.Rect(BAR_TEXT_X, 106, 150, 24)
 ENERGY_COLOR = (110, 205, 255)  # a charged pip; an empty one is dark
+# The marble BOX in the top bar (user request: "instead of making a list of
+# marbles to put into the hole, put the marbles in a box with gravity and
+# collisions so that the marbles fall to the bottom of the box. Make the player
+# actually need to select and drag a marble into the hole for the roll to
+# start"). It is a real box: a floor, walls and marble-against-marble contact,
+# so the player's marbles fall in and pile up at the bottom.
+#
+# The HOLE is a real hole IN that box (user request: "make the hole an actual
+# hole that is connected to the marble area"): a drain sunk into the box's own
+# floor at its right end. Its THROAT is exactly one marble across (user request:
+# "the hole should have the diameter of a marble"); its mouth flares out
+# MARBLE_HOLE_FLARE past the throat on each side and its sides curve in from
+# there (user request: "since the hole is exactly the diameter of a marble, the
+# hole's sides should be curved in like the 'drain' shape"), and the bottom is a
+# SEMICIRCLE of the marble's own radius, so it holds the marble perfectly (user
+# request: "make the bottom of the hole the shape of a semicircle that holds the
+# marble perfectly"). So the two are one vessel — the pile's floor line runs to
+# the mouth and stops there — and it is still the drop target a dragged marble
+# has to be let go over before T rolls it, which it then falls into (see
+# marble.MarbleBox.hole_half_width / drop_into_hole and ui.draw_marble_tray).
+MARBLE_BOX_RECT = pygame.Rect(190, 88, 240, 70)
+# Exactly one marble across (2 * MARBLE_RADIUS, which config defines further
+# down with the other marble tunables) and deep enough that the marble sits in
+# it: see tests/test_marbles.test_the_hole_is_a_drain_the_marble_falls_into.
+MARBLE_HOLE_RECT = pygame.Rect(402, 132, 16, 26)
+MARBLE_HOLE_FLARE = 8   # how far the drain's mouth flares past its throat, each side
+MARBLE_TRAY_COLOR = (150, 205, 255)
+MARBLE_HOLE_COLOR = (255, 215, 0)
+# How the box's little simulation behaves. It is a display, not the run: the
+# numbers only have to settle a handful of marbles quickly and read as gravity.
+MARBLE_BOX_GRAVITY = 900.0    # px/s^2 (a marble drops the box's height in ~0.35s)
+MARBLE_BOX_BOUNCE = 0.45      # energy kept off a wall or the floor
+MARBLE_BOX_FRICTION = 0.12    # horizontal speed lost per floor contact
+MARBLE_BOX_DRAG = 0.8         # per-second air drag on the pile
+MARBLE_BOX_REST_SPEED = 14.0  # below this vertical speed a marble stops bouncing
+MARBLE_BOX_PAD = 3            # the wall thickness the marbles clear
 GAME_OVER_MENU_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 320, 560, 200, 48)
 GAME_OVER_NEW_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 100, 560, 200, 48)
 GAME_OVER_CONTINUE_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 120, 560, 200, 48)
@@ -356,23 +398,33 @@ COLLECTION_BACK_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 110, SCREEN_HEIGHT
 UPGRADES_BACK_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 110, SCREEN_HEIGHT - 80, 220, 48)
 ACHIEVEMENTS_RETURN_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 110, SCREEN_HEIGHT - 80, 220, 48)
 MARBLE_BACK_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 90, 620, 180, 40)
+# The new-save screen's START button: everything the screen asks for is a
+# preference (mode, difficulty, upgrades), so one button begins the game. There
+# is no marble to pick — a save is dealt a TRAY of them and a ball pack every run
+# (see config.MARBLE_BOX_RECT and Game._place_ball_pack).
+MARBLE_START_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 130, 500, 260, 56)
 MARBLE_UPGRADES_TOGGLE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 180, 668, 360, 44)
+# The new-save screen's GAME MODE picker (user request: "make saves have 2
+# different modes: endless and adventure"): two buttons under the upgrade
+# toggle, one per components.Mode. The chosen one is filled gold, so the save
+# being started reads as Adventure or Endless before its first marble is picked.
+MARBLE_MODE_ADVENTURE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 185, 722, 180, 38)
+MARBLE_MODE_ENDLESS_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 5, 722, 180, 38)
 # Action-upgrade button: a tile in the top bar, drawn while an action is
 # selected, upgrading it from v1 to v2 for ACTION_UPGRADE_COST.
 ACTION_UPGRADE_RECT = pygame.Rect(810, 110, 200, 40)
-# --- Slots that cards and actions can win (Inaction, Foresight) ----------------
-# Inaction does nothing, five times over: every INACTION_USES_PER_SLOT uses win
-# the card area one more slot, and a v2 Inaction hands one over outright (see
-# Game._action_inaction).
-INACTION_USES_PER_SLOT = 5
-# Foresight's permanent gift: one action slot, or — as a v2 — no limit on owned
-# actions at all, which is what ACTION_SLOTS_UNLIMITED stands in for. Everything
-# the player owns lies on the board now, so the board's own squares are what
-# bound the counts (see Game.max_actions).
-FORESIGHT_ACTION_SLOTS = 1
-ACTION_SLOTS_UNLIMITED = 999
-# The Earthquake whole card: the factor the magnitudes the SHOP rolls are raised
-# by (see Shop._quake).
+# --- What the two former "slot" actions give instead (Inaction, Foresight) -----
+# User requests: "after using 2 of the 'inaction' card, make the player gain 1 max
+# energy. after using the card 'foresight', make the player draw 1 extra item
+# each run." Cards are unlimited now (see Game.max_cards) and action slots were
+# never the point of these two, so they hand over a permanent RUN bonus instead:
+# Inaction does nothing twice and the player's energy budget grows by
+# MAGNITUDES.INACTION_ENERGY (a v2 Inaction buys the second use outright), and
+# Foresight widens every run's hand by one item (a v2 by two).
+INACTION_USES_PER_ENERGY = 2
+FORESIGHT_EXTRA_DRAWS = 1
+# The Earthquake whole card: the factor every magnitude a PACK deals is rolled
+# at (see Shop._quake -- the packs are the only thing that rolls offers now).
 EARTHQUAKE_MAGNITUDE_FACTOR = 1.1
 # The Challenger whole card: the factor the trial display's two fees are
 # charged at (see Game.trial_change_cost / trial_disable_cost).
@@ -417,9 +469,10 @@ BOARD_START_HEIGHT = 8
 BOARD_UNIT_PRICE = 8  # unlocking one locked board square costs $8
 # The Mineshaft whole card makes Board Units cost this instead.
 MINESHAFT_BOARD_UNIT_PRICE = 5
-# The Coupon whole card discounts every shop option (Board Units excluded) to
-# this fraction of its price; the Market whole card refunds this fraction of an
-# item's price when it is sold (the plain sale is a half).
+# The Coupon whole card discounts the price of raising a block's trigger limit
+# (see Game._trigger_upgrade_cost, which prices the upgrade off a shop scorer
+# component) to this fraction of it; the Market whole card refunds this fraction
+# of an item's price when it is sold (the plain sale is a half).
 COUPON_PRICE_FACTOR = 0.75
 MARKET_SELL_FRACTION = 0.75
 # The Pedestal whole card retriggers the scorer of the first this-many blocks
@@ -504,13 +557,56 @@ RUBBER_BALL_COLORS = [
 # and borders (restitution 0.35), falls at the same speed as a normal marble
 # (gravity does not scale below mass 1), and effect pushes (pistons, bouncy
 # blocks, rotating blocks, accelerators, black holes) act ~1/mass = ~2.86x
-# harder on it.
-PING_PONG_MASS = 0.35
-PING_PONG_RESTITUTION = 0.35
+# harder on it (all of it from components.MARBLE_STATS).
 # The palette used to pick a ping-pong ball's two random half-colors.
 PING_PONG_COLORS = [
     (240, 240, 232), (255, 150, 40), (255, 205, 90),
 ]
+# The ping-pong ball's mass and bounciness, read from the ONE marble table that
+# says what every type plays like (components.MARBLE_STATS) rather than repeated
+# here: these names are kept because the tests and the old notes read them.
+PING_PONG_MASS = components.marble_stats(components.MarbleType.PING_PONG)["mass"]
+PING_PONG_RESTITUTION = components.marble_stats(
+    components.MarbleType.PING_PONG)["restitution"]
+# The gum ball's two random half-colours: the bright sweets a gumball machine
+# deals (see MARBLE_PALETTE).
+GUM_BALL_COLORS = [
+    (255, 105, 170), (150, 90, 235), (255, 160, 90), (90, 220, 190),
+]
+# ONE palette per marble type: the colours its art is drawn with (see
+# marble._configure_marble_type). Two or more make a two-tone marble whose two
+# halves are picked at random from the list; exactly two are also used as the
+# fixed pair of an art that needs its own two shades (the steel ball's metal and
+# its shadow). User request: "make each marble have different art that matches
+# its name and is unique from each marble's art today."
+MARBLE_PALETTE: dict[int, tuple] = {
+    MarbleType.VANILLA: ((232, 232, 238),),
+    MarbleType.EIGHT_BALL: ((12, 12, 16), (250, 250, 250)),
+    MarbleType.RUBBER_BALL: tuple(RUBBER_BALL_COLORS),
+    MarbleType.PING_PONG: tuple(PING_PONG_COLORS),
+    MarbleType.SPLITTER_BALL: ((120, 235, 255), (40, 90, 160)),
+    MarbleType.GUM_BALL: tuple(GUM_BALL_COLORS),
+    MarbleType.GHOST_BALL: ((236, 244, 255), (150, 200, 230)),
+    MarbleType.STEEL_BALL: ((190, 198, 210), (95, 105, 120)),
+    MarbleType.FEATHER_BALL: ((250, 246, 228), (200, 175, 120)),
+    MarbleType.GLASS_BALL: ((190, 245, 240), (70, 170, 175)),
+    MarbleType.BLUNT_BALL: ((110, 116, 130), (240, 220, 90)),
+    MarbleType.LOADED_BALL: ((246, 246, 250), (30, 30, 40)),
+    MarbleType.SUPER_BALL: ((255, 90, 160), (255, 220, 60)),
+    MarbleType.BOULDER: ((140, 120, 100), (80, 66, 54)),
+    MarbleType.ANTIGRAVITY_BALL: ((200, 225, 255), (120, 150, 255)),
+}
+# The Gum Ball sticks where it first lands and then springs off (user request:
+# "gumball (rare)"): how long it is held, and the fraction of its speed it keeps
+# when it lets go (the same damping a sticky block uses, see STICKY_SPEED_REF).
+GUM_STICK_SECONDS = 0.35
+GUM_STICK_KEEP = 0.45
+# The Ghost Ball re-phases for this long after every blow it lands (its first
+# second of phasing comes from components.MARBLE_STATS "phase").
+GHOST_PHASE_AFTER_HIT = 0.5
+# The Glass Ball's one big blow: what it multiplies its damage by before it
+# shatters (user request: "glass ball (rare)").
+GLASS_BALL_DAMAGE_FACTOR = 3.0
 AIR_RESISTANCE = 0
 ACCELERATION_FORCE = Effect.MAGNITUDE[Effect.ACCELERATOR]  # the AVERAGE: every accelerator block rolls its own force
 PISTON_FORCE = Effect.MAGNITUDE[Effect.PISTON]  # px/s launch speed; the AVERAGE, each piston block rolls its own

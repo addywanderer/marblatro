@@ -280,11 +280,16 @@ class DeckTests(GameTestCase):
         drawn = self.game.drawn_items()
         self.assertEqual(len(drawn), main.DECK_DRAW_SIZE)
         self.assertEqual(sorted(item.kind for item in drawn), ["tool"] * 4)
-        # Only the two role blocks stand on the board without being drawn.
+        # The two role blocks stand on the board without being drawn, and so does
+        # the run's BALL PACK (user request: "each run, a 'ball pack' appears on
+        # the board") — neither is ever dealt.
         leftovers = [item for item in self.game.hand_items()
                      if item not in drawn]
-        self.assertEqual(sorted(item.scorer for item in leftovers),
-                         sorted([main.Scorer.START, main.Scorer.FINISH]))
+        self.assertEqual(
+            sorted(str(getattr(item, "scorer",
+                               getattr(item, "pack_type", "")))
+                   for item in leftovers),
+            sorted([str(main.Scorer.START), str(main.Scorer.FINISH), "ball"]))
 
     def test_a_tool_goes_back_in_the_deck_at_the_end_of_a_run(self):
         # Tools are not always on the board any more: the run's draw is what

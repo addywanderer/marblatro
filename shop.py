@@ -61,10 +61,11 @@ class Shop:
         self.cols = rect[2] // GRID_SIZE
         self.rows = rect[3] // GRID_SIZE
         self.items = []
-        # The cells the Hoard whole card is holding (see Game._toggle_shop_lock):
-        # a held cell keeps the offer it holds through every reroll. A list, so
-        # the ORDER the player pinned things in survives and the last one pinned
-        # is the first to be released when the card's cap falls.
+        # The pins the Hoard whole card has set (see Game._toggle_shop_lock): each
+        # entry is the BOARD SQUARE of a structure no card may pull down at
+        # random (see Game.hold_key). A list, so the ORDER the player pinned
+        # things in survives and the last one pinned is the first to be released
+        # when the card's cap falls.
         self.locked = []
         # The Game this shop belongs to, so the card slots can tell which cards
         # the player already owns (and whether the Showman card lifts the
@@ -154,8 +155,7 @@ class Shop:
         cannot be seen or clicked is not worth keeping in the shelf.
 
         Returns {(old col, old row): (new col, new row)}, so a caller restoring
-        more than the offers — the Hoard card's held cells — can move those along
-        with the offers they hold.
+        more than the offers can move those along with the offers they hold.
         """
         moved = {}
         seated = []
@@ -182,14 +182,13 @@ class Shop:
 
     @staticmethod
     def slot_key(item):
-        """The CELL a shop offer sits in — what the Hoard card holds.
+        """The shop PANEL cell an offer hangs in.
 
-        An offer has no identity to carry across a reroll (refresh rebuilds the
-        row from scratch), but its cell does, and the row's layout is fixed: a
-        cell always sells the same KIND of thing (the card row always holds
-        cards, the component row components), so a held cell keeps holding the
-        same sort of offer. This is also what a save stores (see
-        save_system._save_data).
+        The shelf deals nothing now, so this is only the panel's own addressing:
+        the row's layout is fixed (a cell always sells the same KIND of thing),
+        and a save stores the cells it once pinned (see save_system._save_data).
+        What the Hoard card pins today is a structure's board square, not a
+        panel cell (see Game.hold_key).
         """
         return (item.col, item.row)
 
@@ -204,10 +203,11 @@ class Shop:
         return self.game.shop_lock_cap()
 
     def _quake_factor(self):
-        """The factor the shop's magnitudes are rolled at (see Card.EARTHQUAKE).
+        """The factor a pack's magnitudes are rolled at (see Card.EARTHQUAKE).
 
-        A shop built on its own (in a test) has no game to ask, so it rolls at
-        the plain average like every other magnitude.
+        Every pack option goes through the same roller a shelf offer used to,
+        so this is where the card reaches the game now: a shop built on its own
+        (in a test) has no game to ask, so it rolls at the plain average.
         """
         if self.game is None or not hasattr(self.game, "cards"):
             return 1.0
@@ -216,15 +216,16 @@ class Shop:
         return 1.0
 
     def _quake(self, value, average):
-        """One magnitude this shop rolls, raised by the Earthquake whole card.
+        """One magnitude this roller rolls, raised by the Earthquake whole card.
 
-        Earthquake makes every effect strength and scorer amount the SHOP offers
-        10% higher (see EARTHQUAKE_MAGNITUDE_FACTOR). The roll is scaled HERE,
-        once, as the offer is built — so a component or block bought while the
-        card is owned keeps the raised number for good, and keeps it even if
-        the card is later sold. The value is re-rounded to the precision a
-        magnitude of its size means, the same rounding the roll itself used, so
-        the raised number is as tidy as the rolled one.
+        Earthquake makes every effect strength and scorer amount a PACK deals
+        10% higher (see EARTHQUAKE_MAGNITUDE_FACTOR); the shelf itself sells
+        nothing, so a pack is the only place an offer is rolled at all. The roll
+        is scaled HERE, once, as the offer is built — so a component or block
+        gained while the card is owned keeps the raised number for good, and
+        keeps it even if the card is later sold. The value is re-rounded to the
+        precision a magnitude of its size means, the same rounding the roll
+        itself used, so the raised number is as tidy as the rolled one.
         """
         factor = self._quake_factor()
         if factor == 1.0:
@@ -338,6 +339,11 @@ class Shop:
         level = game.current_level() if game is not None else None
         if level is None or not level.authored_structures:
             return None
+        # An endless wave is random KINDS by definition (see components.Mode), so
+        # a Picky structure in one may be any structure in the game rather than
+        # only the four this run happened to roll.
+        if getattr(level, "is_endless", False):
+            return None
         return set(level.authored_structures)
 
     def _offer_of(self, source, col, row, parts_only=False):
@@ -392,7 +398,8 @@ class Shop:
             pool = list(Action.ORDER)
         value = random.choice(pool)
         return ActionItem(value, Action.PRICES.get(value, 60),
-                          version=rolling.random_action_version(), col=col, row=row)
+                          version=rolling.random_action_version(value),
+                          col=col, row=row)
 
     def _roll_tool_option(self, used=None):
         """One option of a TOOL pack: a one-shot tool or a passive item.

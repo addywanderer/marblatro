@@ -179,10 +179,10 @@ class StoreMixin:
         if not keep_cell and hasattr(item, "board_cell"):
             # The square it was lying on is free again: it was never owned.
             item.board_cell = None
-        # A bought offer cannot be held: its cell stands empty until the next
-        # refresh, so the hold it had (if any) is released with it.
-        slot = self.shop.slot_key(item)
-        if slot in self.shop.locked:
+        # A bought offer cannot be hoarded: its square stands empty, so the pin
+        # it had (if any) is released with it.
+        slot = self.hold_key(item)
+        if slot is not None and slot in self.shop.locked:
             self.shop.locked.remove(slot)
 
     def _buy_shop_item(self, item):
@@ -266,8 +266,7 @@ class StoreMixin:
             sounds.play_coin()
             return
         # An action goes to the action area above the toolbox (max
-        # self.max_actions, which Foresight can raise) and doesn't drive
-        # component prices.
+        # self.max_actions) and doesn't drive component prices.
         if getattr(item, "kind", None) == "action":
             if len(self.actions) >= self.max_actions:
                 self._set_shop_message(
@@ -327,6 +326,10 @@ class StoreMixin:
         self._record_component_purchases(item)
         if getattr(item, "kind", None) == "block":
             self._discover_block(item)
+        elif getattr(item, "kind", None) in ("tool", "passive"):
+            # A tool or a passive is an item of its own, not a component: it
+            # belongs in its own section, never in the components list.
+            self._discover_tool_or_passive(item)
         else:
             self._discover_component(item.kind, item.value)
         self.cash -= price
@@ -464,6 +467,22 @@ class StoreMixin:
         else:
             self._set_shop_message(f"{pack.name}: everything kept")
 
+    def pack_keep(self, pack):
+        """How many options a pack lets the player keep (see Card.BULK_ORDER).
+
+        The pack's own count ? Pack.keep, set by its SIZE ? plus
+        MAGNITUDES.BULK_ORDER_KEEP for every Bulk Order the player owns, which is
+        the one thing in the game that widens a pack. Every reader of "how many
+        picks are left" asks this instead of the item's own field, so the shelf
+        tile, the hover text, the pick message and the pack closing all agree.
+        """
+        return int(pack.keep) + (MAGNITUDES.BULK_ORDER_KEEP
+                                 * self._card_count(Card.BULK_ORDER))
+
+    def pack_remaining(self, pack):
+        """How many picks are still to be made from ``pack`` (see pack_keep)."""
+        return max(0, self.pack_keep(pack) - int(pack.kept))
+
     def _keep_pack_option(self, index):
         """Keep one option of the open pack: it is granted, then removed.
 
@@ -480,7 +499,7 @@ class StoreMixin:
             return
         pack.options.pop(index)
         pack.kept += 1
-        if not pack.open:
+        if self.pack_remaining(pack) <= 0 or not pack.options:
             left = len(pack.options)
             plural = "" if left == 1 else "s"
             message = (f"{message} — pack closed" if not left
@@ -535,6 +554,10 @@ class StoreMixin:
                                   effects=option.effects,
                                   effect_amounts=getattr(option, "effect_amounts", None)))
                 self._discover_block(option)
+                # The pair's OTHER half carries a shape of its own (a Key/Lock
+                # pair is two shapes), so it is revealed exactly as buying the
+                # pair reveals it (see _buy_shop_item).
+                self._discover_component(Component.SHAPE, second)
                 return True, f"Kept {option.name} (pair)"
             # The inventory is unbounded: a kept block always has a place (the
             # panel if there is a free cell, else the stash — see Toolbox).
@@ -548,6 +571,26 @@ class StoreMixin:
             self.toolbox.add(option)
             self._discover_tool_or_passive(option)
             return True, f"Kept {option.name}"
+        if kind == "pack":
+            # A BALL PACK's pick is another pack (user request: "ball packs give
+            # 1 of 5 options, where each option is a pack that contains marbles
+            # of a different rarity"): it goes onto the board unopened, exactly
+            # as a pack pulled out of a structure does, and the player opens it
+            # with S when they want the marbles.
+            self._adopt_pack(option)
+            self._on_item_gained(option)
+            return True, f"Kept {option.name} — select it and press S to open it"
+        if kind == "marble":
+            # The marbles themselves: they join the run's supply (see
+            # Game.marbles_owned), not the inventory, and are DROPPED into the
+            # top bar's box (see Game.sync_marble_box). One ROLL burns one marble
+            # (see Game._spend_roll_marble), so the copies a pack deals are the
+            # rolls it is worth. This is the only place the tray GROWS.
+            copies = max(1, int(option.amount))
+            self.marbles_owned.extend([option.value] * copies)
+            self.sync_marble_box()
+            return True, (f"Kept {copies}× {option.name} — drag one into the "
+                          f"hole to roll it")
         # A component part (shape, effect or scorer): into the inventory.
         self.toolbox.add(option)
         self._record_component_purchases(option)
@@ -565,7 +608,14 @@ class StoreMixin:
         (nothing for it to do — a full board and no expansion left, say) STAYS
         armed so the player can try it again, the same "refused and kept" rule
         the action area follows.
+
+        The action is revealed in the collection HERE: it never joins the action
+        area (so the door that reveals an adopted action, _adopt_action, never
+        runs for it), and every action in play comes out of one of these packs.
+        Without this the whole actions section stayed "???" however often an
+        action was used.
         """
+        self._discover_action(action.value)
         self.pending_pack_action = action
         self._select_action(action)
         if Action.optional_target(action.value):

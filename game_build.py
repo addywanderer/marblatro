@@ -84,6 +84,8 @@ from items import (
     offer_key,
     resource_point_label,
 )
+from enemies import Enemy
+from components import enemy_type_for
 from marble import Marble, _configure_marble_type
 from physics import PhysicsEngine
 from shop import Shop
@@ -140,14 +142,26 @@ class BuildMixin:
         if not self.in_hand_is_block():
             return self._move_item_to(item, gx, gy)
         moving_placed = isinstance(item, Block)
+        # An ENEMY the player picked up is moved AS ITSELF (user request: "the
+        # player should be able to select enemies just like normal blocks and
+        # disassemble them or move them at will"): its health, its type and the
+        # plan entry it belongs to have to travel with it, which rebuilding it
+        # from the selection's parts would throw away.
+        if moving_placed and item.is_enemy:
+            return self._move_enemy(item, gx, gy)
         old = self.grid.get((gx, gy))
-        # The level's own furniture and its enemies own their squares: a block
-        # can never be built over them (and an enemy can never be swapped out
-        # for a block that way).
-        if (getattr(old, "is_level_prop", False)
-                or getattr(old, "is_enemy", False)):
+        # The level's own furniture and an enemy own their squares: a block can
+        # never be built over them (and an enemy can never be swapped out for a
+        # block that way — a foe destroyed to make room is a level that can no
+        # longer be won, so it is moved or taken apart instead).
+        if getattr(old, "is_level_prop", False):
             self._set_shop_message(
                 "That square belongs to the level -- build somewhere else")
+            return False
+        if getattr(old, "is_enemy", False):
+            self._set_shop_message(
+                f"{self._item_name(old)} stands there — move it, or press F to "
+                f"take it apart")
             return False
         # A block that stood in this cell leaves the board first — through the
         # same door erasing uses, so a block placed from the inventory goes back
@@ -167,27 +181,39 @@ class BuildMixin:
         # which would leave a block nothing can draw, price or save.
         shape = (self.selected_shape if self.selected_shape is not None
                  else Shape.RECT)
-        self.grid[(gx, gy)] = Block(
-            gx,
-            gy,
-            shape=shape,
-            effect=(self.selected_effect if self.selected_effect is not None
-                    else Effect.NONE),
-            scorer=(self.selected_scorer if self.selected_scorer is not None
-                    else Scorer.NONE),
-            scorer_amount=(self.selected_scorer_amount
-                           if self.selected_scorer_amount is not None else 0),
-            angle=self.current_block_angle,
-            portal_number=getattr(item, "portal_number", 0),
-            key_number=getattr(item, "key_number", 0),
-            trigger_limit=getattr(item, "trigger_limit", 1),
-            trigger_paid=getattr(item, "trigger_paid", 0),
-            effects=getattr(item, "effects", None),
-            effect_amounts=self.selected_effect_amounts,
-            # A block a golem has combined is built golden (see Quality), so
-            # the tier rides from the item onto the board.
-            quality=getattr(item, "quality", Quality.NORMAL),
-        )
+        scorer = (self.selected_scorer if self.selected_scorer is not None
+                  else Scorer.NONE)
+        if Scorer.is_enemy(scorer):
+            # A block BUILT with an enemy scorer's parts is the level's enemy
+            # again — that is the only way a disassembled one can come back (user
+            # request: "disassembled enemies can only be reassembled for the
+            # player to be able to win the level"), so it is built as a fightable
+            # Enemy with the health its scorer is worth on this level.
+            self.grid[(gx, gy)] = Enemy(
+                gx, gy,
+                enemy_type_for(shape, getattr(item, "effects", None), scorer),
+                hp=self._enemy_health_for(scorer))
+        else:
+            self.grid[(gx, gy)] = Block(
+                gx,
+                gy,
+                shape=shape,
+                effect=(self.selected_effect if self.selected_effect is not None
+                        else Effect.NONE),
+                scorer=scorer,
+                scorer_amount=(self.selected_scorer_amount
+                               if self.selected_scorer_amount is not None else 0),
+                angle=self.current_block_angle,
+                portal_number=getattr(item, "portal_number", 0),
+                key_number=getattr(item, "key_number", 0),
+                trigger_limit=getattr(item, "trigger_limit", 1),
+                trigger_paid=getattr(item, "trigger_paid", 0),
+                effects=getattr(item, "effects", None),
+                effect_amounts=self.selected_effect_amounts,
+                # A block a golem has combined is built golden (see Quality), so
+                # the tier rides from the item onto the board.
+                quality=getattr(item, "quality", Quality.NORMAL),
+            )
         # The placed block keeps its resale value, so erasing/refunding it later
         # returns the same price (a free, assembled-from-nothing wall is worth
         # $0, not the sum of its default parts).
@@ -270,6 +296,56 @@ class BuildMixin:
     def _board_cell_of(self, item):
         """The (x, y) square ``item`` stands on, or None when it has none."""
         return self.item_cell(item)
+
+    def _move_enemy(self, enemy, gx, gy):
+        """Move one of the level's enemies to another square, as itself.
+
+        User request: "the player should be able to select enemies just like
+        normal blocks and disassemble them or move them at will." An enemy is not
+        REBUILT when it moves — it is the same enemy, so its health, its type and
+        the level plan entry it belongs to all travel with it. Its HOME square
+        moves too: a run reset puts it back where the player left it rather than
+        where the level first dealt it, and the level's own layout pass keeps it
+        there (it finds the enemy by its plan index, not by its square).
+
+        The square it lands on is subject to the same rules as any placement: the
+        level's furniture and another enemy own theirs, and a block the player
+        built there is taken up into the inventory first.
+        """
+        old = self.grid.get((gx, gy))
+        if old is not None and old is not enemy:
+            if getattr(old, "is_level_prop", False):
+                self._set_shop_message(
+                    "That square belongs to the level — move the foe elsewhere")
+                return False
+            if getattr(old, "is_enemy", False):
+                self._set_shop_message("Another foe stands there")
+                return False
+            self._unplace_block(old)
+        for other in self.owned_items():
+            if other is not enemy and self.item_cell(other) == (gx, gy):
+                self._seat_aside(other, (gx, gy))
+        if (enemy.x, enemy.y) != (gx, gy):
+            self.grid.pop((enemy.x, enemy.y), None)
+        self.grid[(gx, gy)] = enemy
+        enemy.x, enemy.y = gx, gy
+        enemy.rect.topleft = (gx * GRID_SIZE + MARBLE_BOX_COORDS[0],
+                              gy * GRID_SIZE + MARBLE_BOX_COORDS[1])
+        enemy.float_x, enemy.float_y = float(enemy.rect.x), float(enemy.rect.y)
+        enemy.home_x, enemy.home_y = enemy.rect.x, enemy.rect.y
+        # A cable car's lane is measured from its own cell, so a drifter that is
+        # picked up and put down starts its new lane from there.
+        enemy.gondola_travel = 0.0
+        enemy.gondola_dir = None
+        # An enemy the PLAYER rebuilt is the block of an inventory item (see
+        # _place_block_at), so the item follows it.
+        source = getattr(enemy, "source_item", None)
+        if source is not None and self.toolbox.contains(source):
+            source.placed_cell = (gx, gy)
+        self._forget_item(enemy)
+        sounds.play_plop()
+        self._set_shop_message(f"Moved {enemy.name} to {_cell_label((gx, gy))}")
+        return True
 
     def _move_item_to(self, item, gx, gy):
         """Move an owned item that is not a block to another board square.
@@ -1077,7 +1153,13 @@ class BuildMixin:
         the block then simply joins the inventory in hand. Either way the block
         is IN HAND afterwards — the one just built is the one the player is
         holding, so the next click can move it.
+
+        The parts it was built from are revealed in the collection here: the
+        block is the player's now, and a wall built with nothing assigned hands
+        over the free defaults it is made of (a plain Rect, no scorer) just as a
+        bought block hands over the parts it was sold with.
         """
+        self._discover_block(item)
         self._equip_block(item)
         if anchor is not None:
             self._place_block_at(*anchor)
@@ -1232,9 +1314,11 @@ class BuildMixin:
         hand out a second copy of something the player no longer owns.
         """
         if (getattr(block, "is_level_prop", False)
-                or getattr(block, "is_enemy", False)):
-            # Level furniture and enemies belong to the LEVEL: they are never
-            # handed to the player, whatever path asked (see _cycle_deck).
+                or self.is_level_enemy(block)):
+            # Level furniture and the level's OWN cast belong to the LEVEL: they
+            # are never handed to the player, whatever path asked (see
+            # _cycle_deck). An enemy the player rebuilt is theirs, so it is
+            # returned like any other block.
             return
         source = getattr(block, "source_item", None)
         if source is not None and self.toolbox.contains(source):
@@ -1279,9 +1363,13 @@ class BuildMixin:
         it, so erasing one leaves it where it is.
         """
         standing = self.item_at_cell((grid_x, grid_y))
-        if getattr(standing, "is_enemy", False):
-            # An enemy is the level's, not the player's: it cannot be taken up.
-            self._set_shop_message(f"{standing.name} cannot be taken up")
+        if self.is_level_enemy(standing):
+            # The level's own cast cannot be taken up into the inventory
+            # (disassembling it is F — see _disassemble_block — and moving it is
+            # a click on another square, see _move_enemy). An enemy the PLAYER
+            # rebuilt has an item of its own, so it is taken up like any block.
+            self._set_shop_message(
+                f"{standing.name} cannot be taken up — F takes it apart")
             return False
         if getattr(standing, "is_level_prop", False):
             # The level's own furniture (a wall, a bouncer, an accelerator...)

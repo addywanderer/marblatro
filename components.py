@@ -247,6 +247,19 @@ class Scorer:
     UNDERTAKER = 33  # +30 mult per block destroyed this run
     DEBT = 34  # +60 chips, but the run pays no interest afterwards
     PACKED = 35  # when touched, +1 inventory slot (permanent, saved)
+    # --- The ENEMY scorers (see ENEMY_SCORERS below) ---------------------
+    # An enemy IS a scorer: a block whose scorer is one of these is a thing the
+    # level asks the player to DESTROY (user request: "make enemies a scorer"),
+    # it never scores for the player, and nothing that destroys the player's own
+    # items may touch it. What KIND of enemy it is comes from the parts it is
+    # built with (see EnemyType): a plain foe is a sitting target, a foe wearing
+    # a gondola slides along its lane, and the three scorers below carry the
+    # behaviours a player must not be able to strip off by taking the block
+    # apart.
+    ENEMY = 36  # the plain foe: it just has to be destroyed
+    COWARD = 37  # keeps its distance: it backs away from the nearest marble
+    ARMOURED = 38  # only ARMOURED_HITS hits land on it, whatever they deal
+    MUNCHER = 39  # eats the marble that touches it
 
     # Each scorer's AVERAGE magnitude lives in MAGNITUDES.SCORERS (see the
     # MAGNITUDES section below), which is bound back onto this class as
@@ -289,6 +302,10 @@ class Scorer:
         UNDERTAKER: "Undertaker",
         DEBT: "Debt",
         PACKED: "Packed",
+        ENEMY: "Foe",
+        COWARD: "Coward",
+        ARMOURED: "Armoured",
+        MUNCHER: "Muncher",
     }
     COLORS: ClassVar[dict[int, tuple]] = {
         # Every scorer's color is chosen to be clearly different from every
@@ -333,7 +350,17 @@ class Scorer:
         UNDERTAKER: (105, 90, 115),  # dusty violet grey (a grave)
         DEBT: (200, 30, 90),  # deep crimson (owed money)
         PACKED: (30, 60, 140),  # navy (a strapped crate)
+        # The enemy scorers wear the level's warning reds: they never score for
+        # the player, and their tile says so. Each is kept apart from every
+        # other scorer's colour, like the rest (see tests/test_ui).
+        ENEMY: (240, 80, 60),  # a flat foe red
+        COWARD: (0, 60, 190),  # a cowardly deep blue
+        ARMOURED: (70, 170, 80),  # plate green
+        MUNCHER: (190, 60, 230),  # a hungry purple
     }
+    # The player's own catalogue of scorers, in the order the game cycles and
+    # lists them. The ENEMY scorers are deliberately NOT here: they are the
+    # level's, never bought, rolled, assembled or collected (see ENEMY_SCORERS).
     ORDER: ClassVar[list[int]] = [NONE, CHIPS_ADD, MULT_ADD, MULT_MUL, START, FINISH,
                                   QUICK, CASH, SHARP, PARTS, SHREDS, RUBBLE, IDEAS,
                                   RANDOM, EFFECTIVE, FRESH, PICKY, VOYAGER, SATANIC,
@@ -368,6 +395,34 @@ class Scorer:
         IDEAS: 1,
         PICKY: 0.5,
     }
+
+    # The scorers that make a block an ENEMY (user request: "make enemies a
+    # scorer"): the level owns the block, it must be destroyed for the level to
+    # pass, it never pays the player anything, and nothing that destroys the
+    # player's own items may remove it. A scorer is the enemy's IDENTITY; what a
+    # particular enemy is made of (its shape and effects on top) lives in
+    # ENEMY_PARTS.
+    ENEMY_SCORERS: ClassVar[tuple] = (ENEMY, COWARD, ARMOURED, MUNCHER)
+
+    @classmethod
+    def is_enemy(cls, scorer):
+        """True when this scorer makes a block the level's enemy."""
+        return scorer in cls.ENEMY_SCORERS
+
+    @classmethod
+    def is_armoured(cls, scorer):
+        """True when only ARMOURED_HITS hits land on the enemy at all."""
+        return scorer == cls.ARMOURED
+
+    @classmethod
+    def is_muncher(cls, scorer):
+        """True when the enemy eats the marble that touches it."""
+        return scorer == cls.MUNCHER
+
+    @classmethod
+    def is_coward(cls, scorer):
+        """True when the enemy backs away from the nearest marble."""
+        return scorer == cls.COWARD
 
     @classmethod
     def name(cls, scorer):
@@ -736,23 +791,99 @@ class Difficulty:
 DEFAULT_DIFFICULTY = Difficulty.LEVEL_4
 
 
+class Mode:
+    """What a save PLAYS: the authored ADVENTURE, or the level-less ENDLESS.
+
+    User request: "make saves have 2 different modes: endless and adventure.
+    adventure mode is the current game. Endless mode has no levels: unlocked
+    board squares are the same and conserved across runs. all structures are
+    random, and all enemies are random."
+
+    Adventure walks the authored LEVELS (see components.LEVELS): every run is a
+    level with its own shape of opened squares, its own furniture and its own
+    cast, so the board is rebuilt for each run. Endless has no level at all: the
+    squares the player has unlocked are the board, unchanged from run to run,
+    and each run's wave — its STRUCTURES and its ENEMIES — is rolled at random
+    (see components.EndlessLevel). Everything else plays the same: runs advance,
+    trials are drawn, the same three losses end the game and the same runs win it.
+    """
+
+    ADVENTURE = 0
+    ENDLESS = 1
+
+    ORDER: ClassVar[list[int]] = [ADVENTURE, ENDLESS]
+
+    NAMES: ClassVar[dict[int, str]] = {
+        ADVENTURE: "Adventure",
+        ENDLESS: "Endless",
+    }
+    DESCRIPTIONS: ClassVar[dict[int, str]] = {
+        ADVENTURE: ("Every run is a LEVEL: its own shape of board, its own "
+                    "furniture, its own structures and its own enemies."),
+        ENDLESS: ("No levels: your unlocked squares stay exactly as they are, "
+                  "and every run deals random structures and random enemies."),
+    }
+
+    @classmethod
+    def name(cls, mode):
+        return cls.NAMES.get(mode, "Adventure")
+
+    @classmethod
+    def description(cls, mode):
+        return cls.DESCRIPTIONS.get(mode, cls.DESCRIPTIONS[cls.ADVENTURE])
+
+
+# The mode a save plays when it does not name one: every save written before the
+# mode picker existed is an adventure.
+DEFAULT_MODE = Mode.ADVENTURE
+
+
 class MarbleType:
-    """The marble the player picks when starting a new save (one per save).
+    """The kind of marble a roll is made with.
 
     Each class constant is a marble type's ID number (e.g.
-    ``MarbleType.EIGHT_BALL == 1``). The chosen type is persisted with the save
-    and drives how the marble looks and behaves.
+    ``MarbleType.EIGHT_BALL == 1``). A save stores the types it owns in its
+    marbles, so these numbers are the save format: a new type takes the next free
+    one and never renumbers an old one.
     """
+
     VANILLA = 0
     EIGHT_BALL = 1
     RUBBER_BALL = 2
     PING_PONG = 3
+    # The marbles the ball packs grew into (user request: "add splitter ball
+    # (epic), gumball (rare), ghost ball (uncommon), steel ball (common), feather
+    # ball (epic), glass ball (rare), blunt ball (epic), loaded ball (rare), super
+    # ball (legendary), and boulder (common) ... antigravity ball: gravity does
+    # not affect this ball (common)").
+    SPLITTER_BALL = 4
+    GUM_BALL = 5
+    GHOST_BALL = 6
+    STEEL_BALL = 7
+    FEATHER_BALL = 8
+    GLASS_BALL = 9
+    BLUNT_BALL = 10
+    LOADED_BALL = 11
+    SUPER_BALL = 12
+    BOULDER = 13
+    ANTIGRAVITY_BALL = 14
 
     NAMES: ClassVar[dict[int, str]] = {
         VANILLA: "Vanilla",
         EIGHT_BALL: "8 Ball",
         RUBBER_BALL: "Rubber Ball",
         PING_PONG: "Ping-Pong Ball",
+        SPLITTER_BALL: "Splitter Ball",
+        GUM_BALL: "Gum Ball",
+        GHOST_BALL: "Ghost Ball",
+        STEEL_BALL: "Steel Ball",
+        FEATHER_BALL: "Feather Ball",
+        GLASS_BALL: "Glass Ball",
+        BLUNT_BALL: "Blunt Ball",
+        LOADED_BALL: "Loaded Ball",
+        SUPER_BALL: "Super Ball",
+        BOULDER: "Boulder",
+        ANTIGRAVITY_BALL: "Antigravity Ball",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         VANILLA: "A plain marble with no special effects.",
@@ -761,8 +892,32 @@ class MarbleType:
         PING_PONG: ("Very light: falls like a normal marble, bounces a little, and "
                     "effect pushes (pistons, bouncy blocks, rotating blocks, "
                     "accelerators, black holes) move it much more."),
+        SPLITTER_BALL: ("Splits in two the first time it hits a block it scores off; "
+                        "both halves score."),
+        GUM_BALL: ("Sticks to the first block it scores off, then springs off "
+                   "slower."),
+        GHOST_BALL: ("Passes through the board's blocks for its first second, and "
+                    "again for a moment after each blow it lands — the Finish and "
+                    "its enemies stay solid."),
+        STEEL_BALL: ("Heavy: falls fast, lands dead (no bounce) and shrugs off "
+                     "pistons, accelerators and black holes."),
+        FEATHER_BALL: ("Very light and floaty: hangs in the air, bounces a little, "
+                       "and effect pushes blow it about."),
+        GLASS_BALL: "Pays triple on its first blow on an enemy, then shatters.",
+        BLUNT_BALL: "Its blows never halve its own chips and mult.",
+        LOADED_BALL: "Every third block it scores off pays twice.",
+        SUPER_BALL: "Gains speed on every bounce instead of losing it.",
+        BOULDER: ("Big and heavy: half again a marble's size, so it covers more "
+                  "board and cannot fit a one-cell gap."),
+        ANTIGRAVITY_BALL: ("Gravity does not affect it: it is thrown from the Start "
+                           "block and flies until the field wears off."),
     }
-    ORDER: ClassVar[list[int]] = [VANILLA, EIGHT_BALL, RUBBER_BALL, PING_PONG]
+    ORDER: ClassVar[list[int]] = [
+        VANILLA, EIGHT_BALL, RUBBER_BALL, PING_PONG,
+        STEEL_BALL, BOULDER, ANTIGRAVITY_BALL,
+        GHOST_BALL, GUM_BALL, GLASS_BALL, LOADED_BALL,
+        SPLITTER_BALL, FEATHER_BALL, BLUNT_BALL, SUPER_BALL,
+    ]
 
     @classmethod
     def name(cls, marble_type):
@@ -771,6 +926,95 @@ class MarbleType:
     @classmethod
     def description(cls, marble_type):
         return cls.DESCRIPTIONS.get(marble_type, "Unknown marble.")
+
+
+# --- What each marble DOES ---------------------------------------------------
+#
+# ONE table of the rules a marble type plays by, read by marble.py's
+# _configure_marble_type (which puts the numbers on the marble) and by the hooks
+# that act on them (see Game._apply_marble_touch and _damage_enemy). A new marble
+# is a ROW here plus its art, not another branch somewhere else — the same rule
+# the magnitudes follow.
+#
+#   mass        x MARBLE_MASS. Above 1 it falls faster; below 1 the driving
+#               effects (pistons, accelerators, black holes) throw it further.
+#   restitution What a bounce off a block or a border keeps (0 = a dead thud;
+#               above 1 it gains speed, up to MAX_MARBLE_SPEED).
+#   bounce      Lose nothing off ANY solid (what the Rubber Ball does).
+#   scale       x MARBLE_RADIUS: half again as wide is the Boulder.
+#   push        x how hard the board's driving effects move it (above 1 shrugs
+#               them off, below 1 is blown about) — on top of what mass does.
+#   retrigger   The 8 Ball's chance, per contact, of a free second score.
+#   period      A free second score every N scoring contacts (the Loaded Ball).
+#   phase       Seconds of passing through every block when the roll starts.
+#   splits      True: half of itself comes off the first block it hits.
+#   keeps       True: an enemy blow never halves its chips and mult.
+#   shatters    True: it breaks on its one big blow (the Glass Ball).
+#   gravity     False: nothing pulls it while its float timer runs (the
+#               Antigravity Ball).
+#   float       Seconds the field lasts: after it, gravity has it like any other
+#               marble, so an antigravity roll always comes back down.
+#   launch      px/s it is THROWN out of the Start block at (nothing else will
+#               start it moving if nothing pulls it).
+#   gum         True: it sticks to the first block it touches, then springs off.
+#   ghost       True: it re-phases for a moment after every blow it lands.
+MARBLE_STATS: dict[int, dict] = {
+    MarbleType.VANILLA: {},
+    MarbleType.EIGHT_BALL: {"retrigger": 0.25},
+    MarbleType.RUBBER_BALL: {"bounce": True},
+    MarbleType.PING_PONG: {"mass": 0.35, "restitution": 0.35},
+    MarbleType.SPLITTER_BALL: {"splits": True, "restitution": 0.2},
+    MarbleType.GUM_BALL: {"gum": True},
+    MarbleType.GHOST_BALL: {"phase": 1.0, "ghost": True, "mass": 0.8},
+    MarbleType.STEEL_BALL: {"mass": 2.4, "push": 1.8},
+    MarbleType.FEATHER_BALL: {"mass": 0.5, "restitution": 0.15, "push": 0.5},
+    MarbleType.GLASS_BALL: {"shatters": True, "mass": 0.7},
+    MarbleType.BLUNT_BALL: {"keeps": True, "mass": 1.2},
+    MarbleType.LOADED_BALL: {"period": 3},
+    MarbleType.SUPER_BALL: {"restitution": 1.15, "mass": 0.9},
+    MarbleType.BOULDER: {"mass": 1.8, "scale": 1.5, "push": 1.6},
+    MarbleType.ANTIGRAVITY_BALL: {"gravity": False, "float": 6.0,
+                                  "launch": 620.0, "restitution": 1.0},
+}
+# What a marble's row says when it says nothing: a plain, dead, normal marble.
+MARBLE_STAT_DEFAULTS: dict = {
+    "mass": 1.0, "restitution": 0.0, "bounce": False, "scale": 1.0,
+    "push": 1.0, "retrigger": 0.0, "period": 0, "phase": 0.0,
+    "splits": False, "keeps": False, "shatters": False, "gravity": True,
+    "float": 0.0, "launch": 0.0, "gum": False, "ghost": False,
+}
+
+
+def marble_stats(marble_type):
+    """The numbers a marble TYPE is played with (see MARBLE_STATS).
+
+    The defaults are filled in first, so a row only spells out where it differs
+    from a plain vanilla marble — which is what keeps a new marble to one line.
+    """
+    stats = dict(MARBLE_STAT_DEFAULTS)
+    stats.update(MARBLE_STATS.get(marble_type, {}))
+    return stats
+
+
+# --- Ball packs: the marbles a run deals ------------------------------------
+#
+# User request: "instead of the player choosing one marble and sticking with it
+# for the entire game, replace it with a new system. give each marble a rarity.
+# each run, a 'ball pack' appears on the board ... ball packs give 1 of 5
+# options, where each option is a pack that contains marbles of a different
+# rarity ... choosing one option in a marble pack creates a new pack on the
+# board. each option in that pack is a marble type that matches the rarity of
+# the pack's label. the number of options is based on the rarity of the ball
+# pack: it ranges from 3-6. legendary marble packs give 1 copy of the selected
+# marble, epic marble packs give 2 copies, rare packs give 3 copies, and so on."
+#
+# The tables themselves live just after Rarity, which they are keyed by (see
+# MARBLE_POOLS / MARBLE_PACK_OPTIONS / MARBLE_PACK_COPIES).
+#
+# The marbles a brand-new save is dealt, all of them plain Vanilla: enough for a
+# first roll or two before the run's own ball pack is opened.
+MARBLE_START_COUNT = 3
+
 
 
 class Rarity:
@@ -899,6 +1143,8 @@ class Rarity:
             return Structure.rarity(value)
         if kind == "pack":
             return Pack.rarity(value)
+        if kind == "marble":
+            return marble_rarity(value)
         if kind in (Component.SHAPE, Component.EFFECT, Component.SCORER):
             return cls.from_price(COMPONENT_PRICES.get((kind, value), 0))
         if kind == "action":
@@ -930,8 +1176,14 @@ class Rarity:
             return cls.of(getattr(item, "block", None))
         if kind == "pack":
             # A pack names what it holds by its TYPE, not by a `value` (see
-            # items.offer_key, which resolves the same difference).
-            return cls.of_kind("pack", getattr(item, "pack_type", None))
+            # items.offer_key, which resolves the same difference). A BALL or
+            # MARBLE pack is not a shelf pack: a marble pack wears the tier whose
+            # marbles it holds, and a ball pack — a choice of every tier — wears
+            # none.
+            pack_type = getattr(item, "pack_type", None)
+            if isinstance(pack_type, str):
+                return getattr(item, "rarity", None)
+            return cls.of_kind("pack", pack_type)
         if kind is None and hasattr(item, "rect") and hasattr(item, "shape"):
             kind = "block"  # a block standing on the board carries no kind
         if kind == "block":
@@ -939,6 +1191,85 @@ class Rarity:
             return cls.from_price(block_price_for(item.shape, effects,
                                                   item.scorer))
         return cls.of_kind(kind, getattr(item, "value", None))
+
+
+# --- Ball packs -------------------------------------------------------------
+#
+# A marble's RARITY is the tier its TYPE belongs to (see MarbleType), and each
+# tier's pool is the marbles dealt at that tier. The four original types keep the
+# tier they entered at, and the new ones joined them (user request: "add splitter
+# ball (epic), gumball (rare), ghost ball (uncommon), steel ball (common), feather
+# ball (epic), glass ball (rare), blunt ball (epic), loaded ball (rare), super ball
+# (legendary), and boulder (common) ... antigravity ball (common)"); the Legendary
+# table also keeps the Ping-Pong Ball, so the rarest pack still offers a choice of
+# two kinds rather than six copies of one.
+#
+# The numbers go one way as the tier goes up: a rarer pack offers MORE choice
+# (6 options at Legendary, 3 at Common) and FEWER marbles (1 copy at Legendary,
+# 5 at Common), so the tiers trade quantity for quality.
+MARBLE_POOLS: dict[int, tuple[int, ...]] = {
+    Rarity.COMMON: (MarbleType.VANILLA, MarbleType.STEEL_BALL,
+                    MarbleType.BOULDER, MarbleType.ANTIGRAVITY_BALL),
+    Rarity.UNUSUAL: (MarbleType.EIGHT_BALL, MarbleType.GHOST_BALL),
+    Rarity.RARE: (MarbleType.RUBBER_BALL, MarbleType.GUM_BALL,
+                  MarbleType.GLASS_BALL, MarbleType.LOADED_BALL),
+    Rarity.EPIC: (MarbleType.PING_PONG, MarbleType.SPLITTER_BALL,
+                  MarbleType.FEATHER_BALL, MarbleType.BLUNT_BALL),
+    Rarity.LEGENDARY: (MarbleType.SUPER_BALL, MarbleType.PING_PONG),
+}
+# How many options a marble pack of each tier deals (3..6).
+MARBLE_PACK_OPTIONS: dict[int, int] = {
+    Rarity.COMMON: 3,
+    Rarity.UNUSUAL: 3,
+    Rarity.RARE: 4,
+    Rarity.EPIC: 5,
+    Rarity.LEGENDARY: 6,
+}
+# How many copies of the chosen marble each tier hands over (5..1).
+MARBLE_PACK_COPIES: dict[int, int] = {
+    Rarity.COMMON: 5,
+    Rarity.UNUSUAL: 4,
+    Rarity.RARE: 3,
+    Rarity.EPIC: 2,
+    Rarity.LEGENDARY: 1,
+}
+
+
+def marble_pool(rarity):
+    """The marble types a pack of this tier deals (see MARBLE_POOLS)."""
+    return MARBLE_POOLS.get(rarity, MARBLE_POOLS[Rarity.COMMON])
+
+
+def marble_rarity(marble_type):
+    """The tier a marble TYPE belongs to: the lowest one it appears in.
+
+    A marble listed in two tiers (the ladder) is named after the tier it enters
+    at — the Vanilla is Common even though a Rare table also offers it.
+    """
+    for rarity in Rarity.ORDER:
+        if marble_type in MARBLE_POOLS.get(rarity, ()):
+            return rarity
+    return Rarity.COMMON
+
+
+def marble_pack_option_count(rarity):
+    """How many options a marble pack of this tier deals."""
+    return MARBLE_PACK_OPTIONS.get(rarity, 3)
+
+
+def marble_pack_copies(rarity):
+    """How many marbles one pick from a pack of this tier hands over."""
+    return MARBLE_PACK_COPIES.get(rarity, 1)
+
+
+def marble_pack_name(rarity):
+    """The label a marble pack wears: "Rare marble pack"."""
+    return f"{Rarity.name(rarity)} marble pack"
+
+
+def marble_name(marble_type):
+    """A marble's name with its tier: "Rare Rubber Ball"."""
+    return f"{Rarity.name(marble_rarity(marble_type))} {MarbleType.name(marble_type)}"
 
 
 class Card:
@@ -1000,8 +1331,8 @@ class Card:
     # The second measured card that never was a named condition: it pays mult
     # for the TIME a marble spends inside things (see Card.NAMED).
     INTANGIBLE = 13    # +0.5 mult a second inside a block, +15 inside a locked unit
-    # Owning the Showman card lets the player buy more than one copy of any
-    # other card (duplicates are otherwise blocked).
+    # Owning the Showman card lets the player own more than one copy of any
+    # other card (duplicates are otherwise blocked when one is granted).
     SHOWMAN = 78
     # Garden doubles the per-seed payoff of Seed-scorer blocks (+3 -> +6 mult).
     # New whole-card ids stay in the free 12..77 band, or in the 79..99 one the
@@ -1022,7 +1353,7 @@ class Card:
     INFERNO = 84  # +0.07 to the total-score exponent
     DOPPELGANGER = 85  # each Start block releases a second marble
     COMPOUND_INTEREST = 86  # doubles the run's interest
-    COUPON = 87  # every shop option (except board units) is 25% cheaper
+    COUPON = 87  # raising a block's trigger limit costs 25% less
     FACTORY = 88  # resource conversions need half as many points
     MINESHAFT = 89  # board units cost $5
     MARKET = 90  # selling refunds 75% of the price instead of 50%
@@ -1033,11 +1364,11 @@ class Card:
     TESSERACT = 94  # permanently +0.1 xMult for every Reroll card used
     THOUSAND_HANDED = 95  # creates a random action after every run
     PROCRASTINATION = 96  # ends the run a second late: rewinds it once per copy and refills triggers
-    ESSENCE = 97  # $10 a run, one card slot fewer, 2 permanent tokens when sold
+    ESSENCE = 97  # $10 a run, 2 permanent tokens when sold
     CONCERT = 98  # +1 trigger per run for every block that is not a plain rect
     # The two newest whole cards. Hoard takes the first free id of the 12..77
     # band (nothing has claimed 14 yet); Infinity takes the next one.
-    HOARD = 14  # middle-click a shop option to hold it across rerolls
+    HOARD = 14  # middle-click a structure to hoard it: no card pulls it down at random
     INFINITY = 15  # the distance and uniqueness score factors never level off
     # The two measured cards added after them. Both read a BUILD-state number
     # — the cards' own sell value, and the slots no OTHER card is filling — so
@@ -1056,7 +1387,7 @@ class Card:
     # and the inventory's own G key (Odyssey, the second card with a VERB, after
     # Hoard). All four take the next free ids in the 12..77 band.
     CLAUSTROPHOBIA = 19  # +3 mult at the start of a run for each plain wall
-    EARTHQUAKE = 20      # shop effects and scorers roll 10% higher
+    EARTHQUAKE = 20      # everything a pack deals rolls 10% higher
     CHALLENGER = 21      # changing or disabling a trial costs half as much
     ODYSSEY = 22         # press G to bank an item for a run, for half its value
     # The two newest whole cards, taking the next free ids in the 12..77 band.
@@ -1078,6 +1409,23 @@ class Card:
     # half is a cost: a card drawn with it goes back into the deck. It takes the
     # next free id in the 12..77 band.
     SMELLY_SOCKS = 26
+    # The four newest whole cards, taking the next free ids in the 12..77 band.
+    # Each one reaches a system the catalogue had nothing for:
+    #
+    # * BOUNTY is the first card that pays for the FIGHT: every foe the marble
+    #   destroys is worth MAGNITUDES.BOUNTY_CASH per copy (see
+    #   Game._defeat_enemy), which is the only card-side word on enemies.
+    # * BLUNT_INSTRUMENT changes how a blow on a foe is PAID: the marble keeps
+    #   the chips and mult it hit with instead of having both halved (see
+    #   Game._damage_enemy) — one big hit rather than a grinding fight.
+    # * BATTERY is a card that raises the run's ENERGY budget (Game.max_energy
+    #   reads it, one point per copy), which two Inaction uses also do.
+    # * BULK_ORDER widens what a PACK gives: every pack keeps one more option
+    #   (see Game.pack_keep), which nothing else in the game moves.
+    BOUNTY = 27           # cash for every foe the marble destroys
+    BLUNT_INSTRUMENT = 28  # a blow on a foe is not halved
+    BATTERY = 29          # +1 max energy
+    BULK_ORDER = 30       # packs keep one more option
 
     NAMES: ClassVar[dict[int, str]] = {
         # The named cards (the classic cards).
@@ -1129,6 +1477,10 @@ class Card:
         MATRIX: "Matrix",
         GATE: "Gate",
         TRASH_CAN: "Trash Can",
+        BOUNTY: "Bounty",
+        BLUNT_INSTRUMENT: "Blunt Instrument",
+        BATTERY: "Battery",
+        BULK_ORDER: "Bulk Order",
         SMELLY_SOCKS: "Smelly Socks",
     }
     # Short flavor lines, one per whole card. The named cards' lines are the
@@ -1184,6 +1536,10 @@ class Card:
         GATE: "The way is open.",
         TRASH_CAN: "One man's junk.",
         SMELLY_SOCKS: "Something died in here.",
+        BOUNTY: "Paid in full.",
+        BLUNT_INSTRUMENT: "One good swing.",
+        BATTERY: "Spare charge.",
+        BULK_ORDER: "Buy in bulk.",
     }
     # What each whole card does. A named card's line states the payoff it pays
     # at its own magnitude (the card has no scorer half to roll, so the number
@@ -1207,7 +1563,7 @@ class Card:
         INTANGIBLE: "Adds, at the end of the run, 0.5 mult a second inside a block and 15 a second inside a locked board unit",
         ERR_404: r"\marblatro\main.py, line 2339: 'self._return_card()' CardNotFoundError: Card was not found [FATAL]",
         BLUEPRINT: "Copies the function of the card to its immediate left in the card area",
-        SHOWMAN: "Lets cards you already own show up in the shop again, so you can own more than one of the same card",
+        SHOWMAN: "Cards you already own can turn up as pack options again, so you can own more than one of the same card",
         GARDEN: "Seed blocks give +6 mult per seed on the board instead of +3",
         RIGGED_CASINO: "Random blocks give +xMult 3x more often and +chips 3x less often",
         CONQUISTADOR: "After each run, gives 4 Board Units — each one opens a locked board square you pick",
@@ -1215,7 +1571,7 @@ class Card:
         INFERNO: "Adds 0.07 to the exponent the total score is raised to",
         DOPPELGANGER: "Each Start block releases a second marble, which starts with an x-velocity of 1",
         COMPOUND_INTEREST: "Doubles the interest on your cash: $2 for every $10 you hold at the end of a run",
-        COUPON: "Every shop option costs 25% less (board units excluded)",
+        COUPON: "Raising a block's trigger limit costs 25% less",
         FACTORY: "Resource conversions need half as many points (rounded up)",
         MINESHAFT: "Board units cost $5 instead of $8",
         MARKET: "Selling a card, block, or action refunds 75% of its price instead of 50%",
@@ -1223,15 +1579,15 @@ class Card:
         TESSERACT: "Every Reroll card you use permanently adds +0.1 xMult, applied at the start of each run",
         THOUSAND_HANDED: "Creates a random action after every run",
         PROCRASTINATION: "Rewinds the run 1 second each time it finishes, refilling every trigger — one rewind per copy",
-        ESSENCE: "Gives $10 at the end of every run, but takes a card slot away — selling it leaves 2 random permanent Spirit tokens",
+        ESSENCE: "Gives $10 at the end of every run, and selling it leaves 2 random permanent Spirit tokens",
         CONCERT: "Every block that is not a plain rect and has both an effect and a scorer can score 1 more time per run",
-        HOARD: "Middle-click a shop option to hold it through rerolls; one held offer per copy of this card",
+        HOARD: "Middle-click a structure to hoard it: no card pulls it down at random (one per copy)",
         INFINITY: "Distance and uniqueness rise in straight lines instead of levelling off, meeting the usual curve at 0.75",
         SWASHBUCKLER: "Adds mult at the start of the run equal to 1/5 of the total sell price of your cards",
         STENCIL: "Gives +1 xMult at the start of the run for each empty card slot, counting its own",
         BRAIN_LOOP: "Gives a 1/3 chance of a random action each time a marble collides with a sticky block",
         CLAUSTROPHOBIA: "Adds 3 mult at the start of the run for each plain Rect block on your board",
-        EARTHQUAKE: "Effects and scorers offered in the shop roll 10% higher",
+        EARTHQUAKE: "Everything a pack deals rolls 10% higher: effect strengths, scorer amounts and resource points",
         CHALLENGER: "Changing or disabling this run's trial costs half as much",
         ODYSSEY: "Press G to put a selected item away for a run; it returns with half its sell price in cash (one per copy)",
         MATRIX: "Adds 45 chips at the end of the run for each second a marble is inside a locked board unit, not phasing",
@@ -1277,8 +1633,8 @@ class Card:
                                         THOUSAND_HANDED: 42,
                                         PROCRASTINATION: 46, ESSENCE: 48,
                                         CONCERT: 44,
-                                        # Hoard is priced as a shop utility
-                                        # (cheap next to Coupon's discount) and
+                                        # Hoard is priced as a cheap utility
+                                        # (next to Coupon's discount) and
                                         # Infinity above Inferno: it rewrites
                                         # two of the three factors the total
                                         # score's exponent is made of, and it
@@ -1331,7 +1687,23 @@ class Card:
                                         # half a chips card at once, but hands
                                         # a drawn card back to the deck to do
                                         # it, so it costs a plain card.
-                                        SMELLY_SOCKS: 24}
+                                        SMELLY_SOCKS: 24,
+                                        # Bounty is a cash engine that only pays
+                                        # while a level still owes foes, so it
+                                        # sits with the utility cards rather than
+                                        # the jackpot ones.
+                                        BOUNTY: 40,
+                                        # Blunt Instrument rewrites the fight:
+                                        # one blow that is not halved is worth
+                                        # more than any other fight card.
+                                        BLUNT_INSTRUMENT: 44,
+                                        # Battery is a permanent point of run
+                                        # energy — the dearest thing the game
+                                        # sells that is not a card slot.
+                                        BATTERY: 46,
+                                        # Bulk Order widens every pack the player
+                                        # ever opens, for the rest of the game.
+                                        BULK_ORDER: 36}
     # Face colors and center glyphs for the mini-card look (one per card).
     COLORS: ClassVar[dict[int, tuple]] = {
         # The named cards: one identity colour each (the jester's violet, the
@@ -1387,6 +1759,10 @@ class Card:
         GATE: (105, 115, 140),        # portcullis steel
         TRASH_CAN: (95, 120, 90),     # bin green
         SMELLY_SOCKS: (150, 128, 92), # woolly beige
+        BOUNTY: (175, 140, 55),       # a wanted poster's parchment
+        BLUNT_INSTRUMENT: (105, 105, 115),  # a dull iron head
+        BATTERY: (70, 155, 120),      # a cell's acid green
+        BULK_ORDER: (140, 105, 75),   # a crate's cardboard
     }
     # How far a card's face has to sit from its rarity border to be worth the
     # name, and the shades that move a face which is too close (smallest first,
@@ -1420,6 +1796,7 @@ class Card:
         MATRIX: "M", GATE: "G",
         TRASH_CAN: "T",
         SMELLY_SOCKS: "S",
+        BOUNTY: "$", BLUNT_INSTRUMENT: "H", BATTERY: "+", BULK_ORDER: "K",
     }
     # Every whole card, in id order, so the shop pool and the codex list the
     # named cards first and then the utility cards. The match-group cards are
@@ -1440,7 +1817,8 @@ class Card:
                                   SWASHBUCKLER, STENCIL, BRAIN_LOOP,
                                   CLAUSTROPHOBIA, EARTHQUAKE, CHALLENGER,
                                   ODYSSEY, MATRIX, GATE, TRASH_CAN,
-                                  SMELLY_SOCKS]
+                                  SMELLY_SOCKS, BOUNTY, BLUNT_INSTRUMENT,
+                                  BATTERY, BULK_ORDER]
     # How rare each whole card is. A whole card's tier follows its price, the
     # codebase's usual rarity rule (see component_weight): up to $28 Common,
     # $29-$38 Unusual, $39-$44 Rare, $45-$47 Epic, $48 and up Legendary — the
@@ -1503,6 +1881,13 @@ class Card:
         # Legendary: the most expensive whole cards.
         SHOWMAN: Rarity.LEGENDARY, ESSENCE: Rarity.LEGENDARY,
         INFERNO: Rarity.LEGENDARY, INFINITY: Rarity.LEGENDARY,
+        # The four newest whole cards, tiered by their own price bands: Bulk
+        # Order ($36) is an Unusual utility, Bounty ($40) and Blunt Instrument
+        # ($44) are Rares that rewrite how a level is played, and Battery ($46)
+        # is an Epic engine ? the only thing in the game that raises the run's
+        # energy budget.
+        BULK_ORDER: Rarity.UNUSUAL, BOUNTY: Rarity.RARE,
+        BLUNT_INSTRUMENT: Rarity.RARE, BATTERY: Rarity.EPIC,
     }
     # The measured whole cards' effects (id -> phase, scorer, ratio, measure)
     # live in the MAGNITUDES section below, where the ratio is the card's own
@@ -1645,6 +2030,13 @@ class MAGNITUDES:
         Scorer.UNDERTAKER: 30,  # +30 mult per block destroyed this run
         Scorer.DEBT: 60,  # 60 chips per trigger
         Scorer.PACKED: 1,  # 1 inventory slot per touch
+        # The enemy scorers have no magnitude: an enemy never pays the player
+        # anything, so there is no amount to roll (an enemy's strength is its
+        # HEALTH, split from the level's budget — see ENEMY_HP_SHARE).
+        Scorer.ENEMY: 0,
+        Scorer.COWARD: 0,
+        Scorer.ARMOURED: 0,
+        Scorer.MUNCHER: 0,
     }
 
     # --- Card magnitudes -----------------------------------------------------
@@ -1657,6 +2049,10 @@ class MAGNITUDES:
     # The chipper whole cards' own payoff, in chips a unit: the ratio below is
     # this over CHIPS_PER_UNIT, so the number is typed once.
     TRASH_CAN_CHIPS = 20  # Trash Can: +20 chips per item discarded this run
+    # The four newest whole cards' numbers, each read where its mechanic lives.
+    BOUNTY_CASH = 12      # Bounty: cash for each foe a marble destroys
+    BATTERY_ENERGY = 1    # Battery: run energy per copy (on top of MAX_ENERGY)
+    BULK_ORDER_KEEP = 1   # Bulk Order: extra pack options each copy keeps
 
     # The measured whole cards' per-unit ratio. Each card fires once per run (or
     # once per fragile break) and pays a fixed amount, built by
@@ -1732,6 +2128,13 @@ class MAGNITUDES:
     # request: "draw the same number plus 3 new items"), so a golem-folded one
     # draws two more than it threw away (see Game._action_horseshoe).
     HORSESHOE_EXTRA_DRAWS = 3
+    # The two actions that used to widen an AREA (a card slot, an action slot)
+    # now hand over a permanent RUN bonus instead — one because cards are
+    # unlimited (see Game.max_cards) and one because a wider hand is the better
+    # gift. Inaction's is the run energy its every INACTION_USES_PER_ENERGY use
+    # buys (Game.max_energy reads it). Foresight's extra item per run lives in
+    # config.FORESIGHT_EXTRA_DRAWS: it is banked per use rather than rolled.
+    INACTION_ENERGY = 1
     # The Recycling's: the items it draws out of the deck after it has put the
     # selected item back (user request: "draw 2 items"), so a golem-folded one
     # draws two more (see Game._action_recycling).
@@ -1867,6 +2270,21 @@ Card.DESCRIPTIONS[Card.SMELLY_SOCKS] = (
     f"Adds {MAGNITUDES.SMELLY_SOCKS_CHIPS:g} chips and "
     f"{MAGNITUDES.SMELLY_SOCKS_MULT:g} mult at the start of the run, but a "
     f"random card drawn with it goes back into the deck (unplayable)")
+
+# The four newest whole cards state their own numbers from the one place they
+# live, exactly as Trash Can and Smelly Socks do: how much a foe is worth, how
+# much energy a Battery holds, and how many extra options a pack keeps.
+Card.DESCRIPTIONS[Card.BOUNTY] = (
+    f"Gives ${MAGNITUDES.BOUNTY_CASH:g} for every foe your marble destroys")
+Card.DESCRIPTIONS[Card.BLUNT_INSTRUMENT] = (
+    "A marble's blow on a foe is not halved: it keeps the chips and mult it hit "
+    "with")
+Card.DESCRIPTIONS[Card.BATTERY] = (
+    f"Gives +{MAGNITUDES.BATTERY_ENERGY:g} energy each run "
+    f"({MAGNITUDES.BATTERY_ENERGY:g} per copy)")
+Card.DESCRIPTIONS[Card.BULK_ORDER] = (
+    f"Packs you open keep {MAGNITUDES.BULK_ORDER_KEEP:g} more option "
+    f"({MAGNITUDES.BULK_ORDER_KEEP:g} per copy)")
 
 
 # The named cards, in catalogue order — the list the tests and the collection
@@ -2076,9 +2494,10 @@ class Action:
     BRAINSTORM = 8
     MASS_PRODUCTION = 9
     GRACE = 10
-    # The two newest actions. Inaction is the joke that pays: it does nothing,
-    # but every few of them used wins a card slot (see main.INACTION_USES_PER_SLOT).
-    # Foresight is the dear one: a permanent extra action slot.
+    # The two "do nothing" actions. Inaction is the joke that pays: it does
+    # nothing, but every INACTION_USES_PER_ENERGY of them used buy one more
+    # point of run energy (see Game._action_inaction). Foresight is the dear
+    # one: one more item drawn every run, for good.
     INACTION = 11
     FORESIGHT = 12
     # Cleansing never reaches the shelf on its own: it comes out of a crystal
@@ -2132,6 +2551,19 @@ class Action:
     # ready-made ones waiting in the deck, not cards or parts — so a run can be
     # built from what it deals (see Game._action_floor_plans).
     FLOOR_PLANS = 23
+    # The Toad juice is the removal card (user request: "add a card, 'toad
+    # juice': destroy selected item. costs 1 energy"): it is aimed at ANY of the
+    # player's items and takes it out of the game for good, through the same
+    # discard door Wasteful and a used card go through (see
+    # Game._action_toad_juice / _discard_item).
+    TOAD_JUICE = 24
+    # The Lacquer is the one card that changes another card's KEYWORD (user
+    # request: a card that makes an item "reusable"): it pours
+    # Modifier.REUSABLE onto a chosen action or tool, which is what both the
+    # discard rule (Game._discard_used_card) and a tool's own "used up" rule
+    # (Game._use_up_tool) already read. It has one version, so it wears no
+    # version tag (see Action.can_upgrade).
+    LACQUER = 25
 
     NAMES: ClassVar[dict[int, str]] = {
         DEATH: "Death",
@@ -2158,6 +2590,8 @@ class Action:
         RECYCLING: "Recycling",
         STORMCLOUD: "Stormcloud",
         FLOOR_PLANS: "Floor plans",
+        TOAD_JUICE: "Toad juice",
+        LACQUER: "Lacquer",
     }
     # What the v1 action does. The descriptions mention the v2 upgrade so the
     # shop and collection show both versions at a glance.
@@ -2175,8 +2609,8 @@ class Action:
         MASS_PRODUCTION: "Triples the resource points this run earns (v2: doubles them for the "
                          "rest of the game).",
         GRACE: "Adds +1 xMult to this run (v2: this run's required score drops to 0).",
-        INACTION: "...does nothing?",
-        FORESIGHT: "Permanently adds 1 action slot (v2: no limit at all).",
+        INACTION: "...does nothing? Two of them buy a point of run energy.",
+        FORESIGHT: "Draws 1 extra item every run, for good (v2: 2 extra).",
         CLEANSING: "Multiplies a chosen block, effect or scorer\u2019s magnitude by 1.5.",
         # The Lantern states its own magnitude, so its line is built from it
         # (see Action.MAGNITUDE_TEXT and Action.description).
@@ -2194,8 +2628,8 @@ class Action:
         BRAINSTORM: "Creates 4 Reroll cards.",
         MASS_PRODUCTION: "Doubles every resource point you earn, for the rest of the game.",
         GRACE: "This run's required score becomes 0: it is cleared whatever it scores.",
-        INACTION: "...does nothing, and hands over a card slot.",
-        FORESIGHT: "Removes the limit on owned actions: hold as many as you like.",
+        INACTION: "...does nothing, and buys the point of energy on the spot.",
+        FORESIGHT: "Draws 2 extra items every run, for good.",
         CLEANSING: "Multiplies a chosen block, effect or scorer\u2019s magnitude by 2.5.",
     }
     # Short flavor lines, one per action.
@@ -2224,6 +2658,8 @@ class Action:
         RECYCLING: "Reduce, reuse, redraw.",
         STORMCLOUD: "Thunder and lightning.",
         FLOOR_PLANS: "Something to build from.",
+        TOAD_JUICE: "Down the hatch.",
+        LACQUER: "One coat lasts.",
     }
     # Actions are cheap one-use power-ups: their prices were halved (48 -> 24,
     # 56 -> 28), so a run can afford one almost any time. Deja Vu costs a little
@@ -2237,12 +2673,12 @@ class Action:
                                         CLEANSWEEP: 70, EXPANSION: 25, BRAINSTORM: 25,
                                         MASS_PRODUCTION: 36, GRACE: 25,
                                         # Inaction is priced like the cheap
-                                        # actions even though five of them buy a
-                                        # card slot (five at $24 is $120 a
-                                        # slot). Foresight is the dearest
-                                        # action in the catalogue by a mile: it
-                                        # is the only one that widens the
-                                        # action area itself, for good.
+                                        # actions even though two of them buy
+                                        # a point of run energy (two at $24 is
+                                        # $48 an energy). Foresight is the
+                                        # dearest action in the catalogue by a
+                                        # mile: it widens every run's hand, for
+                                        # good.
                                         INACTION: 24, FORESIGHT: 90,
                                         # Cleansing is not sold: a pool
                                         # holds it. Its price is only what a
@@ -2294,7 +2730,20 @@ class Action:
                                         # blocks are what a run is BUILT from,
                                         # so it is the dearest of the actions
                                         # that reach into the deck.
-                                        FLOOR_PLANS: 46}
+                                        FLOOR_PLANS: 46,
+                                        # The Toad juice takes an item away for
+                                        # good. What the player is buying is the
+                                        # REASON to destroy — clearing a card,
+                                        # feeding a discard — so it is priced
+                                        # with the level's own removals
+                                        # (Stormcloud) rather than with the
+                                        # actions that make something.
+                                        TOAD_JUICE: 34,
+                                        # The Lacquer turns a one-shot into an
+                                        # engine, which is worth more than any
+                                        # single use of a card, so it is priced
+                                        # a tier above the cheap actions.
+                                        LACQUER: 44}
     # Face colors and center glyphs for the mini-action look (one per action).
     COLORS: ClassVar[dict[int, tuple]] = {
         DEATH: (120, 45, 45),        # deathly red
@@ -2321,6 +2770,8 @@ class Action:
         RECYCLING: (58, 132, 92),    # recycled green
         STORMCLOUD: (74, 84, 112),   # a storm's slate
         FLOOR_PLANS: (38, 92, 124), # drafting blue
+        TOAD_JUICE: (94, 122, 62),   # a toad's mossy green
+        LACQUER: (176, 138, 84),     # a varnish's amber
     }
     GLYPHS: ClassVar[dict[int, str]] = {
         DEATH: "D", RECOGNITION: "R", DEJA_VU: "V",
@@ -2336,6 +2787,8 @@ class Action:
         RECYCLING: "O",
         STORMCLOUD: "W",
         FLOOR_PLANS: "Q",
+        TOAD_JUICE: "J",
+        LACQUER: "V",
     }
     ORDER: ClassVar[list[int]] = [DEATH, RECOGNITION, DEJA_VU, ANOINTMENT,
                                   STRENGTH, SPIRIT, CLEANSWEEP, EXPANSION,
@@ -2343,7 +2796,8 @@ class Action:
                                   INACTION, FORESIGHT, CLEANSING, LANTERN,
                                   EYEBALL, DEEP_POCKETS, NASTY_COCKTAIL,
                                   REROLL, DYNAMITE, HORSESHOE, RECYCLING,
-                                  STORMCLOUD, FLOOR_PLANS]
+                                  STORMCLOUD, FLOOR_PLANS, TOAD_JUICE,
+                                  LACQUER]
     # Actions that act on the game itself rather than on a chosen block or card:
     # they need no subject, so selecting one and pressing S uses it straight
     # away (see Game._apply_action). Eyeball takes its subject from the DECK
@@ -2369,8 +2823,14 @@ class Action:
     # The actions that may be aimed at ANY of the player's items rather than at a
     # block, a card or a part (see Game.is_action_target): the Recycling takes
     # whatever the player wants to put back in the deck — a tool, a passive, a
-    # whole card, a component. An action is never a target, here or anywhere.
-    ANY_TARGET: ClassVar[tuple[int, ...]] = (RECYCLING,)
+    # whole card, a component — and the Toad juice whatever they want destroyed.
+    # An action is never a target, here or anywhere.
+    ANY_TARGET: ClassVar[tuple[int, ...]] = (RECYCLING, TOAD_JUICE)
+    # The action aimed at something the player USES UP ? an action or a tool,
+    # never a block or a whole card (a whole card is never played, so there is
+    # nothing to make reusable). It is its own table because every other action
+    # refuses an action as a target outright (see Game.is_action_target).
+    USED_TARGET: ClassVar[tuple[int, ...]] = (LACQUER,)
     # The actions that OPEN a structure, and the verbs each one brings (see
     # Game._action_dynamite / _action_stormcloud). A table rather than a tuple
     # in each handler, so the structure's own "Opened by" row is built from the
@@ -2391,6 +2851,8 @@ class Action:
         RECYCLING: 0,        # user request: "for 0 energy"
         STORMCLOUD: 1,       # user request: "costs 1 energy"
         FLOOR_PLANS: 1,      # user request: "costs 1 energy"
+        TOAD_JUICE: 1,       # user request: "costs 1 energy"
+        LACQUER: 1,
     }
     # The actions whose text states their own MAGNITUDE, as a template for
     # Action.description: the number comes from the item (a merged Lantern
@@ -2418,6 +2880,13 @@ class Action:
                      "({energy} energy)."),
         FLOOR_PLANS: ("Draws {amount} block{s} out of the deck "
                       "({energy} energy)."),
+        # The Toad juice states no MAGNITUDE, but its line is a template for the
+        # same reason the others are: the energy figure comes from
+        # Action.ENERGY, so the number is typed once (and a v2 Toad juice still
+        # describes itself, since a template answers both versions).
+        TOAD_JUICE: "Destroys a chosen item you own, for good ({energy} energy).",
+        LACQUER: ("Makes a chosen action or tool reusable, for good "
+                  "({energy} energy)."),
     }
 
     @classmethod
@@ -2478,6 +2947,15 @@ class Action:
         return action in cls.OPTIONAL_TARGET
 
     @classmethod
+    def targets_used(cls, action):
+        """True when the action is aimed at one of the player's used-up items.
+
+        That is an ACTION or a TOOL (see USED_TARGET): the two kinds whose use
+        spends them, and therefore the two a keyword like REUSABLE can change.
+        """
+        return action in cls.USED_TARGET
+
+    @classmethod
     def targets_anything(cls, action):
         """True when the action takes ANY item as its target (see ANY_TARGET).
 
@@ -2507,6 +2985,19 @@ class Action:
         which is every action before them: once used, an action is gone.
         """
         return cls.ENERGY.get(action, 0)
+
+    @classmethod
+    def can_upgrade(cls, action):
+        """True when v2 means something for this action.
+
+        User request: "only show the 'v1' UI on a card if that card can be
+        upgraded." An upgrade either swaps in a stronger v2 (V2_DESCRIPTIONS) or
+        DOUBLES the action's own MAGNITUDE (a Horseshoe drawing six instead of
+        three — see Game._upgrade_action), so an action with neither has nothing
+        to sell the player: it is played at the only version it has, and the card
+        never wears a version tag nor offers the upgrade.
+        """
+        return action in cls.V2_DESCRIPTIONS or bool(cls.MAGNITUDE.get(action))
 
     @classmethod
     def cycle(cls, action):
@@ -2544,6 +3035,8 @@ Action.DESCRIPTIONS[Action.HORSESHOE] = Action.description(Action.HORSESHOE)
 Action.DESCRIPTIONS[Action.RECYCLING] = Action.description(Action.RECYCLING)
 Action.DESCRIPTIONS[Action.STORMCLOUD] = Action.description(Action.STORMCLOUD)
 Action.DESCRIPTIONS[Action.FLOOR_PLANS] = Action.description(Action.FLOOR_PLANS)
+Action.DESCRIPTIONS[Action.TOAD_JUICE] = Action.description(Action.TOAD_JUICE)
+Action.DESCRIPTIONS[Action.LACQUER] = Action.description(Action.LACQUER)
 # Tesseract's line states its own number too, so it is built from MAGNITUDES
 # instead of typing the same figure in two places.
 Card.DESCRIPTIONS[Card.TESSERACT] = (
@@ -4643,7 +5136,8 @@ class Group:
         STRUCTURE: ("Scenery a tool opens into a card or a pack. It costs "
                     "nothing and is spent when it opens."),
         PACK: ("A bundle of offers: press S to deal its options and keep the "
-               "ones you choose."),
+               "ones you choose. A marble is what a marble pack hands over, and "
+               "it waits in the top bar's tray until it is rolled."),
         PASSIVE: ("Unplayable: it pays at the start of a run simply by being "
                   "owned."),
         TOKEN: ("A kept block: its scorer fires every run on its own, without a "
@@ -4664,7 +5158,7 @@ class Group:
         PART: (Component.SHAPE, Component.EFFECT, Component.SCORER),
         CARDS: ("card", "action", "tool"),
         STRUCTURE: ("structure",),
-        PACK: ("pack",),
+        PACK: ("pack", "marble"),
         PASSIVE: ("passive",),
         TOKEN: ("token",),
         RESOURCE: ("resource",),
@@ -6081,55 +6575,120 @@ def card_price_for(card):
 # =============================================================================
 
 
-class EnemyKind:
-    """The kinds of enemy a level can hold (see enemies.Enemy for the brains)."""
+class EnemyType:
+    """The enemy ROSTER: each type is a way of combining a shape, effects and an
+    enemy scorer (user request: "different types of enemies are embodied by
+    different ways they are combined with shapes and effects").
 
-    IDLE = 0        # a sitting target
-    PATROL = 1      # slides back and forth along its row
-    FLEE = 2        # runs away from the nearest marble
-    ARMOURED = 3    # only a limited number of hits land on it
-    DEVOURER = 4    # eats the marble that touches it
+    An enemy is not a thing of its own any more — it is a BLOCK whose scorer is
+    one of ``Scorer.ENEMY_SCORERS`` (see ENEMY_PARTS below). That is what makes
+    the behaviours divisible in the right way: the ones a player must not be able
+    to strip off to cheese a hard enemy (eating marbles, shrugging off hits,
+    running away) live in the SCORER, while movement that the board can supply —
+    a drifter's sliding — is the ordinary GONDOLA effect, so a drifter is
+    literally "rect + gondola + the plain foe scorer".
+    """
 
-    ORDER = (IDLE, PATROL, FLEE, ARMOURED, DEVOURER)
+    SLIME = 0    # a sitting target: rect, no effects, the plain foe scorer
+    DRIFTER = 1  # slides along its lane: rect + gondola + the plain foe scorer
+    COWARD = 2   # backs away from the marble: the coward scorer
+    BEETLE = 3   # only a few hits land: the armoured scorer
+    MAW = 4      # eats the marble that touches it: the muncher scorer
+
+    ORDER = (SLIME, DRIFTER, COWARD, BEETLE, MAW)
 
 
-ENEMY_NAMES = {
-    EnemyKind.IDLE: "Slime",
-    EnemyKind.PATROL: "Drifter",
-    EnemyKind.FLEE: "Coward",
-    EnemyKind.ARMOURED: "Beetle",
-    EnemyKind.DEVOURER: "Maw",
+# What each enemy type is MADE of: the same shape/effects/scorer every other
+# block in the game is built from (see Block), plus the name and the line the
+# info box reads out. A level's enemy spawns name a type; the game builds the
+# block from these parts (see Game._place_level_enemies).
+ENEMY_PARTS = {
+    EnemyType.SLIME: {
+        "shape": Shape.RECT, "effects": (), "scorer": Scorer.ENEMY,
+        "name": "Slime",
+        "description": "Sits still and takes whatever the marble deals it",
+    },
+    EnemyType.DRIFTER: {
+        "shape": Shape.RECT, "effects": (Effect.GONDOLA,), "scorer": Scorer.ENEMY,
+        "angle": 90,   # a lane along its row, like the cable car it is built from
+        "name": "Drifter",
+        "description": "Slides back and forth along its row",
+    },
+    EnemyType.COWARD: {
+        "shape": Shape.RECT, "effects": (), "scorer": Scorer.COWARD,
+        "name": "Coward",
+        "description": "Runs away from the nearest marble",
+    },
+    EnemyType.BEETLE: {
+        "shape": Shape.RECT, "effects": (), "scorer": Scorer.ARMOURED,
+        "name": "Beetle",
+        "description": "Only a few hits land on it, so each one must count",
+    },
+    EnemyType.MAW: {
+        "shape": Shape.RECT, "effects": (), "scorer": Scorer.MUNCHER,
+        "name": "Maw",
+        "description": "Swallows the marble that touches it",
+    },
 }
 
-ENEMY_DESCRIPTIONS = {
-    EnemyKind.IDLE: "Sits still and takes whatever the marble deals it",
-    EnemyKind.PATROL: "Slides back and forth along its row",
-    EnemyKind.FLEE: "Runs away from the nearest marble",
-    EnemyKind.ARMOURED: "Only a few hits land on it, so each one must count",
-    EnemyKind.DEVOURER: "Swallows the marble that touches it",
-}
 
-# How much of a LEVEL's health budget one enemy of each kind is worth, relative
-# to the others. A level's TOTAL health is what its run used to ask for as a
-# score (see Level.enemy_health and Game._level_health_budget), so these shares
-# only decide how that total is split between the enemies standing in it: a Maw
-# soaks about twice what a Slime does, whatever the level asks for. An enemy
-# built with no budget to split (a hand-placed one, a test) wears its share as
-# its health, and a marble deals chips x mult with each hit.
+def enemy_parts(enemy_type):
+    """The parts an enemy type is built from (see ENEMY_PARTS)."""
+    return ENEMY_PARTS.get(enemy_type, ENEMY_PARTS[EnemyType.SLIME])
+
+
+def enemy_scorer(enemy_type):
+    """The enemy SCORER a type wears — the thing that makes it an enemy."""
+    return enemy_parts(enemy_type)["scorer"]
+
+
+def enemy_type_for(shape, effects, scorer):
+    """The roster entry a set of parts IS, or the closest one.
+
+    An enemy the PLAYER builds (a disassembled one put back together — see
+    Game._place_block_at) comes back from its parts, so its type is whichever
+    roster entry wears exactly those; a mixed-up build falls back to the entry
+    that wears its scorer, which is what actually makes it an enemy.
+    """
+    effects = tuple(e for e in (effects or ()) if e != Effect.NONE)
+    for enemy_type in EnemyType.ORDER:
+        parts = enemy_parts(enemy_type)
+        if (parts["scorer"] == scorer and parts["shape"] == shape
+                and tuple(parts["effects"]) == effects):
+            return enemy_type
+    for enemy_type in EnemyType.ORDER:
+        if enemy_parts(enemy_type)["scorer"] == scorer:
+            return enemy_type
+    return EnemyType.SLIME
+
+
+ENEMY_NAMES = {enemy_type: parts["name"]
+               for enemy_type, parts in ENEMY_PARTS.items()}
+
+ENEMY_DESCRIPTIONS = {enemy_type: parts["description"]
+                      for enemy_type, parts in ENEMY_PARTS.items()}
+
+# How much of a LEVEL's health budget one enemy is worth, relative to the
+# others, keyed by its SCORER: the scorer is what an enemy IS (see
+# Scorer.ENEMY_SCORERS), so the plain foe — a Slime and a Drifter alike — soaks
+# one share, and the behaviours that make an enemy harder to finish are worth
+# more. A level's TOTAL health is what its run used to ask for as a score (see
+# Level.enemy_health and Game._level_health_budget), so these shares only decide
+# how that total is split between the enemies standing in it, whatever level
+# they are on.
 ENEMY_HP_SHARE = {
-    EnemyKind.IDLE: 240,
-    EnemyKind.PATROL: 260,
-    EnemyKind.FLEE: 380,
-    EnemyKind.ARMOURED: 240,
-    EnemyKind.DEVOURER: 520,
+    Scorer.ENEMY: 250,
+    Scorer.COWARD: 380,
+    Scorer.ARMOURED: 240,
+    Scorer.MUNCHER: 520,
 }
 
 
-def split_enemy_health(kinds, budget):
+def split_enemy_health(scorers, budget):
     """Split a level's health budget between its enemies: whole numbers, exact.
 
-    ``kinds`` are the enemies' EnemyKinds and ``budget`` is the damage the level
-    asks for in total -- the score its run used to require before levels
+    ``scorers`` are the enemies' enemy SCORERS and ``budget`` is the damage the
+    level asks for in total -- the score its run used to require before levels
     replaced the score target (user request: "make the sum of all enemies'
     health equal to the total required score that was originally there"). The
     split follows ENEMY_HP_SHARE, and the LAST hit of the share-out is what keeps
@@ -6138,17 +6697,17 @@ def split_enemy_health(kinds, budget):
     than to "about" it. Every enemy gets at least 1 point, so a run whose target
     is 0 still puts a real (if feeble) obstacle on the board.
     """
-    kinds = tuple(kinds)
-    if not kinds:
+    scorers = tuple(scorers)
+    if not scorers:
         return ()
-    budget = max(int(budget), len(kinds))
-    weights = [ENEMY_HP_SHARE.get(kind, ENEMY_HP_SHARE[EnemyKind.IDLE])
-               for kind in kinds]
+    budget = max(int(budget), len(scorers))
+    weights = [ENEMY_HP_SHARE.get(scorer, ENEMY_HP_SHARE[Scorer.ENEMY])
+               for scorer in scorers]
     total = sum(weights)
     health = [budget * weight // total for weight in weights]
     # Hand the rounding remainder to the enemies with the most left over, so no
     # point of the budget is lost to the floor division above.
-    remainders = sorted(range(len(kinds)),
+    remainders = sorted(range(len(scorers)),
                         key=lambda index: (-(budget * weights[index] % total),
                                            index))
     for index in remainders[:budget - sum(health)]:
@@ -6156,16 +6715,36 @@ def split_enemy_health(kinds, budget):
     return tuple(health)
 
 # How many hits an ARMOURED enemy can take at all (damage past the last one is
-# ignored, so a huge single hit cannot carry through).
+# ignored, so a huge single hit cannot carry through). It is part of the
+# ARMOURED scorer: a player cannot take the limit off the enemy by disassembling
+# it, because the limit IS the scorer (user request: "behaviors that are
+# integral to an enemy's behavior ... should be incorporated into the enemy
+# scorer").
 ARMOURED_HITS = 3
 
+# The colour each enemy type's tile is drawn in (see ui._draw_enemy). One per
+# TYPE rather than per scorer, so a Slime and a Drifter read apart on the board
+# even though they share the plain foe scorer.
 ENEMY_COLORS = {
-    EnemyKind.IDLE: (196, 84, 120),
-    EnemyKind.PATROL: (188, 132, 72),
-    EnemyKind.FLEE: (120, 148, 196),
-    EnemyKind.ARMOURED: (96, 128, 96),
-    EnemyKind.DEVOURER: (150, 84, 190),
+    EnemyType.SLIME: Scorer.COLORS[Scorer.ENEMY],
+    EnemyType.DRIFTER: (188, 132, 72),
+    EnemyType.COWARD: Scorer.COLORS[Scorer.COWARD],
+    EnemyType.BEETLE: Scorer.COLORS[Scorer.ARMOURED],
+    EnemyType.MAW: Scorer.COLORS[Scorer.MUNCHER],
 }
+
+# What each ENEMY scorer does to the marble that fights it. These are the rules
+# that live in the SCORER rather than riding on the block as an effect, so no
+# player can take them off a hard enemy (user request: "behaviors that are
+# integral to an enemy's behavior ... should be incorporated into the enemy
+# scorer"); the info box reads one out beside the enemy's health and its damage.
+Scorer.ENEMY_RULES = {
+    Scorer.ENEMY: "it is a plain foe: destroy it",
+    Scorer.COWARD: "it backs away from the nearest marble",
+    Scorer.ARMOURED: f"only {ARMOURED_HITS} hits land on it at all",
+    Scorer.MUNCHER: "it eats the marble that touches it",
+}
+
 
 
 # The blocks a level may place as its own furniture, keyed by the marker a
@@ -6199,6 +6778,12 @@ PROP_PARTS = {
 # which is the choice the structures are there to pose.
 STRUCTURES_PER_RUN = 4
 
+# How many ENEMIES an ENDLESS wave rolls (see components.Mode / EndlessLevel):
+# the least and the most a run can deal. Adventure levels author their own cast;
+# an endless save has no level to author one, so the count is rolled between
+# these bounds and every enemy's TYPE and SQUARE are rolled too.
+ENDLESS_ENEMY_COUNT = (2, 4)
+
 
 class Level:
     """One level: its squares, the props on them, its enemies and structures.
@@ -6216,20 +6801,27 @@ class Level:
     (see PROP_PARTS): walls to bounce off, bouncers, accelerators to climb with,
     phase blocks, slopes, shelves, a key and its lock.
 
-    ``enemies`` are (kind, dx, dy) placements. An enemy placed on a square the
-    level does NOT open is BURIED: it is drawn inside the wall and can only be
-    reached once the player buys that square (or phases into it), which is what
-    makes those levels a decision about Board Units. Enemies placed at opposite
-    ends of the board force the marble to be driven upwards with pistons and
-    accelerators. What an enemy is WORTH in health is not stored here: a level's
-    total health is the score its run used to require (see enemy_health), split
-    between its enemies by kind.
+    ``enemies`` are (type, dx, dy) placements, where the type names one of the
+    entries in ENEMY_PARTS: an enemy is a BLOCK built from that entry's shape,
+    effects and enemy scorer (user request: "make enemies a scorer"). An enemy
+    placed on a square the level does NOT open is BURIED: it is drawn inside the
+    wall and can only be reached once the player buys that square (or phases into
+    it), which is what makes those levels a decision about Board Units. Enemies
+    placed at opposite ends of the board force the marble to be driven upwards
+    with pistons and accelerators. What an enemy is WORTH in health is not stored
+    here: a level's total health is the score its run used to require (see
+    enemy_health), split between its enemies by the scorer each one wears.
 
     ``structures`` are the structure kinds the level puts out, and every level
     offers STRUCTURES_PER_RUN of them: the list repeats until it is four long, so
     a level that authors one pit hands out four pits and a level that authors
     pit/pool/mirror hands out those three plus a second pit.
     """
+
+    # An authored level is never an endless one (see EndlessLevel below): the
+    # game asks this rather than isinstance, so a save's mode is the only thing
+    # that decides how a run is laid out.
+    is_endless = False
 
     def __init__(self, number, name, parts, props, enemies, structures):
         self.number = number
@@ -6245,7 +6837,7 @@ class Level:
         self.structures = self._plan_structures(structures)
         self.cells = self._cells(parts)
         self.enemy_spawns = tuple(enemies)
-        self.enemies = tuple(kind for kind, _, _ in enemies)
+        self.enemies = tuple(enemy_type for enemy_type, _, _ in enemies)
         self.structure_spawns = self._structure_spawns()
 
     @staticmethod
@@ -6280,19 +6872,22 @@ class Level:
     def enemy_count(self):
         return len(self.enemies)
 
-    def enemy_health(self, budget, kinds=None):
+    def enemy_health(self, budget, scorers=None):
         """How much health each enemy of this level gets out of ``budget``.
 
         ``budget`` is the damage the whole level asks for -- the score its run
         used to require before levels replaced the score target -- so the
-        enemies' health always adds up to it (see split_enemy_health). ``kinds``
-        defaults to the level's own cast; the game passes the enemies it actually
-        placed, which is how a level whose square was already taken still spends
-        its whole budget on the enemies that did make it onto the board.
+        enemies' health always adds up to it (see split_enemy_health). ``scorers``
+        are the enemy scorers of the enemies actually placed, defaulting to the
+        level's own cast: the split is by SCORER (see ENEMY_HP_SHARE), and the
+        game passes what it placed, which is how a level whose square was already
+        taken still spends its whole budget on the enemies that did make it onto
+        the board.
         """
-        if kinds is None:
-            kinds = self.enemies
-        return split_enemy_health(kinds, budget)
+        if scorers is None:
+            scorers = tuple(enemy_scorer(enemy_type)
+                            for enemy_type in self.enemies)
+        return split_enemy_health(scorers, budget)
 
     def _structure_spawns(self):
         """Where this level's structures stand: spread through its own squares.
@@ -6337,102 +6932,147 @@ class Level:
         return f"Level({self.number}, {self.name!r})"
 
 
+class EndlessLevel(Level):
+    """One run of an ENDLESS save: no level, just a random wave on the board.
+
+    User request: "Endless mode has no levels: unlocked board squares are the
+    same and conserved across runs. all structures are random, and all enemies
+    are random." So this level-shaped object carries none of adventure's authored
+    furniture:
+
+    * ``cells`` are the squares the player has ALREADY unlocked, as offsets from
+      the board's centre. Laying the wave out therefore opens nothing new (see
+      Game._open_level_region) and the board is exactly what it was last run —
+      conserved, and growing only when the player buys a Board Unit;
+    * ``props`` are empty: there is no level to bring walls, bouncers or a
+      key/lock;
+    * ``structure_spawns`` and ``enemy_spawns`` are ROLLED per run (see
+      Game._roll_endless_plan): random kinds and random types on random free
+      squares of the unlocked board, four structures and 2-4 foes as
+      ENDLESS_ENEMY_COUNT says.
+
+    Everything downstream — the health budget split, the tools that open a
+    structure, the debt of enemies owed, the layout that keeps a reroll — reads
+    this exactly as it reads an authored Level, which is why endless needs no
+    second copy of any of it.
+    """
+
+    is_endless = True
+
+    def __init__(self, number, cells, structures, enemies):
+        self.number = number
+        self.name = "Endless"
+        self.parts = ()
+        self.props = ()
+        self.authored_structures = tuple(value for value, _, _ in structures)
+        self.structures = self.authored_structures
+        self.cells = frozenset(cells)
+        # The wave's own plan: (value, dx, dy) per structure, (type, dx, dy) per
+        # enemy, already placed by Game._roll_endless_plan.
+        self.structure_spawns = tuple(structures)
+        self.enemy_spawns = tuple(enemies)
+        self.enemies = tuple(enemy_type for enemy_type, _, _ in enemies)
+
+    def __repr__(self):  # pragma: no cover - debugging aid
+        return f"EndlessLevel(run {self.number})"
+
+
 LEVELS = (
     # --- Slime Garden: the plain shapes -------------------------------------
     Level(1, "Slime Garden",
           (("rect", -4, -3, 9, 6),),
           (),
-          ((EnemyKind.IDLE, 0, 0),),
+          ((EnemyType.SLIME, 0, 0),),
           (Structure.PIT,)),
     Level(2, "Slime Garden",
           (("rect", -5, -3, 10, 6), ("hole", -1, -1, 2, 2)),
           (("w", 0, -3), ("w", 0, 2)),
-          ((EnemyKind.PATROL, -3, 0), (EnemyKind.IDLE, 2, 1)),
+          ((EnemyType.DRIFTER, -3, 0), (EnemyType.SLIME, 2, 1)),
           (Structure.PIT, Structure.SHED)),
     Level(3, "Slime Garden",
           (("rect", -4, -3, 8, 7),),
           (("o", -3, 2), ("o", 3, 2), ("o", 0, -3)),
-          ((EnemyKind.IDLE, 0, -2), (EnemyKind.PATROL, 0, 2)),
+          ((EnemyType.SLIME, 0, -2), (EnemyType.DRIFTER, 0, 2)),
           (Structure.PIT, Structure.CRYSTAL_POOL)),
     # --- Crystal Shore: things separated ------------------------------------
     Level(4, "Crystal Shore",
           (("rect", -5, -4, 9, 3), ("rect", -4, 1, 9, 3), ("rect", -1, -1, 2, 1)),
           (("/", 0, -1), ("<", -4, 2), ("-", -4, -4), ("-", 3, -4)),
-          ((EnemyKind.PATROL, -2, -3), (EnemyKind.IDLE, 1, 2)),
+          ((EnemyType.DRIFTER, -2, -3), (EnemyType.SLIME, 1, 2)),
           (Structure.CRYSTAL_POOL, Structure.QUARRY)),
     Level(5, "Crystal Shore",
           (("rect", -5, -4, 10, 2), ("rect", -5, 2, 10, 2), ("rect", -1, -2, 2, 4)),
           (("o", -4, -4), ("o", 3, -4), ("o", -4, 3), ("o", 3, 3)),
-          ((EnemyKind.FLEE, 0, -4), (EnemyKind.PATROL, 0, 3)),
+          ((EnemyType.COWARD, 0, -4), (EnemyType.DRIFTER, 0, 3)),
           (Structure.CRYSTAL_POOL, Structure.SHRINE)),
     Level(6, "Crystal Shore",
           (("rect", -4, -2, 9, 5), ("rect", 0, 4, 2, 2)),
           (("x", 0, 2),),
-          ((EnemyKind.IDLE, 0, 0), (EnemyKind.IDLE, 0, 4)),
+          ((EnemyType.SLIME, 0, 0), (EnemyType.SLIME, 0, 4)),
           (Structure.CRYSTAL_POOL, Structure.MIRROR, Structure.GOLEM)),
     # --- Mirror Halls: vertical play ---------------------------------------
     Level(7, "Mirror Halls",
           (("rect", -4, -4, 8, 3), ("rect", -4, 1, 8, 3),
            ("rect", -4, -1, 1, 2), ("rect", 3, -1, 1, 2)),
           (("^", -4, 2), ("^", 3, 2), ("g", -4, 0), ("-", -4, -4), ("-", 3, -4)),
-          ((EnemyKind.IDLE, 0, -3), (EnemyKind.IDLE, -3, 2)),
+          ((EnemyType.SLIME, 0, -3), (EnemyType.SLIME, -3, 2)),
           (Structure.MIRROR, Structure.VAULT)),
     Level(8, "Mirror Halls",
           (("rect", -2, -4, 4, 9), ("rect", -5, -1, 10, 3)),
           (("o", -5, 0), ("o", 4, 0)),
-          ((EnemyKind.IDLE, 0, -4), (EnemyKind.PATROL, -4, 0),
-           (EnemyKind.ARMOURED, 0, 4)),
+          ((EnemyType.SLIME, 0, -4), (EnemyType.DRIFTER, -4, 0),
+           (EnemyType.BEETLE, 0, 4)),
           (Structure.MIRROR, Structure.LIBRARY)),
     Level(9, "Mirror Halls",
           (("rect", -5, -2, 4, 5), ("rect", -1, -1, 4, 2), ("rect", 3, -2, 4, 5)),
           (("x", 0, -1), ("/", -5, -2), ("/", 6, -2)),
-          ((EnemyKind.FLEE, -4, 0), (EnemyKind.ARMOURED, 0, 0),
-           (EnemyKind.IDLE, 4, 0)),
+          ((EnemyType.COWARD, -4, 0), (EnemyType.BEETLE, 0, 0),
+           (EnemyType.SLIME, 4, 0)),
           (Structure.MIRROR, Structure.PIT, Structure.GOLEM)),
     # --- Deep Pits: holes and buried things --------------------------------
     Level(10, "Deep Pits",
           (("rect", -5, -3, 10, 6), ("hole", -3, -1, 2, 2), ("hole", 1, -1, 2, 2)),
           (("o", -5, 2), ("o", 4, 2)),
-          ((EnemyKind.PATROL, 0, -3), (EnemyKind.IDLE, 5, -3)),
+          ((EnemyType.DRIFTER, 0, -3), (EnemyType.SLIME, 5, -3)),
           (Structure.PIT, Structure.MINT)),
     Level(11, "Deep Pits",
           (("rect", -5, -4, 2, 9), ("rect", -3, -1, 7, 2), ("rect", 3, -4, 2, 9)),
           (("\\", -5, 0), ("/", 4, 0)),
-          ((EnemyKind.IDLE, -5, -4), (EnemyKind.DEVOURER, 0, 0),
-           (EnemyKind.IDLE, 4, 4)),
+          ((EnemyType.SLIME, -5, -4), (EnemyType.MAW, 0, 0),
+           (EnemyType.SLIME, 4, 4)),
           (Structure.PIT, Structure.DEPOT)),
     Level(12, "Deep Pits",
           (("rect", -5, -2, 5, 5), ("rect", 1, -2, 5, 5)),
           (("-", -4, 2), ("-", 4, 2)),
-          ((EnemyKind.DEVOURER, 0, 0), (EnemyKind.IDLE, -3, 0),
-           (EnemyKind.ARMOURED, 3, 0), (EnemyKind.DEVOURER, 5, 3)),
+          ((EnemyType.MAW, 0, 0), (EnemyType.SLIME, -3, 0),
+           (EnemyType.BEETLE, 3, 0), (EnemyType.MAW, 5, 3)),
           (Structure.PIT, Structure.CRYSTAL_POOL, Structure.GOLEM)),
     # --- The Cold Field: ice, shelves, stairs -------------------------------
     Level(13, "The Cold Field",
           (("rect", -5, -2, 11, 5), ("hole", -4, -2, 2, 2), ("hole", 2, 1, 2, 2)),
           (("~", -3, 2), ("~", -2, 2), ("~", -1, 2), ("~", 1, 2),
            ("-", -5, 0), ("-", 5, 0)),
-          ((EnemyKind.FLEE, -4, 0), (EnemyKind.ARMOURED, 0, 0),
-           (EnemyKind.IDLE, 4, 2)),
+          ((EnemyType.COWARD, -4, 0), (EnemyType.BEETLE, 0, 0),
+           (EnemyType.SLIME, 4, 2)),
           (Structure.CRYSTAL_POOL, Structure.MIRROR, Structure.CABINET)),
     Level(14, "The Cold Field",
           (("rect", -5, 2, 10, 2), ("rect", -5, 0, 4, 2), ("rect", -2, -2, 4, 2),
            ("rect", 1, -4, 4, 2), ("rect", 4, -2, 2, 4)),
           (("/", -5, 0), ("/", -2, -2), ("/", 1, -4), ("~", 1, 2), ("~", 3, 2)),
-          ((EnemyKind.IDLE, 3, -4), (EnemyKind.PATROL, -3, 2)),
+          ((EnemyType.SLIME, 3, -4), (EnemyType.DRIFTER, -3, 2)),
           (Structure.CRYSTAL_POOL, Structure.WORKBENCH)),
     Level(15, "The Cold Field",
           (("rect", -5, -4, 10, 8), ("hole", -3, -2, 6, 4)),
           (("~", -2, -4), ("~", 2, -4), ("~", -2, 3), ("~", 2, 3)),
-          ((EnemyKind.PATROL, -4, 0), (EnemyKind.ARMOURED, 0, -4),
-           (EnemyKind.FLEE, 4, 0)),
+          ((EnemyType.DRIFTER, -4, 0), (EnemyType.BEETLE, 0, -4),
+           (EnemyType.COWARD, 4, 0)),
           (Structure.MIRROR, Structure.RIFT)),
     # --- Hollow Spire: tall things -----------------------------------------
     Level(16, "Hollow Spire",
           (("rect", -2, -5, 5, 11),),
           (("-", -2, -3), ("-", 2, -1), ("-", -2, 1), ("-", 2, 3), ("^", 0, 4)),
-          ((EnemyKind.IDLE, 0, -5), (EnemyKind.ARMOURED, 0, 0),
-           (EnemyKind.DEVOURER, 0, 5)),
+          ((EnemyType.SLIME, 0, -5), (EnemyType.BEETLE, 0, 0),
+           (EnemyType.MAW, 0, 5)),
           (Structure.PIT, Structure.MIRROR, Structure.GOLEM)),
     Level(17, "Hollow Spire",
           (("rect", -5, -4, 3, 3), ("rect", 3, -4, 3, 3),
@@ -6440,60 +7080,60 @@ LEVELS = (
            ("rect", 0, -3, 1, 1), ("rect", -2, -3, 5, 1), ("rect", 0, 3, 1, 1),
            ("rect", -2, 3, 5, 1), ("rect", 0, 0, 1, 1)),
           (("o", -4, -2), ("o", 4, -2), ("o", -4, 2), ("o", 4, 2)),
-          ((EnemyKind.ARMOURED, -4, -4), (EnemyKind.PATROL, 4, -4),
-           (EnemyKind.FLEE, -4, 3), (EnemyKind.IDLE, 4, 3),
-           (EnemyKind.DEVOURER, 0, 0)),
+          ((EnemyType.BEETLE, -4, -4), (EnemyType.DRIFTER, 4, -4),
+           (EnemyType.COWARD, -4, 3), (EnemyType.SLIME, 4, 3),
+           (EnemyType.MAW, 0, 0)),
           (Structure.PIT, Structure.CRYSTAL_POOL, Structure.SHED)),
     Level(18, "Hollow Spire",
           (("rect", -4, -3, 9, 6), ("hole", -2, -1, 2, 2)),
           (("k", -4, -3), ("l", 0, 1)),
-          ((EnemyKind.DEVOURER, 0, 2), (EnemyKind.PATROL, -3, 0)),
+          ((EnemyType.MAW, 0, 2), (EnemyType.DRIFTER, -3, 0)),
           (Structure.PIT, Structure.MIRROR, Structure.GOLEM, Structure.QUARRY)),
     # --- Glass Cathedral: naves, columns, rings ----------------------------
     Level(19, "Glass Cathedral",
           (("rect", -5, 1, 10, 3), ("rect", -5, -4, 10, 2),
            ("rect", -4, -2, 1, 3), ("rect", 3, -2, 1, 3)),
           (("o", -5, -4), ("o", 4, -4), ("^", -4, 2), ("^", 3, 2)),
-          ((EnemyKind.ARMOURED, -4, -4), (EnemyKind.PATROL, 0, 1),
-           (EnemyKind.IDLE, 4, 2)),
+          ((EnemyType.BEETLE, -4, -4), (EnemyType.DRIFTER, 0, 1),
+           (EnemyType.SLIME, 4, 2)),
           (Structure.MIRROR, Structure.CRYSTAL_POOL)),
     Level(20, "Glass Cathedral",
           (("rect", -5, -2, 5, 5), ("rect", 1, -3, 3, 3), ("rect", 0, 3, 3, 3),
            ("rect", 4, 1, 2, 2)),
           (("x", -3, 0), ("x", 2, -3), ("x", 1, 3), ("v", 4, 1)),
-          ((EnemyKind.IDLE, -4, 0), (EnemyKind.ARMOURED, 2, -2),
-           (EnemyKind.FLEE, 1, 4)),
+          ((EnemyType.SLIME, -4, 0), (EnemyType.BEETLE, 2, -2),
+           (EnemyType.COWARD, 1, 4)),
           (Structure.MIRROR, Structure.SHRINE, Structure.VAULT)),
     Level(21, "Glass Cathedral",
           (("rect", -5, -4, 10, 2), ("rect", -5, -2, 2, 6), ("rect", 3, -2, 2, 6),
            ("rect", -1, 4, 4, 1)),
           (("^", -4, -1), ("^", 4, 2)),
-          ((EnemyKind.IDLE, 0, -4), (EnemyKind.PATROL, -4, 0),
-           (EnemyKind.FLEE, 4, 1), (EnemyKind.ARMOURED, 0, 4)),
+          ((EnemyType.SLIME, 0, -4), (EnemyType.DRIFTER, -4, 0),
+           (EnemyType.COWARD, 4, 1), (EnemyType.BEETLE, 0, 4)),
           (Structure.PIT, Structure.MIRROR, Structure.GOLEM)),
     # --- The Last Marble: the big finishes ---------------------------------
     Level(22, "The Last Marble",
           (("rect", -5, -2, 11, 5),),
           (("w", -3, -2), ("w", 3, -2), ("w", -3, 2), ("w", 3, 2),
            ("o", -5, 0), ("o", 5, 0)),
-          ((EnemyKind.ARMOURED, -4, 0), (EnemyKind.FLEE, 4, 0),
-           (EnemyKind.PATROL, 0, -2), (EnemyKind.IDLE, 0, 2),
-           (EnemyKind.DEVOURER, 0, 0)),
+          ((EnemyType.BEETLE, -4, 0), (EnemyType.COWARD, 4, 0),
+           (EnemyType.DRIFTER, 0, -2), (EnemyType.SLIME, 0, 2),
+           (EnemyType.MAW, 0, 0)),
           (Structure.PIT, Structure.CRYSTAL_POOL, Structure.MIRROR, Structure.GOLEM)),
     Level(23, "The Last Marble",
           (("rect", -4, -4, 8, 3), ("rect", -4, 2, 8, 3), ("rect", -1, -1, 2, 3)),
           (("^", -3, 2), ("^", 2, 2), (">", -4, 3), ("t", 0, 1)),
-          ((EnemyKind.ARMOURED, -3, -3), (EnemyKind.PATROL, 2, -3),
-           (EnemyKind.DEVOURER, 0, 3)),
+          ((EnemyType.BEETLE, -3, -3), (EnemyType.DRIFTER, 2, -3),
+           (EnemyType.MAW, 0, 3)),
           (Structure.CRYSTAL_POOL, Structure.MIRROR, Structure.GOLEM,
            Structure.LIBRARY)),
     Level(24, "The Last Marble",
           (("rect", -5, -2, 10, 5), ("rect", -2, -5, 2, 2), ("rect", 2, 4, 2, 2)),
           (("o", -5, -2), ("o", 4, 1), ("^", 0, 2), ("x", -5, 2)),
-          ((EnemyKind.DEVOURER, 0, 0), (EnemyKind.ARMOURED, -4, -2),
-           (EnemyKind.ARMOURED, 4, 2), (EnemyKind.FLEE, -4, 2),
-           (EnemyKind.FLEE, 4, -2), (EnemyKind.IDLE, -2, -5),
-           (EnemyKind.IDLE, 2, 4), (EnemyKind.PATROL, 0, -2)),
+          ((EnemyType.MAW, 0, 0), (EnemyType.BEETLE, -4, -2),
+           (EnemyType.BEETLE, 4, 2), (EnemyType.COWARD, -4, 2),
+           (EnemyType.COWARD, 4, -2), (EnemyType.SLIME, -2, -5),
+           (EnemyType.SLIME, 2, 4), (EnemyType.DRIFTER, 0, -2)),
           (Structure.PIT, Structure.CRYSTAL_POOL, Structure.MIRROR,
            Structure.GOLEM, Structure.QUARRY, Structure.SHRINE,
            Structure.VAULT, Structure.WORKBENCH, Structure.DEPOT,

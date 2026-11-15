@@ -3462,7 +3462,7 @@ class ShopTests(GameTestCase):
 
 
 class EarthquakeTests(GameTestCase):
-    """Earthquake: every magnitude the SHOP rolls comes out 10% higher."""
+    """Earthquake: every magnitude a PACK deals comes out 10% higher."""
 
     def _own_earthquake(self):
         self.game.cards.append(main.CardItem(main.Card.EARTHQUAKE, 38))
@@ -3497,7 +3497,7 @@ class EarthquakeTests(GameTestCase):
         self.assertIn("10%", main.Card.description(main.Card.EARTHQUAKE))
         self.assertIn(main.Card.EARTHQUAKE, main.Card.COLORS)
         self.assertIn(main.Card.EARTHQUAKE, main.Card.GLYPHS)
-        # A passive utility card like Coupon's: the shop owns the mechanic and
+        # A passive utility card like Coupon's: the roller owns the mechanic and
         # reads the card, so it is neither grouped nor measured.
         self.assertIsNone(components.match_group_card_meta(main.Card.EARTHQUAKE))
         self.assertIsNone(components.card_scorer(main.Card.EARTHQUAKE))

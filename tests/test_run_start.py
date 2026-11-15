@@ -42,7 +42,7 @@ class RunStartCase(GameTestCase):
             for item in game.shop.items
             if getattr(item, "is_level_structure", False))
         enemies = sorted(
-            (cell, block.kind)
+            (cell, block.enemy_type)
             for cell, block in game.grid.items()
             if getattr(block, "is_enemy", False))
         return props, structures, enemies
@@ -68,6 +68,8 @@ class MarbleLifetimeTests(RunStartCase):
     def test_pressing_t_releases_exactly_one_marble(self):
         self._start_block()
 
+        # A roll starts from a marble the player dragged into the hole.
+        self.game._load_hole_marble(0)
         self._press(main.pygame.K_t)
 
         self.assertTrue(self.game.run_active)
@@ -75,6 +77,7 @@ class MarbleLifetimeTests(RunStartCase):
 
     def test_pressing_r_takes_the_marble_away(self):
         self._start_block()
+        self.game._load_hole_marble(0)
         self._press(main.pygame.K_t)
         self.assertEqual(len(self.game.marbles), 1)
 
@@ -89,12 +92,16 @@ class MarbleLifetimeTests(RunStartCase):
         # The run that was just played still shows where it ended; it is the
         # NEXT run that starts without one (see _cycle_deck).
         self._start_block()
+        self.game._load_hole_marble(0)
         self._press(main.pygame.K_t)
         marble = self.game.marbles[0]
         marble.finished = True
         self.game.run_time = main.TIME_IDEAL
         self.game.score_chips = 0
         self.game.score_mult = 1
+        # The tray is empty, so this roll is the run's last one and coming home
+        # ends the run (see Game._end_roll).
+        self._out_of_marbles()
         self.game._handle_block_contacts([])
 
         self.assertTrue(self.game.awaiting_after_run)
@@ -139,6 +146,7 @@ class LevelLoadedBeforehandTests(RunStartCase):
         self._start_block()
         before = self._level_layout(g)
 
+        g._load_hole_marble(0)
         self._press(main.pygame.K_t)
 
         self.assertTrue(g.run_active)
@@ -169,14 +177,14 @@ class LevelLoadedBeforehandTests(RunStartCase):
         enemy = g.live_enemies()[0]
         cell = (enemy.x, enemy.y)
         enemy.hp = 1
-        enemy.float_x += 12.0          # a patroller that has slid along its row
+        enemy.float_x += 12.0          # a drifter that has slid along its row
 
         g.reset_run()
 
         back = g.grid.get(cell)
         self.assertIsNotNone(back)
         self.assertTrue(back.is_enemy)
-        self.assertEqual(back.kind, enemy.kind)
+        self.assertEqual(back.enemy_type, enemy.enemy_type)
         self.assertEqual(back.hp, back.max_hp)
         self.assertEqual(back.float_x, float(back.home_x))
 

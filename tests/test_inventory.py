@@ -231,13 +231,14 @@ class BoardInventoryTests(GameTestCase):
         self.assertEqual(fresh.item_cell(loaded[0]), cell)
 
 
-    def test_the_card_cap_still_refuses_a_card(self):
-        # A card lies on a board square, but how MANY cards the player may own
-        # is still the card cap (Essence and Inaction move it).
-        for i in range(self.game.max_cards):
-            self.game.cards.append(main.CardItem(main.Card.COUPON + i, 40))
+    def test_the_card_area_takes_any_number_of_cards(self):
+        # User request: "make the player able to have any number of cards": a
+        # card still lies on a board square, and nothing caps how many of them
+        # the player may own, so a pack's card is never withheld.
+        for _ in range(main.MAX_CARDS + 4):
+            self.game.cards.append(main.CardItem(main.Card.GARDEN, 40))
         extra = main.CardItem(main.Card.MARKET, 40)
 
         self.game._receive_pack_item(extra)
 
-        self.assertNotIn(extra, self.game.cards)
+        self.assertIn(extra, self.game.cards)

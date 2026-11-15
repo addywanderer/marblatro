@@ -44,6 +44,7 @@ GRID_SIZE = _card_source.GRID_SIZE
 GRID_WIDTH = _card_source.GRID_WIDTH
 MARBLE_BOX_COORDS = _card_source.MARBLE_BOX_COORDS
 MARBLE_RADIUS = _card_source.MARBLE_RADIUS
+MAX_CARDS = _card_source.MAX_CARDS
 ORANGE = _card_source.ORANGE
 QUICK_SCALE = _card_source.QUICK_SCALE
 RED = _card_source.RED
@@ -456,8 +457,10 @@ def plain_rect_count(game):
 def stencil_units(game):
     """Stencil's unit count: one per card slot no OTHER card is filling.
 
-    The area's size is Game.max_cards (the Essence card takes a slot away from
-    the whole area, itself included) and a slot counts when the card in it is
+    The area it reads is MAX_CARDS, the FIVE slots its rule was written against —
+    not Game.max_cards, which is unlimited now (user request: "make the player
+    able to have any number of cards"): a Stencil counting an endless area would
+    multiply the score by an endless number. A slot counts when the card in it is
     not a Stencil, so the Stencil's OWN slot is one of them: alone in a
     five-slot area there are five such slots, which is the x5 the card
     promises. TWO Stencils each read the same number, so a second copy
@@ -471,7 +474,7 @@ def stencil_units(game):
     units, no payoff, no particle — exactly what Island does with no groups.
     """
     others = sum(1 for card in game.cards if card.value != Card.STENCIL)
-    return max(0, game.max_cards - others - 1)
+    return max(0, MAX_CARDS - others - 1)
 
 
 def board_sell_total(game):

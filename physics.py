@@ -141,6 +141,16 @@ class PhysicsEngine:
         # like real life. Heavier marbles (the Singularity boss) still fall
         # faster as their mass grows.
         gravity_force = self.gravity_dir * GRAVITY * max(1.0, marble.mass)
+        float_left = getattr(marble, "float_timer", 0.0)
+        if float_left > 0:
+            marble.float_timer = max(0.0, float_left - dt)
+        if getattr(marble, "no_gravity", False) and float_left > 0:
+            # The Antigravity Ball: nothing pulls it while its field lasts. It
+            # keeps whatever velocity it was thrown with and drifts until
+            # something else moves it — a Gravity block, a push, or a bounce —
+            # and once the field wears off it falls like any other marble (user
+            # request: "antigravity ball: gravity does not affect this ball").
+            gravity_force = np.array([0.0, 0.0])
         # The dead-zone trial triples gravity while the marble is in the bottom
         # third of the board's playable region.
         if getattr(marble, "dead_zone", False):
@@ -254,8 +264,17 @@ class PhysicsEngine:
         before_move = marble.position.copy()
         if phased:
             # Phasing: move with no blocks at all, so the marble passes through
-            # every block (it is still kept inside the marble box).
-            self.move_with_collision(marble, [], dt)
+            # every block (it is still kept inside the marble box) — EXCEPT the
+            # two a roll cannot do without. The Finish stays solid, because a
+            # roll ends when its marble touches it and passing through would
+            # leave the run active with a marble that can never come home (the
+            # Ghost Ball starts phased and would drop straight past it). An ENEMY
+            # stays solid too: a marble's blow is the only way a level is won, so
+            # phasing past a fight would make the marble a spectator.
+            self.move_with_collision(
+                marble,
+                [b for b in blocks
+                 if b.scorer == Scorer.FINISH or b.is_enemy], dt)
         else:
             self.move_with_collision(marble, blocks, dt)
         # Fragile blocks shatter once a marble touches them and then leaves: on

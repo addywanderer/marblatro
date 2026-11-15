@@ -183,8 +183,15 @@ class EndingMixin:
         on to the next level by pressing Y, but then the level will count as
         lost. 3 lost levels means the player loses the game"). R rewinds the
         give-up like any other lost run (see _retry_run).
+
+        "Any time" includes BETWEEN a run's rolls: while no marble is in flight
+        the level is still the level, so the give-up has to answer there too
+        rather than only while a marble is flying (user report: "I can't press y
+        to continue to the next run" — the build phase after a roll had nothing
+        for Y to do). Only a run that is already awaiting its RETRY/CONTINUE
+        choice, or a game that is over, has nothing to give up.
         """
-        if not self.run_active or self.awaiting_after_run:
+        if self.awaiting_after_run or self.game_over:
             return False
         self.marbles = []
         self.run_active = False
@@ -506,34 +513,42 @@ class EndingMixin:
             self._set_shop_message("Not enough dice")
 
     def _retry_run(self):
-        """Undo the completed run so the game acts as if it had not been played."""
-        # True only when a FINISHED run is waiting for its RETRY/CONTINUE
-        # choice — a real retry. The save/quit/menu paths also call this while
-        # the player is still BUILDING (nothing to undo), so the run-scoped
-        # rollbacks below must not take anything permanent with them.
-        retrying = self.awaiting_after_run
-        if retrying:
-            # Undoing a run sounds like resetting it.
-            sounds.play_reset()
-            # The finished run's own records are taken back here — and ONLY
-            # here, because every one of them is still standing during the
-            # build phase after a CONTINUE: the save (P), quit and MAIN MENU
-            # paths all call this too, and must not delete a committed run's
-            # result, its win/loss, or the cash award already in the wallet.
-            if self.run_results:
-                self.run_results.pop()
-            if self.run_cleared:
-                self.runs_cleared = max(0, self.runs_cleared - 1)
-            else:
-                self.failed_runs = max(0, self.failed_runs - 1)
-            self.cash -= self.last_run_cash_gained
-            self.last_run_cash_gained = 0
-            # The breakdown describes the run that was just undone, so it goes
-            # too (the readout falls back to its "no run finished yet" note).
-            self.last_run_cash_breakdown = {}
-            # Wrecking Ball: retrying the run discards the gains it earned
-            # (they only become permanent after a run).
-            self._reset_wrecking_run_gain()
+        """Undo the completed run so the game acts as if it had not been played.
+
+        Only a FINISHED run waiting for its RETRY/CONTINUE choice is undone. The
+        save (P), quit, MAIN MENU and AUTOSAVE paths call this too — to leave a
+        finished run out of the save — but with nothing awaiting there is nothing
+        to undo, and the call does NOTHING. That matters now that a run is rolled
+        more than once (see Game.start_roll): the phase between its rolls is the
+        build phase, so a reset here would take the run's banked score, its
+        damaged enemies, its spent marbles and its resource gains away in the
+        middle of a perfectly good run — which is exactly what the 30-second
+        autosave used to do (user report: "when the game autosaves, it resets the
+        run").
+        """
+        if not self.awaiting_after_run:
+            return
+        # Undoing a run sounds like resetting it.
+        sounds.play_reset()
+        # The finished run's own records are taken back here, and only for the
+        # run that is awaiting its choice: the save (P), quit and MAIN MENU paths
+        # reach this code too, and a run that CONTINUE already COMMITTED keeps
+        # its result, its win/loss and the cash already in the wallet (they are
+        # protected by the check above, not by this block).
+        if self.run_results:
+            self.run_results.pop()
+        if self.run_cleared:
+            self.runs_cleared = max(0, self.runs_cleared - 1)
+        else:
+            self.failed_runs = max(0, self.failed_runs - 1)
+        self.cash -= self.last_run_cash_gained
+        self.last_run_cash_gained = 0
+        # The breakdown describes the run that was just undone, so it goes too
+        # (the readout falls back to its "no run finished yet" note).
+        self.last_run_cash_breakdown = {}
+        # Wrecking Ball: retrying the run discards the gains it earned (they only
+        # become permanent after a run).
+        self._reset_wrecking_run_gain()
         # Resource points: a retry is a full do-over, so this run's pending
         # gains AND every point banked from earlier runs are reset to zero
         # (a NEW run keeps the bank — see _commit_resource_points). Rewards
@@ -543,24 +558,19 @@ class EndingMixin:
         self.rubble_run_gain = 0
         self.idea_run_gain = 0
         self.option_run_gain = 0
-        if retrying:
-            self.shred_points = 0
-            self.rubble_points = 0
-            self.idea_points = 0
-            self.option_points = 0
-            # Free rerolls banked by Fresh hits are per-run resources too, but
-            # only the ones THIS RUN granted are taken back: rerolls banked by
-            # earlier runs are not the retried run's to lose. (Spending is not
-            # un-spent — the count just can't go below zero.)
-            self.free_rerolls = max(0, self.free_rerolls - self.free_rerolls_run_gain)
+        self.shred_points = 0
+        self.rubble_points = 0
+        self.idea_points = 0
+        self.option_points = 0
+        # Free rerolls banked by Fresh hits are per-run resources too, but only
+        # the ones THIS RUN granted are taken back: rerolls banked by earlier
+        # runs are not the retried run's to lose. (Spending is not un-spent — the
+        # count just can't go below zero.)
+        self.free_rerolls = max(0, self.free_rerolls - self.free_rerolls_run_gain)
         self.free_rerolls_run_gain = 0
         # The Reroll cards the retried run dealt go back with it (see
-        # _spawn_reroll_cards); any other path through here keeps them, because
-        # a run that was CONTINUE'd earned them.
-        if retrying:
-            self._take_back_run_rerolls()
-        else:
-            self.reroll_cards_run_gain = []
+        # _spawn_reroll_cards).
+        self._take_back_run_rerolls()
         # The inventory slots the retried run's Packed blocks won go back too
         # (see reset_run), so only slots a kept run earned stay won.
         self.inventory_slots_won = max(0, self.inventory_slots_won
@@ -585,9 +595,18 @@ class EndingMixin:
         self.run_complete = False
         self.run_cleared = False
         # Redoing the run re-applies the same trial, back in the build phase:
-        # the run that was undone takes its marble with it (see _discard_run).
+        # the run that was undone takes its marble with it (see _discard_run) —
+        # and every marble it rolled goes back to the tray, because a run that
+        # was undone never happened. `reset_run` spends nothing (only start_roll
+        # does), so the list it clears is the one read out here first.
+        spent = list(getattr(self, "roll_marbles_spent", []))
         self.reset_run(False)
         self._discard_run()
+        self.marbles_owned.extend(spent)
+        self.roll_marbles_spent = []
+        # The marble in the HOLE was never rolled, so it stays loaded: the player
+        # dragged it there, and a retry does not undo their hand.
+        self.sync_marble_box()
 
     def upgrade_card_rect(self, index):
         """The screen rect for an upgrade card (index 0..2) on the UPGRADES tab."""
@@ -617,33 +636,16 @@ class EndingMixin:
         button_w, button_h, gap = 280, 60, 10
         return pygame.Rect(30, 280 + index * (button_h + gap), button_w, button_h)
 
-    def marble_card_rect(self, index):
-        """The screen rect for a marble-type card (index into MarbleType.ORDER)
-        on the marble-selection screen.
-
-        The cards stack from a fixed top edge and are sized so every type fits
-        above the BACK button row (the toggle sits below it).
-        """
-        n = max(1, len(MarbleType.ORDER))
-        card_w = 520
-        gap = 6
-        top = 196
-        bottom_limit = MARBLE_BACK_BUTTON_RECT.top - 16
-        card_h = int((bottom_limit - top - (n - 1) * gap) / n)
-        x = (SCREEN_WIDTH - card_w) // 2
-        y = top + index * (card_h + gap)
-        return pygame.Rect(x, y, card_w, card_h)
-
     def _marble_preview(self, marble_type):
-        """A throwaway marble set up to preview a type on the selection screen."""
+        """A throwaway marble set up to preview a type on the selection screen.
+
+        It is set up by the SAME table the game plays with (see
+        marble._configure_marble_type), so a preview wears its type's own art and
+        colours — which is what makes the reference list readable.
+        """
         preview = Marble(0, 0)
-        preview.marble_type = marble_type
-        if marble_type == MarbleType.RUBBER_BALL:
-            preview.color = RUBBER_BALL_COLORS[0]
-            preview.color2 = RUBBER_BALL_COLORS[1]
-        elif marble_type == MarbleType.PING_PONG:
-            preview.color = PING_PONG_COLORS[0]
-            preview.color2 = PING_PONG_COLORS[1]
+        _configure_marble_type(preview, marble_type)
+        preview.phase_timer = 0.0     # a preview is not phasing anywhere
         preview.velocity = np.array([0.0, 0.0])
         preview.spin_angle = 0.0
         return preview

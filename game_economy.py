@@ -76,6 +76,7 @@ from items import (
     BlockItem,
     CardItem,
     ItemPack,
+    MarbleItem,
     ResourceOption,
     ScorerToken,
     CashBreakdown,
@@ -123,6 +124,14 @@ class EconomyMixin:
         # energy is spent on and when it comes back (see ui.draw_energy_bar).
         if ui.energy_bar_rect(self).collidepoint(pos):
             return ENERGY_READOUT, "energy"
+        # The marble BOX and its hole are readouts too: hovering a marble says
+        # what it rolls like and what tier deals it (user request: the box is
+        # where the save's marbles live now).
+        box_index = self.marble_at(pos)
+        if box_index is not None and box_index < len(self.marbles_owned):
+            return MarbleItem(self.marbles_owned[box_index]), "tray"
+        if ui.MARBLE_HOLE_RECT.collidepoint(pos) and self.hole_marble is not None:
+            return MarbleItem(self.hole_marble), "tray"
         item = self.shop.item_at(pos)
         if item is not None:
             return item, "shop"
@@ -166,50 +175,53 @@ class EconomyMixin:
                 f"(a free ${self._inflated(ACTION_UPGRADE_COST)})")
 
     def _clip_shop_locks(self):
-        """Release held shop offers past what the player can hold right now.
+        """Release hoarded structures past what the player can hoard right now.
 
         The cap is the Hoard card count, so it falls when a Hoard is sold or
-        cut by the Card cutter; the offer pinned LAST gives way first, so what
-        the player pinned first is what stays held.
+        cut by the Card cutter; the structure pinned LAST gives way first, so
+        what the player pinned first is what stays hoarded.
         """
         cap = self.shop_lock_cap()
         if len(self.shop.locked) > cap:
             del self.shop.locked[cap:]
 
     def _toggle_shop_lock(self, pos):
-        """Hoard: hold (or release) the shop offer under the mouse.
+        """Hoard: hoard (or release) the structure under the mouse.
 
-        Returns True when the click was this card's business — the offer is now
-        held, or released, or the player is told why it cannot be. Middle-click
-        is this card's alone (user request: right-click BUYS an offer now), so
-        nothing falls through to the board; a middle-click on an EMPTY square
-        simply does nothing.
+        Returns True when the click was this card's business — the structure is
+        now hoarded, or released, or the player is told why it cannot be.
+        Middle-click is this card's alone (user request: right-click BUYS an
+        offer now), so nothing falls through to the board; a middle-click on an
+        EMPTY square simply does nothing. A hoarded structure is the one no card
+        pulls down at random (see Game.is_hoarded / takeable_structures).
         """
         item = self.shop.item_at(pos)
         if item is None:
             return False
         self._clip_shop_locks()
-        slot = self.shop.slot_key(item)
+        slot = self.hold_key(item)
+        if slot is None:
+            return False
         if slot in self.shop.locked:
             self.shop.locked.remove(slot)
             self._set_shop_message(
-                f"Released {item.name} — the next refresh may change it")
+                f"Released {item.name} — a card may pull it down again")
             return True
         cap = self.shop_lock_cap()
         if cap <= 0:
             self._set_shop_message(
-                "Hoard holds a shop offer in place through a refresh — "
+                "Hoard pins a structure so no card pulls it down at random — "
                 "you do not own it")
             return True
         if len(self.shop.locked) >= cap:
             self._set_shop_message(
-                f"Hoard is already holding {cap} offer"
+                f"Hoard is already holding {cap} structure"
                 f"{'' if cap == 1 else 's'} — release one first")
             return True
         self.shop.locked.append(slot)
         self._set_shop_message(
-            f"Holding {item.name} ({len(self.shop.locked)}/{cap}) — it stays "
-            "on the board through the next refresh")
+            f"Hoarding {item.name} ({len(self.shop.locked)}/{cap}) — no card "
+            "will pull it down at random")
         sounds.play_mech()
         return True
 
@@ -346,13 +358,10 @@ class EconomyMixin:
         """
         if self.active_trial != Trial.SLIM_PICKINGS:
             return
-        # A held offer is left alone: Hoard's whole promise is that the offer it
-        # holds stays put, and this trim runs right after every reroll — the
-        # exact moment a held offer would otherwise vanish.
-        # A structure the LEVEL put out is not a shelf option: trimming it took
-        # the run's own structures off the board.
+        # A hoarded offer is left alone, and so is a structure the LEVEL put out:
+        # trimming that one took the run's own structures off the board.
         free = [item for item in self.shop.items
-                if self.shop.slot_key(item) not in self.shop.locked
+                if not self.is_hoarded(item)
                 and not getattr(item, "is_level_structure", False)]
         if len(free) > 2:
             for item in random.sample(free, 2):
@@ -510,6 +519,10 @@ class EconomyMixin:
             value = random.choice(pool)
             item = Component.scorer_component(value, amount=roll_scorer_amount(value))
         self.toolbox.add(item)
+        # A conversion hands a part over just as a pack does, so it is revealed
+        # in the collection here too: without this, a part the player only ever
+        # got from Shreds/Rubble/Ideas stayed "???" for good.
+        self._discover_component(kind, value)
         self._set_shop_message(f"Converted a component: {item.name}")
         sounds.play_coin()
         return True
@@ -574,7 +587,7 @@ class EconomyMixin:
             return False
         value = random.choice(Action.ORDER)
         item = ActionItem(value, Action.PRICES.get(value, 60),
-                          version=rolling.random_action_version())
+                          version=rolling.random_action_version(value))
         self._adopt_action(item)
         self._discover_action(value)
         self._set_shop_message(f"Converted an action: {self._item_name(item)}")
@@ -683,7 +696,19 @@ class EconomyMixin:
     def _disassemble_block(self):
         """Break the selected block back into its parts (for a fee).
 
-        Works on a toolbox block or a block placed in the marble box (the F key).
+        Works on a toolbox block or a block placed in the marble box, and on the
+        LEVEL's enemies too (user request: "the player should be able to select
+        enemies just like normal blocks and disassemble them or move them at
+        will"). It is reached by the **F** key (see Game.handle_events) and by S
+        when no parts are assigned to the next block. An enemy's parts include
+        the enemy SCORER, which is what lets the player put it back together — and
+        since a level is only cleared
+        by a marble's blow (user request: "you can only win if the enemy is
+        destroyed, not if it is disassembled. this can only happen when a marble
+        deals damage to it"), the level still OWES that kill: the plan entry is
+        marked settled so no layout pass deals it again, and the debt only shrinks
+        when the rebuilt enemy is destroyed (see Game.spent_enemies /
+        enemies_owed).
         """
         item = self.selected_toolbox_item
         if item is None or not isinstance(item, (Block, BlockItem)):
@@ -702,14 +727,24 @@ class EconomyMixin:
             return
         parts = self._block_parts(item)
         in_toolbox = item in self.toolbox.items
+        is_enemy = self.is_enemy_item(item)
         # Remove the block (from the grid if it was placed, else the toolbox).
         if isinstance(item, Block):
             self.grid.pop((item.x, item.y), None)
             if item.scorer == Scorer.START:
                 self.marbles = [m for m in self.marbles if getattr(m, "start_block", None) is not item]
+            if is_enemy:
+                # The entry this enemy stood for is settled: the parts in the
+                # player's hands are the only way it comes back. It is settled as
+                # STRIPPED rather than merely defeated, so resetting the run does
+                # not deal the foe again behind the parts it just handed over (see
+                # Game._restore_enemy_cast).
+                index = getattr(item, "plan_index", None)
+                if index is not None:
+                    self.spent_enemies.add(index)
+                    self.stripped_enemies.add(index)
             # The block is parts now, so the item it was built from is gone too
             # (see _release_block_item) — a block and its item are one existence.
-            self._forget_item(item)
             self._release_block_item(item)
         elif in_toolbox:
             self.toolbox.remove(item)
@@ -723,7 +758,13 @@ class EconomyMixin:
         # The block is parts now, so its own switch goes off; every other item
         # keeps the state the player left it in.
         self._forget_item(item)
-        self._set_shop_message(f"Disassembled {name} (${cost})")
+        if is_enemy:
+            owed = self.enemies_owed()
+            self._set_shop_message(
+                f"Disassembled {name} (${cost}) — it must be rebuilt and "
+                f"destroyed: {owed} foe{'' if owed == 1 else 's'} still owed")
+        else:
+            self._set_shop_message(f"Disassembled {name} (${cost})")
         sounds.play_mech()
 
     def _discard_item(self, item):
@@ -738,6 +779,11 @@ class EconomyMixin:
         Returns True when the item is gone.
         """
         if item is None:
+            return False
+        if self.is_enemy_item(item):
+            # The level's enemies are not the player's items, so nothing that
+            # throws an item away may touch one (user request: "they cannot be
+            # destroyed by cards that can destroy the player's own items").
             return False
         if isinstance(item, Block):
             block = self.grid.pop((item.x, item.y), item)
@@ -864,9 +910,16 @@ class EconomyMixin:
         if item is None:
             return
         # A spare Start/Finish block is a normal good; the LAST one is not (see
-        # _unsellable).
+        # _unsellable). Neither is one of the LEVEL's enemies: it can be taken
+        # apart (F) but never sold, because a sale would leave the level owing a
+        # kill the player no longer has the parts to settle.
         if self._unsellable(item):
-            self._set_shop_message("Your last Start or Finish block can't be sold")
+            if self.is_enemy_item(item):
+                self._set_shop_message(
+                    f"{self._item_name(item)} is one of the level's — "
+                    f"F takes it apart")
+            else:
+                self._set_shop_message("Your last Start or Finish block can't be sold")
             return
         # A card sells for a fraction of its original price. Cards live in the
         # card area (not the toolbox), so they are handled separately here.

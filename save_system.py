@@ -40,16 +40,22 @@ BlockItem = _save_source.BlockItem
 CardItem = _save_source.CardItem
 Component = _save_source.Component
 DEFAULT_DIFFICULTY = _save_source.DEFAULT_DIFFICULTY
+DEFAULT_MODE = _save_source.DEFAULT_MODE
 Difficulty = _save_source.Difficulty
 Effect = _save_source.Effect
+Enemy = _save_source.Enemy
 GREEN = _save_source.GREEN
 ItemPack = _save_source.ItemPack
+MarbleItem = _save_source.MarbleItem
+OfferPack = _save_source.OfferPack
+Mode = _save_source.Mode
 PassiveItem = _save_source.PassiveItem
 StructureItem = _save_source.StructureItem
 ToolItem = _save_source.ToolItem
 DECK_DRAW_SIZE = _save_source.DECK_DRAW_SIZE
 MAX_ENERGY = _save_source.MAX_ENERGY
 PORTAL_MAX_ACTIVATIONS = _save_source.PORTAL_MAX_ACTIVATIONS
+MARBLE_START_COUNT = _save_source.MARBLE_START_COUNT
 REQUIRED_SCORES = _save_source.REQUIRED_SCORES
 ResourceOption = _save_source.ResourceOption
 ROUND_COUNT = _save_source.ROUND_COUNT
@@ -206,6 +212,14 @@ def _serialize_item_fields(item):
             "resale_price": getattr(item, "resale_price", None),
             # This run's RANDOM/LUCKY outcome, so loading cannot reroll it.
             "random_rolls": _serialize_random_rolls(item),
+            # An enemy the PLAYER built (a disassembled one put back together) is
+            # a block like any other, and its fight has to survive the save: which
+            # roster entry it is, and how much of its health is left.
+            "enemy_type": (int(item.enemy_type)
+                           if getattr(item, "enemy_type", None) is not None else None),
+            "enemy_hp": float(item.hp) if getattr(item, "hp", None) is not None else None,
+            "enemy_max_hp": (float(item.max_hp)
+                             if getattr(item, "max_hp", None) is not None else None),
         }
     kind = getattr(item, "kind", None)
     if kind == "block":
@@ -333,15 +347,29 @@ def _serialize_item_as_item(item):
         # Game.open_pack), so one branch covers both.
         return {
             "kind": "pack",
-            "pack_type": int(item.pack_type),
+            # A shelf pack's type is a components.Pack constant; a BALL or MARBLE
+            # pack's is one of the marker strings (see items.OfferPack), which is
+            # stored as it is so the load hands it back unchanged.
+            "pack_type": (item.pack_type if isinstance(item.pack_type, str)
+                          else int(item.pack_type)),
             "size": int(item.size),
             "keep": int(item.keep),
             "kept": int(item.kept),
             "price": int(item.price),
+            "rarity": getattr(item, "rarity", None),
             "col": item.col, "row": item.row,
             "board_cell": _serialize_board_cell(item),
             "name": item.name,
             "options": [_serialize_item(option) for option in item.options],
+        }
+    if kind == "marble":
+        # A marble pack's option: the marble's TYPE and the copies one pick
+        # hands over (see items.MarbleItem).
+        return {
+            "kind": "marble",
+            "value": int(item.value),
+            "amount": int(item.amount),
+            "name": item.name,
         }
     # A save written while the Board Unit was still a shelf offer. It is a
     # top-bar button now (see BOARD_UNIT_BUTTON_RECT), so the offer is dropped
@@ -407,6 +435,19 @@ def _deserialize_item_kind(data):
         return ResourceOption(data["scorer"], data.get("amount", 0),
                               data.get("points", 0))
     if data["kind"] == "pack":
+        pack_type = data["pack_type"]
+        if isinstance(pack_type, str):
+            # A BALL or MARBLE pack (see items.OfferPack): its options are packs
+            # and marbles, not the shelf's goods.
+            return _restore_board_cell(
+                OfferPack(pack_type,
+                          [_deserialize_item(option)
+                           for option in data.get("options", [])],
+                          data.get("name", "Pack"),
+                          data.get("price", 0),
+                          keep=data.get("keep", 1),
+                          kept=data.get("kept", 0),
+                          rarity=data.get("rarity")), data)
         return _restore_board_cell(
             ItemPack(data["pack_type"], data["size"],
                      [_deserialize_item(option)
@@ -415,6 +456,8 @@ def _deserialize_item_kind(data):
                      col=data.get("col", 0), row=data.get("row", 0),
                      keep=data.get("keep"),
                      kept=data.get("kept", 0)), data)
+    if data["kind"] == "marble":
+        return MarbleItem(data.get("value", 0), data.get("amount", 1))
     if data["kind"] == "card":
         return _restore_random_rolls(
             _restore_board_cell(
@@ -445,6 +488,16 @@ def _deserialize_item_kind(data):
                         amount=data.get("amount")), data)
     if data["kind"] == "block":
         if data.get("placed"):
+            if data.get("enemy_type") is not None:
+                # An enemy the PLAYER built is restored as the fight it was: its
+                # roster entry (shape, effects and enemy scorer) and the health
+                # it had left (see _serialize_item_fields).
+                enemy = Enemy(data["x"], data["y"], data["enemy_type"],
+                              hp=data.get("enemy_max_hp"))
+                enemy.hp = data.get("enemy_hp", enemy.max_hp)
+                enemy.spin = data.get("spin", 0.0)
+                enemy._refresh_geometry()
+                return _restore_random_rolls(enemy, data)
             block = Block(
                 data["x"], data["y"],
                 shape=_restored_shape(data),
@@ -606,13 +659,23 @@ def _save_data(game):
         # The toolbox's overflow: owned parts the board had no square for. A
         # save written before the stash existed has none.
         "toolbox_stash": [_serialize_item(i) for i in game.toolbox.stash],
-        # ENEMIES are not saved: a level lays its own cast out when it becomes
+        # The LEVEL's cast is not saved: a level lays it out when it becomes
         # current — on a new game, on the CONTINUE between runs, and here, when
-        # a save is loaded — and no run is ever saved mid-flight, so a load lands
-        # in the build phase with the level already standing (see _begin_level).
+        # a save is loaded — so a load lands in the build phase with the level
+        # already standing (see _begin_level). An enemy the PLAYER rebuilt IS
+        # saved, like the block it is (it has no plan index; see
+        # Game.is_level_enemy).
         "grid": [_serialize_item(b) for b in game.grid.values()
-                 if not getattr(b, "is_enemy", False)
+                 if not (getattr(b, "is_enemy", False)
+                         and getattr(b, "plan_index", None) is not None)
                  and not getattr(b, "is_level_prop", False)],
+        # Laying the cast out RESETS every enemy to its whole share of health
+        # (see Game._place_level_enemies), but a run is saved BETWEEN its rolls
+        # now, so the damage the run has already done is saved on its own — keyed
+        # by PLAN INDEX, the enemy's identity, which survives the player moving
+        # it (see Game._level_enemy_hp / _restore_level_enemy_hp).
+        "level_enemy_hp": {str(index): float(hp) for index, hp
+                           in game._level_enemy_hp().items()},
         # The LEVEL's own structures are not saved either: the level being played
         # puts them back on their own squares every time it is laid out (see
         # Game._place_level_structures), exactly like its props and its enemies.
@@ -626,10 +689,10 @@ def _save_data(game):
         "pending_pack_action": (_serialize_item(game.pending_pack_action)
                                 if getattr(game, "pending_pack_action", None)
                                 is not None else None),
-        # The shop offers the Hoard whole card is holding, as the CELLS they
-        # were held in (see main.Shop.slot_key): the offers themselves are
-        # already in the key above, so this is what keeps them held through a
-        # load rather than merely on the shelf.
+        # The structures the Hoard whole card is pinning, as the BOARD SQUARES
+        # they stand on (see main.Game.hold_key): the structures themselves are
+        # already in the key above, so this is what keeps them hoarded through a
+        # load rather than merely on the board.
         "shop_locked": [list(slot) for slot in game.shop.locked],
         "component_purchases": [[k, v, c] for (k, v), c in game.component_purchases.items()],
         # Fragile Breaks (Wrecking Ball) permanent bonuses, one per unit scorer
@@ -650,20 +713,18 @@ def _save_data(game):
         "idea_points": game.idea_points,
         "free_rerolls": game.free_rerolls,
         "option_points": game.option_points,
-        # The slots cards and actions have won: Inaction's banked uses (every
-        # INACTION_USES_PER_SLOT of them is a card slot, and a v2 use hands one
-        # over outright), Foresight's action slots, and whether its v2 has
-        # removed the action limit altogether. All permanent for the game.
+        # The two permanent gifts the "do nothing" actions hand over: Inaction's
+        # banked uses (every INACTION_USES_PER_ENERGY of them buys a point of run
+        # energy — see Game.max_energy) and the extra items every run's hand
+        # holds (see Game.draw_count). Both are permanent for the game.
         "inaction_used": game.inaction_used,
-        "card_slots_won": game.card_slots_won,
+        "foresight_draws": game.foresight_draws,
         "inventory_slots_won": game.inventory_slots_won,
         # Whether the player has ever sold a card. Not a run or trial effect:
         # the Deal breaker trial's gag checks it (see Game._deal_breaker_gags),
         # so keeping it in the save is what stops a reload from gagging a board
         # the player has already freed.
         "card_sold": game.card_sold,
-        "action_slots_won": game.action_slots_won,
-        "action_slots_unlimited": game.action_slots_unlimited,
         # Odyssey's banked items, as whole items (see _serialize_item), in the
         # order they were put away: they are out of the inventory until the run
         # they are waiting out is continued, so a save has to keep them.
@@ -677,7 +738,30 @@ def _save_data(game):
         "reroll_discount": game.reroll_discount,
         "run_xmult_bonus": game.run_xmult_bonus,
         "marble_type": game.marble_type,
+        # The marble TRAY (see Game.marbles_owned) and the marble loaded in the
+        # hole, in the order the player got them: a save that did not keep them
+        # would restock the tray every load — which is exactly the "one marble
+        # for the whole game" the tray replaced.
+        "marbles_owned": [int(t) for t in getattr(game, "marbles_owned", [])],
+        "hole_marble": (None if getattr(game, "hole_marble", None) is None
+                        else int(game.hole_marble)),
+        # What the run's earlier rolls already banked, and how many marbles it has
+        # spent (a retry hands them back, see Game._retry_run).
+        "score_banked": float(getattr(game, "score_banked", 0.0)),
+        "roll_marbles_spent": [int(t) for t in
+                               getattr(game, "roll_marbles_spent", [])],
         "upgrades_enabled": game.upgrades_enabled,
+        # The MODE this save plays (see components.Mode): an endless save reads
+        # it back to know that a run is a random wave rather than an authored
+        # level, and every save written before the picker existed reads as
+        # adventure.
+        "mode": int(getattr(game, "mode", DEFAULT_MODE)),
+        # The wave this run of an endless save plays: its random structures and
+        # enemies, as [value, dx, dy] entries (see Game._roll_endless_plan). A
+        # load deals the SAME wave, so the random layout cannot be rerolled by
+        # saving and reloading; an adventure save stores None.
+        "endless_plan": (dict(game.endless_plan)
+                         if getattr(game, "endless_plan", None) else None),
         "game_over": game.game_over,
         "game_won": game.game_won,
         "game_perfect": game.game_perfect,
@@ -698,10 +782,22 @@ def _save_data(game):
         # must not hand back what the run has already spent (see reset_run for
         # the refill).
         "energy": game.energy,
-        # Which LEVEL the game is on, and how many of its enemies this level has
-        # already seen off (see components.LEVELS).
+        # Which LEVEL the game is on, how many of its enemies this level has
+        # already seen off (see components.LEVELS), how many it owes in all, and
+        # which cast entries the player has SETTLED — killed, or taken apart and
+        # still holding the parts (see Game.enemies_owed / spent_enemies). The
+        # debt is what a level is cleared against, so it has to ride through a
+        # save: a disassembled enemy must not come back with the load, nor must
+        # the level forget that it is still owed a kill.
         "level_number": game.level_number,
         "enemies_defeated": game.enemies_defeated,
+        "level_enemies_required": game.level_enemies_required,
+        "spent_enemies": sorted(getattr(game, "spent_enemies", ())),
+        # ...and which of those the player TOOK APART. A killed foe comes back
+        # when the run is reset, one in the player's hands as parts does not (see
+        # Game._restore_enemy_cast), so the two have to be told apart through a
+        # load as well.
+        "stripped_enemies": sorted(getattr(game, "stripped_enemies", ())),
         # The structures this level visit has already spent, as [value, x, y]:
         # a structure the player opened stays opened through a save and load
         # instead of being dealt again (see Game.spent_structures).
@@ -767,9 +863,11 @@ def _load_save_data(game, data, slot):
         game._board_walls_dirty = True
     game.board_units = data.get("board_units", 0)
     # A save written before energy existed reads as a full bar, and a corrupt
-    # count can never leave the player with more than a run's worth.
-    game.max_energy = MAX_ENERGY
-    game.energy = max(0, min(int(data.get("energy", MAX_ENERGY)), MAX_ENERGY))
+    # count can never leave the player with more than a run's worth. The BUDGET
+    # is not saved: it is derived from the player's Battery cards (see
+    # Game.max_energy), so it is read here from the game itself.
+    game.energy = max(0, min(int(data.get("energy", game.max_energy)),
+                             game.max_energy))
     game.cash = data.get("cash", game.cash)
     game.run_number = data.get("run_number", 0)
     game.round_index = data.get("round_index", 0)
@@ -789,7 +887,13 @@ def _load_save_data(game, data, slot):
     game.continue_past_game_over = data.get("continue_past_game_over", False)
     game.score_chips = data.get("score_chips", 1)
     game.score_mult = data.get("score_mult", 1)
-    game.level_number = data.get("level_number", 1)
+    # The MODE and, for an endless save, the wave its current run plays. Both
+    # are restored BEFORE the level is laid out below, because `current_level`
+    # reads them to know what this run's layout IS (see Game._endless_level).
+    game.mode = int(data.get("mode", DEFAULT_MODE))
+    game.endless_plan = data.get("endless_plan") or None
+    game._endless_level_cache = None
+    game.level_number = data.get("level_number", None)
     # The structures this level visit has already spent (see
     # Game.spent_structures): restored BEFORE the level is laid out below, so
     # the layout does not hand them out again.
@@ -801,6 +905,19 @@ def _load_save_data(game, data, slot):
     game.structure_rerolls = {int(index): int(value) for index, value in
                               data.get("structure_rerolls") or ()}
     game.enemies_defeated = data.get("enemies_defeated", 0)
+    # The cast this level owes, and the entries already settled. A save written
+    # before the debt existed owes its level's whole cast (the level is laid out
+    # below, so its spawn list is known here).
+    game.level_enemies_required = data.get(
+        "level_enemies_required", len(game.current_level().enemy_spawns))
+    game.spent_enemies = {int(index) for index in
+                          data.get("spent_enemies") or ()}
+    # A save written before the two were told apart treats every settled entry as
+    # TAKEN APART: that way a reset can never deal a foe again while the save also
+    # holds the parts it was made of (see Game._restore_enemy_cast).
+    game.stripped_enemies = ({int(index) for index in data["stripped_enemies"]}
+                             if "stripped_enemies" in data
+                             else set(game.spent_enemies))
     game.last_run_cash_gained = data.get("last_run_cash_gained", 0)
     game.last_run_cash_breakdown = dict(data.get("last_run_cash_breakdown", {}))
     game.current_trial = data.get("current_trial")
@@ -848,18 +965,16 @@ def _load_save_data(game, data, slot):
                                    data.get("bonus_structure_values") or ()]
     game.spent_bonus_structures = {int(index) for index in
                                    data.get("spent_bonus_structures") or ()}
-    # The gained slots (Inaction's uses and handed-over slots, Foresight's
-    # action slots and its unlimited flag, Packed's inventory slots) persist; a
-    # save written before any of them existed simply has none of them.
+    # The permanent gifts persist (Inaction's uses, the items Foresight draws,
+    # Packed's inventory slots); a save written before any of them existed
+    # simply has none of them.
     game.inaction_used = data.get("inaction_used", 0)
-    game.card_slots_won = data.get("card_slots_won", 0)
+    game.foresight_draws = data.get("foresight_draws", 0)
     game.inventory_slots_won = data.get("inventory_slots_won", 0)
     game.inventory_slots_run_gain = 0
     # A sale recorded before the save keeps the Deal breaker trial beaten, so a
     # save written before the record existed just reads as "never sold".
     game.card_sold = data.get("card_sold", False)
-    game.action_slots_won = data.get("action_slots_won", 0)
-    game.action_slots_unlimited = data.get("action_slots_unlimited", False)
     # The action bonuses above: a save written before they existed reads as an
     # untouched game (no factor, full reroll price, no banked xMult).
     game.resource_gain_mult = data.get("resource_gain_mult", 1.0)
@@ -868,6 +983,29 @@ def _load_save_data(game, data, slot):
     game.run_xmult_bonus = data.get("run_xmult_bonus", 0.0)
     # The marble type chosen for this save (one per save).
     game.marble_type = data.get("marble_type", 0)
+    # The marble TRAY, the marble in the hole and what the run's earlier rolls
+    # banked. A save written before the tray existed owns the save's marbles —
+    # the one marble the game used to give the whole save (MARBLE_START_COUNT
+    # copies of its chosen type) — so an old save keeps playing exactly as it did.
+    owned = data.get("marbles_owned")
+    if owned is None:
+        game.marbles_owned = [int(game.marble_type)] * MARBLE_START_COUNT
+    else:
+        game.marbles_owned = [int(t) for t in owned]
+    hole = data.get("hole_marble")
+    game.hole_marble = None if hole is None else int(hole)
+    game.score_banked = float(data.get("score_banked", 0.0))
+    game.roll_marbles_spent = [int(t) for t in
+                              (data.get("roll_marbles_spent") or [])]
+    game.run_started = bool(data.get("run_started", False))
+    game._roll_undo = None
+    game._roll_undo_done = False
+    game.roll_marble = data.get("roll_marble")
+    # The box is a VIEW of the tray (see Game.sync_marble_box), so it is emptied
+    # and refilled from what the save restored: the marbles drop into the bar
+    # again rather than appearing where the last session left them.
+    game.dragging_marble = None
+    game.sync_marble_box()
     # The save's difficulty (see Difficulty): how many of a round's runs play a
     # trial and how fast the required score grows. A save written before the
     # difficulty existed reads as the game's original balance.
@@ -922,17 +1060,23 @@ def _load_save_data(game, data, slot):
                        if d.get("kind") != "unit"]
     game.cards = [_deserialize_item(d) for d in data.get("cards", [])]
     game.actions = [_deserialize_item(d) for d in data.get("actions", [])]
+    # The energy a save holds is a count WITHIN its budget, and the budget is
+    # derived from the Battery cards that were just restored (see
+    # Game.max_energy): read it again now, so a run worth 4 energy is not clipped
+    # back to the base 3 by the read the bar got before the cards were back.
+    game.energy = max(0, min(int(data.get("energy", game.max_energy)),
+                             game.max_energy))
     # The shelf's CELLS belong to the layout rather than to the save: re-seat the
     # offers the save hands back, so a save written under a different shelf — an
     # older one, or one whose offers all sat in a single row — cannot bring
     # offers back in cells this layout does not have, drawn over the cash header
     # or past the panel's edge (see Shop.reseat).
     reseated = game.shop.reseat()
-    # The Hoard card's held shop offers come back with the shop: a save written
-    # before the card existed holds nothing, and the holds are clipped once the
-    # cards are back, so a hold can never outlive the Hoard that pays for it
-    # (see Game.shop_lock_cap). A hold follows the offer it holds to that offer's
-    # new cell, so the reroll it was pinned against still finds it.
+    # The Hoard card's pins come back with the board: a save written before the
+    # card pinned structures holds shop panel cells instead, which match no
+    # board square and so pin nothing. The pins are clipped once the cards are
+    # back, so a pin can never outlive the Hoard that pays for it (see
+    # Game.shop_lock_cap / Game.hold_key).
     held = [(int(slot[0]), int(slot[1]))
             for slot in data.get("shop_locked", [])]
     game.shop.locked = [reseated.get(cell, cell) for cell in held]
@@ -988,8 +1132,15 @@ def _load_save_data(game, data, slot):
     # "load the level beforehand ... so that the level does not appear to change
     # randomly"): a save deliberately does not store the level's props, enemies
     # or structures, so they are put back on their own squares here — before the
-    # items are laid out below, so nothing lands on them.
-    game._begin_level()
+    # items are laid out below, so nothing lands on them. No BALL PACK is dealt:
+    # a load is not a run start, and the packs the save already held come back
+    # with the items below (see _serialize_item).
+    game._begin_level(deal_pack=False)
+    # ...with the DAMAGE the run had already done put back on: the layout pass
+    # above healed the cast, and a save taken between a run's rolls has to
+    # resume a half-fought level rather than a fresh one (see
+    # Game._restore_level_enemy_hp).
+    game._restore_level_enemy_hp(data.get("level_enemy_hp") or {})
     # Items only ever stand on UNLOCKED squares (see ensure_board_cells), so the
     # loaded layout is re-made: a save whose board was locked down again — or one
     # whose items sat where this layout cannot put them — comes back with every
@@ -997,10 +1148,10 @@ def _load_save_data(game, data, slot):
     game.ensure_board_cells()
     # The DECK button reports how many items this run DREW (see
     # Game.drawn_items). A save does not record the draw itself, so the loaded
-    # board stands in for it: at most DECK_DRAW_SIZE items that are not always
-    # on the board.
+    # board stands in for it: at most a run's hand (Game.draw_count, which
+    # Foresight widens) of items that are not always on the board.
     game.deck_drawn = [item for item in game.hand_items()
-                       if not game._stays_out_of_the_deck(item)][:DECK_DRAW_SIZE]
+                       if not game._stays_out_of_the_deck(item)][:game.draw_count()]
 
 
 def wipe_slot(game, slot):
@@ -1012,8 +1163,18 @@ def wipe_slot(game, slot):
 
 
 def start_new_game_in_slot(game, slot):
-    """Start a fresh game assigned to the given slot (no save written yet)."""
+    """Start a fresh game assigned to the given slot (no save written yet).
+
+    The MODE the new-save screen picked is kept: ``reset_game`` clears it (a
+    plain Game is an adventure), so the choice is put back before the board is
+    laid out — the first thing an endless save must do is deal a random wave
+    rather than level 1 (see Game._reset_board_to_start / Game._endless_level).
+    """
+    mode = getattr(game, "mode", DEFAULT_MODE)
     game.reset_game()
+    game.mode = mode
+    game.endless_plan = None
+    game._endless_level_cache = None
     # Every new game begins with the board locked to its starting centered
     # region; buying Board Units unlocks squares. (Starting a NEW game always
     # resets the board to this start — an existing game's unlocked state is
@@ -1026,8 +1187,8 @@ def start_new_game_in_slot(game, slot):
 
 def begin_new_game_selection(game, slot):
     """Start a brand-new save in ``slot``: clear any existing save and open the
-    new-save screen, where the player picks the save's difficulty and marble
-    type and whether permanent upgrade effects apply (on by default)."""
+    new-save screen, where the player picks the save's mode and difficulty and
+    marble type and whether permanent upgrade effects apply (on by default)."""
     path = _slot_file_path(slot)
     if os.path.exists(path):
         os.remove(path)
@@ -1037,22 +1198,25 @@ def begin_new_game_selection(game, slot):
     game.marble_selecting = True
     game.upgrades_enabled = True  # a fresh save defaults to upgrades on
     game.difficulty = DEFAULT_DIFFICULTY  # and to the picker's default level
+    game.mode = DEFAULT_MODE  # ...and to the picker's default mode
 
 
 def start_new_game_with_marble(game, marble_type):
     """Start the pending fresh game (in ``game.save_slot``) using the marble type.
 
     ``start_new_game_in_slot`` resets the game (which turns upgrades back on and
-    the difficulty back to its default), so the new-save screen's upgrade
-    toggle and difficulty pick are restored afterward.
+    the difficulty and mode back to their defaults), so the new-save screen's
+    upgrade toggle, mode and difficulty picks are put back around it.
     """
     slot = game.save_slot if game.save_slot is not None else 1
     upgrades_enabled = game.upgrades_enabled
     difficulty = game.difficulty
+    mode = getattr(game, "mode", DEFAULT_MODE)
     start_new_game_in_slot(game, slot)
     game.marble_type = marble_type
     game.upgrades_enabled = upgrades_enabled
     game.difficulty = difficulty
+    game.mode = mode
     game.marble_selecting = False
 
 
@@ -1124,7 +1288,9 @@ def _draw_slot_box(game, index, rect):
             f"Run {data.get('run_in_round', 0) + 1}/{RUNS_PER_ROUND}",
             True, (200, 200, 200))
         line2 = game.small_font.render(f"Cash ${data.get('cash', 0)}", True, GREEN)
+        mode = Mode.name(int(data.get("mode", DEFAULT_MODE)))
         line3 = game.small_font.render(
+            f"{mode}  •  "
             f"Trial: {Trial.name(data['current_trial']) if data.get('current_trial') is not None else 'None'}"
             f"  •  Diff {data.get('difficulty', DEFAULT_DIFFICULTY)}",
             True, (200, 200, 200))
@@ -1157,6 +1323,7 @@ def _draw_slot_confirm(game, index):
         lines = [
             (f"Round {data.get('round_index', 0) + 1}/{ROUND_COUNT}  "
              f"Run {data.get('run_in_round', 0) + 1}/{RUNS_PER_ROUND}"),
+            f"Mode: {Mode.name(int(data.get('mode', DEFAULT_MODE)))}",
             f"Cash ${data.get('cash', 0)}",
             f"Runs passed {data.get('runs_cleared', 0)}  •  failed {data.get('failed_runs', 0)}",
             f"Trial: {trial_name}",

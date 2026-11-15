@@ -25,12 +25,14 @@ from components import (
     CARD_SCORERS,
     COMPONENT_PRICES,
     DEFAULT_DIFFICULTY,
+    DEFAULT_MODE,
     MAGNITUDE_ATAN_LIMIT,
     MAGNITUDE_MAX_STEPS,
     MAGNITUDE_SCALE,
     MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
     MATCH_GROUPS,
+    MARBLE_START_COUNT,
     PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
@@ -88,7 +90,7 @@ from items import (
     offer_key,
     resource_point_label,
 )
-from marble import Marble, _configure_marble_type
+from marble import Marble, MarbleBox, _configure_marble_type
 import physics
 from physics import PhysicsEngine
 from shop import Shop
@@ -193,6 +195,23 @@ class CoreMixin:
         self.profile_delete_error = False
         self.profile_name_text = ""
 
+    # --- the round's ENERGY BUDGET ------------------------------------------
+    # User request: a card that raises the run's energy. MAX_ENERGY is the base
+    # every run is given; each Battery the player owns adds its own point
+    # (MAGNITUDES.BATTERY_ENERGY), and every INACTION_USES_PER_ENERGY use of the
+    # Inaction action adds MAGNITUDES.INACTION_ENERGY more (user request: "after
+    # using 2 of the 'inaction' card, make the player gain 1 max energy"). It is
+    # DERIVED rather than stored, so buying a Battery or using an Inaction takes
+    # effect immediately and a save has nothing extra to keep in step; the energy
+    # already spent this run is still `Game.energy` (see reset_run, which
+    # refills it).
+    @property
+    def max_energy(self):
+        return (MAX_ENERGY
+                + MAGNITUDES.BATTERY_ENERGY * self._card_count(Card.BATTERY)
+                + MAGNITUDES.INACTION_ENERGY
+                * (self.inaction_used // INACTION_USES_PER_ENERGY))
+
     # --- the score: one chips/mult pair PER MARBLE ---------------------------
     # Every marble carries its own chips and mult (Marble.chips / Marble.mult),
     # so a block's scorer only moves the score of the marble that collided with
@@ -253,11 +272,85 @@ class CoreMixin:
         self.run_complete = False
         self.run_cleared = False
         # LEVELS: a run IS a level now (see components.LEVELS). The number is
-        # what the top bar shows and how many enemies the run's level has left
-        # is worked out from the board (see live_enemies); enemies_defeated
-        # counts the kills this level.
-        self.level_number = 1
+        # what the top bar shows, and a level is cleared by DESTROYING its
+        # enemies (see enemies_owed): ``level_enemies_required`` is the cast the
+        # level laid out and ``enemies_defeated`` counts the ones a marble has
+        # killed. An enemy the player disassembles does not count — it can be
+        # rebuilt, and only a marble's damage settles it.
+        #
+        # None means "no level is laid out yet", which is what makes a brand-new
+        # game lay its first level out FRESH (see _begin_level): starting the
+        # number at 1 would make level 1 look like a level already in play.
+        self.level_number = None
         self.enemies_defeated = 0
+        self.level_enemies_required = 0
+        # The mode this save plays (see components.Mode): ADVENTURE walks the
+        # authored levels, ENDLESS rolls a random wave onto the board the player
+        # has unlocked. The new-save screen picks it; a loaded save restores its
+        # own (and every save written before the picker existed is adventure).
+        self.mode = DEFAULT_MODE
+        # --- The marble TRAY (user request: "instead of the player choosing one
+        # marble and sticking with it for the entire game ...") --------------
+        # The marbles the player owns, one entry per marble: its TYPE, and the
+        # order they arrived in. A new save starts with MARBLE_START_COUNT plain
+        # Vanilla marbles, and every run deals a BALL PACK whose marble packs add
+        # more (see Game._place_ball_pack / _receive_pack_item).
+        self.marbles_owned = [MarbleType.VANILLA] * MARBLE_START_COUNT
+        # The BOX those marbles live in (user request: "put the marbles in a box
+        # with gravity and collisions so that the marbles fall to the bottom of
+        # the box"): one body per tray entry, falling and piling up in the bar.
+        # The HOLE is a pit in that box's own floor (see MARBLE_HOLE_RECT), so
+        # the two are one vessel rather than a box and a box beside it.
+        # It is a DISPLAY of `marbles_owned`, never the record of ownership — see
+        # Game.sync_marble_box.
+        self.marble_box = MarbleBox(MARBLE_BOX_RECT, MARBLE_HOLE_RECT)
+        self.marble_box.sync(self.marbles_owned)
+        # The marble being DRAGGED out of the box: ("box", index) while it is in
+        # the box, ("hole", None) while it is the hole's marble, or None. The
+        # player has to carry a marble into the hole for a roll to start (see
+        # Game.begin_marble_drag / end_marble_drag).
+        self.dragging_marble = None
+        # The marble LOADED into the hole, waiting for T. Starting a roll takes
+        # it out of the hole (see Game.start_roll) and the roll CONSUMES it when
+        # it ends; rewinding the roll (R) puts it back (see rewind_roll).
+        self.hole_marble = None
+        # The type of the marble the roll in flight is using, or None between
+        # rolls. This is what _release_start_marble configures the marble with.
+        self.roll_marble = None
+        # The score the run's earlier rolls already banked: a run is rolled
+        # MORE THAN ONCE now, and each roll's payoff adds to the run's own
+        # (see _compute_total_score / Game._end_roll).
+        self.score_banked = 0.0
+        # Everything the roll in flight can change, captured when it starts, so
+        # R can put the board back to just before it (see Game.rewind_roll) —
+        # and whether that rewind has already happened, so pressing R twice
+        # cannot hand the same marble back twice.
+        self._roll_undo = None
+        self._roll_undo_done = False
+        # True from the moment a run's first roll starts until the run is over:
+        # what tells the next roll that the run is already set up (trial applied,
+        # per-run counters rolled back, level laid out).
+        self.run_started = False
+        # The marbles this run has spent, in the order it rolled them: a RETRY
+        # hands them all back, because a run that was undone never happened (see
+        # Game._retry_run).
+        self.roll_marbles_spent = []
+        # The wave an endless save's current run plays: its random structures and
+        # enemies, as offsets from the board's centre, rolled once per run (see
+        # Game._endless_plan_for_run) and saved with the game.
+        self.endless_plan = None
+        self._endless_level_cache = None
+        # The level's cast entries the player has already SETTLED, by plan index:
+        # one a marble defeated, and one they took apart (see
+        # Game._place_level_enemies). A settled entry is never dealt again, so a
+        # disassembled enemy stays in the player's hands until they rebuild it.
+        self.spent_enemies = set()
+        # ...of which these are the entries the player TOOK APART. A killed foe
+        # comes back when the run is reset (user request: "enemies should
+        # reappear when the run is reset"); one in the player's hands as parts
+        # must not, or R would hand out its pieces a second time (see
+        # Game._restore_enemy_cast).
+        self.stripped_enemies = set()
         # The level's structures this VISIT has already spent, as
         # (value, x, y): a structure the player opens is gone until the level is
         # laid out anew (a new level, a new game, a load), so no board edit, no
@@ -434,13 +527,10 @@ class CoreMixin:
         # touch counts (re-touches count); a Rally block subtracts its own.
         self.run_fresh_touches = 0
         # Inaction: how many times the do-nothing action has been used. Every
-        # INACTION_USES_PER_SLOT of them win the card area another slot, for the
-        # rest of the game (saved), and a v2 use hands one over outright — those
-        # are counted separately in card_slots_won, and the action slots
-        # Foresight has won in action_slots_won (with action_slots_unlimited set
-        # by its v2, which removes the limit altogether).
+        # INACTION_USES_PER_ENERGY of them buy the run's energy budget one more
+        # point, for the rest of the game (saved — see Game.max_energy), and a v2
+        # use buys the point outright rather than counting.
         self.inaction_used = 0
-        self.card_slots_won = 0
         # Packed: board squares won by touching a Packed block or card (saved —
         # the inventory is the board, so "more room" means more board, see
         # _grant_inventory_slots). The squares granted by THIS run are counted
@@ -448,10 +538,10 @@ class CoreMixin:
         # rerolls follow.
         self.inventory_slots_won = 0
         self.inventory_slots_run_gain = 0
-        # The action slots Foresight has won, and whether its v2 has removed the
-        # limit altogether (see Game.max_actions).
-        self.action_slots_won = 0
-        self.action_slots_unlimited = False
+        # Foresight: the extra items every run's hand holds, one per use of the
+        # action (and two for its v2) — saved with the game, because it is a
+        # permanent widening of the draw (see Game.draw_count).
+        self.foresight_draws = 0
         # The items the player has toggled ON (see _toggle_item_selection: a
         # click selects an item, a second click unselects it).
         self.selection = []
@@ -546,10 +636,11 @@ class CoreMixin:
         self.board_units = 0
         # ENERGY: the run's budget for the four TOOLS (user request: "using any
         # of flashlight, screwdriver, shovel, or hammer consumes 1 energy"). It
-        # is back to MAX_ENERGY at the start of every run (see Game.reset_run),
-        # so it is a per-run resource rather than a permanent licence to open
-        # every structure on the board (see Game._apply_tool).
-        self.max_energy = MAX_ENERGY
+        # is back to the whole budget at the start of every run (see
+        # Game.reset_run), so it is a per-run resource rather than a permanent
+        # licence to open every structure on the board (see Game._apply_tool).
+        # The BUDGET itself is derived (see the max_energy property below): the
+        # base plus whatever the player's Battery cards add to it.
         self.energy = MAX_ENERGY
         # Cached solid-wall blocks covering the locked squares (see
         # _board_wall_blocks); rebuilt only when the locked set changes.
@@ -990,7 +1081,14 @@ class CoreMixin:
                         unlocked += 1
             # A bomb destroys itself, and the item it was built from with it (see
             # _release_block_item): a block whose item stayed behind could be
-            # fielded a second time.
+            # fielded a second time. The LEVEL's enemies are not the blast's
+            # business — a bomb card can prime the cell of any block it collides
+            # with, and an enemy is not the player's to destroy (user request:
+            # "they cannot be destroyed by cards that can destroy the player's
+            # own items").
+            bomb = self.grid.get((x, y))
+            if getattr(bomb, "is_enemy", False):
+                continue
             bomb = self.grid.pop((x, y), None)
             if bomb is not None:
                 self._forget_item(bomb)
@@ -1161,10 +1259,18 @@ class CoreMixin:
         when the player selects one and presses 's'"): buying one hands over the
         pack itself, and it sits on the board until the player opens it. Nothing
         is opened here — see Game._open_owned_pack.
+
+        Gaining one reveals its TYPE in the collection, whichever door it came
+        through — bought, pulled out of a structure, or made by Deep Pockets
+        (see Game._discover_pack; the size is not part of the entry).
         """
         if self.owns_item(pack):
             return
         self.toolbox.add(pack)
+        # A ball or marble pack is not one of the SHELF's packs (see
+        # items.OfferPack): it has no codex entry, so it is not revealed here.
+        if isinstance(getattr(pack, "pack_type", None), int):
+            self._discover_pack(pack.pack_type)
 
     def owns_item(self, item):
         """True when this EXACT object is one of the player's items.
@@ -1180,6 +1286,37 @@ class CoreMixin:
         if item is None:
             return False
         return any(item is owned for owned in self.owned_items())
+
+    def is_enemy_item(self, item):
+        """True when an item is one of the LEVEL's enemies.
+
+        An enemy is a block whose scorer is one of Scorer.ENEMY_SCORERS (user
+        request: "make enemies a scorer"), so the question is asked of the
+        SCORER — which answers for a block standing on the board AND for a loose
+        BlockItem that carries one. Every path that sells, destroys or takes an
+        item apart asks this first: the level's cast is not the player's to
+        destroy for free (user request: "they cannot be destroyed by cards that
+        can destroy the player's own items").
+        """
+        if item is None:
+            return False
+        if getattr(item, "is_enemy", False):
+            return True
+        return Scorer.is_enemy(getattr(item, "scorer", None))
+
+    def is_level_enemy(self, block):
+        """True when a block is a member of the LEVEL's cast, not the player's.
+
+        Both are enemies — a disassembled one the player rebuilt is theirs (user
+        request: "disassembled enemies can only be reassembled for the player to
+        be able to win the level") and wears an enemy scorer all the same. What
+        tells them apart is the plan entry the level gave it (see
+        Enemy.plan_index): a block without one was built by the player, so it is
+        handled like their other blocks — it is cycled with the hand, it counts
+        as their square when the level lays itself out, and it can be taken up.
+        """
+        return (getattr(block, "is_enemy", False)
+                and getattr(block, "plan_index", None) is not None)
 
     def item_cell(self, item):
         """The (x, y) square ``item`` stands on, or None when it has none.
@@ -1361,15 +1498,18 @@ class CoreMixin:
                 continue
             claimed.add(cell)
         # A role block is never in the deck: the START and FINISH blocks stay on
-        # the board so the player can always build a run (see _cycle_deck). The
-        # TOOLS are dealt with the rest of the deck now (user request: "shovel,
-        # flashlight, screwdriver, hammer all count as items"), so an item with no
-        # square is in the deck, tools included.
+        # the board so the player can always build a run (see _cycle_deck), and a
+        # BALL or MARBLE pack is dealt onto the board rather than drawn (user
+        # request: "each run, a 'ball pack' appears on the board"). The TOOLS are
+        # dealt with the rest of the deck now (user request: "shovel, flashlight,
+        # screwdriver, hammer all count as items"), so an item with no square is
+        # in the deck, tools included.
         for item in items:
             if self.item_cell(item) is not None:
                 continue
-            keeps_its_place = getattr(item, "scorer", None) in (Scorer.START,
-                                                               Scorer.FINISH)
+            keeps_its_place = (self._stays_out_of_the_deck(item)
+                               or getattr(item, "scorer", None) in (
+                                   Scorer.START, Scorer.FINISH))
             if not keeps_its_place:
                 continue
             cell = self._free_board_cell(claimed)

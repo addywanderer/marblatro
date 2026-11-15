@@ -239,6 +239,18 @@ class GameTestCase(unittest.TestCase):
         return marble
 
 
+    def _out_of_marbles(self):
+        """Empty the tray and the hole: the roll in flight is the run's last.
+
+        A run is rolled once per MARBLE now (user request: "you roll again with
+        another marble ... until the level is cleared or you run out of
+        marbles"), so a test that wants a run to END on its current roll has to
+        leave the player with nothing left to roll.
+        """
+        self.game.marbles_owned = []
+        self.game.hole_marble = None
+
+
     def _start_run_base(self):
         """Start a run with no tokens in play; return the (chips, mult) it dealt.
 
@@ -512,6 +524,10 @@ class GameTestCase(unittest.TestCase):
         for card in self.game.cards:
             self.game._on_item_gained(card)
         self.game.reset_run()
+        # The run's LAST roll: a run is rolled once per marble now, so a test
+        # that wants the run to END when this marble comes home has to leave the
+        # player nothing to roll (see Game._end_roll).
+        self._out_of_marbles()
         return self.game.marbles[0], self.game.grid[(5, 5)]
 
 
@@ -637,6 +653,19 @@ class GameTestCase(unittest.TestCase):
             self.game.handle_events()
 
 
+    def _roll(self):
+        """Roll the way the game asks for it: a marble dragged into the hole.
+
+        User request: "Make the player actually need to select and drag a marble
+        into the hole for the roll to start." Loading the hole is therefore part
+        of pressing T, not something T does for itself (see Game.start_roll); a
+        test that wants a roll goes through this.
+        """
+        self.game._load_hole_marble(0)
+        self.game.sync_marble_box()
+        return self.game.start_roll()
+
+
     def _play_run(self, score):
         """Simulate one complete marble run with the given total score, then continue."""
         self.game.marbles = []
@@ -741,9 +770,18 @@ class GameTestCase(unittest.TestCase):
             for enemy in self.game.live_enemies():
                 self.game._defeat_enemy(enemy)
         else:
+            # A failing run is one that leaves a foe standing, which is a DEBT
+            # the level is still owed (see Game.enemies_owed): a stray enemy on a
+            # level that owes no kill would not fail the run.
+            self.game.level_enemies_required = self.game.enemies_defeated + 1
             block = main.Enemy(1, 1)
             self.game.grid[(1, 1)] = block
             self.addCleanup(lambda: self.game.grid.pop((1, 1), None))
+        # A run is rolled once per MARBLE: "failing" it means running out of
+        # marbles with an enemy still owed (user request: "until the level is
+        # cleared or you run out of marbles"). A run that still has a marble in
+        # the tray simply rolls again (see Game._end_roll).
+        self._out_of_marbles()
         self.game._handle_block_contacts([])
 
 

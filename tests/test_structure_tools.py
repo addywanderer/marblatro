@@ -77,7 +77,7 @@ class StructureCase(GameTestCase):
         """Everything the LEVEL put on the board: props, structures, enemies."""
         g = self.game
         props = sorted(c for c, b in g.grid.items() if getattr(b, "is_level_prop", False))
-        enemies = sorted((c, b.kind) for c, b in g.grid.items() if getattr(b, "is_enemy", False))
+        enemies = sorted((c, b.enemy_type) for c, b in g.grid.items() if getattr(b, "is_enemy", False))
         return props, self._structure_cells(), enemies
 
 
@@ -310,6 +310,7 @@ class TheLevelDoesNotResetTests(StructureCase):
         before = self._level_layout()
         items = sorted((id(item), self._item_cell(item)) for item in self.game.owned_items())
 
+        self.game._load_hole_marble(0)
         self._press(main.pygame.K_t)
 
         self.assertEqual(self._level_layout(), before)
@@ -369,6 +370,8 @@ class StructureOpeningTests(StructureCase):
 
         packs = [item for item in self.game.owned_items()
                  if getattr(item, "kind", None) == "pack"]
+        packs = [item for item in packs
+                 if not isinstance(item.pack_type, str)]  # not the ball pack
         self.assertEqual(len(packs), 1)
         self.assertEqual(self._item_cell(packs[0]), cell)
 
@@ -403,6 +406,8 @@ class StructureOpeningTests(StructureCase):
 
         packs = [item for item in self.game.owned_items()
                  if getattr(item, "kind", None) == "pack"]
+        packs = [item for item in packs
+                 if not isinstance(item.pack_type, str)]  # not the ball pack
         self.assertEqual(len(packs), 1)
         self.assertEqual(len(self._structures()), main.STRUCTURES_PER_RUN - 1)
 

@@ -34,8 +34,9 @@ class DeckMixin:
         and FINISH blocks and the four TOOLS are always there, and everything
         gained during a run (a purchase, a pack's pick, a structure's reward) is
         laid out where it lands. ``deck_drawn`` is the draw itself, at most
-        DECK_DRAW_SIZE items (see draw_deck_hand), which is what the DECK button
-        reports (see ui.deck_button_label).
+        Game.draw_count() items (DECK_DRAW_SIZE, plus whatever Foresight has
+        won — see draw_deck_hand), which is what the DECK button reports (see
+        ui.deck_button_label).
         """
         return list(getattr(self, "deck_drawn", []))
 
@@ -50,7 +51,8 @@ class DeckMixin:
         the hand is only the part of it they can physically lay out.
         """
         return [item for item in self.owned_items()
-                if self.item_cell(item) is None]
+                if self.item_cell(item) is None
+                and not self._stays_out_of_the_deck(item)]
 
     def deck_overlay_items(self):
         """The items the deck overlay lists, sorted into their groups.
@@ -121,18 +123,20 @@ class DeckMixin:
             self.toolbox.stash.append(item)
 
     def draw_deck_hand(self):
-        """Draw DECK_DRAW_SIZE random items from the deck onto the board.
+        """Draw this run's hand of random items from the deck onto the board.
 
         The hand is what the player can lay out this run, so it is drawn fresh
         from the whole deck; fewer items simply deal a smaller hand. The draw is
         always AT MOST DECK_DRAW_SIZE items (user request: "make sure that only 4
-        items are drawn from the player's deck each run"), and what it dealt is
+        items are drawn from the player's deck each run") PLUS whatever Foresight
+        has won (user request: "after using the card 'foresight', make the player
+        draw 1 extra item each run" — see Game.draw_count), and what it dealt is
         remembered in ``deck_drawn`` so the DECK button can report it (see
         ui.deck_button_label). Returns the items drawn.
         """
         self.ensure_board_cells()
         deck = self.drawable_deck_items()
-        drawn = random.sample(deck, min(DECK_DRAW_SIZE, len(deck)))
+        drawn = random.sample(deck, min(self.draw_count(), len(deck)))
         dealt = []
         for item in drawn:
             claimed = self.ensure_board_cells()
@@ -381,14 +385,18 @@ class DeckMixin:
     def _stays_out_of_the_deck(self, item):
         """True for the items that are always on the board, never dealt.
 
-        The START and FINISH role blocks (a run can always be built) and Spirit
-        tokens (live for the run they were made in). The four TOOLS are items like
-        any other (user request: "shovel, flashlight, screwdriver, hammer all
-        count as items, meaning they are part of the condition that only 4 items
-        can be drawn"), so the draw can deal them and the ones it did not deal
-        wait in the deck.
+        The START and FINISH role blocks (a run can always be built), Spirit
+        tokens (live for the run they were made in) and the BALL and MARBLE packs
+        (user request: "each run, a 'ball pack' appears on the board" — a pack the
+        player never drew would be a pack they never open). The four TOOLS are
+        items like any other (user request: "shovel, flashlight, screwdriver,
+        hammer all count as items, meaning they are part of the condition that
+        only 4 items can be drawn"), so the draw can deal them and the ones it did
+        not deal wait in the deck.
         """
         if isinstance(item, ScorerToken):
+            return True
+        if isinstance(getattr(item, "pack_type", None), str):
             return True
         return getattr(item, "scorer", None) in (Scorer.START, Scorer.FINISH)
 
@@ -441,12 +449,16 @@ class DeckMixin:
             if block.scorer in (Scorer.START, Scorer.FINISH):
                 continue
             # The LEVEL's own blocks are not the player's: its props (walls,
-            # bouncers, accelerators...) and its enemies stay what they are, and
+            # bouncers, accelerators...) and its cast stay what they are, and
             # the level that comes next rebuilds them anyway (see _begin_level).
             # Sweeping them here refunded a BlockItem for each one, so a level's
-            # furniture turned up in the player's deck after every run.
+            # furniture turned up in the player's deck after every run. An enemy
+            # the PLAYER rebuilt is theirs, so it is cycled like the rest of the
+            # hand (see is_level_enemy) — and it has to be: a foe kept across
+            # runs would let a marble kill it on the NEXT level, where the debt
+            # knows nothing about it (see Game.enemies_owed).
             if (getattr(block, "is_level_prop", False)
-                    or getattr(block, "is_enemy", False)):
+                    or self.is_level_enemy(block)):
                 continue
             if keep is not None and getattr(block, "source_item", None) is keep:
                 continue

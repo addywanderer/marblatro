@@ -1,9 +1,11 @@
 """The marble: the ball a run sends through the board.
 
 Its physics state (position, velocity, radius, the effects it has picked up) and
-its trail; the simulation itself lives in physics.py.
+its trail; the simulation itself lives in physics.py. The top bar's marble BOX
+(the pile the player drags a marble out of) is here too: MarbleBox.
 """
 
+import math
 from collections import deque
 
 import numpy as np
@@ -43,6 +45,7 @@ from components import (
     effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
+    marble_stats,
     match_group_card,
     match_group_card_meta,
     match_group_label,
@@ -219,26 +222,436 @@ class Marble:
 
 
 def _configure_marble_type(marble, marble_type):
-    """Apply a marble type's look and behavior to a freshly made marble.
+    """Apply a marble type's look and behaviour to a freshly made marble.
 
-    Called when a run spawns its marbles (reset_run). The rubber ball bounces
-    and wears two random half-colors; the ping-pong ball is very light (falls
-    normally, bounces a little, effect pushes act harder on it) and wears two
-    random half-colors too. Vanilla keeps the plain white look.
+    Called when a marble is released for a roll (see Game._release_start_marble),
+    so every marble a run releases is configured identically; the new-save
+    screen's previews use it too. The RULES come from components.MARBLE_STATS
+    (one row per type: mass, bounciness, size, what slows it, what it does on a
+    touch) and the COLOURS from config.MARBLE_PALETTE, so a new marble is a row
+    in each table rather than another branch here.
     """
+    stats = marble_stats(marble_type)
     marble.marble_type = marble_type
-    marble.bouncy = marble_type == MarbleType.RUBBER_BALL
-    marble.mass = MARBLE_MASS
-    marble.restitution = RESTITUTION
-    marble.color = MARBLE_COLOR
-    marble.color2 = MARBLE_COLOR
-    if marble_type == MarbleType.RUBBER_BALL:
-        marble.color = random.choice(RUBBER_BALL_COLORS)
-        marble.color2 = random.choice([c for c in RUBBER_BALL_COLORS
-                                       if c != marble.color])
-    elif marble_type == MarbleType.PING_PONG:
-        marble.mass = PING_PONG_MASS
-        marble.restitution = PING_PONG_RESTITUTION
-        marble.color = random.choice(PING_PONG_COLORS)
-        marble.color2 = random.choice([c for c in PING_PONG_COLORS
-                                       if c != marble.color])
+    marble.bouncy = stats["bounce"]
+    marble.mass = MARBLE_MASS * stats["mass"]
+    marble.restitution = stats["restitution"]
+    marble.radius *= stats["scale"]
+    # The trial's own weight factor is already on the marble (see
+    # Game._release_start_marble), so the type's push scales it rather than
+    # replacing it.
+    marble.effect_mass_mult *= stats["push"]
+    # What it does when it touches things (see Game._apply_marble_touch and
+    # _damage_enemy). Each is a plain flag on the marble, so the hooks read the
+    # marble rather than looking the type up again.
+    marble.retrigger_chance = stats["retrigger"]
+    marble.retrigger_period = int(stats["period"])
+    marble.retrigger_touches = 0
+    marble.splits_once = stats["splits"]
+    marble.split_done = False
+    marble.keeps_value = stats["keeps"]
+    marble.shatters = stats["shatters"]
+    marble.shattered = False
+    marble.gum = stats["gum"]
+    marble.gum_used = False
+    marble.ghost = stats["ghost"]
+    marble.no_gravity = not stats["gravity"]
+    marble.float_timer = stats["float"]
+    marble.launch_speed = stats["launch"]
+    if stats["phase"]:
+        marble.phase_timer = max(marble.phase_timer, stats["phase"])
+    palette = MARBLE_PALETTE.get(marble_type) or (MARBLE_COLOR,)
+    marble.color = random.choice(palette)
+    marble.color2 = (random.choice([c for c in palette if c != marble.color])
+                     if len(palette) > 1 else marble.color)
+
+
+class MarbleBox:
+    """The player's marbles as a BOX they fall about in, not a row of icons.
+
+    User request: "instead of making a list of marbles to put into the hole, put
+    the marbles in a box with gravity and collisions so that the marbles fall to
+    the bottom of the box. Make the player actually need to select and drag a
+    marble into the hole for the roll to start."
+
+    So this is the small simulation that lives in the top bar: every marble the
+    save owns is a real `Marble` body inside ``rect``, dropped in at the top and
+    left to fall, bounce off the walls and the floor and settle against its
+    neighbours. It is a VIEW of the tray, not the inventory — who owns which
+    marble is still `Game.marbles_owned` (and saves still store that list); the
+    box is re-synced from it whenever the tray changes (see Game.sync_marble_box).
+
+    The HOLE is part of the box (user requests: "make the hole an actual hole
+    that is connected to the marble area", "the hole should have the diameter of
+    a marble"): ``pit`` is a bore exactly one marble wide sunk into the box's own
+    floor at one end, its floor below the pile's, so the marbles' well ends at
+    the bore's LIP and the hole is an opening in the floor they cannot roll into
+    by themselves — only a marble the player carries there goes in, which is what
+    loads it for the next roll (see Game._load_hole_marble). The loaded marble is
+    not one of these bodies (it has left the tray), so ``hole_center`` is where
+    the drawing puts it — and ``drop_into_hole`` makes it fall there from the
+    cursor it was let go at.
+
+    A body held by the mouse (``held``) ignores gravity and is not confined by
+    anything: it sits exactly where the player has dragged it, which is how a
+    marble is carried out of the pile and into the hole.
+    """
+
+    def __init__(self, rect, hole=None, radius=None):
+        self.rect = pygame.Rect(rect)
+        if hole is None:
+            # No hole given: sink one into the box's own bottom-right corner, so
+            # a box built anywhere still has somewhere to put a loaded marble.
+            hole = pygame.Rect(0, 0, max(2 * MARBLE_RADIUS + 6, self.rect.width // 4),
+                               max(2 * MARBLE_RADIUS + 6, self.rect.height // 2))
+            hole.bottomright = (self.rect.right - 2, self.rect.bottom)
+        self.pit = pygame.Rect(hole)
+        self.radius = MARBLE_RADIUS if radius is None else float(radius)
+        self.bodies = []
+        # The body the player is dragging (its index), or None.
+        self.held = None
+        # Where the marble in the hole was let go, while it is still falling the
+        # last few pixels onto the pit's floor (see drop_into_hole), and how fast
+        # it is going. None once it has landed, which is where it is drawn.
+        self.hole_marble_pos = None
+        self.hole_marble_fall = 0.0
+
+    @property
+    def floor(self):
+        """The y a marble's CENTRE rests at on the pile's floor.
+
+        That floor is the hole's lip, so a marble sitting on it is level with the
+        top of the hole rather than with the bottom of the box.
+        """
+        return self.pit.top - self.radius
+
+    @property
+    def left(self):
+        return self.rect.left + self.radius + MARBLE_BOX_PAD
+
+    @property
+    def right(self):
+        """The well's right edge: the lip of the hole, which the pile stops at.
+
+        It stops at the drain's MOUTH, not at its throat, so no marble of the
+        pile ever sits over the flared opening.
+        """
+        return (self.pit.left - MARBLE_HOLE_FLARE - self.radius
+                - MARBLE_BOX_PAD)
+
+    @property
+    def ceiling(self):
+        return self.rect.top + self.radius + MARBLE_BOX_PAD
+
+    @property
+    def hole_center(self):
+        """Where the marble loaded into the HOLE sits (in the drain's throat)."""
+        return (self.pit.centerx,
+                self.pit.bottom - self.radius - MARBLE_BOX_PAD)
+
+    @property
+    def hole_mouth_y(self):
+        """The y the drain's mouth is at: level with the pile's floor."""
+        return self.pit.top
+
+    def hole_half_width(self, y):
+        """How wide the hole is at height ``y``, as a half-width in pixels.
+
+        This is the DRAIN's profile: the mouth flares out to ``MARBLE_HOLE_FLARE``
+        past the throat on each side, the sides curve in (concave, so the rim
+        reads as a drain and not a slot) to the throat — exactly one marble
+        across — and below the marble's widest point they follow a SEMICIRCLE of
+        the marble's own radius, so the bowl holds it perfectly (user request:
+        "make the bottom of the hole the shape of a semicircle that holds the
+        marble perfectly"). Both the drawing (ui.draw_marble_tray) and the last of
+        a dropped marble's fall (see _settle_hole_marble) are this one profile, so
+        a marble let go over the mouth really does fall down the sides into the
+        throat.
+        """
+        equator = float(self.hole_center[1])
+        mouth = self.radius + MARBLE_HOLE_FLARE
+        bowl = self.radius
+        y = float(y)
+        if y >= equator:
+            # Under the marble's widest point: the semicircle it sits in — the
+            # ball itself, to the pixel, so it rests in the bowl with no gap.
+            drop = min(bowl, y - equator)
+            return math.sqrt(max(0.0, bowl * bowl - drop * drop))
+        # Above it: the mouth, curving in from the rim to the ball's shoulder.
+        span = max(1.0, equator - float(self.pit.top))
+        t = min(1.0, (equator - y) / span)
+        return bowl + (mouth - bowl) * (t * t)
+
+    def hole_profile(self, step=1):
+        """The drain's outline as (left points, right points), top to bottom.
+
+        One list per side, so the drawing can fill the hole and stroke its two
+        curved walls without a line across the mouth, which is open.
+        """
+        left, right = [], []
+        for y in range(int(self.pit.top), int(self.pit.bottom) + 1, max(1, step)):
+            half = self.hole_half_width(y)
+            left.append((int(round(self.pit.centerx - half)), y))
+            right.append((int(round(self.pit.centerx + half)), y))
+        return left, right
+
+    def add(self, marble_type):
+        """Drop a new marble in at the top of the box, with a little scatter."""
+        marble = Marble(
+            int(random.uniform(self.left, self.right)),
+            int(self.ceiling + random.uniform(0, self.radius)))
+        _configure_marble_type(marble, marble_type)
+        marble.radius = self.radius
+        marble.velocity = np.array([random.uniform(-30.0, 30.0),
+                                    random.uniform(0.0, 40.0)])
+        self.bodies.append(marble)
+        return marble
+
+    def sync(self, marble_types):
+        """Make the bodies match the tray: one body per marble, in its order.
+
+        The bodies are kept by INDEX, so a marble that leaves the tray (dragged
+        into the hole) takes its body with it and the marble that comes back gets
+        a fresh one at the top — which is exactly what the player's click did.
+        A colour already shown on a body follows its slot, so a small change in
+        the tray (a pack handing over copies) does not shuffle the whole pile.
+        """
+        types = list(marble_types)
+        while len(self.bodies) > len(types):
+            self.bodies.pop()
+        if self.held is not None and self.held >= len(self.bodies):
+            self.held = None
+        while len(self.bodies) < len(types):
+            self.add(types[len(self.bodies)])
+        for marble, marble_type in zip(self.bodies, types):
+            if marble.marble_type != marble_type:
+                marble.marble_type = marble_type
+
+    def body_at(self, pos):
+        """The index of the body under ``pos`` (the topmost one, or None)."""
+        best = None
+        for index, marble in enumerate(self.bodies):
+            dx = pos[0] - marble.position[0]
+            dy = pos[1] - marble.position[1]
+            if dx * dx + dy * dy <= (self.radius + 2) ** 2:
+                # The last one drawn is the one on top, so a later body wins.
+                best = index
+        return best
+
+    def take(self, index):
+        """Remove a body (the marble it stands for has left the tray)."""
+        if 0 <= index < len(self.bodies):
+            if self.held == index:
+                self.held = None
+            elif self.held is not None and self.held > index:
+                self.held -= 1
+            return self.bodies.pop(index)
+        return None
+
+    def hold(self, index):
+        """Grab a body: it stops falling and follows the mouse (see move_held)."""
+        if 0 <= index < len(self.bodies):
+            self.held = index
+            self.bodies[index].velocity = np.array([0.0, 0.0])
+            return True
+        return False
+
+    def move_held(self, pos):
+        """Put the held body exactly under the cursor (it is being carried).
+
+        Nothing confines a held body — not the walls, not the hole's lip — so it
+        follows the cursor all the way into the hole and out over the board
+        (user request: "the marble should move continuously into the hole, with
+        the marble always being at the player's cursor"). It is in the player's
+        hand, not in the box, until it is let go.
+        """
+        if self.held is None:
+            return
+        marble = self.bodies[self.held]
+        marble.position = np.array([float(pos[0]), float(pos[1])])
+        marble.velocity = np.array([0.0, 0.0])
+
+    def release(self):
+        """Let go of the held body: it falls back into the box from here."""
+        if self.held is None:
+            return None
+        marble = self.bodies[self.held]
+        self.held = None
+        # It is dropped, not thrown: a nudge towards the box's middle is enough
+        # to keep a marble hanging over an edge from sinking into the wall.
+        centre = self.rect.centerx
+        marble.velocity = np.array([(centre - marble.position[0]) * 0.6, 0.0])
+        self._confine(marble)
+        return marble
+
+    def drop_into_hole(self, pos):
+        """A marble was let go over the hole: start it falling into the drain.
+
+        It starts exactly where the player released it — which may be well ABOVE
+        the mouth, in the well's air space — and falls from there (see
+        _settle_hole_marble). Without this the marble blinked from the cursor to
+        the bottom of the hole (user reports: "the marble should move continuously
+        into the hole", "when the player drags a marble to the area vertically
+        above the hole, and then releases the marble, the marble should drop into
+        the hole instead of being teleported back to the left").
+
+        The mouth is wider than the marble, so the column it was let go in is
+        kept (it falls down the side it was dropped on); it is only kept inside
+        that column, since a marble cannot start the fall half inside the rim.
+        """
+        axis = float(self.hole_center[0])
+        floor = float(self.hole_center[1])
+        y = max(float(self.rect.top), min(floor, float(pos[1])))
+        room = max(0.0, self.hole_half_width(y) - self.radius)
+        x = min(max(float(pos[0]), axis - room), axis + room)
+        self.hole_marble_pos = (x, y)
+        self.hole_marble_fall = 0.0
+
+    def clear_hole(self):
+        """The hole is empty: there is no marble in it to draw or settle."""
+        self.hole_marble_pos = None
+        self.hole_marble_fall = 0.0
+
+    @property
+    def hole_draw_center(self):
+        """Where the hole's marble is drawn right now (falling, or at rest)."""
+        return self.hole_marble_pos or self.hole_center
+
+    def update(self, dt):
+        """One frame of gravity, walls, floor and marble-against-marble.
+
+        Deliberately small and stiff: the box is a place for marbles to sit, so
+        each frame is split into a few short steps, every marble is clamped
+        inside the box, and overlapping pairs are pushed apart. Nothing here
+        feeds the run's simulation — these bodies are the display of what the
+        player owns.
+        """
+        dt = max(0.0, min(float(dt), 1 / 30))
+        if dt <= 0:
+            return
+        # A couple of short steps per frame: enough for a dropped marble to
+        # nudge the pile rather than pass through it.
+        steps = max(1, min(3, int(round(dt / (1 / 180)))))
+        step = dt / steps
+        for _ in range(steps):
+            for marble in self.bodies:
+                if self.held is not None and marble is self.bodies[self.held]:
+                    continue
+                marble.velocity[1] += MARBLE_BOX_GRAVITY * step
+                # Air drag keeps a jostled pile from buzzing for ever.
+                marble.velocity *= (1.0 - MARBLE_BOX_DRAG * step)
+                marble.position = marble.position + marble.velocity * step
+                self._confine(marble)
+                self._spin(marble, step)
+            self._settle_hole_marble(step)
+            self._separate()
+
+    def _settle_hole_marble(self, step):
+        """Let a marble just dropped into the hole finish falling into the drain.
+
+        It falls under the same gravity as the box. Straight above the mouth it
+        just drops; once it is in the drain the curved sides take it, so it rolls
+        in towards the throat as they narrow — kept inside the profile at every
+        height, so it lands in the bowl instead of hanging in mid-air or sinking
+        through a wall.
+        """
+        if self.hole_marble_pos is None:
+            return
+        x, y = self.hole_marble_pos
+        axis = float(self.hole_center[0])
+        floor = float(self.hole_center[1])
+        self.hole_marble_fall += MARBLE_BOX_GRAVITY * step
+        y = min(floor, y + self.hole_marble_fall * step)
+        if y >= float(self.pit.top):
+            # In the mouth now: the sides curve in, so it rolls towards the throat.
+            x += (axis - x) * min(1.0, 16.0 * step)
+        room = max(0.0, self.hole_half_width(y) - self.radius)
+        x = min(max(x, axis - room), axis + room)
+        if y >= floor - 0.5:
+            # It has landed: from here it is drawn in the throat.
+            self.clear_hole()
+            return
+        self.hole_marble_pos = (x, y)
+
+    def _spin(self, marble, step):
+        """Roll the ball's painted face along its motion (it is drawn from this)."""
+        speed = float(np.linalg.norm(marble.velocity))
+        if step and speed > 1e-6:
+            marble.spin_angle = (marble.spin_angle
+                                 + speed / max(self.radius, 1.0) * step)
+
+    def _confine(self, marble):
+        """Keep a body inside the marbles' WELL, bouncing it off the walls.
+
+        The well stops at the hole's lip, so the pile can never spill into the
+        pit: a tray marble only gets in there by being carried there, which is a
+        drop (see Game.end_marble_drag) rather than something gravity does.
+        """
+        x, y = float(marble.position[0]), float(marble.position[1])
+        r = self.radius
+        if x < self.left:
+            x = self.left
+            marble.velocity[0] = abs(marble.velocity[0]) * MARBLE_BOX_BOUNCE
+        elif x > self.right:
+            x = self.right
+            marble.velocity[0] = -abs(marble.velocity[0]) * MARBLE_BOX_BOUNCE
+        if y > self.floor:
+            y = self.floor
+            if marble.velocity[1] > 0:
+                marble.velocity[1] = -marble.velocity[1] * MARBLE_BOX_BOUNCE
+            # Friction: a marble lying on the floor slows down and stops.
+            marble.velocity[0] *= (1.0 - MARBLE_BOX_FRICTION)
+            if abs(marble.velocity[1]) < MARBLE_BOX_REST_SPEED:
+                marble.velocity[1] = 0.0
+        elif y < self.ceiling:
+            # The box is closed at the top too: a marble may not be lost above
+            # the bar, where it could not be clicked.
+            y = self.ceiling
+            marble.velocity[1] = abs(marble.velocity[1]) * MARBLE_BOX_BOUNCE
+        marble.position = np.array([x, y])
+        # `r` is only read above for clarity of the bounds; keep the radius exact
+        # so a dragged body never changes size.
+        marble.radius = r
+
+    def _separate(self):
+        """Push overlapping marbles apart, hardest first, so they settle in a pile."""
+        count = len(self.bodies)
+        for _ in range(3):
+            moved = False
+            for i in range(count):
+                first = self.bodies[i]
+                for j in range(i + 1, count):
+                    second = self.bodies[j]
+                    dx = float(second.position[0] - first.position[0])
+                    dy = float(second.position[1] - first.position[1])
+                    gap = (2 * self.radius) ** 2
+                    distance = dx * dx + dy * dy
+                    if distance >= gap or distance <= 1e-9:
+                        continue
+                    overlap = (2 * self.radius) - math.sqrt(distance)
+                    nx, ny = dx / math.sqrt(distance), dy / math.sqrt(distance)
+                    first_held = self.held is not None and first is self.bodies[self.held]
+                    second_held = self.held is not None and second is self.bodies[self.held]
+                    if first_held and second_held:
+                        continue
+                    first_share = 0.0 if first_held else (0.5 if not second_held else 1.0)
+                    second_share = 1.0 - first_share
+                    first.position = first.position - np.array(
+                        [nx * overlap * first_share, ny * overlap * first_share])
+                    second.position = second.position + np.array(
+                        [nx * overlap * second_share, ny * overlap * second_share])
+                    # Swap a little of their speed along the contact so a
+                    # dropped marble nudges the pile instead of passing through.
+                    first.velocity = first.velocity - np.array(
+                        [nx, ny]) * 0.5 * MARBLE_BOX_BOUNCE
+                    second.velocity = second.velocity + np.array(
+                        [nx, ny]) * 0.5 * MARBLE_BOX_BOUNCE
+                    moved = True
+            if not moved:
+                break
+        for marble in self.bodies:
+            # A HELD marble is in the player's hand: it sits exactly under the
+            # cursor, so nothing here may move it back into the well.
+            if self.held is not None and marble is self.bodies[self.held]:
+                continue
+            self._confine(marble)

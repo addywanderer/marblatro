@@ -112,12 +112,15 @@ class FrameMixin:
         is never written anywhere.
 
         The save is SILENT: the autosave is not something the player did, and a
-        message every 30 seconds would sit over the shop. It also only happens
-        while the game is being BUILT — a save of a run in flight, or of a
-        finished run awaiting RETRY/CONTINUE, would roll that run back, because
-        every save path puts the game into its build state first (see
-        _retry_run). An interval that comes due mid-run therefore keeps its
-        clock and saves at the next build phase, rather than restarting it.
+        message every 30 seconds would sit over the shop. It is also only taken
+        while no marble is FLYING and no finished run is waiting for its
+        RETRY/CONTINUE choice (see _autosave_ready) — but it never RESETS
+        anything. A run is rolled more than once now (see Game.start_roll), so
+        the phase between its rolls is the build phase and is exactly the state
+        to save: its banked score, its damaged enemies, its spent marbles and its
+        resource gains all ride through. `_retry_run` is called only to leave a
+        FINISHED run out of the save, and does nothing when nothing is awaiting
+        (user report: "when the game autosaves, it resets the run").
         """
         if self.save_slot is None:
             return
@@ -133,9 +136,11 @@ class FrameMixin:
     def _autosave_ready(self):
         """True when the game is in a state an autosave may capture.
 
-        The build phase between runs: a run in flight is being played, and a
-        finished run awaiting RETRY/CONTINUE holds a result the player has not
-        committed yet — a timer must never take either away.
+        The build phase between rolls and between runs: a marble in flight is
+        being played, and a finished run awaiting RETRY/CONTINUE holds a result
+        the player has not committed yet — a timer must never take either away.
+        A run that is merely BETWEEN its rolls is already in this state, and its
+        progress is exactly what the save keeps (see _tick_autosave).
         """
         return not self.run_active and not self.awaiting_after_run
 
@@ -144,6 +149,12 @@ class FrameMixin:
                 or self.upgrades_open or self.collection_open):
             return
         self._tick_autosave(DT)
+        # The top bar's marble BOX: its marbles fall and pile up every frame, so
+        # the box always reads as the pile the player drags out of (see
+        # marble.MarbleBox). It is a display of the tray, stepped even between
+        # runs and while paused, so a marble dropped into it settles.
+        self.sync_marble_box()
+        self.marble_box.update(DT)
         # Enemy movement: patrols slide along their row, cowards back away from
         # the marble (see enemies.Enemy.step). It only means anything while a run
         # is in flight, but the tiles animate either way.
@@ -356,9 +367,20 @@ class FrameMixin:
         # marble's gravity pointing straight down.
         marble.base_gravity_dir = (self.trial_gravity_dir
                                    if trial == Trial.VERTIGO else None)
-        # The save's marble type drives the marble's behavior and look: the
-        # 8 ball retriggers block scorers, the rubber ball bounces (and
-        # wears two random half-colors), the ping-pong ball is very light.
-        _configure_marble_type(marble, self.marble_type)
+        # The marble the ROLL is using drives the marble's behavior and look:
+        # the 8 ball retriggers block scorers, the rubber ball bounces (and
+        # wears two random half-colors), the ping-pong ball is very light. It is
+        # the one the player loaded into the hole (see Game.start_roll); a run
+        # begun some other way falls back to the save's own marble type, which is
+        # what every run used to use.
+        _configure_marble_type(marble, self.roll_marble
+                               if self.roll_marble is not None
+                               else self.marble_type)
+        if getattr(marble, "launch_speed", 0.0) and not marble.velocity.any():
+            # Nothing is going to pull it, so it is THROWN: the Antigravity Ball
+            # leaves the Start block at its own drift speed (see
+            # components.MARBLE_STATS "launch") and flies until its field wears
+            # off, instead of hanging where it was released.
+            marble.velocity = np.array([0.0, marble.launch_speed])
         self.marbles.append(marble)
         return marble

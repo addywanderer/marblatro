@@ -140,6 +140,20 @@ class Block(Modifiable):
         """The block's primary (first) effect."""
         return self.effects[0] if self.effects else Effect.NONE
 
+    @property
+    def is_enemy(self):
+        """True when this block is the LEVEL's enemy (user request: "make
+        enemies a scorer").
+
+        Being an enemy is nothing the block carries beside its parts: it IS the
+        scorer. A block wearing one of ``Scorer.ENEMY_SCORERS`` is a thing the
+        level asks the player to destroy — it never scores, it is never the
+        player's item, and nothing that destroys the player's own items may
+        touch it — so every path that asks "is this an enemy?" asks the scorer,
+        and a block cannot lose its enemies by losing a flag.
+        """
+        return Scorer.is_enemy(self.scorer)
+
     def has_effect(self, effect):
         """True when the block has the given effect (one of possibly many)."""
         return effect in self.effects

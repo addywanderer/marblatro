@@ -25,6 +25,13 @@ class LevelCase(GameTestCase):
         return self.game.current_level()
 
     def _finish_marbles(self):
+        """Every marble home: the roll's last one if the tray is empty.
+
+        A run is rolled once per MARBLE now, so a roll that comes home with
+        enemies still owed is followed by another roll unless the player has none
+        left (see Game._end_roll) — tests that want the RUN to end call
+        _out_of_marbles first.
+        """
         for marble in self.game.marbles:
             marble.finished = True
         self.game._handle_block_contacts([])
@@ -74,23 +81,31 @@ class LevelTests(LevelCase):
         first = {(enemy.x, enemy.y) for enemy in self.game.live_enemies()}
         self.assertNotEqual(spots, first)
 
-    def test_a_moving_enemy_stays_on_unlocked_squares(self):
-        # A patrol is penned in by its room: it may travel its row, but never
-        # onto a locked square.
+    def test_a_moving_enemy_stays_on_the_playfield(self):
+        # A drifter is penned in by its room exactly like the cable car it is
+        # built from: its lane ends at the edge of the unlocked board (see
+        # _gondola_lane), so it turns round rather than sliding over the void.
         self._start_level(1)          # level 2: arena plus an east wing
-        enemy = main.Enemy(0, 0, main.EnemyKind.PATROL)
-        home = sorted(self.game.unlocked_cells)[0]
-        enemy.home_x = enemy.float_x = home[0] * main.GRID_SIZE + main.MARBLE_BOX_COORDS[0]
-        enemy.home_y = enemy.float_y = home[1] * main.GRID_SIZE + main.MARBLE_BOX_COORDS[1]
-        enemy.rect.topleft = (int(enemy.float_x), int(enemy.float_y))
+        cell = sorted(self.game.unlocked_cells)[len(self.game.unlocked_cells) // 2]
+        enemy = main.Enemy(cell[0], cell[1], main.EnemyType.DRIFTER)
+        self.game.grid[cell] = enemy
+        left, top, width, height = self.game.board_pixel_bounds()
+        started = enemy.rect.x
+        travelled = 0
         for _ in range(400):
-            enemy.step(0.1, [], self.game.unlocked_cells)
-            self.assertIn(enemy.cell_at(enemy.float_x, enemy.float_y),
-                          self.game.unlocked_cells)
+            before = enemy.rect.x
+            self.game._slide_gondola(enemy, 0.05)
+            travelled += abs(enemy.rect.x - before)
+            self.assertGreaterEqual(enemy.rect.left, left)
+            self.assertLessEqual(enemy.rect.right, left + width)
+            self.assertEqual(enemy.rect.y, enemy.home_y)   # along its row only
+        # It went somewhere, and it turned round at the end of its lane.
+        self.assertGreater(travelled, 0)
+        self.assertNotEqual(enemy.rect.x, started)
 
     def test_a_fleeing_enemy_stays_on_unlocked_squares(self):
         self._start_level(0)
-        enemy = main.Enemy(0, 0, main.EnemyKind.FLEE)
+        enemy = main.Enemy(0, 0, main.EnemyType.COWARD)
         spot = sorted(self.game.unlocked_cells)[10]
         enemy.float_x = float(spot[0] * main.GRID_SIZE + main.MARBLE_BOX_COORDS[0])
         enemy.float_y = float(spot[1] * main.GRID_SIZE + main.MARBLE_BOX_COORDS[1])
@@ -108,10 +123,17 @@ class LevelTests(LevelCase):
         enemies = self.game.live_enemies()
         self.assertEqual(len(enemies), level.enemy_count)
         self.assertEqual(
-            sorted(enemy.kind for enemy in enemies),
+            sorted(enemy.enemy_type for enemy in enemies),
             sorted(level.enemies))
         for enemy in enemies:
             self.assertIs(self.game.grid[(enemy.x, enemy.y)], enemy)
+            # Every enemy's identity is its SCORER (user request: "make enemies a
+            # scorer"), and its parts are the roster's own.
+            self.assertIn(enemy.scorer, main.Scorer.ENEMY_SCORERS)
+            self.assertTrue(enemy.is_enemy)
+            parts = main.enemy_parts(enemy.enemy_type)
+            self.assertEqual(enemy.shape, parts["shape"])
+            self.assertEqual(tuple(enemy.effects), tuple(parts["effects"]))
 
     def _opened(self, level):
         """The squares a level opens from an empty board."""
@@ -198,19 +220,20 @@ class LevelHealthBudgetTests(LevelCase):
                 self.assertTrue(enemies)
                 self.assertEqual(sum(enemy.max_hp for enemy in enemies), target)
 
-    def test_the_split_follows_the_kinds_shares(self):
-        # The shares (components.ENEMY_HP_SHARE) decide HOW the level's health
-        # is divided; the level only decides the total, so every level asks for
-        # the whole of its own old target however many enemies it holds.
+    def test_the_split_follows_the_scorers_shares(self):
+        # The shares (components.ENEMY_HP_SHARE, keyed by the enemy's SCORER)
+        # decide HOW the level's health is divided; the level only decides the
+        # total, so every level asks for the whole of its own old target however
+        # many enemies it holds.
         level = main.LEVELS[-1]                     # eight enemies, five kinds
         health = level.enemy_health(840_000)
         self.assertEqual(sum(health), 840_000)
         self.assertEqual(len(health), level.enemy_count)
-        by_kind = {}
-        for kind, amount in zip(level.enemies, health):
-            by_kind.setdefault(kind, []).append(amount)
-        self.assertGreater(by_kind[main.EnemyKind.DEVOURER][0],
-                           by_kind[main.EnemyKind.IDLE][0])
+        by_scorer = {}
+        for enemy_type, amount in zip(level.enemies, health):
+            by_scorer.setdefault(main.enemy_scorer(enemy_type), []).append(amount)
+        self.assertGreater(by_scorer[main.Scorer.MUNCHER][0],
+                           by_scorer[main.Scorer.ENEMY][0])
 
     def test_a_level_with_no_target_still_puts_up_a_fight(self):
         # Grace v2 sets a run's target to 0; the enemies are then worth almost
@@ -479,7 +502,7 @@ class BuriedEnemyTests(LevelCase):
     """An enemy inside the wall: unreachable until its square is opened."""
 
     def _buried(self, level):
-        return [(kind, dx, dy) for kind, dx, dy in level.enemy_spawns
+        return [(enemy_type, dx, dy) for enemy_type, dx, dy in level.enemy_spawns
                 if level.is_buried(dx, dy)]
 
     def test_two_levels_bury_an_enemy_in_the_wall(self):
@@ -488,8 +511,8 @@ class BuriedEnemyTests(LevelCase):
         self.assertIn(10, buried)
         self.assertIn(12, buried)
         for number, spawns in buried.items():
-            for kind, dx, dy in spawns:
-                self.assertIn(kind, main.EnemyKind.ORDER)
+            for enemy_type, dx, dy in spawns:
+                self.assertIn(enemy_type, main.EnemyType.ORDER)
 
     def test_a_buried_enemy_is_still_in_the_wall_when_its_level_starts(self):
         # The levels only ever UNLOCK squares, so a buried enemy only stays
@@ -603,7 +626,7 @@ class EnemyTests(LevelCase):
 
     def test_an_armoured_enemy_only_takes_its_hits(self):
         self._start_level()
-        enemy = main.Enemy(0, 0, main.EnemyKind.ARMOURED)
+        enemy = main.Enemy(0, 0, main.EnemyType.BEETLE)
         self.game.grid[(0, 0)] = enemy
         marble = self.game.marbles[0]
         for _ in range(main.ARMOURED_HITS + 2):
@@ -614,9 +637,9 @@ class EnemyTests(LevelCase):
         # Three hits landed (30 damage); the fourth and fifth did nothing.
         self.assertEqual(enemy.hp, enemy.max_hp - 30)
 
-    def test_a_devourer_swallows_the_marble(self):
+    def test_a_muncher_swallows_the_marble(self):
         self._start_level()
-        enemy = main.Enemy(0, 0, main.EnemyKind.DEVOURER)
+        enemy = main.Enemy(0, 0, main.EnemyType.MAW)
         self.game.grid[(0, 0)] = enemy
         marble = self.game.marbles[0]
         marble.chips = 10
@@ -627,18 +650,21 @@ class EnemyTests(LevelCase):
 
         self.assertNotIn(marble, self.game.marbles)
 
-    def test_a_patrolling_enemy_slides_along_its_row(self):
+    def test_a_drifter_slides_along_its_row(self):
+        # A drifter is a foe wearing the ordinary GONDOLA effect, so it is slid
+        # by the game's own cable-car pass rather than by enemy code.
         self._start_level()
-        enemy = main.Enemy(4, 4, main.EnemyKind.PATROL)
+        enemy = main.Enemy(4, 4, main.EnemyType.DRIFTER)
+        self.assertIn(main.Effect.GONDOLA, enemy.effects)
         self.game.grid[(4, 4)] = enemy
         start = enemy.rect.x
-        enemy.step(0.5, [])
+        self.game._update_gondolas(0.5)
         self.assertGreater(enemy.rect.x, start)
         self.assertEqual(enemy.rect.y, enemy.home_y)
 
     def test_a_coward_runs_from_the_marble(self):
         self._start_level()
-        enemy = main.Enemy(8, 4, main.EnemyKind.FLEE)
+        enemy = main.Enemy(8, 4, main.EnemyType.COWARD)
         self.game.grid[(8, 4)] = enemy
         marble = self.game.marbles[0]
         marble.position = np.array([enemy.rect.centerx - 30.0,
@@ -655,7 +681,9 @@ class EnemyTests(LevelCase):
             (enemy.rect.centerx, enemy.rect.centery))[:3]
         self.assertEqual(pixel, enemy.color)
 
-    def test_an_enemy_is_not_selectable_or_buyable(self):
+    def test_an_enemy_is_never_a_shop_offer_or_the_players(self):
+        # It can be SELECTED like any block (see EnemyHandlingTests), but it is
+        # never stock and never the player's own item.
         self._start_level()
         enemy = self.game.live_enemies()[0]
         self.assertFalse(self.game.shop.is_offer(enemy))
@@ -724,6 +752,7 @@ class LevelOutcomeTests(LevelCase):
     def test_a_level_with_enemies_left_is_not_cleared(self):
         self._start_level()
         self.game.score_total = 10 ** 9
+        self._out_of_marbles()
         self._finish_marbles()
 
         self.assertTrue(self.game.run_complete)
@@ -750,6 +779,35 @@ class LevelOutcomeTests(LevelCase):
         self.assertTrue(self.game.awaiting_after_run)
         self.assertEqual(self.game.failed_runs, 1)
         self.assertEqual(self.game.run_results, [False])
+
+    def test_y_moves_on_between_a_runs_rolls(self):
+        # A run is rolled more than once, so after a roll comes home the level is
+        # still the level while nothing is in flight (see _end_roll). Y has to
+        # answer there too, or a player who wants to move on has to roll another
+        # marble just to wake it up (user report: "I can't press y to continue to
+        # the next run").
+        self._start_level()
+        self.game.marbles = []
+        self.game.run_active = False           # the build phase between rolls
+        self.assertFalse(self.game.awaiting_after_run)
+
+        self._press(main.pygame.K_y)           # give up on this level
+        self.assertTrue(self.game.awaiting_after_run)
+        self.assertEqual(self.game.failed_runs, 1)
+
+        self._press(main.pygame.K_y)           # ...and continue past it
+        self.assertFalse(self.game.awaiting_after_run)
+        self.assertEqual(self.game.run_number, 1)
+
+    def test_y_moves_on_before_the_first_roll_too(self):
+        # "At any time the player can move on to the next level": the build
+        # phase a level opens with is no exception.
+        self._start_level()
+        self.game.marbles = []
+        self.game.run_active = False
+        self._press(main.pygame.K_y)
+        self.assertTrue(self.game.awaiting_after_run)
+        self.assertEqual(self.game.failed_runs, 1)
 
     def test_three_lost_levels_end_the_game(self):
         for run in range(3):

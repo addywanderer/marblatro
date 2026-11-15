@@ -5,6 +5,7 @@ import numpy as np
 
 import sounds
 from components import (
+    MAGNITUDES,
     PIPE_GROUP_SHAPES,
     Card,
     Effect,
@@ -14,9 +15,25 @@ from components import (
     Trial,
 )
 from config import *
-from enemies import EnemyKind
 from marble import Marble
 from rolling import *
+
+
+# The scorers a marble's own free retrigger may fire again (see
+# _apply_marble_touch and the retrigger in _handle_block_contacts): the ones that
+# PAY — a chip, a mult, cash, a resource, a card's own payoff. Roles and the
+# board's furniture (Start, Finish, an enemy's plain scorer, a Key/Lock) are not
+# on the list: a retriggered Finish would finish twice and a retriggered Start
+# would pay nothing, so neither is a "score" to repeat.
+RETRIGGER_SCORERS = frozenset({
+    Scorer.CHIPS_ADD, Scorer.MULT_ADD, Scorer.MULT_MUL, Scorer.QUICK,
+    Scorer.CASH, Scorer.SHARP, Scorer.PARTS, Scorer.SHREDS, Scorer.RUBBLE,
+    Scorer.IDEAS, Scorer.RANDOM, Scorer.EFFECTIVE, Scorer.FRESH, Scorer.PICKY,
+    Scorer.VOYAGER, Scorer.SATANIC, Scorer.SUMMIT, Scorer.AIRBALL, Scorer.SEED,
+    Scorer.DRILL, Scorer.LUCKY, Scorer.ROOMY, Scorer.RALLY, Scorer.ECHO,
+    Scorer.POWERLINE, Scorer.FRONTIER, Scorer.GILDED, Scorer.BOMB,
+    Scorer.CLUSTER, Scorer.COLOSSUS, Scorer.UNDERTAKER, Scorer.DEBT,
+})
 
 
 class ContactMixin:
@@ -316,6 +333,44 @@ class ContactMixin:
         sounds.play_mech()
         return copy
 
+    def _apply_marble_touch(self, marble, block):
+        """What the MARBLE itself does on a fresh contact (see MARBLE_STATS).
+
+        The marble's type is its own little rulebook (components.MARBLE_STATS),
+        and two of those rules fire here rather than in the scoring path, because
+        they are about touching a block at all:
+
+        * a GUM BALL sticks to the first block it lands on, holds for
+          GUM_STICK_SECONDS and springs off at GUM_STICK_KEEP of its speed — the
+          sticky block's own rule, worn by the marble;
+        * a SPLITTER BALL halves itself on the first block it hits, the same
+          split the Splitter effect performs (see _split_marble), once per roll.
+        """
+        if getattr(marble, "gum", False) and not marble.gum_used:
+            marble.gum_used = True
+            keep = max(STICKY_MIN_KEEP,
+                       1.0 / (1.0 + float(np.linalg.norm(marble.velocity))
+                              / STICKY_SPEED_REF)) * GUM_STICK_KEEP
+            marble.sticky_velocity = marble.velocity * keep
+            marble.sticky_timer = GUM_STICK_SECONDS
+        if getattr(marble, "splits_once", False) and not marble.split_done:
+            marble.split_done = True
+            self._split_marble(marble, block)
+
+    def _shatter_marble(self, marble):
+        """A Glass Ball's one big blow is spent: it breaks and is gone.
+
+        Removed the way a devourer's meal is (see _swallow_marble): the marble
+        leaves the run for good, so a shattering marble is a real trade — one
+        triple blow instead of a marble that keeps flying.
+        """
+        if marble not in self.marbles:
+            return
+        self.marbles.remove(marble)
+        self._spawn_score_particle(marble.position[0], marble.position[1],
+                                   "Shattered", (190, 245, 240))
+        sounds.play_mech()
+
     def _damage_enemy(self, marble, enemy):
         """Deal this marble's score to an enemy, then HALVE what it is worth.
 
@@ -324,13 +379,32 @@ class ContactMixin:
         HALVES both instead (user request: "make the score halve chips and halve
         score on collision with an enemy instead of setting both to 0"), so a
         marble keeps half of what it had built — and the next blow lands for a
-        quarter of this one, since both factors are halved. An ARMOURED enemy
-        ignores damage once its hits are used up; a DEVOURER swallows the marble
-        that touched it either way.
+        quarter of this one, since both factors are halved. The BLUNT INSTRUMENT
+        whole card buys the marble out of that rule (the blow still counts for
+        everything it was worth, and nothing is taken off). An ARMOURED enemy
+        ignores damage once its hits are used up, and a MUNCHER swallows the
+        marble that touched it either way. Both of those are the enemy's SCORER
+        (user request: "behaviors that are integral to an enemy's behavior ...
+        should be incorporated into the enemy scorer"), so a player can never
+        take them off the block by disassembling it.
         """
         damage = max(float(marble.chips) * float(marble.mult), 0.0)
-        marble.chips = float(marble.chips) / 2.0
-        marble.mult = float(marble.mult) / 2.0
+        # The Glass Ball's ONE big blow: it pays GLASS_BALL_DAMAGE_FACTOR times
+        # what it was worth, and then it breaks (see _shatter_marble below).
+        glass_blow = (getattr(marble, "shatters", False)
+                      and not getattr(marble, "shattered", False))
+        if glass_blow:
+            marble.shattered = True
+            damage *= GLASS_BALL_DAMAGE_FACTOR
+        # The blow HALVES what the marble is worth — unless Blunt Instrument is
+        # in the card area, or the marble is itself a BLUNT BALL (whose whole
+        # rule is that it never loses what it has built): then it keeps the chips
+        # and mult it hit with and lands one full blow instead of being ground
+        # down by quarters (see Card.BLUNT_INSTRUMENT / MARBLE_STATS "keeps").
+        if not (self._has_card(Card.BLUNT_INSTRUMENT)
+                or getattr(marble, "keeps_value", False)):
+            marble.chips = float(marble.chips) / 2.0
+            marble.mult = float(marble.mult) / 2.0
         self._spawn_block_particle(
             enemy, self._particle_amount_text(damage), ORANGE)
         sounds.play_mech()
@@ -341,15 +415,52 @@ class ContactMixin:
                 enemy.hits_left -= 1
             if enemy.hp <= 0:
                 self._defeat_enemy(enemy)
-        if enemy.kind == EnemyKind.DEVOURER:
+        if Scorer.is_muncher(enemy.scorer):
             self._swallow_marble(marble)
+        elif glass_blow:
+            # Its one blow is spent, so the Glass Ball breaks (a muncher already
+            # took it, which is why this is the other branch).
+            self._shatter_marble(marble)
+        if getattr(marble, "ghost", False) and marble in self.marbles:
+            # A Ghost Ball slips back out of the world for a moment after every
+            # blow it lands, so it can drift out of a corner it would otherwise
+            # bounce around in (see MARBLE_STATS "ghost").
+            marble.phase_timer = max(marble.phase_timer, GHOST_PHASE_AFTER_HIT)
 
     def _defeat_enemy(self, enemy):
-        """Take a killed enemy off the board."""
+        """Take a killed enemy off the board.
+
+        This is the ONLY way an enemy is settled towards a level's win: a marble
+        dealt it damage (user request: "you can only win if the enemy is destroyed
+        ... this can only happen when a marble deals damage to it"). The plan
+        entry it stood for is marked spent so a later layout pass cannot deal it
+        while this attempt lasts — but a run RESET deals it again, because the
+        kill belongs to the attempt and not to the level visit (user request:
+        "enemies should reappear when the run is reset"; see
+        Game._restore_enemy_cast). An enemy the PLAYER built (a disassembled one
+        put back together) takes the block and the item it was built from with it.
+
+        A kill also PAYS, if the player holds a BOUNTY card: every foe destroyed
+        is worth MAGNITUDES.BOUNTY_CASH per copy (user request: a card that pays
+        for the fight — the catalogue had nothing that reached an enemy at all).
+        The cash goes through the run's own ledger, so a restart or a retry takes
+        it back with the rest of the run's winnings (see reset_run).
+        """
         enemy.alive = False
         if self.grid.get((enemy.x, enemy.y)) is enemy:
             del self.grid[(enemy.x, enemy.y)]
+        index = getattr(enemy, "plan_index", None)
+        if index is not None:
+            self.spent_enemies.add(index)
+        if getattr(enemy, "source_item", None) is not None:
+            self._forget_item(enemy)
+            self._release_block_item(enemy)
         self.enemies_defeated += 1
+        bounty = MAGNITUDES.BOUNTY_CASH * self._card_count(Card.BOUNTY)
+        if bounty > 0:
+            self.cash += bounty
+            self.run_cash_gained += bounty
+            self._spawn_block_particle(enemy, f"${bounty:g}", YELLOW)
         sounds.play_mech()
 
     def _swallow_marble(self, marble):
@@ -438,6 +549,9 @@ class ContactMixin:
                     # Brain Loop: a fresh touch of a Sticky block may hand over
                     # a random action (see _brain_loop_roll).
                     self._brain_loop_roll(block)
+                    # The MARBLE's own rules: a Gum Ball sticks here, a Splitter
+                    # Ball halves itself here (see _apply_marble_touch).
+                    self._apply_marble_touch(marble, block)
                     # Track the run's first/last freshly-contacted blocks for
                     # Effective cards (Start cards check the first block after
                     # the start; End cards check the last block before the
@@ -514,30 +628,36 @@ class ContactMixin:
                     # scoring effect on collision — a free second score that
                     # does not consume another trigger. The roll comes from the
                     # RUN's own RNG (see run_rng), so replaying the run replays
-                    # the same lucky retriggers rather than rerolling them.
-                    if (getattr(marble, "marble_type", 0) == MarbleType.EIGHT_BALL
-                            and self.run_rng.random() < 0.25
-                            and block.scorer in (Scorer.CHIPS_ADD, Scorer.MULT_ADD,
-                                                 Scorer.MULT_MUL, Scorer.QUICK,
-                                                 Scorer.CASH, Scorer.SHARP,
-                                                 Scorer.PARTS, Scorer.SHREDS,
-                                                 Scorer.RUBBLE, Scorer.IDEAS,
-                                                 Scorer.RANDOM, Scorer.EFFECTIVE,
-                                                 Scorer.FRESH, Scorer.PICKY, Scorer.VOYAGER,
-                                                 Scorer.SATANIC, Scorer.SUMMIT,
-                                                 Scorer.AIRBALL, Scorer.SEED,
-                                                 Scorer.DRILL, Scorer.LUCKY,
-                                                 Scorer.ROOMY, Scorer.RALLY,
-                                                 Scorer.ECHO, Scorer.POWERLINE,
-                                                 Scorer.FRONTIER, Scorer.GILDED,
-                                                 Scorer.BOMB, Scorer.CLUSTER,
-                                                 Scorer.COLOSSUS, Scorer.UNDERTAKER,
-                                                 Scorer.DEBT)):
+                    # the same lucky retriggers rather than rerolling them. The
+                    # chance is the marble type's own (components.MARBLE_STATS
+                    # "retrigger": the 8 Ball rolls 0.25), so another marble can
+                    # bring its own luck.
+                    if (getattr(marble, "retrigger_chance", 0.0) > 0.0
+                            and self.run_rng.random() < marble.retrigger_chance
+                            and block.scorer in RETRIGGER_SCORERS):
                         self._apply_block_score_effect(marble, block)
+                    # The Loaded Ball does the same by COUNT instead of by luck:
+                    # every third block it scores off pays twice, which replays
+                    # exactly like a coin flip does (see components.MARBLE_STATS
+                    # "period").
+                    period = getattr(marble, "retrigger_period", 0)
+                    if period:
+                        marble.retrigger_touches += 1
+                        if (marble.retrigger_touches % period == 0
+                                and block.scorer in RETRIGGER_SCORERS):
+                            self._apply_block_score_effect(marble, block)
 
         self.score_total = self._compute_total_score()
 
-        if self.marbles and all(getattr(marble, "finished", False) for marble in self.marbles):
+        # A roll is over when every marble it released is home — or when there is
+        # no marble left at all: a muncher ate the last one, or a Glass Ball broke
+        # on its big blow (see _shatter_marble). Either way nothing more can
+        # happen this roll, and without this an emptied board would leave the run
+        # active with nothing flying in it.
+        settled = (not self.marbles
+                   or all(getattr(marble, "finished", False)
+                          for marble in self.marbles))
+        if self.run_active and settled:
             # Procrastination gets there late: the run's FIRST completion sends
             # it one second back in time, with every block trigger refilled, and
             # the marbles fly their last second again (see the method).
@@ -566,6 +686,19 @@ class ContactMixin:
             # down exactly like one that passed while playing (see _fire_target
             # / _update_fire).
             self.fire_intensity = max(self.fire_intensity, self._fire_target())
+            # A roll that comes home without clearing the level ends that ROLL
+            # and not the run (user request: "you roll again with another marble
+            # (damage to enemies persists) until the level is cleared or you run
+            # out of marbles"). The marble is spent, everything this roll did to
+            # the board stands, and the player loads the next marble into the
+            # hole and presses T — so the run does not settle, no cash is
+            # awarded and the result screen waits. The roll that finishes the
+            # level's last enemy is the one that ends the run. Running out of
+            # marbles with enemies still owed is a LOST run: the level cannot be
+            # cleared any more, so it falls through to the end-of-run path below.
+            if self.enemies_owed() > 0 and self._rolls_left():
+                self._end_roll()
+                return
             self.armed_quick.clear()
             self.run_active = False
             self.run_complete = True
@@ -575,9 +708,16 @@ class ContactMixin:
             # marble home -- the score target is gone (user request: "instead of
             # having a score requirement ... the player can only win a level
             # when all enemies are defeated and all marbles reach the finish").
-            # Enemies left standing mean the level can no longer be won: the
-            # player presses Y to move on and it counts as lost.
-            cleared = not self.live_enemies()
+            # An enemy is defeated only by a marble's damage (user request: "you
+            # can only win if the enemy is destroyed, not if it is disassembled.
+            # this can only happen when a marble deals damage to it"), so the
+            # debt is counted in KILLS — see Game.enemies_owed — not in heads
+            # left on the board, which disassembling could empty. A debt still
+            # owed means the level is not won: the foe is either still standing
+            # (kill it) or in the player's hands as parts (rebuild it and kill
+            # that — see _disassemble_block), and the player who does not want
+            # to pay it presses Y, which counts the level as lost.
+            cleared = self.enemies_owed() <= 0
             self.run_cleared = cleared
             self.run_results.append(cleared)
             self._award_cash()

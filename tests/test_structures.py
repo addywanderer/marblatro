@@ -1126,15 +1126,19 @@ class EnergyTests(ToolCase):
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
         # Starting a run (T) refills it: the run that was thrown away does not
-        # keep what it spent.
+        # keep what it spent. T rolls the marble loaded in the hole, so one is
+        # dragged in first.
+        self.game._load_hole_marble(0)
         self._press(main.pygame.K_t)
         self.assertEqual(self.game.energy, main.MAX_ENERGY)
 
-        # ...and restarting the run (R) hands the same budget back.
+        # Rewinding the ROLL (R) hands back the roll, not the run: energy is the
+        # RUN's budget ("energy resets to max each run"), so what the run has
+        # already spent on tools is not refunded by replaying one roll.
         self._use_tool(main.Verb.DIG, self._structure(main.Structure.PIT))
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
         self._press(main.pygame.K_r)
-        self.assertEqual(self.game.energy, main.MAX_ENERGY)
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
         # A retry of a finished run is a do-over too.
         self._use_tool(main.Verb.DIG, self._structure(main.Structure.PIT))

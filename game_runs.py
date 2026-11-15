@@ -1,6 +1,7 @@
 """A run: starting one, the trial it plays under, its score, the marble-box fire
 and the gondolas that slide across the board."""
 
+import copy as _copy
 import math
 import random
 from collections import deque
@@ -38,13 +39,18 @@ from components import (
     Card,
     Component,
     Difficulty,
+    ENDLESS_ENEMY_COUNT,
     Effect,
+    EndlessLevel,
+    EnemyType,
     MarbleType,
+    Mode,
     Pack,
     Rarity,
     Scorer,
     Shape,
     PROP_PARTS,
+    STRUCTURES_PER_RUN,
     Structure,
     Trial,
     block_price_for,
@@ -85,13 +91,44 @@ from items import (
     make_card_item,
     offer_key,
     resource_point_label,
+    roll_ball_pack,
 )
 from enemies import Enemy
+from components import (
+    enemy_scorer,
+    split_enemy_health,
+)
 from items import StructureItem
-from marble import Marble, _configure_marble_type
+from marble import Marble, MarbleBox, _configure_marble_type
 from physics import PhysicsEngine
 from shop import Shop
 from toolbox import Toolbox
+
+# Everything a ROLL can change about the run, by attribute name: R rewinds a
+# roll to exactly this (see Game._roll_snapshot / _restore_roll). The board
+# itself is captured separately (its blocks come back, a destroyed one included),
+# and `armed_quick` is copied shallowly — it holds the player's own card ITEMS,
+# whose identity must survive a rewind.
+#
+# The MARBLES are deliberately NOT here: the tray, the hole and what a run has
+# spent are kept in one place, by Game.start_roll / _spend_roll_marble, and a
+# rewind hands the roll's marble back through that same place (see
+# Game.rewind_roll). A snapshot that also carried them made the bookkeeping
+# count the same marble twice — the hole got it back AND the spent list kept it
+# — which is what let a retry mint marbles.
+ROLL_STATE_FIELDS = (
+    "cash", "run_cash_gained", "score_total", "score_banked", "run_time",
+    "black_hole_time", "inside_block_time", "inside_locked_time",
+    "inside_locked_no_phase_time", "pipe_streak_run_units", "run_fresh_touches",
+    "card_cash_run_gain", "parts_run_gain", "shred_run_gain", "rubble_run_gain",
+    "idea_run_gain", "option_run_gain", "free_rerolls", "free_rerolls_run_gain",
+    "inventory_slots_won", "inventory_slots_run_gain", "drill_run_units",
+    "wrecking_run_gain", "spent_enemies", "enemies_defeated", "bomb_cells",
+    "fire_intensity", "run_xmult_bonus", "run_xmult_pending", "visited_cells",
+    "armed_quick",
+    "touched_shapes", "touched_effects", "touched_scorers",
+    "touch_shape_counts", "touch_effect_counts", "touch_scorer_counts",
+)
 
 
 class RunsMixin:
@@ -99,7 +136,17 @@ class RunsMixin:
     marble-box fire and the gondolas on the board."""
 
 
-    def reset_run(self, choose_trial=True):
+    def reset_run(self, choose_trial=True, marble=None):
+        """Lay a run out from the top. ``marble`` is the marble its first roll uses.
+
+        The run is stopped at the game-over/after-run states and needs a START
+        block to release from. ``marble`` is handed in by start_roll (which took
+        it out of the tray) and is recorded as SPENT here, so the run knows what a
+        retry owes back; a run begun any other way (a retry, a board edit, a test)
+        passes none, rolls the save's own marble type and spends nothing. Nothing
+        else touches the tray: the marbles are start_roll's alone (see
+        _spend_roll_marble).
+        """
         if self.game_over or self.awaiting_after_run:
             return False
         starts = [block for block in self.board_blocks()
@@ -112,6 +159,17 @@ class RunsMixin:
         self.run_active = True
         self.run_complete = False
         self.run_cleared = False
+        # A fresh run has banked no roll yet, and a run is rolled once per
+        # MARBLE now: its score is what its rolls add up to (see _end_roll /
+        # _compute_total_score). The run has also not started until its first
+        # roll does (see Game.start_roll), and there is nothing to rewind.
+        self.score_banked = 0.0
+        self.run_started = False
+        self._roll_undo = None
+        self._roll_undo_done = False
+        # The marbles this run rolls are spent for good once it counts, and come
+        # back if it is thrown away (see _retry_run).
+        self.roll_marbles_spent = []
         # A run that starts is no place to still be choosing cards from the
         # deck: an Eyeball pick armed before it is dropped with its overlay (the
         # ACTION is untouched — nothing was spent on a pick that never drew).
@@ -318,6 +376,12 @@ class RunsMixin:
         # each run is offered a different one. It has to happen BEFORE the level
         # is laid out below, which is what puts them on the board.
         self._reroll_bonus_structures()
+        # The foes the old attempt KILLED are owed again: a reset is a do-over of
+        # the level, so the layout below deals its whole cast and the debt goes
+        # back to what the level laid out (user request: "enemies should reappear
+        # when the run is reset"). An enemy the player took APART stays in their
+        # hands — see _restore_enemy_cast.
+        self._restore_enemy_cast()
         # The level is put back BEFORE the marble exists (user request: "load the
         # level beforehand"), so the run starts on the board the player has been
         # building on: its squares are opened, its props are rebuilt on their own
@@ -331,6 +395,15 @@ class RunsMixin:
         # start-of-run payoffs, so they landed on the base score.) The marble is
         # released HERE, which is what starting a run means (user request:
         # "create a marble only when the player presses t to start the run").
+        #
+        # WHICH marble is the one the roll is using (see Game.start_roll): a run
+        # is rolled once per MARBLE (user request: "players can drag marbles into
+        # a hole, then press t to start the 'roll' with the marble that is in the
+        # hole"). `start_roll` passes it in and it is recorded as SPENT before the
+        # snapshot, so a retry can hand it back and R can take it back. A caller
+        # that begins a run without one — a retry, a board edit, a test — rolls
+        # the save's own marble type and spends nothing at all.
+        self._spend_roll_marble(marble)
         for start_block in starts:
             self._release_start_marble(start_block)
             # The Doppelganger whole card releases a second marble from every
@@ -341,8 +414,470 @@ class RunsMixin:
         # Spirit tokens fire once at the start of each run they still cover,
         # after the marbles exist (the scorer path reads the run's marble).
         self._apply_tokens()
+        # The run is under way: its later rolls keep all of this (the trial, the
+        # per-run counters, the layout) and only launch another marble (see
+        # Game.start_roll), and R rewinds the last ROLL rather than the run.
+        self.run_started = True
+        self._roll_undo = self._roll_snapshot()
+        self._roll_undo_done = False
         return True
 
+    def _spend_roll_marble(self, marble):
+        """Record that this roll is using ``marble``: it is OUT of the tray.
+
+        User request: "players can drag marbles into a hole, then press t to start
+        the 'roll' with the marble that is in the hole. once the roll ends, the
+        marble is consumed." The marble leaves the tray/hole here and is listed
+        in ``roll_marbles_spent`` for the rest of the run, which is the one record
+        of what the run has burned: a RETRY hands the list back (a run that was
+        undone never happened) and R takes this roll's marble out of it again (see
+        Game.rewind_roll). Nothing else may add to or clear the list.
+
+        ``marble`` is None when the run is begun by something other than T (a
+        retry, a board edit, a test): it then rolls the save's own marble type and
+        spends nothing, which is how the tray can never be charged twice for one
+        roll.
+        """
+        self.roll_marble = marble
+        if marble is not None:
+            self.roll_marbles_spent.append(marble)
+
+    def start_roll(self):
+        """T: launch the marble loaded in the hole.
+
+        User request: "players can drag marbles into a hole, then press t to
+        start the 'roll' with the marble that is in the hole." The RUN begins on
+        its first roll (which is where the trial, the per-run counters and the
+        level layout happen — see reset_run) and each later roll in the same run
+        only launches another marble, so the damage every earlier roll did to the
+        level's enemies is still there (user request: "you roll again with
+        another marble (damage to enemies persists) until the level is cleared").
+
+        This is the ONLY door a marble leaves the tray by, and a roll that cannot
+        start hands its marble straight back: the count the player sees is the
+        count they have. It rolls the marble the player DRAGGED into the hole and
+        nothing else — there is no auto-load, so a roll begins only when they
+        carried one there (user request: "Make the player actually need to select
+        and drag a marble into the hole for the roll to start").
+        """
+        if self.game_over or self.awaiting_after_run or self.run_complete:
+            return False
+        if self.run_active:
+            self._set_shop_message("The marble is still rolling")
+            return False
+        if self.hole_marble is None:
+            self._set_shop_message(
+                "Drag a marble from the box into the hole first — then T rolls it")
+            return False
+        marble = self.hole_marble
+        self.hole_marble = None
+        first_roll = not self.run_started or bool(self.marbles)
+        if first_roll:
+            # The run's own setup: it lays the level out, rolls the trial and
+            # records ``marble`` as the roll's own (see _spend_roll_marble).
+            if not self.reset_run(marble=marble):
+                # Nothing was rolled, so the marble was never spent.
+                self.hole_marble = marble
+                return False
+        else:
+            # A later roll of a run already under way: no layout, no trial, no
+            # counter rollback — just another marble from the hole.
+            starts = [block for block in self.board_blocks()
+                      if block.scorer == Scorer.START]
+            if not starts:
+                self.hole_marble = marble
+                return False
+            self.marbles = []
+            # The run's banked xMult (Grace's v1 bonus above all — see
+            # run_xmult_bonus) is the RUN's, not the first roll's, so every roll
+            # this run takes starts from it. Set before the snapshot below, so a
+            # rewind hands the same bank back.
+            self.run_xmult_pending = 1.0 + self.run_xmult_bonus
+            self._spend_roll_marble(marble)
+            self._roll_undo = self._roll_snapshot()
+            self._roll_undo_done = False
+            self.run_active = True
+            self.armed_quick.clear()
+            for start_block in starts:
+                self._release_start_marble(start_block)
+                if self._has_card(Card.DOPPELGANGER):
+                    self._release_start_marble(start_block,
+                                               vx=DOPPELGANGER_START_VX)
+            self._apply_tokens()
+        return True
+
+    def _rolls_left(self):
+        """Whether the player has a marble left to roll (see Game._end_roll).
+
+        A run's moves are its marbles: one loop of the board burns one, and the
+        hole is filled by hand (see Game.begin_marble_drag), so a run with an
+        empty box and an empty hole has nothing left to clear its level's
+        enemies with (user request: "until the level is cleared or you run out of
+        marbles").
+        """
+        return bool(self.marbles_owned) or self.hole_marble is not None
+
+    def _end_roll(self):
+        """The roll in flight is over: spend its marble, keep the run going.
+
+        User request: "once the roll ends, the marble is consumed." The run is
+        NOT over — its enemies keep the damage this roll did, its score is
+        banked, and the player can load another marble and press T (or give up
+        with Y). The level is cleared by the roll that finishes its last enemy,
+        and that is the roll that ends the run (see _handle_block_contacts).
+        """
+        # The roll's own payoff joins the run's: each roll scores on its own
+        # (its marble starts at the run's base pair again), so the run's total is
+        # what its rolls added up to (see _compute_total_score).
+        self.score_banked = float(self.score_total)
+        self.marbles = []
+        self.run_active = False
+        self.roll_marble = None
+        self.armed_quick.clear()
+        # Nothing is loaded for the next roll: the player drags the next marble
+        # into the hole themselves (user request: "Make the player actually need
+        # to select and drag a marble into the hole for the roll to start").
+        if not self.marbles_owned:
+            self._set_shop_message(
+                "The roll is over and the marble is spent — out of marbles. "
+                "Press Y to give up on this level")
+        else:
+            self._set_shop_message(
+                "The roll is over — drag another marble in and press T, or Y to "
+                "give up on this level")
+
+    def rewind_roll(self):
+        """R: put the board back to how it was when the last roll started.
+
+        User request: "pressing r should reset to the last roll, instead of the
+        entire run." So R is a do-over of the ROLL in flight (or of the one that
+        just ended), not of the run: the damage it did is undone, the drifters it
+        slid go back to where they stood, its marble is handed back to the hole,
+        and the trial, the level's other rolls and the player's build all stay
+        exactly as they are.
+
+        A run that has not rolled yet has nothing to rewind, so R falls back to
+        the old full reset (see reset_run) — which is also how a player gets out
+        of a board they have painted themselves into.
+
+        This is the one place the marbles a rewind hands back are accounted for:
+        the roll's marble comes out of `roll_marbles_spent` and back into the
+        hole, and whatever was waiting in the hole (the next marble _end_roll
+        loaded) goes back to the tray. The snapshot does not carry the marbles at
+        all, so nothing here can be counted twice — and a rewind that has already
+        happened is not done again, so holding R cannot mint marbles either.
+        """
+        snapshot = getattr(self, "_roll_undo", None)
+        if snapshot is None:
+            # Nothing rolled yet: the run has not started, so R resets it (the
+            # old meaning). No marble was rolled, and reset_run spends none, so
+            # the hole and the tray are left exactly as they are.
+            if not self.reset_run():
+                return False
+            self._discard_run()
+            self.roll_marble = None
+            self.roll_marbles_spent = []
+            return True
+        if getattr(self, "_roll_undo_done", False):
+            self._set_shop_message(
+                "This roll is already back at its start — press T to roll it "
+                "again")
+            return True
+        rolled = snapshot.get("roll_marble")
+        waiting = self.hole_marble
+        self._restore_roll(snapshot)
+        # The marble the roll used was never spent, and the one that was waiting
+        # in the hole was never needed: both go back where the player can see
+        # them.
+        if waiting is not None:
+            self.marbles_owned.append(waiting)
+        self.hole_marble = rolled
+        if rolled is not None and rolled in self.roll_marbles_spent:
+            self.roll_marbles_spent.remove(rolled)
+        self._roll_undo_done = True
+        self.run_started = True
+        self.sync_marble_box()
+        self._set_shop_message(
+            "Roll rewound — the marble is back in the hole, its damage and its "
+            "drift undone")
+        return True
+
+    def _load_hole_marble(self, index=0, drop=None):
+        """Move one marble from the box into the hole: the one the next T rolls.
+
+        User request: "Make the player actually need to select and drag a marble
+        into the hole for the roll to start." This is what a dropped drag does —
+        the marble leaves the tray and the box's body goes with it (see
+        Game.sync_marble_box) — and the hole holds one marble at a time: loading
+        another one puts the first back in the box.
+
+        ``drop`` is where the player let go of it, so the marble can be drawn
+        falling the last few pixels into the hole instead of blinking there (see
+        MarbleBox.drop_into_hole). Anything that fills the hole by other means —
+        a rewind, a load — passes None and it is simply already in the hole.
+        """
+        if not self.marbles_owned:
+            return False
+        index = max(0, min(int(index), len(self.marbles_owned) - 1))
+        marble = self.marbles_owned.pop(index)
+        self.marble_box.take(index)
+        if self.hole_marble is not None:
+            self.marbles_owned.append(self.hole_marble)
+        self.hole_marble = marble
+        if drop is None:
+            self.marble_box.clear_hole()
+        else:
+            self.marble_box.drop_into_hole(drop)
+        return True
+
+    def _unload_hole_marble(self):
+        """Put the hole's marble back in the box (dropping it back, or a click)."""
+        if self.hole_marble is None:
+            return False
+        self.marbles_owned.append(self.hole_marble)
+        self.hole_marble = None
+        self.marble_box.clear_hole()
+        return True
+
+    def sync_marble_box(self):
+        """Keep the box's bodies matching the tray (it is a view, not the record).
+
+        Called after anything that changes `marbles_owned` (a pack's copies, a
+        drag into the hole, a retry handing marbles back) and once a frame, so a
+        marble that arrives is DROPPED into the box and one that leaves goes with
+        it. Idempotent and cheap: it only adds or drops bodies when the count
+        changed.
+        """
+        box = getattr(self, "marble_box", None)
+        if box is None:
+            self.marble_box = MarbleBox(MARBLE_BOX_RECT, MARBLE_HOLE_RECT)
+            box = self.marble_box
+        if self.hole_marble is None:
+            # No marble in the hole, so there is none falling into it either
+            # (see MarbleBox.drop_into_hole); this is what a spent roll leaves.
+            box.clear_hole()
+        box.sync(self.marbles_owned)
+
+    def marble_at(self, pos):
+        """The box index of the marble under ``pos``, or None (see MarbleBox)."""
+        return self.marble_box.body_at(pos)
+
+    def begin_marble_drag(self, pos):
+        """Pick a marble up: from the box, or the one sitting in the hole.
+
+        User request: "Make the player actually need to select and drag a marble
+        into the hole for the roll to start." Returns True when something was
+        grabbed, so the click does not fall through to the board.
+        """
+        if self.dragging_marble is not None:
+            return False
+        index = self.marble_box.body_at(pos)
+        if index is not None:
+            self.marble_box.hold(index)
+            self.dragging_marble = ("box", index)
+            return True
+        if self.hole_marble is not None and self._over_hole(pos):
+            self.dragging_marble = ("hole", None)
+            return True
+        return False
+
+    def drag_marble_to(self, pos):
+        """Carry the picked-up marble: the box body follows the cursor."""
+        drag = self.dragging_marble
+        if drag is None:
+            return
+        if drag[0] == "box":
+            self.marble_box.move_held(pos)
+
+    def end_marble_drag(self, pos):
+        """Drop the picked-up marble: into the HOLE, or back into the box.
+
+        A marble dropped on the hole is loaded for the next roll — and it is
+        loaded FROM WHERE THE PLAYER LET GO, so it carries on falling into the
+        hole from the cursor instead of blinking at the bottom of it (user
+        request: "the player should be able to literally drop the marble into the
+        hole from the marble area"). The hole's reach is its whole column, not
+        just the mouth: a marble let go in the space directly ABOVE the hole falls
+        in too (user request: "when the player drags a marble to the area
+        vertically above the hole, and then releases the marble, the marble should
+        drop into the hole instead of being teleported back to the left"). One
+        dropped anywhere else simply falls back into the box (and a hole marble
+        dragged out of the mouth goes back into the box's tray). Returns True when
+        the drop changed anything.
+        """
+        drag = self.dragging_marble
+        if drag is None:
+            return False
+        if drag[0] == "box":
+            # It is let go exactly where the release happened: a release with no
+            # motion event in between would otherwise leave the marble a pixel
+            # behind the cursor it is supposed to be under.
+            self.marble_box.move_held(pos)
+        self.dragging_marble = None
+        if drag[0] == "hole":
+            if not self._over_hole(pos):
+                self._unload_hole_marble()
+                self.sync_marble_box()
+                sounds.play_mech()
+                return True
+            return False
+        index = drag[1]
+        if self._near_hole(pos):
+            self.marble_box.release()
+            if 0 <= index < len(self.marbles_owned):
+                self._load_hole_marble(index, drop=pos)
+                self.sync_marble_box()
+                sounds.play_mech()
+                self._set_shop_message(
+                    f"Loaded the {MarbleType.name(self.hole_marble)} — press T "
+                    f"to roll it")
+                return True
+            self.sync_marble_box()
+            return False
+        self.marble_box.release()
+        return False
+
+    def _over_hole(self, pos):
+        """The drain's mouth, plus a marble's width of slack: the hole itself.
+
+        This is what a click has to hit to pick up the marble already in the hole,
+        and where it has to be let go to stay there.
+        """
+        mouth = MARBLE_HOLE_RECT.inflate(2 * MARBLE_HOLE_FLARE, MARBLE_HOLE_FLARE)
+        return mouth.collidepoint(pos)
+
+    def _near_hole(self, pos):
+        """The mouth, and the whole column above it: where a drop falls in.
+
+        The mouth is the widest part of the hole (MARBLE_HOLE_FLARE past the
+        throat each side), and the space straight above it is over the mouth as
+        far as a dropped marble is concerned — there is no shelf there to land on,
+        so releasing it there has to fall in rather than be handed back to the
+        pile (see end_marble_drag).
+        """
+        mouth = MARBLE_HOLE_RECT.inflate(2 * MARBLE_HOLE_FLARE, MARBLE_HOLE_FLARE)
+        top = self.marble_box.rect.top
+        column = pygame.Rect(mouth.left, top, mouth.width, mouth.bottom - top)
+        return column.collidepoint(pos)
+
+    def _take_roll_marble_state(self):
+        """The per-block state a roll can change, for the rewind (see below)."""
+        state = {}
+        for cell, block in self.grid.items():
+            entry = {
+                "triggers_left": getattr(block, "triggers_left", None),
+                "scorer_amount": getattr(block, "scorer_amount", None),
+                "x": getattr(block, "x", None),
+                "y": getattr(block, "y", None),
+                "hp": getattr(block, "hp", None),
+                "max_hp": getattr(block, "max_hp", None),
+                "alive": getattr(block, "alive", None),
+                "hits_left": getattr(block, "hits_left", None),
+                "hit_flash": getattr(block, "hit_flash", None),
+                "random_rolls": dict(getattr(block, "random_rolls", None) or {}),
+                # WHERE the block stands, not just which cell it belongs to: a
+                # drifter is a foe wearing a cable car (see Effect.GONDOLA), and
+                # the car's travel IS its position, so a rewind has to slide it
+                # back to where the roll found it (user request: "make resetting
+                # a roll also reset the positions of drifters"). The float copy is
+                # kept too, because that is what an enemy's own movement (a
+                # Coward's flee) reads instead of the rect.
+                "rect": (pygame.Rect(block.rect)
+                         if getattr(block, "rect", None) is not None else None),
+            }
+            for name in ("gondola_travel", "gondola_dir", "float_x", "float_y"):
+                if hasattr(block, name):
+                    entry[name] = getattr(block, name)
+            state[cell] = entry
+        return state
+
+    def _roll_snapshot(self):
+        """Everything a roll can change, captured when it starts (for R).
+
+        A roll is a simulation: it damages enemies, spends triggers, breaks
+        fragile blocks, slides the drifters along their lanes, banks cash and
+        moves the score. R restores exactly this — the board as it stood (a block
+        the roll destroyed comes back), every block's own counters AND the pixel it
+        stood on, and the run's scalar bookkeeping — and hands the marble back, so
+        the roll can be played again from the same board.
+        """
+        fields = {}
+        for name in ROLL_STATE_FIELDS:
+            if not hasattr(self, name):
+                continue
+            value = getattr(self, name)
+            # `armed_quick` holds the player's own card ITEMS: a deep copy would
+            # hand the rewind a set of copies that own nothing (see
+            # Game.armed_quick), so it is copied shallowly like every other set.
+            fields[name] = (set(value) if isinstance(value, set)
+                            else _copy.deepcopy(value))
+        return {
+            "grid": dict(self.grid),
+            "blocks": self._take_roll_marble_state(),
+            "fields": fields,
+            "roll_marble": self.roll_marble,
+        }
+
+    def _restore_roll(self, snapshot):
+        """Put the board and the run's bookkeeping back as the snapshot has it.
+
+        The MARBLES are not part of this: they are handed back by the caller (see
+        rewind_roll), which is the only place the tray, the hole and the spent
+        list are written outside start_roll / _end_roll.
+        """
+        self.grid = dict(snapshot["grid"])
+        for cell, state in snapshot["blocks"].items():
+            block = self.grid.get(cell)
+            if block is None:
+                continue
+            for name, value in state.items():
+                if name == "random_rolls":
+                    block.random_rolls = dict(value)
+                elif name == "rect":
+                    # A moved block (a drifter slid along its lane) goes back on
+                    # the pixel it stood on when the roll started; its geometry
+                    # is built from the rect, so it is rebuilt to match.
+                    if value is not None and block.rect != value:
+                        block.rect = pygame.Rect(value)
+                        block._refresh_geometry()
+                elif value is None and not hasattr(block, name):
+                    # None means "this block has no such attribute" for the ones
+                    # only some blocks carry (a plain block has no hp, no
+                    # float_x, no gondola_dir): there is nothing to put back.
+                    continue
+                else:
+                    setattr(block, name, value)
+        for name, value in snapshot["fields"].items():
+            setattr(self, name, set(value) if isinstance(value, set)
+                    else _copy.deepcopy(value))
+        self.marbles = []
+        self.run_active = False
+        self.run_complete = False
+        self.armed_quick.clear()
+        self.roll_marble = None
+
+    def _reset_run_for_edit(self):
+        """A board edit throws the run away and keeps the marbles.
+
+        Editing the board is a build-phase action: the run in flight is discarded
+        (its trial, counters and layout go back to the start — see reset_run) so
+        the edit is played from the top. Nothing was rolled, so nothing is spent:
+        the marbles the discarded run rolled go back to the tray and the hole
+        keeps whatever it was holding (see _discard_run).
+        """
+        spent = list(getattr(self, "roll_marbles_spent", []))
+        if not self.reset_run(False):
+            return False
+        self._discard_run()
+        # The run is thrown away, so the marbles it rolled are handed back —
+        # reset_run spent none and cleared the list, so they are put back here.
+        self.marbles_owned.extend(spent)
+        self.roll_marbles_spent = []
+        self.roll_marble = None
+        # The hole keeps the marble the player dragged into it (it was never
+        # rolled), and the box takes back the ones the run burned.
+        self.sync_marble_box()
+        return True
     def _discard_run(self):
         """Go back to building: the run in flight is thrown away with its marble.
 
@@ -359,15 +894,116 @@ class RunsMixin:
     # --- levels ---------------------------------------------------------
 
     def current_level(self):
-        """The Level this run plays (a run IS a level; see components.LEVELS)."""
+        """The Level this run plays (a run IS a level; see components.LEVELS).
+
+        An ENDLESS save has no level to walk (see components.Mode): its run
+        plays a random WAVE of structures and enemies on the board the player has
+        already unlocked, rolled once for that run and kept in
+        ``Game.endless_plan`` so a retry, a board edit and a load all deal the
+        same wave (see _endless_level).
+        """
+        if self.is_endless():
+            return self._endless_level()
         return level_for(self.run_number)
+
+    def is_endless(self):
+        """True when this save plays ENDLESS mode (see components.Mode)."""
+        return getattr(self, "mode", Mode.ADVENTURE) == Mode.ENDLESS
+
+    def _endless_level(self):
+        """This run's endless wave, laid out on the board the player owns.
+
+        ``cells`` is the unlocked board as offsets from the board's centre, so a
+        layout pass opens nothing new and the squares the player unlocked are the
+        same squares every run (user request: "unlocked board squares are the
+        same and conserved across runs").
+        """
+        plan = self._endless_plan_for_run()
+        # Rebuilt only when the run or the board has changed: the drawing code
+        # asks for the level every frame, and a wave of a few dozen squares does
+        # not need rolling up 60 times a second.
+        key = (plan.get("run"), len(self.unlocked_cells))
+        cached = getattr(self, "_endless_level_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        cx, cy = GRID_WIDTH // 2, GRID_HEIGHT // 2
+        cells = {(cell[0] - cx, cell[1] - cy) for cell in self.unlocked_cells}
+        level = EndlessLevel(plan["run"], cells,
+                             [(value, dx, dy)
+                              for value, dx, dy in plan["structures"]],
+                             [(enemy_type, dx, dy)
+                              for enemy_type, dx, dy in plan["enemies"]])
+        self._endless_level_cache = (key, level)
+        return level
+
+    def _endless_plan_for_run(self):
+        """The wave this run of an endless save plays, rolled once.
+
+        A run keeps the wave it was dealt: starting it, retrying it (R) and
+        loading the save all deal the same squares (the plan is saved with the
+        game), so the random layout can neither be rerolled by a retry nor turn
+        into a different one behind the player's back. Only advancing to a new
+        run rolls a new one (``run_number`` changes).
+        """
+        plan = getattr(self, "endless_plan", None)
+        if plan is None or plan.get("run") != self.run_number:
+            plan = self._roll_endless_plan()
+            self.endless_plan = plan
+            self._endless_level_cache = None
+        return plan
+
+    def _roll_endless_plan(self):
+        """Roll an endless wave: random structures and random enemies.
+
+        User request: "all structures are random, and all enemies are random."
+        The squares come from the unlocked board and avoid what the player has
+        already built on (their blocks and their items' squares), so the wave
+        lands on free ground rather than under the player's furniture; both are
+        stored as offsets from the board's centre, the way every level's own plan
+        is (see components.Level). A run that rolls fewer free squares than it
+        wants simply rolls fewer: the wave is as big as the board allows.
+        """
+        cx, cy = GRID_WIDTH // 2, GRID_HEIGHT // 2
+        taken = set()
+        for cell, block in self.grid.items():
+            if (getattr(block, "is_level_prop", False)
+                    or getattr(block, "is_enemy", False)):
+                continue
+            taken.add(cell)
+        for item in self.owned_items():
+            # What the LAST wave left standing is not the player's: the layout
+            # pass in _begin_level is about to clear it, so a square it happens
+            # to stand on is free ground for the new wave.
+            if (getattr(item, "is_level_structure", False)
+                    or getattr(item, "is_bonus_structure", False)):
+                continue
+            cell = self.item_cell(item)
+            if cell is not None:
+                taken.add(cell)
+        free = [cell for cell in sorted(self.unlocked_cells) if cell not in taken]
+        random.shuffle(free)
+        low, high = ENDLESS_ENEMY_COUNT
+        wanted_enemies = random.randint(min(low, high), max(low, high))
+        wanted_structures = STRUCTURES_PER_RUN
+        enemies = []
+        for _ in range(min(wanted_enemies, len(free))):
+            cell = free.pop()
+            enemies.append([random.choice(EnemyType.ORDER),
+                            cell[0] - cx, cell[1] - cy])
+        structures = []
+        for _ in range(min(wanted_structures, len(free))):
+            cell = free.pop()
+            structures.append([random.choice(Structure.ORDER),
+                               cell[0] - cx, cell[1] - cy])
+        return {"run": self.run_number, "structures": structures,
+                "enemies": enemies}
 
     def live_enemies(self):
         """Every enemy still standing on the board."""
         return [block for block in self.board_blocks()
                 if getattr(block, "is_enemy", False) and block.alive]
 
-    def _begin_level(self):
+    def _begin_level(self, deal_pack=True):
         """Lay out the level this run plays: its squares, props, structures and cast.
 
         User request: "load the level beforehand instead of when the game
@@ -393,12 +1029,44 @@ class RunsMixin:
             self.spent_structures = set()
             self.spent_bonus_structures = set()
             self.structure_rerolls = {}
+            # ...and its whole cast of enemies, minus the ones a marble defeated
+            # before the layout (see Game.spent_enemies / enemies_owed), and none
+            # of the old level's foes are "in the player's hands as parts" any
+            # more.
+            self.spent_enemies = set()
+            self.stripped_enemies = set()
+            # A new level is owed its whole cast, so its kill count starts over.
+            # Re-laying the SAME level (a load) keeps the count the save
+            # restored: the kills this level has already seen are what makes a
+            # disassembled enemy still owed (see enemies_owed).
+            self.enemies_defeated = 0
         self.level_number = level.number
-        self.enemies_defeated = 0
         self._open_level_region(level.cells)
         self._place_level_props(level)
         self._place_level_structures(level, keep=same_level)
         self._place_level_enemies(level, keep=same_level)
+        if deal_pack and not same_level:
+            # Every RUN deals a ball pack (user request: "each run, a 'ball pack'
+            # appears on the board"): it is the run's supply of marble packs, and
+            # a run that has just been laid out is the one that gets it. A LOAD is
+            # not a run start, so it deals none (see save_system's _load_save_data
+            # — the packs the save holds come back with its items).
+            self._place_ball_pack()
+
+    def _place_ball_pack(self):
+        """Put this run's BALL PACK on the board (see items.roll_ball_pack).
+
+        User request: "each run, a 'ball pack' appears on the board, but it does
+        not work the same as other packs. ball packs give 1 of 5 options, where
+        each option is a pack that contains marbles of a different rarity." It is
+        the player's item, not the level's: it takes a free square the way any
+        gained pack does, is opened with S like any pack, and its pick puts a
+        MARBLE pack on the board (see Game._receive_pack_item).
+        """
+        pack = roll_ball_pack()
+        self._adopt_pack(pack)
+        self._on_item_gained(pack)
+        return pack
 
     def _open_level_region(self, cells):
         """Unlock the board squares this level opens up.
@@ -436,8 +1104,10 @@ class RunsMixin:
             if cell is not None:
                 cells.add(cell)
         for cell, block in self.grid.items():
+            # The level's own furniture and its own cast are not the player's;
+            # an enemy the PLAYER rebuilt (no plan index) is (see is_level_enemy).
             if (getattr(block, "is_level_prop", False)
-                    or getattr(block, "is_enemy", False)):
+                    or self.is_level_enemy(block)):
                 continue
             cells.add(cell)
         return cells
@@ -452,7 +1122,7 @@ class RunsMixin:
         """
         return {cell for cell, block in self.grid.items()
                 if not getattr(block, "is_level_prop", False)
-                and not getattr(block, "is_enemy", False)}
+                and not self.is_level_enemy(block)}
 
     def _place_level_props(self, level):
         """Build the blocks the level places for the player.
@@ -710,6 +1380,42 @@ class RunsMixin:
                 best = (distance, cell)
         return None if best is None else best[1]
 
+    def _free_endless_cell(self, cell):
+        """The free unlocked square closest to ``cell``, for an endless wave.
+
+        An endless wave is random by definition, so a foe whose rolled square is
+        taken by something the player built steps to the nearest free square
+        instead of being dropped (see _place_level_enemies): the run owes a kill
+        for every foe the wave rolled, and a dropped one would make the run
+        unwinnable. A square counts as taken when a block stands on it — a foe
+        this pass already placed included — or when one of the player's own items
+        lies on it (see _player_cells).
+        """
+        busy = set(self.grid) | self._player_cells()
+        nearest = sorted(self.unlocked_cells,
+                         key=lambda other: (abs(other[0] - cell[0])
+                                            + abs(other[1] - cell[1]),
+                                            other[1], other[0]))
+        for other in nearest:
+            if other not in busy:
+                return other
+        return None
+
+    def _enemy_plan(self, level):
+        """Every cast entry that lands on the board: ``(index, type, cell)``.
+
+        The index is the plan entry (which is what `Enemy.plan_index` carries and
+        what `Game.spent_enemies` / `stripped_enemies` are keyed by); entries whose
+        square falls outside the grid never reach the board and so are never owed.
+        """
+        planned = []
+        for index, (enemy_type, dx, dy) in enumerate(level.enemy_spawns):
+            cell = self._level_cell(dx, dy)
+            if not (0 <= cell[0] < GRID_WIDTH and 0 <= cell[1] < GRID_HEIGHT):
+                continue
+            planned.append((index, enemy_type, cell))
+        return planned
+
     def _place_level_enemies(self, level, keep=True):
         """Put the level's enemies on their own squares, at full health.
 
@@ -719,50 +1425,198 @@ class RunsMixin:
         wall (see components.Level): it is drawn there, and the marble can only
         reach it once the player buys that square or phases into it.
 
-        An enemy already standing on its own square is RESET rather than rebuilt
-        (see Enemy.reset), so laying the level out again — the start of a run, a
-        retry — puts the same enemy back on the same square with its whole share
-        of health instead of re-deciding where the cast goes.
+        An enemy already standing is RESET rather than rebuilt (see Enemy.reset),
+        so laying the level out again — the start of a run, a retry, a load —
+        puts the same enemy back on the same square with its whole share of health
+        instead of re-deciding where the cast goes. (A LOAD immediately puts the
+        damage the run had already done back on top: see
+        _restore_level_enemy_hp.) Its ``plan_index`` is what
+        identifies it: the player may have MOVED it (enemies are selectable and
+        movable like any block), so a layout pass never looks for one on a square
+        — it keeps the one that belongs to the plan entry, wherever it stands.
+
+        An entry the player has already settled is NOT dealt again
+        (``Game.spent_enemies``): a defeated enemy stays defeated, and one the
+        player DISASSEMBLED stays in their hands — the parts are the only way it
+        can come back (user request: "disassembled enemies can only be
+        reassembled for the player to be able to win the level"). A block of the
+        PLAYER's with an enemy scorer (a rebuilt one) has no plan index and is
+        never touched here.
 
         The level's health is the SCORE its run used to require -- the target the
         game asked for before levels replaced it (user request: "make the sum of
         all enemies' health equal to the total required score that was originally
         there"). That total is split between the enemies that actually reach the
-        board by kind, so a level's enemies always add up to exactly the run's
+        board by SCORER, so a level's enemies always add up to exactly the run's
         target however many of them there are.
         """
-        planned = []
-        for kind, dx, dy in level.enemy_spawns:
-            cell = self._level_cell(dx, dy)
-            if not (0 <= cell[0] < GRID_WIDTH and 0 <= cell[1] < GRID_HEIGHT):
+        planned = self._enemy_plan(level)
+        wanted = {index for index, _type, _cell in planned}
+        # An enemy that belongs to a plan entry stays standing (the player may
+        # have moved it); anything else the LEVEL placed belongs to a level that
+        # is over, and the player's own enemy blocks are left alone.
+        standing = {}
+        for cell, block in list(self.grid.items()):
+            if not getattr(block, "is_enemy", False):
                 continue
-            planned.append((kind, cell))
-        # An enemy that no longer belongs to this level leaves the board, and the
-        # ones that do are kept as they are (they are about to be reset).
-        planned_cells = {cell for _kind, cell in planned}
-        for cell in [cell for cell, block in self.grid.items()
-                     if getattr(block, "is_enemy", False)]:
-            if cell not in planned_cells:
+            index = getattr(block, "plan_index", None)
+            if index is None:
+                continue
+            if not keep or index not in wanted:
                 del self.grid[cell]
-        taken = self._player_cells()
+                self._forget_item(block)
+                continue
+            standing[index] = block
+        spent = self.spent_enemies
         enemies = []
-        for kind, cell in planned:
-            enemy = self.grid.get(cell) if keep else None
-            if enemy is not None and getattr(enemy, "is_enemy", False):
-                if enemy.kind != kind:
-                    del self.grid[cell]
-                    enemy = None
+        for index, enemy_type, cell in planned:
+            enemy = standing.get(index)
             if enemy is None:
-                if cell in taken:
-                    continue
-                enemy = Enemy(cell[0], cell[1], kind)
+                if index in spent:
+                    continue        # a killed or disassembled one is settled
+                if cell in self.grid or cell in self._player_cells():
+                    # An authored level leaves a buried foe where it is, but an
+                    # ENDLESS wave must deal its whole cast: the run is owed a
+                    # kill for every foe the wave rolled, and a dropped one
+                    # would leave the run unwinnable. It takes the nearest free
+                    # square instead (see _free_endless_cell).
+                    if not getattr(level, "is_endless", False):
+                        continue
+                    cell = self._free_endless_cell(cell)
+                    if cell is None:
+                        continue
+                enemy = Enemy(cell[0], cell[1], enemy_type)
+                enemy.plan_index = index
                 self.grid[cell] = enemy
             enemies.append(enemy)
+        # What the level OWES is fixed here, when it is laid out: every enemy the
+        # player must DESTROY with a marble (see Game.enemies_owed). Settling one
+        # afterwards — by killing it or taking it apart — never lowers the debt.
+        if not keep:
+            self.level_enemies_required = len(enemies)
         health = level.enemy_health(self._level_health_budget(),
-                                    [enemy.kind for enemy in enemies])
+                                    [enemy.scorer for enemy in enemies])
         for enemy, hp in zip(enemies, health):
             enemy.max_hp = hp
             enemy.reset()
+
+    def _level_enemy_hp(self):
+        """The health left on each of the LEVEL's standing foes, by plan index.
+
+        The level lays its cast out again on a load — and that pass resets every
+        enemy to its whole share of health (see _place_level_enemies) — so a save
+        taken between a run's rolls records the damage separately, or loading it
+        would heal the level the run is halfway through
+        (user report: "when the game autosaves, it resets the run").
+        """
+        return {block.plan_index: block.hp
+                for block in self.grid.values()
+                if getattr(block, "is_enemy", False)
+                and getattr(block, "plan_index", None) is not None
+                and getattr(block, "hp", None) is not None}
+
+    def _restore_level_enemy_hp(self, saved):
+        """Put a loaded save's damage back on the level's cast.
+
+        ``saved`` is ``_level_enemy_hp`` as a save holds it: plan index -> health.
+        A foe the save never damaged, one the run has since settled (a load deals
+        only the entries the run still owes), or a plan entry this level does not
+        have all simply go unfound, so the pass above's full health stands.
+        """
+        if not saved:
+            return
+        for block in self.grid.values():
+            if not getattr(block, "is_enemy", False):
+                continue
+            index = getattr(block, "plan_index", None)
+            if index is None:
+                continue
+            hp = saved.get(str(index))
+            if hp is None:
+                continue
+            block.hp = max(0.0, min(float(hp), float(block.max_hp)))
+
+    def _restore_enemy_cast(self):
+        """Put every foe back the way the level dealt it, for a new attempt.
+
+        User request: "enemies should reappear when the run is reset (when the
+        player presses r)." A reset is a do-over of the level, so:
+
+        * a plan entry a marble settled with a killing blow stops being settled
+          and the debt goes back to what the level laid out (see enemies_owed).
+          This is BOOKKEEPING only: the `_begin_level` that follows in
+          `reset_run` puts the cast back on its squares at full health;
+        * a foe the player REBUILT is healed and put back on its own square here,
+          because the layout pass only deals the level's PLAN — a block the
+          player made is not in it, so it used to keep the damage it took in the
+          attempt being reset (user report: "foes that are disassembled and then
+          reassembled are not reset when the run is reset").
+
+        One foe is deliberately left settled: one the player TOOK APART. Its parts
+        are in their hands (see _disassemble_block), so dealing the enemy as well
+        would hand out its scorer twice — the plan entry of a stripped enemy
+        therefore stays settled for the whole level visit
+        (``stripped_enemies``), and only a rebuilt one can pay its kill.
+
+        A kill of a foe the player REBUILT is not undone either, because there is
+        nothing to put back: the parts it was built from went with it when the
+        marble destroyed it. Its debt stays paid, which is the only way an R
+        cannot strand a level that has no parts left to rebuild from.
+        """
+        # The foes the PLAYER built (no plan entry) are reset first: they are not
+        # the level's to deal, so nothing below would touch them.
+        for block in list(self.grid.values()):
+            if (getattr(block, "is_enemy", False)
+                    and getattr(block, "plan_index", None) is None):
+                block.reset()
+        plan = {index: cell for index, _type, cell in
+                self._enemy_plan(self.current_level())}
+        undone = set()
+        for index in self.spent_enemies - self.stripped_enemies:
+            cell = plan.get(index)
+            if cell is None or cell in self.grid or cell in self._player_cells():
+                # The square the foe came back to is gone or taken (the player
+                # built over it): nothing to deal, so its kill stands rather than
+                # the level owing a foe that is not on the board.
+                continue
+            undone.add(index)
+        if not undone:
+            return
+        self.spent_enemies -= undone
+        self.enemies_defeated = max(0, int(self.enemies_defeated) - len(undone))
+
+    def enemies_owed(self):
+        """How many of this level's enemies the player still owes a KILL.
+
+        A level is cleared by DESTROYING its enemies (user request: "you can only
+        win if the enemy is destroyed, not if it is disassembled. this can only
+        happen when a marble deals damage to it"), so the debt is the cast the
+        level laid out minus the ones a marble has defeated — never "the heads
+        left on the board", which a player could empty by disassembling them.
+
+        A kill belongs to the ATTEMPT, not to the level visit: resetting the run
+        deals the killed cast again and takes the kills back (see
+        _restore_enemy_cast). A foe the player took apart stays apart, and its
+        kill still has to be paid.
+        """
+        return max(0, int(self.level_enemies_required) - int(self.enemies_defeated))
+
+    def _enemy_health_for(self, scorer):
+        """The health an enemy of this scorer is worth on this level.
+
+        A disassembled enemy comes back when the player puts its parts together
+        again (user request: "disassembled enemies can only be reassembled for the
+        player to be able to win the level"), so a rebuilt one has to be the fight
+        the level dealt: the share its SCORER gets out of this run's health
+        budget, computed exactly as the level's own cast is (see
+        _place_level_enemies).
+        """
+        level = self.current_level()
+        scorers = [enemy_scorer(enemy_type) for enemy_type in level.enemies]
+        if scorer in scorers:
+            index = scorers.index(scorer)
+            return level.enemy_health(self._level_health_budget(), scorers)[index]
+        return split_enemy_health([scorer], self._level_health_budget())[0]
 
     def _level_health_budget(self):
         """The damage a level asks for in total: the run's required score.
@@ -1333,7 +2187,7 @@ class RunsMixin:
         # numpy ``base ** exponent`` would leak a numpy float64 into
         # score_total, whose comparisons return numpy bools that later break
         # JSON saves (``run_results`` is persisted).
-        return float(base ** exponent)
+        return float(base ** exponent) + float(getattr(self, "score_banked", 0.0) or 0.0)
 
     def _fire_target(self):
         """How strong the marble-box fire should be right now (0..FIRE_MAX).
