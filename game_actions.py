@@ -641,8 +641,11 @@ class ActionsMixin:
         packs = max(1, int(getattr(action, "amount", 1) or 1))
         made = []
         for _ in range(packs):
-            pack = self.shop._roll_pack(random.choice(Pack.ORDER),
-                                        random.choice(Pack.SIZE_ORDER))
+            # The pack TYPE is drawn by its rarity (see Pack.RARITIES); its SIZE
+            # has no tier and is drawn flat.
+            pack = self.shop._roll_pack(
+                rarity_weighted_choice(Pack.ORDER, Pack.rarity),
+                random.choice(Pack.SIZE_ORDER))
             self._adopt_pack(pack)
             self._on_item_gained(pack)
             self._discover_pack(pack.pack_type)
@@ -1088,7 +1091,11 @@ class ActionsMixin:
                    if value != structure.value
                    and not (cell is not None
                             and (value, cell[0], cell[1]) in spent)]
-        return random.choice(options) if options else None
+        if not options:
+            return None
+        # Drawn by rarity like every other pool: a reroll is most likely to hand
+        # back one of the plain doors (see Structure.RARITIES).
+        return rarity_weighted_choice(options, Structure.rarity)
 
     def _action_dynamite(self, action, subject):
         """Dynamite: a bang that opens the board — or a structure — wide open.
@@ -1143,12 +1150,12 @@ class ActionsMixin:
             return False
         was = self._item_name(subject).lower()
         origin = self.item_cell(subject)
-        reward = self._structure_reward(kind, value)
+        rewards = self._structure_rewards(kind, value)
         self._consume_structure(subject)
-        if origin is not None:
-            self.set_item_cell(reward, origin)
-        self._adopt_reward(reward)
+        self._adopt_rewards(rewards, origin)
         made = Pack.name(value) if kind == "pack" else Action.name(value)
+        if len(rewards) > 1:
+            made = f"{len(rewards)}x {made}"
         self._set_shop_message(
             f"{action.name} {Verb.done(verb)} the {was} — {made}")
         sounds.play_mech()
@@ -1294,12 +1301,12 @@ class ActionsMixin:
             return False
         was = self._item_name(subject).lower()
         origin = self.item_cell(subject)
-        reward = self._structure_reward(kind, value)
+        rewards = self._structure_rewards(kind, value)
         self._consume_structure(subject)
-        if origin is not None:
-            self.set_item_cell(reward, origin)
-        self._adopt_reward(reward)
+        self._adopt_rewards(rewards, origin)
         made = Pack.name(value) if kind == "pack" else Action.name(value)
+        if len(rewards) > 1:
+            made = f"{len(rewards)}x {made}"
         # The storm's own damage: structures still standing, chosen at random.
         torn = []
         kept = 0
@@ -1644,6 +1651,36 @@ class ActionsMixin:
         return [item for item in self.shop.items
                 if getattr(item, "is_level_structure", False)]
 
+    def _tool_energy_cost(self, tool):
+        """What using this tool costs right now, after the TINKERER discount.
+
+        User request: "tinkerer: the first tool you use each run costs no
+        energy." Both the "out of energy" refusal and the spend read this, so a
+        free use can never be half-applied — and the flag that spends the
+        discount is set by _spend_tool_energy, which a refused use never reaches.
+        """
+        cost = getattr(tool, "energy", 1)
+        return 0 if self._tinkerer_pays(cost) else cost
+
+    def _tinkerer_pays(self, cost):
+        """True while Tinkerer still owes this run a free USE (not a free brick)."""
+        return (bool(cost) and self._has_card(Card.TINKERER)
+                and not getattr(self, "tinkerer_used", False))
+
+    def _spend_tool_energy(self, tool):
+        """Take what a tool use costs: the one place a run's energy comes out.
+
+        A tool that costs nothing (a brick) spends nothing, and the TINKERER
+        card pays for the first use of a run — the flag it sets is what makes that
+        once a run, and reset_run refills it with the bar so a build-phase reset
+        cannot hand it out twice (user report: placing an item used to give back
+        the energy a tool had spent).
+        """
+        if self._tinkerer_pays(getattr(tool, "energy", 1)):
+            self.tinkerer_used = True
+            return
+        self.energy -= getattr(tool, "energy", 1)
+
     def _apply_tool(self, actor=None):
         """Use the armed tool on the selected structure (the S key).
 
@@ -1659,7 +1696,8 @@ class ActionsMixin:
         An opening spends the TOOL's energy -- 1 for the four the player starts
         with, 0 for a brick -- and a refused one costs nothing at all. A tool
         whose keywords say CONSUME is destroyed by the opening, after the reward
-        is in hand, and one that says DRAW deals its items on the way out (see
+        is in hand; only a free tool carries that word, so a tool that charges
+        energy is reusable. One that says DRAW deals its items either way (see
         _use_up_tool).
 
         Structures are FREE (user request): one the shelf is showing is opened
@@ -1691,12 +1729,22 @@ class ActionsMixin:
         # run only has MAX_ENERGY of it (see reset_run). A brick costs nothing,
         # which is exactly what makes a 0-energy opening possible. A use that is
         # refused above costs nothing: nothing happened, so nothing is spent.
-        cost = getattr(tool, "energy", 1)
+        # The TINKERER card makes the first use of a run free, so the number both
+        # the refusal and the spend read is the discounted one (see
+        # _tool_energy_cost).
+        cost = self._tool_energy_cost(tool)
         if self.energy < cost:
             self._set_shop_message(
                 f"Out of energy — {self.max_energy} a run, back at the next one")
             return False
         kind, value = result
+        if kind == "shop" and self.run_active:
+            # The counter is a build-phase shop: opening it mid-roll would take
+            # the screen's keys away while a marble is flying. Nothing is spent
+            # and the structure stays put.
+            self._set_shop_message(
+                "The shop opens between rolls — finish this one first")
+            return False
         origin = self.item_cell(structure)
         if kind == "merge":
             # A golem does not hold a reward: it combines what the player brings
@@ -1708,7 +1756,7 @@ class ActionsMixin:
             if pair is None:
                 return False
             keep, absorb = pair
-            self.energy -= cost
+            self._spend_tool_energy(tool)
             self._consume_structure(structure)
             self._combine_items(keep, absorb)
             if origin is not None:
@@ -1716,27 +1764,41 @@ class ActionsMixin:
             made = self._item_name(keep)
             swept = []
         else:
-            made = Pack.name(value) if kind == "pack" else Action.name(value)
-            # The reward REPLACES the structure (user request: "remove the
-            # structure and put the reward in its place", the same way a bought
-            # offer keeps the tile it was bought from -- see _unlock_offer): it
-            # is built first, seated on the square the structure gives up, and
-            # only then adopted, so the square is claimed before gaining an item
-            # can deal it another (see _on_item_gained). The tool shapes what
-            # comes out (see _structure_reward: a chisel's pack sizes, a gilding
-            # cloth's tiers).
             # The neighbours a SWEEPING tool (the wrecking bar) also opens are
             # found BEFORE the target is spent: the squares are read from where
             # the target stands, and _consume_structure takes it off the board.
             sweep_targets = self._sweep_targets(tool, structure)
-            reward = self._structure_reward(kind, value, tool)
-            self.energy -= cost
-            self._consume_structure(structure)
-            if origin is not None:
-                self.set_item_cell(reward, origin)
-            self._adopt_reward(reward)
-            # ...and they are opened for the one swing already paid for.
-            swept = self._sweep_structures(tool, sweep_targets)
+            if kind == "shop":
+                # The SHOP structure: opening it puts its COUNTER up (user
+                # request: "add a new structure, the 'shop' ... it shows a
+                # pop-up with the original shop"). Nothing is handed over and no
+                # pack opens: the overlay deals ten offers the player buys for
+                # cash (see Game.open_shop).
+                self._spend_tool_energy(tool)
+                self._consume_structure(structure)
+                self.open_shop()
+                made = "its counter"
+                swept = self._sweep_structures(tool, sweep_targets)
+            else:
+                made = Pack.name(value) if kind == "pack" else Action.name(value)
+                # The reward REPLACES the structure (user request: "remove the
+                # structure and put the reward in its place", the same way a
+                # bought offer keeps the tile it was bought from -- see
+                # _unlock_offer): it is built first, seated on the square the
+                # structure gives up, and only then adopted, so the square is
+                # claimed before gaining an item can deal it another (see
+                # _on_item_gained). The tool shapes what comes out (see
+                # _structure_rewards: a chisel's pack sizes or extra copies, a
+                # gilding cloth's tiers); a reward that came out as SEVERAL
+                # copies seats the first and deals the rest their own squares.
+                rewards = self._structure_rewards(kind, value, tool)
+                self._spend_tool_energy(tool)
+                self._consume_structure(structure)
+                self._adopt_rewards(rewards, origin)
+                if len(rewards) > 1:
+                    made = f"{len(rewards)}x {made}"
+                # ...and they are opened for the one swing already paid for.
+                swept = self._sweep_structures(tool, sweep_targets)
         message = (f"The {self._item_name(structure).lower()} is "
                    f"{Verb.done(verb)} — {made}")
         if swept:
@@ -1755,8 +1817,9 @@ class ActionsMixin:
         User request: "add a tool, 'vodka': (select 1 card to give 3 stacks of
         'forgotten', consume. costs 1 energy)". The tool is the actor and the
         card is everything selected behind it: exactly one CARD, its own energy,
-        the stacks its table names (Tool.MODIFIES), and then the tool is drunk
-        (see _use_up_tool). A refused pour costs nothing at all.
+        and the stacks its table names (Tool.MODIFIES). It costs energy, so it is
+        never used up (see _use_up_tool and Tool.CONSUMES). A refused pour costs
+        nothing at all.
         """
         tool = getattr(self, "selected_tool", None)
         if tool is None or not self.owns_item(tool):
@@ -1772,14 +1835,14 @@ class ActionsMixin:
             self._set_shop_message(
                 f"{self._item_name(tool)} needs 1 card — {len(cards)} selected")
             return False
-        cost = getattr(tool, "energy", 1)
+        cost = self._tool_energy_cost(tool)
         if self.energy < cost:
             self._set_shop_message(
                 f"Out of energy — {self.max_energy} a run, back at the next one")
             return False
         modifier, stacks = pour
         card = cards[0]
-        self.energy -= cost
+        self._spend_tool_energy(tool)
         Modifier.add(card, modifier, stacks)
         held = Modifier.stacks(card, modifier)
         message = (f"{self._item_name(card)} now has "
@@ -1815,34 +1878,50 @@ class ActionsMixin:
                 f"{', '.join(names)} in your deck)")
 
     def _use_up_tool(self, tool):
-        """Spend a tool whose keywords say consume: destroy it, then draw.
+        """Spend a tool whose table says it is spent, and deal what it draws.
 
         Returns the note the opening's message ends with ("" for a tool that is
-        never spent, which is the four the player starts with). The tool leaves
-        through the ordinary discard door, so the run counts it as an item it
-        threw away (the Trash Can card pays for those), and what it draws lands
-        on the square it gave up -- the same courtesy a structure's reward gets.
+        neither spent nor drawn with). The tool leaves through the ordinary
+        discard door, so the run counts it as an item it threw away (the Trash
+        Can card pays for those), and what it draws lands on the square it gave
+        up -- the same courtesy a structure's reward gets.
 
-        The question is the item's own keyword, not the tool's table: a one-shot
-        tool that has been marked REUSABLE survives being used and keeps its
-        draw (see components.Keyword.of), which is the same rule every used card
-        follows.
+        The two are SEPARATE rules, both read from the item's own tables:
+
+        * CONSUME destroys it. Only a tool that costs no energy carries the rule
+          (see components.Tool.CONSUMES), so a tool that charges energy survives
+          its use whatever its table says. A few tools print neither word because
+          their own description already says it (see components.Tool.SILENT), so
+          the question is asked of the TABLE, not of the keyword — the word is a
+          reading of the rule, never the rule itself;
+        * DRAW (see Tool.DRAWS) deals its items on the way through. A tool that
+          survives still draws, because "draw N" is about USING it, not about
+          being destroyed -- what it draws then has to find its own square, its
+          owner is still standing on the one it has.
+
+        The one word that DOES override the table is a modifier: an item marked
+        REUSABLE survives being used (see components.Keyword.of), which is the
+        same rule every used card follows.
         """
-        if not Keyword.has(tool, Keyword.CONSUME) or not self.owns_item(tool):
+        if not self.owns_item(tool):
             return ""
-        name = self._item_name(tool)
+        notes = []
         home = self.item_cell(tool)
-        self._discard_item(tool)
+        spent = (Tool.consumes(tool.value)
+                 and not Keyword.has(tool, Keyword.REUSABLE))
+        if spent:
+            name = self._item_name(tool)
+            self._discard_item(tool)
+            notes.append(f"the {name.lower()} is used up")
         drawn = []
         for index in range(getattr(tool, "draws", 0)):
             item = self._draw_one_item(home if index == 0 else None)
             if item is None:
                 break
             drawn.append(self._item_name(item))
-        note = f" (the {name.lower()} is used up"
         if drawn:
-            note += f", drew {', '.join(drawn)}"
-        return note + ")"
+            notes.append(f"drew {', '.join(drawn)}")
+        return f" ({', '.join(notes)})" if notes else ""
 
 
     def _consume_structure(self, structure, discover=True):
@@ -1888,27 +1967,42 @@ class ActionsMixin:
             self.set_item_cell(structure, None)
         self.assigned_toolbox_indexes.pop(structure, None)
 
-    def _structure_reward(self, kind, value, tool=None):
-        """The item a structure holds, built and NOT yet the player's.
+    def _structure_rewards(self, kind, value, tool=None):
+        """The items a structure holds, built and NOT yet the player's.
 
         A pit hands over a pack of parts at a randomly rolled size (like any pack
         the shop sells, so a pit can be a small handful or a big one); a crystal
         pool and a mirror hand over the action their table names.
 
         The TOOL that opened it can shape what comes out (see Tool.AMOUNT_EFFECT):
-        a chisel pushes the pack's size up the ladder, and a gilding cloth hands
-        the reward over a QUALITY tier higher, so what the player keeps is worth
-        more than the door usually gives.
+        a chisel pushes a pack's size up the ladder, and a gilding cloth hands the
+        reward over a QUALITY tier higher, so what the player keeps is worth more
+        than the door usually gives. A pack-size step means "more of the same"
+        either way: a reward that is not a pack — a single action, which has no
+        size to push — comes out one COPY per step instead of a bigger pack (user
+        request: "for structures that do not give packs, make tools that push a
+        structure's pack size higher just add another copy of whatever that
+        structure gives. for example, using chisel on the crystal pool structure
+        gives 2 copies of 'cleansing'"). The chisel is the one pack-size tool and
+        it answers FIX alone (see Tool.VERBS), so in play the rule lands on the
+        fix doors that hold a single item — the mirror's Recognition comes out
+        two copies, three from a golem-folded chisel.
         """
+        shape = Tool.amount_effect(getattr(tool, "value", None))
         if kind == "pack":
             size = random.choice(Pack.SIZE_ORDER)
-            if Tool.amount_effect(getattr(tool, "value", None)) == "pack_size":
+            if shape == "pack_size":
                 size = Tool.bigger_pack_size(size, tool.amount)
-            reward = self.shop._roll_pack(value, size)
+            rewards = [self.shop._roll_pack(value, size)]
         else:
-            reward = ActionItem(value, Action.PRICES.get(value, 24))
-        self._shape_reward_quality(reward, tool)
-        return reward
+            copies = 1
+            if shape == "pack_size":
+                copies += max(0, int(getattr(tool, "amount", 0)))
+            rewards = [ActionItem(value, Action.PRICES.get(value, 24))
+                       for _ in range(copies)]
+        for reward in rewards:
+            self._shape_reward_quality(reward, tool)
+        return rewards
 
     def _shape_reward_quality(self, reward, tool):
         """Tier a reward up when the opening tool says so (the gilding cloth).
@@ -1934,12 +2028,12 @@ class ActionsMixin:
         names = []
         for other, (kind, value) in targets:
             cell = self.item_cell(other)
-            reward = self._structure_reward(kind, value, tool)
+            rewards = self._structure_rewards(kind, value, tool)
             self._consume_structure(other)
-            if cell is not None:
-                self.set_item_cell(reward, cell)
-            self._adopt_reward(reward)
-            names.append(Pack.name(value) if kind == "pack" else Action.name(value))
+            self._adopt_rewards(rewards, cell)
+            name = Pack.name(value) if kind == "pack" else Action.name(value)
+            names.append(name if len(rewards) == 1
+                         else f"{len(rewards)}x {name}")
         return names
 
     def _sweep_targets(self, tool, structure):
@@ -2131,11 +2225,57 @@ class ActionsMixin:
     def is_wasteful(self, item):
         """True when ``item`` is a block wearing the WASTEFUL effect.
 
-        Wasteful is the one effect the PLAYER uses: it does nothing to the marble
-        and everything to the build (see _use_wasteful).
+        Wasteful is one of the two effects the PLAYER uses: it does nothing to
+        the marble and everything to the build (see _use_wasteful).
         """
         has = getattr(item, "has_effect", None)
         return bool(has is not None and has(Effect.WASTEFUL))
+
+    def is_mime(self, item):
+        """True when ``item`` is a block wearing the MIME effect.
+
+        Mime is the other effect the player uses (see _use_mime): the collision
+        copies a block and the S press copies a tool.
+        """
+        has = getattr(item, "has_effect", None)
+        return bool(has is not None and has(Effect.MIME))
+
+    def _use_mime(self, actor=None):
+        """Mime: draw a tool out of the deck, for one energy.
+
+        User request: "add an item, 'Mime': ... on use, draw a tool (0 targets, 1
+        energy)." The block is the actor and it needs nothing selected: the use
+        deals ONE tool out of the deck (see deck_tools) onto a free square, and
+        the run pays one energy for it (see Ability.ENERGY — the only energy a
+        BLOCK ever asks for). With the budget short, or no tool left in the deck,
+        nothing happens and nothing is spent.
+
+        The block itself stays where it is: the energy is the price of the use,
+        so unlike a used card it is not consumed, and the collision half keeps
+        its own triggers (see _mime_draw_block).
+        """
+        if actor is None:
+            actor = self.selected_toolbox_item
+        if not self.is_mime(actor):
+            return False
+        cost = Ability.energy(Ability.DRAW_TOOL)
+        if self.energy < cost:
+            self._set_shop_message(
+                f"Out of energy — {self.max_energy} a run, back at the next one")
+            return False
+        if not self.deck_tools():
+            self._set_shop_message("Mime needs a tool in the deck to draw — kept")
+            return False
+        drawn = self._draw_one_item(pool=self.deck_tools())
+        if drawn is None:
+            self._set_shop_message(
+                "There is no free square to draw the tool onto — kept")
+            return False
+        self.energy -= cost
+        self._set_shop_message(
+            f"Mime drew {self._item_name(drawn)} out of the deck")
+        sounds.play_mech()
+        return True
 
     def _use_wasteful(self, actor=None):
         """Wasteful: throw this block and one other item away, draw a fresh item.
@@ -2175,6 +2315,22 @@ class ActionsMixin:
             f"{self._item_name(drawn) if drawn is not None else 'nothing'}")
         sounds.play_mech()
         return True
+
+    def _adopt_rewards(self, rewards, cell=None):
+        """Take ownership of everything a structure handed over.
+
+        A door usually holds one item, but a pack-size tool on a door that holds
+        a single one hands over a COPY per step (see _structure_rewards), so the
+        rewards are dealt in order: the first goes on the square the structure
+        gave up (``cell``, when it had one) and the rest are laid out by the
+        ordinary door (see _on_item_gained). Returns what it was given.
+        """
+        rewards = list(rewards)
+        if cell is not None and rewards:
+            self.set_item_cell(rewards[0], cell)
+        for reward in rewards:
+            self._adopt_reward(reward)
+        return rewards
 
     def _adopt_reward(self, item):
         """Take ownership of a structure's reward, which already holds its square.

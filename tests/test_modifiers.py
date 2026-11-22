@@ -246,7 +246,9 @@ class NewModifierToolTests(GameTestCase):
 
     def test_a_spark_reveals_for_free_and_is_temporary(self):
         spark = self._tool(main.Tool.SPARK)
-        self.assertEqual(main.Keyword.line(spark), "reveal, consume, temporary")
+        # Its own text says it burns out, so it wears no fate word — only what
+        # the run's end will do to it (see Tool.SILENT).
+        self.assertEqual(main.Keyword.line(spark), "reveal, temporary")
         library = self._structure(main.Structure.LIBRARY)
 
         self._use(spark, library, energy=0)
@@ -264,7 +266,7 @@ class NewModifierToolTests(GameTestCase):
 
     # --- vodka and forgotten ------------------------------------------------
 
-    def test_vodka_pours_three_forgotten_into_a_card_and_is_drunk(self):
+    def test_vodka_pours_three_forgotten_into_a_card_and_is_kept(self):
         vodka = self._tool(main.Tool.VODKA)
         card = main.CardItem(main.Card.JOKER, 24)
         self.game.cards.append(card)
@@ -275,7 +277,8 @@ class NewModifierToolTests(GameTestCase):
 
         self.assertEqual(main.Modifier.stacks(card, main.Modifier.FORGOTTEN),
                          main.MAGNITUDES.VODKA_FORGOTTEN)
-        self.assertFalse(self.game.owns_item(vodka))
+        # It charges 1 energy, and only a free tool is spent (see Tool.CONSUMES).
+        self.assertTrue(self.game.owns_item(vodka))
         self.assertEqual(self.game.energy, 0)
 
     def test_a_forgotten_card_cannot_be_drawn(self):

@@ -28,7 +28,8 @@ class StructureDataTests(GameTestCase):
                 self.assertTrue(main.Structure.description(structure))
                 self.assertTrue(main.Structure.verbs(structure))
         # One structure per pack comes after the four the game opened with (see
-        # the PACK STRUCTURES test below), in Pack.ORDER's own order.
+        # the PACK STRUCTURES test below), in Pack.ORDER's own order, and the
+        # SHOP the pack structures close with (it deals a counter, not a pack).
         self.assertEqual(list(main.Structure.ORDER),
                          [main.Structure.PIT, main.Structure.CRYSTAL_POOL,
                           main.Structure.MIRROR, main.Structure.GOLEM,
@@ -36,7 +37,8 @@ class StructureDataTests(GameTestCase):
                           main.Structure.VAULT, main.Structure.WORKBENCH,
                           main.Structure.DEPOT, main.Structure.LIBRARY,
                           main.Structure.CABINET, main.Structure.MINT,
-                          main.Structure.RIFT, main.Structure.SHED])
+                          main.Structure.RIFT, main.Structure.SHED,
+                          main.Structure.SHOP])
 
     def test_a_structure_only_answers_to_its_own_verbs(self):
         # The table is explicit: a pit can be dug and nothing else, the pool
@@ -607,10 +609,14 @@ class PackStructureTests(ToolCase):
 
 
 class OneShotToolTests(ToolCase):
-    """The one-shot tools: the brick and the match (see Tool / Keyword).
+    """The free tools that are spent, and the match that is not (see Tool).
 
     User request: add an item "brick" (0 energy): break or dig, consume; and an
-    item "match" (1 energy): reveal, discard this item and draw an item.
+    item "match" (1 energy): reveal, discard this item and draw an item. A tool
+    that charges energy is never used up (user request: "remove the 'consume'
+    keyword from all tools with energy cost that is not equal to 0"), so the
+    match survives its opening and draws on every use; the brick, which is free,
+    is still gone after one.
     """
 
     def _tool_item(self, value):
@@ -651,7 +657,7 @@ class OneShotToolTests(ToolCase):
         self.assertEqual([pack.pack_type for pack in packs], [main.Pack.PART])
         self.assertFalse(self.game.owns_item(brick))
 
-    def test_a_match_reveals_then_burns_out_for_an_item(self):
+    def test_a_match_reveals_and_draws_but_is_not_used_up(self):
         pool = self._structure(main.Structure.CRYSTAL_POOL)
         match = self._tool_item(main.Tool.MATCH)
         deck = self._deck()
@@ -662,9 +668,11 @@ class OneShotToolTests(ToolCase):
         self.assertEqual(self.game.energy, energy - 1)     # 1 energy
         self.assertEqual([action.value for action in self.game.actions],
                          [main.Action.CLEANSING])
-        self.assertFalse(self.game.owns_item(match))       # consume
+        # Paying for it is what keeps it: "reusable, draw 1".
+        self.assertTrue(self.game.owns_item(match))
         self.assertEqual(len(self.game.deck_items()), deck - 1)   # draw 1
         self.assertIn("drew", self.game.shop_message)
+        self.assertNotIn("used up", self.game.shop_message)
 
     def test_a_used_up_tool_counts_as_a_discard(self):
         # It leaves through the ordinary discard door, so the run's count moves
@@ -686,7 +694,7 @@ class OneShotToolTests(ToolCase):
 
         self.assertEqual([action.value for action in self.game.actions],
                          [main.Action.CLEANSING])
-        self.assertFalse(self.game.owns_item(match))
+        self.assertTrue(self.game.owns_item(match))
 
     def test_the_four_starters_are_never_used_up(self):
         for tool in main.Tool.STARTERS:
@@ -1145,6 +1153,58 @@ class EnergyTests(ToolCase):
         self.game.run_complete = True
         self.game.awaiting_after_run = True
         self.game._retry_run()
+        self.assertEqual(self.game.energy, main.MAX_ENERGY)
+
+    def _board_event(self, kind, pos):
+        """Send one real mouse event to the play screen (press or release)."""
+        event = mock.Mock()
+        event.type = kind
+        event.button = 1
+        event.pos = pos
+        event.mod = 0
+        with mock.patch("main.pygame.mouse.get_pos", return_value=pos), \
+             mock.patch("main.pygame.event.get", return_value=[event]):
+            self.game.handle_events()
+
+    def test_a_board_edit_never_hands_the_energy_back(self):
+        # User report: "when I fixed a structure using a screwdriver, it consumed
+        # 1 energy like it is supposed to. then I placed down the screwdriver and
+        # gained 1 energy somehow." Every placement is a BOARD EDIT, and an edit
+        # resets the ROLL it invalidated — never the run (see
+        # _reset_roll_for_edit) — so nudging any item cannot top the bar back up.
+        self._place_start_block()
+        self._use_tool(main.Verb.FIX, self._structure(main.Structure.MIRROR))
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
+
+        # Putting the tool down somewhere else (the player's own report). A tool
+        # stays armed after it opens something, so it is already in hand: press
+        # and release on a free square, which is a board edit.
+        tool = self._tool(main.Verb.FIX)
+        self.assertIs(self.game.selected_tool, tool)
+        free = next(cell for cell in sorted(self.game.unlocked_cells)
+                    if self.game.item_cell(tool) != cell
+                    and self.game.item_at_cell(cell) is None
+                    and cell not in self.game.grid)
+        self._board_event(main.pygame.MOUSEBUTTONDOWN, self._grid_pos(*free))
+        self._board_event(main.pygame.MOUSEBUTTONUP, self._grid_pos(*free))
+        self.assertEqual(self.game.item_cell(tool), free)    # it really moved
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
+
+        # Unlocking a square is a board edit too, so it takes the same reset
+        # (see handle_events), and R — which resets a ROLL and nothing else —
+        # leaves the budget alone as well.
+        self.game._reset_roll_for_edit()
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
+        self._press(main.pygame.K_r)
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
+
+        # A fresh run is the one thing that still refills the bar: laying one out
+        # (see test_energy_refills_at_the_start_of_every_run) and E, its key.
+        self.assertIs(self.game.reset_run(False), True)
+        self.assertEqual(self.game.energy, main.MAX_ENERGY)
+        self._use_tool(main.Verb.FIX, self._structure(main.Structure.MIRROR))
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
+        self._press(main.pygame.K_e)
         self.assertEqual(self.game.energy, main.MAX_ENERGY)
 
     def test_energy_saves_and_loads(self):

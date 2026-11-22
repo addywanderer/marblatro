@@ -449,10 +449,20 @@ class SlotsMixin:
         """How many items a run draws from the deck (see draw_deck_hand).
 
         DECK_DRAW_SIZE, plus one for every Foresight the player has used (two for
-        a v2 use): user request: "after using the card 'foresight', make the
-        player draw 1 extra item each run".
+        a v2 use) — user request: "after using the card 'foresight', make the
+        player draw 1 extra item each run" — plus the DEALER card's own extra
+        item (user request: "dealer: draw one more item each run").
         """
-        return DECK_DRAW_SIZE + self.foresight_draws
+        return DECK_DRAW_SIZE + self.foresight_draws + self._dealer_draws()
+
+    def _dealer_draws(self):
+        """The extra items the Dealer card draws per run (0 without it).
+
+        The one card-side way the hand grows (Foresight is an action), so the
+        draw, the saved-hand restore and the DECK button all widen together —
+        they all read draw_count.
+        """
+        return MAGNITUDES.DEALER_DRAWS if self._has_card(Card.DEALER) else 0
 
     def action_slot_room(self):
         """How many more action slots could be won.
@@ -526,9 +536,12 @@ class SlotsMixin:
         for _ in range(count):
             if len(self.tokens) >= MAX_TOKENS:
                 break
-            scorer = random.choice(pool)
-            shape = random.choice(Shape.ORDER)
-            effects = random.sample(Effect.REAL_ORDER, random_effect_count())
+            # A token is a whole random block, so its parts are drawn exactly the
+            # way a random block's are: by RARITY (see component_choice /
+            # effect_sample), which is the frequency rule every other pool uses.
+            scorer = component_choice(Component.SCORER, pool)
+            shape = component_choice(Component.SHAPE, Shape.ORDER)
+            effects = effect_sample(random_effect_count())
             shape, effects = role_block_parts(scorer, shape, effects)
             block = Block(0, 0, shape=shape, effect=Effect.NONE, scorer=scorer,
                           scorer_amount=roll_scorer_amount(scorer),

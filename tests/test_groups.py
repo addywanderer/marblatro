@@ -172,19 +172,10 @@ class GroupBadgeTests(GameTestCase):
     def _drawn_badge(self, item):
         """Draw the item's info box and return (its rect, the badge's box)."""
         pos = self.game._board_item_rect(*self.game.item_cell(item)).center
-        rect = main.ui.info_box_rect(self.game, item, "toolbox", pos)
+        rect = main.ui.info_box_rect(self.game, item, "toolbox")
         self.game.screen.fill((0, 0, 0))
         main.ui.draw_item_info(self.game, item, "toolbox", pos)
-        width, _height, name_lines, _desc, _hint = main.ui.info_layout(
-            self.game, item, "toolbox")
-        badge = main.ui.group_badge(
-            self.game, item, rect.width - 3 * main.ui.INFO_BOX_INSET)
-        height = main.ui.group_badge_height(badge) - main.ui.GROUP_BADGE_GAP
-        x = rect.x + main.ui.INFO_BOX_INSET
-        y = (rect.y + main.ui.INFO_BOX_INSET + 26 * len(name_lines)
-             + main.ui.info_face_height(item))
-        width = rect.width - 3 * main.ui.INFO_BOX_INSET
-        return rect, main.pygame.Rect(x, y, width, height)
+        return rect, main.ui.group_badge_rect(self.game, item, rect)
 
     def test_every_group_has_a_badge_colour(self):
         colours = []
@@ -197,17 +188,18 @@ class GroupBadgeTests(GameTestCase):
         # No two families wear the same badge colour.
         self.assertEqual(len(colours), len(set(colours)))
 
-    def test_the_badge_names_the_group_and_says_what_it_is_for(self):
+    def test_the_badge_names_the_group(self):
+        # The box under the name says WHICH family the item is in; what the
+        # family is for is the hover box's job (user request: "only show the
+        # description of the item's group on hover"), so it is not on the box.
         tool = main.ToolItem(main.Tool.BRICK)
 
-        badge = main.ui.group_badge(self.game, tool, 215)
+        badge = main.ui.group_badge(self.game, tool)
 
-        self.assertEqual(badge[0], "CARDS")
-        self.assertEqual(" ".join(badge[1]),
-                         main.Group.description(main.Group.CARDS))
+        self.assertEqual(badge, "CARDS")
 
     def test_a_readout_has_no_badge(self):
-        self.assertIsNone(main.ui.group_badge(self.game, main.CASH_BREAKDOWN, 215))
+        self.assertIsNone(main.ui.group_badge(self.game, main.CASH_BREAKDOWN))
         self.assertEqual(main.ui.group_badge_height(None), 0)
 
     def test_the_group_row_is_the_box_not_a_line_of_rows(self):

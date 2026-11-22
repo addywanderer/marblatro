@@ -709,7 +709,7 @@ class GameTestCase(unittest.TestCase):
     def _new_effects(self):
         return (main.Effect.REPULSOR, main.Effect.CONVEYOR, main.Effect.ZIPPER,
                 main.Effect.PHASE, main.Effect.SPLITTER, main.Effect.GONDOLA,
-                main.Effect.WASTEFUL)
+                main.Effect.WASTEFUL, main.Effect.MIME)
 
 
     # COMMENTED OUT with the conditions: assigning a condition + scorer in the

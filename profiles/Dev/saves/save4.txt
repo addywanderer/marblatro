@@ -1,89 +1,24 @@
 {
   "version": 1,
-  "cash": 447,
-  "run_number": 12,
-  "round_index": 4,
-  "run_in_round": 0,
-  "required_score": 409600,
+  "cash": 60,
+  "run_number": 1,
+  "round_index": 0,
+  "run_in_round": 1,
+  "required_score": 200,
   "target_forced": false,
   "required_scores": [
     100,
-    200,
-    400,
-    800,
-    1600,
-    3200,
-    6400,
-    12800,
-    25600,
-    51200,
-    102400,
-    204800,
-    409600
+    200
   ],
   "run_results": [
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true
+    false
   ],
-  "runs_cleared": 12,
-  "failed_runs": 0,
-  "current_trial": 4,
-  "trial_decision": {
-    "trial": 4
-  },
+  "runs_cleared": 0,
+  "failed_runs": 1,
+  "current_trial": 0,
+  "trial_decision": null,
   "difficulty": 4,
-  "cards": [
-    {
-      "kind": "card",
-      "value": 1,
-      "price": 32,
-      "amount": 0,
-      "col": 0,
-      "row": 0,
-      "name": "Explorer",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 99,
-      "price": 32,
-      "amount": 0,
-      "col": 5,
-      "row": 1,
-      "name": "Island",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 17,
-      "price": 46,
-      "amount": 0,
-      "col": 1,
-      "row": 1,
-      "name": "Stencil",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 10,
-      "price": 33,
-      "amount": 0,
-      "col": 4,
-      "row": 1,
-      "name": "Blueprint",
-      "random_rolls": null
-    }
-  ],
+  "cards": [],
   "actions": [],
   "toolbox": [
     {
@@ -91,6 +26,10 @@
       "placed": false,
       "col": 0,
       "row": 0,
+      "board_cell": [
+        11,
+        4
+      ],
       "shape": 0,
       "effects": [
         0
@@ -99,180 +38,30 @@
       "scorer": 4,
       "scorer_amount": 0.0,
       "price": 109,
-      "name": "Rect Start",
+      "name": "Start Block",
+      "quality": 0,
       "portal_number": 0,
       "key_number": 0,
       "trigger_limit": 1,
       "trigger_paid": 0,
-      "angle": 0,
-      "triggers_left": 1,
+      "angle": null,
+      "triggers_left": null,
       "random_rolls": null,
       "placed_cell": [
-        6,
-        6
-      ]
-    },
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 0,
-      "row": 0,
-      "shape": 0,
-      "effects": [
-        10
+        14,
+        5
       ],
-      "effect_amounts": {},
-      "scorer": 20,
-      "scorer_amount": 7.691,
-      "price": 36,
-      "name": "Rect Airball",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": 0,
-      "triggers_left": 1,
-      "random_rolls": null,
-      "placed_cell": [
-        5,
-        7
-      ]
+      "modifiers": []
     },
     {
       "kind": "block",
       "placed": false,
       "col": 0,
-      "row": 0,
-      "shape": 5,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 27,
-      "scorer_amount": 31.44,
-      "price": 25,
-      "name": "Curved Slope Powerline",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": 90,
-      "triggers_left": 1,
-      "random_rolls": null,
-      "placed_cell": [
-        5,
-        6
-      ]
-    },
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 0,
-      "row": 0,
-      "shape": 0,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 28,
-      "scorer_amount": 3.416,
-      "price": 16,
-      "name": "Rect Frontier",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": 90,
-      "triggers_left": 1,
-      "random_rolls": null,
-      "placed_cell": [
-        6,
-        3
-      ]
-    },
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 0,
-      "row": 0,
-      "shape": 0,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 35,
-      "scorer_amount": 1.689,
-      "price": 18,
-      "name": "Rect Packed",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": 270,
-      "triggers_left": 1,
-      "random_rolls": null,
-      "placed_cell": [
-        7,
-        0
-      ]
-    },
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 0,
-      "row": 0,
-      "shape": 0,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 19,
-      "scorer_amount": 0.9041,
-      "price": 18,
-      "name": "Rect Summit",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": 90,
-      "triggers_left": 1,
-      "random_rolls": null,
-      "placed_cell": [
-        6,
-        0
-      ]
-    },
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 0,
-      "row": 0,
-      "shape": 9,
-      "effects": [
+      "row": 1,
+      "board_cell": [
+        12,
         4
       ],
-      "effect_amounts": {},
-      "scorer": 2,
-      "scorer_amount": 3.485,
-      "price": 33,
-      "name": "Convex Slope +Mult",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": 270,
-      "triggers_left": 1,
-      "random_rolls": null,
-      "placed_cell": [
-        8,
-        1
-      ]
-    },
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 0,
-      "row": 0,
       "shape": 0,
       "effects": [
         0
@@ -281,149 +70,350 @@
       "scorer": 5,
       "scorer_amount": 0.0,
       "price": 53,
-      "name": "Rect Finish",
+      "name": "Finish Block",
+      "quality": 0,
       "portal_number": 0,
       "key_number": 0,
       "trigger_limit": 1,
       "trigger_paid": 0,
-      "angle": 0,
-      "triggers_left": 1,
+      "angle": null,
+      "triggers_left": null,
       "random_rolls": null,
       "placed_cell": [
-        11,
-        0
-      ]
+        14,
+        11
+      ],
+      "modifiers": []
+    },
+    {
+      "kind": "tool",
+      "value": 0,
+      "amount": 0.0,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        18,
+        6
+      ],
+      "name": "Shovel",
+      "modifiers": []
+    },
+    {
+      "kind": "tool",
+      "value": 1,
+      "amount": 0.0,
+      "col": 1,
+      "row": 0,
+      "board_cell": null,
+      "name": "Flashlight",
+      "modifiers": []
+    },
+    {
+      "kind": "tool",
+      "value": 2,
+      "amount": 0.0,
+      "col": 2,
+      "row": 0,
+      "board_cell": null,
+      "name": "Screwdriver",
+      "modifiers": []
+    },
+    {
+      "kind": "tool",
+      "value": 3,
+      "amount": 0.0,
+      "col": 3,
+      "row": 0,
+      "board_cell": [
+        16,
+        4
+      ],
+      "name": "Hammer",
+      "modifiers": []
+    },
+    {
+      "kind": "tool",
+      "value": 9,
+      "amount": 1.0,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        17,
+        4
+      ],
+      "name": "Gilding Cloth",
+      "modifiers": []
+    },
+    {
+      "kind": "scorer",
+      "value": 8,
+      "amount": 2.339,
+      "price": 24,
+      "name": "Sharp",
+      "quality": 0,
+      "col": 0,
+      "row": 0,
+      "board_cell": null,
+      "modifiers": []
+    },
+    {
+      "kind": "scorer",
+      "value": 14,
+      "amount": 3.615,
+      "price": 27,
+      "name": "Effective",
+      "quality": 0,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        15,
+        4
+      ],
+      "modifiers": []
+    },
+    {
+      "kind": "scorer",
+      "value": 10,
+      "amount": 1.503,
+      "price": 16,
+      "name": "Shreds",
+      "quality": 0,
+      "col": 0,
+      "row": 0,
+      "board_cell": null,
+      "modifiers": []
+    },
+    {
+      "kind": "tool",
+      "value": 5,
+      "amount": 0.0,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        14,
+        4
+      ],
+      "name": "Match",
+      "modifiers": []
+    },
+    {
+      "kind": "tool",
+      "value": 8,
+      "amount": 1.0,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        13,
+        4
+      ],
+      "name": "Chisel",
+      "modifiers": []
+    },
+    {
+      "kind": "pack",
+      "pack_type": "ball",
+      "size": 3,
+      "keep": 1,
+      "kept": 0,
+      "price": 0,
+      "rarity": null,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        12,
+        5
+      ],
+      "name": "Ball pack",
+      "options": [
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 0,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Common marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 0,
+              "amount": 5,
+              "name": "Vanilla",
+              "modifiers": []
+            },
+            {
+              "kind": "marble",
+              "value": 13,
+              "amount": 5,
+              "name": "Boulder",
+              "modifiers": []
+            },
+            {
+              "kind": "marble",
+              "value": 7,
+              "amount": 5,
+              "name": "Steel Ball",
+              "modifiers": []
+            }
+          ],
+          "modifiers": []
+        },
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 1,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Unusual marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 6,
+              "amount": 4,
+              "name": "Ghost Ball",
+              "modifiers": []
+            },
+            {
+              "kind": "marble",
+              "value": 1,
+              "amount": 4,
+              "name": "8 Ball",
+              "modifiers": []
+            },
+            {
+              "kind": "marble",
+              "value": 1,
+              "amount": 4,
+              "name": "8 Ball",
+              "modifiers": []
+            }
+          ],
+          "modifiers": []
+        },
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 2,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Rare marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 5,
+              "amount": 3,
+              "name": "Gum Ball",
+              "modifiers": []
+            },
+            {
+              "kind": "marble",
+              "value": 9,
+              "amount": 3,
+              "name": "Glass Ball",
+              "modifiers": []
+            },
+            {
+              "kind": "marble",
+              "value": 2,
+              "amount": 3,
+              "name": "Rubber Ball",
+              "modifiers": []
+            }
+          ],
+          "modifiers": []
+        }
+      ],
+      "modifiers": []
+    },
+    {
+      "kind": "pack",
+      "pack_type": 3,
+      "size": 1,
+      "keep": 1,
+      "kept": 0,
+      "price": 13,
+      "rarity": null,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        17,
+        5
+      ],
+      "name": "Big Part Pack",
+      "options": [
+        {
+          "kind": "scorer",
+          "value": 30,
+          "amount": 0,
+          "price": 30,
+          "name": "Bomb",
+          "quality": 0,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "modifiers": []
+        },
+        {
+          "kind": "effect",
+          "value": 1,
+          "amount": 144.3,
+          "price": 28,
+          "name": "Bouncy",
+          "quality": 0,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "modifiers": []
+        },
+        {
+          "kind": "scorer",
+          "value": 24,
+          "amount": 2.509,
+          "price": 24,
+          "name": "Roomy",
+          "quality": 0,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "modifiers": []
+        },
+        {
+          "kind": "shape",
+          "value": 10,
+          "amount": 0,
+          "price": 12,
+          "name": "Flat Line",
+          "quality": 0,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "modifiers": []
+        }
+      ],
+      "modifiers": []
     }
   ],
   "toolbox_stash": [],
-  "discards_left": 2,
-  "inventory_slots_bought": 4,
   "grid": [
     {
       "kind": "block",
       "placed": true,
-      "x": 5,
-      "y": 5,
-      "shape": 0,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 4,
-      "scorer_amount": 0.0,
-      "angle": 90,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 109,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 6,
-      "y": 6,
-      "shape": 0,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 4,
-      "scorer_amount": 0.0,
-      "angle": 0,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 109,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 5,
-      "y": 7,
-      "shape": 0,
-      "effects": [
-        10
-      ],
-      "effect_amounts": {},
-      "scorer": 20,
-      "scorer_amount": 7.691,
-      "angle": 0,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 36,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 5,
-      "y": 6,
-      "shape": 5,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 27,
-      "scorer_amount": 31.44,
-      "angle": 90,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 25,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 6,
-      "y": 3,
-      "shape": 0,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 28,
-      "scorer_amount": 3.416,
-      "angle": 90,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 16,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 11,
-      "y": 0,
+      "x": 14,
+      "y": 11,
       "shape": 0,
       "effects": [
         0
@@ -431,6 +421,7 @@
       "effect_amounts": {},
       "scorer": 5,
       "scorer_amount": 0.0,
+      "quality": 0,
       "angle": 0,
       "portal_number": 0,
       "key_number": 0,
@@ -441,285 +432,63 @@
       "portal_uses_left": 0,
       "fragile_shape": null,
       "resale_price": 53,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 6,
-      "y": 0,
-      "shape": 0,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 19,
-      "scorer_amount": 0.9041,
-      "angle": 90,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 18,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 7,
-      "y": 0,
-      "shape": 0,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 35,
-      "scorer_amount": 1.689,
-      "angle": 270,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 18,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 8,
-      "y": 1,
-      "shape": 9,
-      "effects": [
-        4
-      ],
-      "effect_amounts": {},
-      "scorer": 2,
-      "scorer_amount": 3.485,
-      "angle": 270,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 33,
-      "random_rolls": null
-    }
-  ],
-  "shop": [
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 1,
-      "row": 1,
-      "shape": 21,
-      "effects": [
-        0
-      ],
-      "effect_amounts": {},
-      "scorer": 3,
-      "scorer_amount": 1.552,
-      "price": 26,
-      "name": "Lock xMult",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": null,
-      "triggers_left": null,
       "random_rolls": null,
-      "placed_cell": null
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": []
     },
     {
-      "kind": "action",
-      "value": 9,
-      "price": 36,
-      "version": 1,
-      "col": 2,
-      "row": 1,
-      "name": "Mass production"
-    },
-    {
-      "kind": "shape",
-      "value": 15,
-      "amount": 0,
-      "price": 9,
-      "name": "Corner",
-      "col": 3,
-      "row": 1
-    },
-    {
-      "kind": "scorer",
-      "value": 34,
-      "amount": 70.26,
-      "price": 24,
-      "name": "Debt",
-      "col": 4,
-      "row": 1
-    },
-    {
-      "kind": "pack",
-      "pack_type": 8,
-      "size": 1,
-      "keep": 1,
-      "kept": 0,
-      "price": 24,
-      "col": 1,
-      "row": 3,
-      "name": "Big Random Pack",
-      "options": [
-        {
-          "kind": "scorer",
-          "value": 35,
-          "amount": 1.949,
-          "price": 24,
-          "name": "Packed",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "effect",
-          "value": 11,
-          "amount": 0,
-          "price": 24,
-          "name": "Shrinking",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "card",
-          "value": 90,
-          "price": 26,
-          "amount": 0,
-          "col": 0,
-          "row": 0,
-          "name": "Market",
-          "random_rolls": null
-        },
-        {
-          "kind": "card",
-          "value": 9,
-          "price": 19,
-          "amount": 0,
-          "col": 0,
-          "row": 0,
-          "name": "[ERR 404: CARD NOT FOUND]",
-          "random_rolls": null
-        }
-      ]
-    },
-    {
-      "kind": "pack",
-      "pack_type": 2,
-      "size": 1,
-      "keep": 1,
-      "kept": 0,
-      "price": 14,
-      "col": 2,
-      "row": 3,
-      "name": "Big Scorer Pack",
-      "options": [
-        {
-          "kind": "scorer",
-          "value": 15,
-          "amount": 1.144,
-          "price": 14,
-          "name": "Fresh",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "scorer",
-          "value": 9,
-          "amount": 0.808,
-          "price": 11,
-          "name": "Parts",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "scorer",
-          "value": 32,
-          "amount": 0.04544,
-          "price": 26,
-          "name": "Colossus",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "scorer",
-          "value": 34,
-          "amount": 34.21,
-          "price": 24,
-          "name": "Debt",
-          "col": 0,
-          "row": 0
-        }
-      ]
+      "kind": "block",
+      "placed": true,
+      "x": 14,
+      "y": 5,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 4,
+      "scorer_amount": 0.0,
+      "quality": 0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 109,
+      "random_rolls": null,
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": []
     }
   ],
+  "level_enemy_hp": {
+    "0": 200.0
+  },
+  "shop": [],
   "open_pack": null,
   "pending_pack_action": null,
   "shop_locked": [],
   "component_purchases": [
     [
       "scorer",
-      27,
+      8,
       1
     ],
     [
-      "shape",
-      5,
+      "scorer",
+      14,
       1
     ],
     [
-      "effect",
+      "scorer",
       10,
-      1
-    ],
-    [
-      "scorer",
-      20,
-      1
-    ],
-    [
-      "shape",
-      9,
-      1
-    ],
-    [
-      "effect",
-      4,
-      1
-    ],
-    [
-      "scorer",
-      2,
-      1
-    ],
-    [
-      "scorer",
-      19,
-      1
-    ],
-    [
-      "scorer",
-      28,
-      1
-    ],
-    [
-      "scorer",
-      35,
       1
     ]
   ],
@@ -738,149 +507,354 @@
     ]
   ],
   "tesseract_bonus": 1.0,
-  "tokens": [
-    {
-      "block": {
-        "kind": "block",
-        "placed": true,
-        "x": 0,
-        "y": 0,
-        "shape": 5,
-        "effects": [
-          17,
-          6,
-          3,
-          11,
-          5
-        ],
-        "effect_amounts": {
-          "3": 1791.0,
-          "5": 2564.0
-        },
-        "scorer": 24,
-        "scorer_amount": 2.015,
-        "angle": 0,
-        "portal_number": 0,
-        "key_number": 0,
-        "trigger_limit": 1,
-        "trigger_paid": 0,
-        "spin": 0.0,
-        "triggers_left": 1,
-        "portal_uses_left": 100,
-        "fragile_shape": null,
-        "resale_price": null,
-        "random_rolls": null
-      },
-      "runs_left": null
-    },
-    {
-      "block": {
-        "kind": "block",
-        "placed": true,
-        "x": 0,
-        "y": 0,
-        "shape": 1,
-        "effects": [
-          3,
-          5
-        ],
-        "effect_amounts": {
-          "3": 1178.0,
-          "5": 3478.0
-        },
-        "scorer": 7,
-        "scorer_amount": 17.34,
-        "angle": 0,
-        "portal_number": 0,
-        "key_number": 0,
-        "trigger_limit": 1,
-        "trigger_paid": 0,
-        "spin": 0.0,
-        "triggers_left": 1,
-        "portal_uses_left": 0,
-        "fragile_shape": null,
-        "resale_price": null,
-        "random_rolls": null
-      },
-      "runs_left": null
-    }
-  ],
+  "tokens": [],
   "shred_points": 0,
   "rubble_points": 0,
   "idea_points": 0,
   "free_rerolls": 0,
   "option_points": 0,
-  "bonus_slots": 0,
   "inaction_used": 0,
-  "card_slots_won": 0,
-  "inventory_slots_won": 4,
-  "card_sold": true,
-  "action_slots_won": 0,
-  "action_slots_unlimited": false,
+  "foresight_draws": 0,
+  "inventory_slots_won": 0,
+  "card_sold": false,
   "inaccessible": [],
   "resource_gain_mult": 1.0,
   "resource_gain_bonus": 1.0,
   "reroll_discount": 1.0,
   "run_xmult_bonus": 0.0,
-  "marble_type": 2,
-  "upgrades_enabled": true,
+  "marble_type": 0,
+  "marbles_owned": [
+    0,
+    0,
+    0,
+    5,
+    5
+  ],
+  "hole_marble": null,
+  "score_banked": 128.0046609496272,
+  "roll_marbles_spent": [],
+  "upgrades_enabled": false,
+  "mode": 1,
+  "endless_plan": {
+    "run": 1,
+    "structures": [
+      [
+        1,
+        1,
+        -2
+      ],
+      [
+        4,
+        -4,
+        0
+      ],
+      [
+        0,
+        2,
+        -3
+      ],
+      [
+        2,
+        -2,
+        -1
+      ]
+    ],
+    "enemies": [
+      [
+        3,
+        0,
+        1
+      ],
+      [
+        4,
+        -1,
+        1
+      ]
+    ]
+  },
   "game_over": false,
   "game_won": false,
   "game_perfect": false,
   "continue_past_game_over": false,
-  "score_chips": 54.18,
+  "score_chips": 30,
   "score_mult": 4,
   "last_run_cash_gained": 0,
   "last_run_cash_breakdown": {},
   "unlocked_cells": [
     [
-      9,
-      0
+      12,
+      4
     ],
     [
-      5,
+      12,
+      7
+    ],
+    [
+      14,
+      4
+    ],
+    [
+      12,
+      10
+    ],
+    [
+      14,
+      7
+    ],
+    [
+      14,
+      10
+    ],
+    [
+      17,
+      9
+    ],
+    [
+      17,
+      6
+    ],
+    [
+      11,
       5
     ],
     [
       11,
-      0
+      8
     ],
     [
-      8,
-      1
+      13,
+      5
     ],
     [
-      7,
-      0
+      16,
+      4
     ],
     [
-      10,
-      1
+      13,
+      11
     ],
     [
-      5,
+      11,
+      11
+    ],
+    [
+      13,
+      8
+    ],
+    [
+      15,
+      5
+    ],
+    [
+      15,
+      11
+    ],
+    [
+      16,
       7
     ],
     [
-      6,
+      16,
+      10
+    ],
+    [
+      15,
+      8
+    ],
+    [
+      18,
+      4
+    ],
+    [
+      18,
       7
     ],
     [
-      5,
+      18,
+      10
+    ],
+    [
+      12,
+      9
+    ],
+    [
+      14,
       6
     ],
     [
-      6,
-      0
-    ],
-    [
-      6,
+      12,
       6
     ],
     [
-      6,
-      3
+      14,
+      9
+    ],
+    [
+      17,
+      5
+    ],
+    [
+      17,
+      11
+    ],
+    [
+      17,
+      8
+    ],
+    [
+      11,
+      4
+    ],
+    [
+      11,
+      7
+    ],
+    [
+      13,
+      4
+    ],
+    [
+      11,
+      10
+    ],
+    [
+      13,
+      7
+    ],
+    [
+      15,
+      4
+    ],
+    [
+      13,
+      10
+    ],
+    [
+      15,
+      7
+    ],
+    [
+      16,
+      9
+    ],
+    [
+      16,
+      6
+    ],
+    [
+      15,
+      10
+    ],
+    [
+      18,
+      9
+    ],
+    [
+      18,
+      6
+    ],
+    [
+      12,
+      5
+    ],
+    [
+      12,
+      11
+    ],
+    [
+      12,
+      8
+    ],
+    [
+      14,
+      5
+    ],
+    [
+      14,
+      11
+    ],
+    [
+      17,
+      4
+    ],
+    [
+      14,
+      8
+    ],
+    [
+      17,
+      7
+    ],
+    [
+      17,
+      10
+    ],
+    [
+      11,
+      9
+    ],
+    [
+      11,
+      6
+    ],
+    [
+      13,
+      9
+    ],
+    [
+      15,
+      6
+    ],
+    [
+      13,
+      6
+    ],
+    [
+      16,
+      5
+    ],
+    [
+      15,
+      9
+    ],
+    [
+      16,
+      8
+    ],
+    [
+      18,
+      5
+    ],
+    [
+      18,
+      11
+    ],
+    [
+      16,
+      11
+    ],
+    [
+      18,
+      8
     ]
   ],
-  "board_units": 0
+  "board_units": 0,
+  "energy": 2,
+  "tinkerer_used": false,
+  "level_number": 1,
+  "enemies_defeated": 0,
+  "level_enemies_required": 1,
+  "spent_enemies": [],
+  "stripped_enemies": [],
+  "spent_structures": [
+    [
+      0,
+      17,
+      5
+    ]
+  ],
+  "bonus_structures": 0,
+  "bonus_structure_values": [],
+  "spent_bonus_structures": [],
+  "structure_rerolls": []
 }

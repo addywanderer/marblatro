@@ -43,6 +43,7 @@ from components import (
     Effect,
     Group,
     Keyword,
+    KEYWORD_ROW_LABEL,
     Passive,
     MarbleType,
     Pack,
@@ -50,6 +51,8 @@ from components import (
     Rarity,
     Structure,
     Tool,
+    Trigger,
+    TRIGGER_ROW_LABEL,
     Verb,
     Scorer,
     Shape,
@@ -64,9 +67,7 @@ from components import (
     magnitude_precision,
     magnitude_step,
     match_group_card,
-    match_group_card_meta,
     match_group_label,
-    match_group_trigger,
     marble_pack_copies,
     marble_pack_name,
     marble_rarity,
@@ -297,24 +298,31 @@ class DescribeMixin:
         """The sidebar rows for an item, plus its ABILITY (see components.Ability).
 
         Everything an item can be USED for comes from the one ability table, so
-        an item that gains a capability gains its sidebar row with it: the
-        contract line below ("Needs ... Costs ...") is generated, never written
-        by hand, which is what keeps the hint and the handler saying the same
-        thing.
+        an item that gains a capability gains its sidebar row with it: the usage
+        line below ("Press S to ...") is generated, never written by hand, which
+        is what keeps the row and the handler saying the same thing.
+
+        The item's TIER is not a row: it is the tag beside the card face (see
+        ui.draw_rarity_tag), and neither are the numbers of the use — the info
+        box's corner boxes carry those.
         """
         rows = list(self._describe_item_parts(item))
-        # How RARE it is (user request: "give all items a rarity"): one row for
-        # every kind of item, from the one table (see components.Rarity), so a
-        # part, an action, a tool, a pack, a structure, a passive, a block and a
-        # token all say their tier beside a card. An item with no tier (the bar's
-        # Cash and Energy readouts, the level's own things) has no row at all.
-        rarity = Rarity.of(item)
-        if rarity is not None:
-            rows.append(("Rarity", Rarity.name(rarity)))
+        # WHEN it fires and WHAT it does, in one pair at the top of the box (user
+        # request: "organize an item's functionality by when it triggers ... in
+        # each item's info box, format them in the following way: ([trigger] ->
+        # [effect]). for example, flashlight would be (use -> reveal). concrete
+        # would be (start -> +30 chips)."). It leads the rows, right under the
+        # item's own name, because that pair IS the item's functionality: every
+        # row below it details one half of it (see components.Trigger).
+        pair = Trigger.line(item)
+        if pair is not None:
+            rows.insert(min(1, len(rows)), (TRIGGER_ROW_LABEL, pair))
         # What FAMILY it belongs to, and what that family is for (see Group):
         # every item says which group it is in, right after its own text. The
         # info box lifts this row out and draws it as a highlighted box under the
-        # item's name (see ui.draw_item_info / Game._describe_item_rows).
+        # item's name (see ui.draw_group_badge), with the family's meaning shown
+        # when that box is hovered (user request: "only show the description of
+        # the item's group on hover").
         group_row = self._group_row(item)
         if group_row is not None:
             rows.append(group_row)
@@ -330,37 +338,13 @@ class DescribeMixin:
                          text))
         ability = Ability.of(item)
         if ability is not None and not getattr(item, "is_enemy", False):
-            count = (self.required_targets(item)
-                     if ability == Ability.APPLY else None)
-            # A card that takes a structure IF there is one (Dynamite) says so
-            # in its own words: "Needs 1 target" would be a lie (see
-            # Action.OPTIONAL_TARGET).
-            needs = None
-            if ability == Ability.APPLY and Action.optional_target(
-                    getattr(item, "value", None)):
-                needs = "no target, or 1 structure"
-            # A tool's opening costs ITS energy: 1 for the four the player
-            # starts with, nothing for a brick (see Tool.ENERGY).
-            cost = None
-            if ability == Ability.OPEN and getattr(item, "kind", None) == "tool":
-                energy = Tool.energy(item.value)
-                cost = f"{energy} energy" if energy else "nothing"
-            if ability == Ability.APPLY:
-                # An ACTION that asks for energy (the newest ones) says so here.
-                # What a used card spends of ITSELF is its own keyword now — a
-                # used card says "consume" (see components.Keyword), and a
-                # reusable one says "reusable" and is never discarded — so the
-                # contract line names the energy alone (user request: "make all
-                # cards homogenous").
-                asks = Action.energy(getattr(item, "value", None))
-                if Keyword.has(item, Keyword.REUSABLE):
-                    cost = (f"{asks} energy" if asks
-                            else "nothing — it is not discarded")
-                elif asks:
-                    cost = f"{asks} energy"
+            # WHAT PRESSING S DOES, and nothing else: the number of targets and
+            # the energy it costs are the info box's own corner boxes, and what
+            # the use spends of the ITEM is the item's keyword (see
+            # components.Ability.USAGE). User request: "remove redundant parts of
+            # the info pop-up about the item's energy or targets".
             rows.append((f"Ability - {Ability.name(ability)}",
-                         f"{Ability.contract(ability, count, cost, needs)} "
-                         f"Press S to use it."))
+                         f"{Ability.usage(ability)}."))
         return rows
 
     def _group_row(self, item):
@@ -426,29 +410,47 @@ class DescribeMixin:
             if isinstance(pack_type, str):
                 # A BALL or MARBLE pack is not one of the shelf's packs (see
                 # items.OfferPack), so it says what its own options are: a choice
-                # of rarities, or the marbles of one tier.
+                # of rarities, or the marbles of one tier. Both carry the ball
+                # pack ladder's size (user request: "the higher the ball pack
+                # size, the more options it has, from 3-5"), so the row says what
+                # the size buys and what one paid step up costs.
                 count = len(item.options)
+                keep = self.pack_keep(item)
+                keeps = "keep 1" if keep == 1 else f"keep {keep}"
+                upgrade = None
+                try:
+                    upgrade = self.pack_upgrade_cost(item)
+                except AttributeError:      # a bare game has no shop to price it
+                    upgrade = None
                 if pack_type == "ball":
-                    return [
+                    rows = [
                         ("Pack - Ball pack",
                          "A choice of one marble pack per rarity, from Common up "
                          "to Legendary. Press S to open it and keep one."),
                         ("Deals", f"{count} options, keep 1"),
-                        ("Note", "The marble pack it hands over goes onto the "
-                                 "board — open that one to pick a marble"),
                     ]
-                copies = (marble_pack_copies(item.rarity)
-                          if item.rarity is not None else 1)
-                plural = "" if copies == 1 else "s"
-                return [
-                    (f"Pack - {item.name}",
-                     f"A choice of marbles from the "
-                     f"{Rarity.name(item.rarity)} tier. Press S to open it and "
-                     f"keep one."),
-                    ("Deals", f"{count} options, keep 1"),
-                    ("Copies", (f"{copies} marble{plural} of the type you pick, "
-                                f"into the top bar's tray")),
-                ]
+                else:
+                    copies = (marble_pack_copies(item.rarity)
+                              if item.rarity is not None else 1)
+                    plural = "" if copies == 1 else "s"
+                    rows = [
+                        (f"Pack - {item.name}",
+                         f"A choice of marbles from the "
+                         f"{Rarity.name(item.rarity)} tier. Press S to open it."),
+                        ("Deals", f"{count} options, {keeps}"),
+                        ("Copies", (f"{copies} marble{plural} of the type you "
+                                    f"pick, into the top bar's tray")),
+                    ]
+                rows.append(
+                    ("Size", (f"{item.size} of {BALL_PACK_MAX_SIZE} — "
+                              + (f"${upgrade} to make it bigger (select it and "
+                                 "click the bar's UPGRADE tile)"
+                                 if upgrade else "its top size"))))
+                if pack_type == "ball":
+                    rows.append(
+                        ("Note", "The marble pack it hands over goes onto the "
+                                 "board — open that one to pick a marble"))
+                return rows
             # A pack describes itself by what it holds and by its size's rule:
             # how many options it deals out and how many of them are kept.
             return [
@@ -512,8 +514,12 @@ class DescribeMixin:
             rows = [(f"Card - {Tool.name(item.value)}",
                      Tool.description(item.value))]
             rows += self._keyword_rows(item)
-            rows.append(("Energy", (f"{Tool.energy(item.value)} a use"
-                                    f" ({self.energy} left this run)")))
+            # What a use COSTS is the info box's energy box now (see
+            # ui.info_badges), so this row only says what the run has left —
+            # the redundant half was what the box already showed a thumb's width
+            # from it (user request: "remove redundant parts of the info pop-up
+            # about the item's energy or targets").
+            rows.append(("Energy", f"{self.energy} left this run"))
             if Tool.draws(item.value):
                 rows.append(("Draw",
                              f"{Tool.draws(item.value):g} item"
@@ -606,13 +612,13 @@ class DescribeMixin:
             return rows
         if getattr(item, "kind", None) == "card":
             # A whole card is a CARD like an action or a tool: its own line says
-            # what it pays, its keywords say it is unplayable, and the Timing row
-            # says when it pays (see _card_timing_row) — so nothing it does is
-            # left to the word "card" to imply (user request).
+            # what it pays, its keywords say it is unplayable, and the pair at
+            # the top of the box says when it pays (start/end/break/always: see
+            # components.Trigger, which folded the old Timing row into that
+            # pair) — so nothing it does is left to the word "card" to imply.
             rows = [(f"Card - {Card.name(item.value)}",
                      card_description(item.value, getattr(item, "amount", 0)))]
             rows += self._keyword_rows(item)
-            rows.append(self._card_timing_row(item))
             if live:
                 rows.append(live)
             rows.append(("Comment", Card.comment(item.value)))
@@ -670,14 +676,16 @@ class DescribeMixin:
         return []
 
     def _keyword_rows(self, item):
-        """An item's KEYWORDS, and a row for each word that needs explaining.
+        """An item's KEYWORDS, as the one row of words the info box shows.
 
         User request: "make sure everything a card does is shown in its info
         box, using keywords or other explanatory mechanisms." The words
-        themselves go on one row (see components.Keyword); a word whose rule is
-        not obvious from the noun gets its own row directly under it, from the
-        same table, so a whole card explains "unplayable" and a consumed card
-        explains "consume" in the very words the vocabulary defines.
+        themselves go on one row (see components.Keyword), and each word's RULE
+        is shown when the player hovers that word in the info box — the row of
+        chips explains itself one word at a time instead of spelling every rule
+        out under it (user request: "instead of including the entire description
+        of each keyword for an item, show the description of a keyword when the
+        player hovers over that keyword in the item's info pop-up").
 
         The words are read from the ITEM, not from its kind, so a reusable card
         reads "reusable" and says nothing about being destroyed (see
@@ -686,39 +694,8 @@ class DescribeMixin:
         rows = []
         words = Keyword.line(item)
         if words:
-            rows.append(("Keywords", words))
-        if Keyword.has(item, Keyword.CONSUME):
-            rows.append(("Consume", Keyword.description(Keyword.CONSUME)))
-        if Keyword.has(item, Keyword.UNPLAYABLE):
-            rows.append(("Passive", Keyword.description(Keyword.UNPLAYABLE)))
+            rows.append((KEYWORD_ROW_LABEL, words))
         return rows
-
-    def _card_timing_row(self, item):
-        """WHEN a whole card acts, in words — every whole card says so.
-
-        A whole card is unplayable (see components.Keyword): nothing is pressed
-        to make it fire, so when it fires is the one thing its face cannot show.
-        The answer is the card's own row, never a guess: a measured card fires at
-        the start or the end of a run, or when a fragile block breaks (see
-        Card.NAMED); a match-group card fires when a marble collides with a block
-        its group matches (see match_group_trigger); every other whole card is
-        always on, and its own text says when it pays.
-        """
-        value = getattr(item, "value", None)
-        meta = Card.NAMED.get(value)
-        if meta is not None:
-            phase = meta[0]
-            if phase == "start":
-                return ("Timing", "Fires at the start of every run")
-            if phase == "end":
-                return ("Timing", "Fires at the end of every run")
-            return ("Timing",
-                    "Fires whenever one of your fragile blocks breaks")
-        meta = match_group_card_meta(value)
-        if meta is not None:
-            return ("Timing", f"Fires {match_group_trigger(meta[0])}")
-        return ("Timing", ("Always on while you own it \u2014 its text says when "
-                           "it pays"))
 
     def _pair_description_rows(self, item):
         """Sidebar rows explaining a block's pairing (key/lock pairs).
@@ -793,7 +770,14 @@ class DescribeMixin:
 
 
     def _action_hint(self, item, source):
-        """A short hint telling the player how to act on the hovered item."""
+        """A short hint telling the player how to act on the hovered item.
+
+        The info box no longer PRINTS this (user request: "remove the yellow
+        helper text at the bottom of the pop-up"), but the wording is still the
+        single description of what clicking, right-clicking, hoarding or arming
+        a tool on an item does, so it is kept and tested here — a state change
+        must still be able to name itself.
+        """
         if source == "collection":
             # The codex is a reference: hovering one of its cells shows the very
             # info box the item gets in a game (user request), so the hint is
@@ -944,6 +928,13 @@ class DescribeMixin:
                 # the item selected behind it is what it takes with it.
                 hint = ("S with one other item selected: throw both away and draw "
                         "a new item from the deck")
+            elif self.is_mime(item):
+                # Mime is used with nothing selected (see _use_mime), and it is
+                # still a block: the pick-up and disassemble hints stay.
+                hint = ("S to draw a tool out of the deck "
+                        f"({Ability.energy(Ability.DRAW_TOOL)} energy) "
+                        "| click to pick the block up and move it "
+                        "(V takes every block up) | F to disassemble")
             elif (isinstance(item, Block)
                     or getattr(item, "placed_cell", None) is not None):
                 hint = ("Click to pick the block up and move it "

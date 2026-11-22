@@ -156,8 +156,14 @@ class EyeballTests(GameTestCase):
 
         rows = dict(self.game._describe_item(action))
 
-        self.assertIn("1 energy", rows["Ability - Apply"])
-        self.assertIn("1 energy", rows["Card - Eyeball"])
+        # The cost is the info box's corner box, and the row says what S does
+        # (user request: "remove redundant parts of the info pop-up about the
+        # item's energy or targets").
+        self.assertNotIn("energy", rows["Ability - Apply"])
+        self.assertEqual(rows["Ability - Apply"],
+                         f"{main.Ability.usage(main.Ability.APPLY)}.")
+        self.assertEqual(dict(main.ui.info_badges(self.game, action))["energy"],
+                         f"{main.Action.energy(main.Action.EYEBALL):g}")
         self.assertEqual(rows["Keywords"], "consume")
         self.assertEqual(self.game._action_hint(action, "board"),
                          "Press S to pick a card in your deck to draw "

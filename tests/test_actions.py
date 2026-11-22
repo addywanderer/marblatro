@@ -266,9 +266,12 @@ class ActionsTests(GameTestCase):
         # the player may hold any number of cards now, so sweeping "every empty
         # slot" would otherwise be every card left in the pool for one price).
         # The cards are drawn without repeats (the pool skips what the player
-        # owns), so a sweep is never wasted on a duplicate.
+        # owns), so a sweep is never wasted on a duplicate — hence a card that
+        # does NOT lift the one-copy rule: a Showman in hand would allow the
+        # same card twice (see Shop.owned_cards), which is its own perk and not
+        # what this test is measuring.
         self.game.cash = 250
-        owned = main.CardItem(main.Card.SHOWMAN, 48)
+        owned = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
         self.game.cards.append(owned)
         action = main.ActionItem(main.Action.CLEANSWEEP, 36)
         self.game.actions.append(action)

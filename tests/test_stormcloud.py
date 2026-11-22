@@ -105,11 +105,16 @@ class StormcloudCatalogueTests(StormcloudCase):
         self.assertTrue(discovered)
         self.assertTrue(has_icon, "the Stormcloud has no icon of its own")
 
-    def test_the_sidebar_states_its_contract(self):
-        rows = dict(self.game._describe_item(self._stormcloud()))
-        self.assertIn("Needs 1 target", rows["Ability - Apply"])
-        self.assertIn("1 energy", rows["Ability - Apply"])
+    def test_the_sidebar_states_what_s_does_and_keeps_the_numbers_out(self):
+        item = self._stormcloud()
+        rows = dict(self.game._describe_item(item))
+        self.assertEqual(rows["Ability - Apply"],
+                         f"{main.Ability.usage(main.Ability.APPLY)}.")
         self.assertIn("Magnitude", rows)
+        badges = dict(main.ui.info_badges(self.game, item))
+        self.assertEqual(badges["targets"], "1")
+        self.assertEqual(badges["energy"],
+                         f"{main.Action.energy(main.Action.STORMCLOUD):g}")
 
 
 class StormcloudUseTests(StormcloudCase):

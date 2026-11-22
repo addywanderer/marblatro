@@ -57,6 +57,8 @@ from components import (
     effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
+    marble_pack_copies,
+    marble_rarity,
     match_group_card,
     match_group_card_meta,
     match_group_label,
@@ -78,6 +80,7 @@ from items import (
     BlockItem,
     CardItem,
     ItemPack,
+    MarbleItem,
     PassiveItem,
     ResourceOption,
     ScorerToken,
@@ -89,7 +92,7 @@ from items import (
     offer_key,
     resource_point_label,
 )
-from marble import Marble, _configure_marble_type
+from marble import display_marble
 from physics import PhysicsEngine
 from shop import Shop
 from toolbox import Toolbox
@@ -181,7 +184,7 @@ class EndingMixin:
         a run that finished without clearing its enemies (user request: "the
         player can't technically lose a level ... at any time the player can move
         on to the next level by pressing Y, but then the level will count as
-        lost. 3 lost levels means the player loses the game"). R rewinds the
+        lost. 3 lost levels means the player loses the game"). A RETRY undoes the
         give-up like any other lost run (see _retry_run).
 
         "Any time" includes BETWEEN a run's rolls: while no marble is in flight
@@ -323,6 +326,17 @@ class EndingMixin:
         self.awaiting_after_run = False
         self.run_complete = False
         self.run_cleared = False
+        # The finished run is COMMITTED, so the marbles it rolled are spent for
+        # good and its last roll is no longer a do-over: the run's own two
+        # ledgers go with it — the snapshot R restores (which the board-edit
+        # reset also reads) and the list of what the run burned (Attrition's
+        # count, and what a retry or an E hands back). Left behind, they let the
+        # NEXT run refund a marble the finished one already used, which is the
+        # user report: "when I finish a run, then press y, then press r, the
+        # marble I used is refunded even though I used it on the last run".
+        self._roll_undo = None
+        self._roll_undo_done = False
+        self.roll_marbles_spent = []
         # The finished run is COMMITTED now, so the free rerolls its Fresh hits
         # banked are the player's to keep: clearing the per-run counter here
         # (rather than leaving reset_run to do it) keeps that rollback from
@@ -637,17 +651,17 @@ class EndingMixin:
         return pygame.Rect(30, 280 + index * (button_h + gap), button_w, button_h)
 
     def _marble_preview(self, marble_type):
-        """A throwaway marble set up to preview a type on the selection screen.
+        """The on-show marble for a type, placed by the caller (see the ladder).
 
-        It is set up by the SAME table the game plays with (see
-        marble._configure_marble_type), so a preview wears its type's own art and
-        colours — which is what makes the reference list readable.
+        It is the type's shared display body (see marble.display_marble): one
+        fixed colour per type, turning slowly, so the reference list does not
+        change colour from frame to frame (user request: "when marbles are
+        displayed, they flicker because their color changes each frame. instead,
+        make them rotate slowly when displayed, with a fixed color"). The caller
+        sets its position, and its radius if the cell wants one of its own.
         """
-        preview = Marble(0, 0)
-        _configure_marble_type(preview, marble_type)
-        preview.phase_timer = 0.0     # a preview is not phasing anywhere
-        preview.velocity = np.array([0.0, 0.0])
-        preview.spin_angle = 0.0
+        preview = display_marble(marble_type)
+        preview.position = np.array([0.0, 0.0])
         return preview
 
     def _match_group_description(self, group):
@@ -729,6 +743,17 @@ class EndingMixin:
             d = collection.is_pack_discovered(value)
             entries.append(("pack", value, Pack.name(value) if d else "???",
                             Pack.description(value) if d else "???", True, d))
+        # The marbles a run is rolled with: one entry per TYPE, revealed the
+        # first time the player holds one (see Game._discover_tray_marbles) --
+        # which is what a marble pack, the Marble Bag or a whole tier of the
+        # ladder hands over. The plain Vanilla is known from the first game,
+        # because every save is dealt three (see collection.ALWAYS_DISCOVERED_-
+        # MARBLES).
+        for value in MarbleType.ORDER:
+            d = collection.is_marble_discovered(value)
+            entries.append(("marble", value, MarbleType.name(value) if d else "???",
+                            MarbleType.description(value) if d else "???",
+                            True, d))
         for value in Trial.ORDER:
             d = collection.is_trial_discovered(value)
             entries.append(("trial", value, Trial.name(value) if d else "???",
@@ -763,9 +788,9 @@ class EndingMixin:
         The info box is the same one a game shows (see Game._describe_item), and
         it describes an ITEM rather than a table row, so a codex cell is turned
         into the item it lists: a card, an action, a tool, a passive, a
-        structure, a pack or a part, each built the way the codex's own tables
-        price it. Two entries are not items in their own right, and both are
-        turned into the closest thing that is:
+        structure, a pack, a marble or a part, each built the way the codex's own
+        tables price it. Two entries are not items in their own right, and both
+        are turned into the closest thing that is:
 
         * a MATCH GROUP stands for every card built on it, so it reads as one of
           them (its first card scorer — every group has one, see
@@ -804,6 +829,12 @@ class EndingMixin:
                       if kind == Component.SCORER else 0)
             return Component(kind, value, amount=amount,
                              price=COMPONENT_PRICES.get((kind, value), 0))
+        if kind == "marble":
+            # A marble is not sold: a marble pack of its tier hands over that
+            # tier's copy count (see marble_pack_copies), which is what its info
+            # box states under "Copies".
+            rarity = marble_rarity(value)
+            return MarbleItem(value, marble_pack_copies(rarity))
         return None
 
     def _toggle_crt_filter(self):

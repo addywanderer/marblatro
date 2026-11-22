@@ -661,8 +661,9 @@ class EnemyHandlingTests(GameTestCase):
         # Two foes: one killed as the level dealt it (so it comes back), one taken
         # apart and rebuilt (its kill stands — the parts it was built from went
         # with it, so there would be nothing to rebuild from a second time).
-        level = self._start_level(1)
+        level = self._start_level(7)             # level 8: a cast of two
         foes = self.game.live_enemies()
+        self.assertEqual(len(foes), 2)
         victim, rebuilt_from = foes[0], foes[1]
         self._disassemble(rebuilt_from)
         rebuilt = main.Enemy(0, 1, rebuilt_from.enemy_type, hp=5)

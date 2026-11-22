@@ -40,6 +40,9 @@ from components import (
     PIPE_GROUP_SHAPES,  # noqa: F401  re-exported for ui.py and the tests
     RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
+    TRIAL_RARITIES,  # noqa: F401  re-exported for the tests
+    Trigger,
+    TRIGGER_ROW_LABEL,  # noqa: F401  re-exported for ui.py and the tests
     Action,
     Card,
     Component,
@@ -127,6 +130,7 @@ import toolbox                           # noqa: F401
 from toolbox import Toolbox              # noqa: F401
 import marble                            # noqa: F401
 from marble import Marble, _configure_marble_type  # noqa: F401
+from marble import display_marble, marble_display_colors  # noqa: F401
 import enemies                            # noqa: F401
 from enemies import Enemy                 # noqa: F401
 from components import (  # noqa: F401
@@ -134,11 +138,13 @@ from components import (  # noqa: F401
     Ability,
     DEFAULT_MODE,
     ENDLESS_ENEMY_COUNT,
+    LEVEL_ENEMY_CUT,
     ENEMY_HP_SHARE,
     ENEMY_PARTS,
     EndlessLevel,
     Group,
     Keyword,
+    KEYWORD_ROW_LABEL,
     Modifiable,
     Modifier,
     Mode,

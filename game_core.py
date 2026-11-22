@@ -167,7 +167,7 @@ class CoreMixin:
         # bonuses) is open from the title screen.
         self.upgrades_open = False
         # True while the COLLECTION tab (the discovered cards, components,
-        # packs and trials) is open from the title screen.
+        # packs, marbles and trials) is open from the title screen.
         self.collection_open = False
         # The compact bottom-of-screen popups (achievement unlocks, collection
         # discoveries) that slide up from under the screen, hold, then slide
@@ -312,7 +312,7 @@ class CoreMixin:
         self.dragging_marble = None
         # The marble LOADED into the hole, waiting for T. Starting a roll takes
         # it out of the hole (see Game.start_roll) and the roll CONSUMES it when
-        # it ends; rewinding the roll (R) puts it back (see rewind_roll).
+        # it ends; resetting the roll (R) puts it back (see reset_roll).
         self.hole_marble = None
         # The type of the marble the roll in flight is using, or None between
         # rolls. This is what _release_start_marble configures the marble with.
@@ -322,8 +322,8 @@ class CoreMixin:
         # (see _compute_total_score / Game._end_roll).
         self.score_banked = 0.0
         # Everything the roll in flight can change, captured when it starts, so
-        # R can put the board back to just before it (see Game.rewind_roll) —
-        # and whether that rewind has already happened, so pressing R twice
+        # R can put the board back to just before it (see Game.reset_roll) —
+        # and whether that reset has already happened, so pressing R twice
         # cannot hand the same marble back twice.
         self._roll_undo = None
         self._roll_undo_done = False
@@ -333,7 +333,8 @@ class CoreMixin:
         self.run_started = False
         # The marbles this run has spent, in the order it rolled them: a RETRY
         # hands them all back, because a run that was undone never happened (see
-        # Game._retry_run).
+        # Game._retry_run) — and E hands all but the last one back, leaving that
+        # marble in the hole (see Game.restart_run).
         self.roll_marbles_spent = []
         # The wave an endless save's current run plays: its random structures and
         # enemies, as offsets from the board's centre, rolled once per run (see
@@ -642,6 +643,10 @@ class CoreMixin:
         # The BUDGET itself is derived (see the max_energy property below): the
         # base plus whatever the player's Battery cards add to it.
         self.energy = MAX_ENERGY
+        # Whether the TINKERER card's free tool use has been spent this run (see
+        # Game._spend_tool_energy): the bar and this flag are refilled together
+        # (see Game.reset_run).
+        self.tinkerer_used = False
         # Cached solid-wall blocks covering the locked squares (see
         # _board_wall_blocks); rebuilt only when the locked set changes.
         self._board_walls = []
@@ -675,6 +680,20 @@ class CoreMixin:
         # holds the screen until the player has kept everything the size
         # allows (or skipped the rest).
         self.open_pack = None
+        # The SHOP structure's counter (user request: "add a new structure, the
+        # 'shop'. when the right tool is used on it, it shows a pop-up with the
+        # original shop from before the game restructure: 10 items plus a reroll
+        # button"). ``shop_open`` holds the overlay up and owns the screen's
+        # clicks (see _click_shop_overlay) and ``shop_offers`` is what the
+        # counter is dealing; neither is saved — a counter is something the
+        # player walks up to in a build phase, not a place to reload into.
+        self.shop_open = False
+        self.shop_offers = []
+        # Where the INFO box was drawn this frame: (item, source, rect). While
+        # the pointer is inside that rect the box stays put and stays up, which
+        # is what lets the player hover a keyword chip in it and read the word's
+        # rule (see ui.draw_sidebar / ui.draw_item_info).
+        self.info_box_pinned = None
         # The action a pack armed for immediate use (see _keep_action_from_pack):
         # an action kept from an ACTION pack is never shelved in the action
         # area, so it waits here for its target and the S key instead. None
@@ -1773,6 +1792,8 @@ class CoreMixin:
             collection.discover_passive(value)
         for value in Structure.ORDER:
             collection.discover_structure(value)
+        for value in MarbleType.ORDER:
+            collection.discover_marble(value)
         for value in Trial.ORDER:
             collection.discover_trial(value)
 

@@ -68,14 +68,19 @@ class ItemKeywordTests(GameTestCase):
         return main.ToolItem(value, main.Tool.PRICES[value])
 
     def test_a_tools_keywords_are_its_rules(self):
-        # Every tool says whether using it throws it away: "consume" for a
-        # one-shot, "reusable" for the ones that stay (see test_reusable).
+        # A tool's text leads with its verbs, and the ones that state which way
+        # they go say it: "reusable" for a tool that charges energy, "consume"
+        # for a free one (see test_reusable). Some print NEITHER, because their
+        # own description already says it (user request: "make some tools have
+        # neither the consume nor reusable keyword").
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.SHOVEL)),
                          "dig, reusable")
+        self.assertEqual(main.Keyword.line(self._tool(main.Tool.VODKA)),
+                         "reusable")
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.BRICK)),
-                         "break, dig, consume")
+                         "break, dig")
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.MATCH)),
-                         "reveal, consume, draw 1")
+                         "reveal, draw 1")
 
     def test_a_passive_item_is_unplayable(self):
         concrete = main.PassiveItem(main.Passive.CONCRETE,
@@ -107,12 +112,19 @@ class ItemKeywordTests(GameTestCase):
             (main.Keyword.CONSUME,))
 
     def test_the_sidebar_prints_the_keywords(self):
-        rows = dict(self.game._describe_item(self._tool(main.Tool.BRICK)))
-        self.assertEqual(rows["Keywords"], "break, dig, consume")
-        self.assertEqual(rows["Energy"], "0 a use (3 left this run)")
-        # ...and the ability line states the tool's OWN cost, not the average.
-        self.assertIn("Costs nothing.",
-                      rows["Ability - Open"])
+        brick = self._tool(main.Tool.BRICK)
+        rows = dict(self.game._describe_item(brick))
+        # A brick's own line says it is used up, so the word is not repeated as
+        # a chip (see Tool.SILENT).
+        self.assertEqual(rows["Keywords"], "break, dig")
+        # The numbers live in the info box's corner boxes, not in the rows (user
+        # request: "remove redundant parts of the info pop-up about the item's
+        # energy or targets"): the ENERGY row says what the run has left.
+        self.assertEqual(rows["Energy"], f"{self.game.energy} left this run")
+        self.assertEqual(rows["Ability - Open"],
+                         f"{main.Ability.usage(main.Ability.OPEN)}.")
+        self.assertEqual(dict(main.ui.info_badges(self.game, brick))["energy"],
+                         "0")
 
 
 class ConcreteTests(GameTestCase):

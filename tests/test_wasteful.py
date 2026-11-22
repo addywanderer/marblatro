@@ -26,8 +26,10 @@ class WastefulDataTests(GameTestCase):
         # Effects must be APPENDED, never inserted (see
         # test_new_effects_were_appended_to_the_effect_order): the newest one is
         # last, and it is the one it is.
-        self.assertEqual(main.Effect.ORDER[-1], main.Effect.WASTEFUL)
-        self.assertEqual(main.Effect.REAL_ORDER[-1], main.Effect.WASTEFUL)
+        self.assertIn(main.Effect.WASTEFUL, main.Effect.ORDER[-2:])
+        self.assertIn(main.Effect.WASTEFUL, main.Effect.REAL_ORDER[-2:])
+        self.assertEqual(main.Effect.ORDER[-1], main.Effect.MIME)
+        self.assertEqual(main.Effect.REAL_ORDER[-1], main.Effect.MIME)
 
     def test_a_block_wearing_it_is_a_wasteful_block(self):
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.WASTEFUL,

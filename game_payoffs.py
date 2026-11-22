@@ -415,14 +415,29 @@ class PayoffsMixin:
         A no-scoring block still counts as "scored" (so it shows its used red
         state) but grants nothing; portals are exempt from the trigger
         behavior. The 8 ball calls this a second time to retrigger a block's
-        scoring effect on collision.
+        scoring effect on collision. A MIME block is the one block that pays
+        without a scorer, so it is not short-circuited here (see the draw below).
         """
-        if block.scorer == Scorer.NONE and not block.has_effect(Effect.PORTAL):
+        if (block.scorer == Scorer.NONE and not block.has_effect(Effect.PORTAL)
+                and not block.has_effect(Effect.MIME)):
             return True
         # Every payoff below moves THE SCORING MARBLE's chips and mult, never
         # another marble's: this is what makes the pair on the marble that just
         # touched the block the only one this scorer can reach.
         self._score_marble = marble
+        # Mime copies a block: the collision draws one out of the deck (user
+        # request: "add an item, 'Mime': on collision, draw a block"). The draw
+        # is a PAYOFF, so it fires once per trigger like everything else here — a
+        # retrigger draws a second time — and it is not a SCORE, so the trials
+        # and cards that silence scoring below leave it alone.
+        if block.has_effect(Effect.MIME):
+            self._mime_draw_block(block)
+            if (block.scorer == Scorer.NONE
+                    and not block.has_effect(Effect.PORTAL)):
+                # A Mime is the one thing that pays without a scorer: with the
+                # draw made there is nothing left to score, and the trigger is
+                # still spent (a portal keeps its own trigger rules).
+                return True
         # Deal breaker: while the board is gagged nothing scores (see
         # _deal_breaker_gags). The trigger is still spent, so the block still
         # shows its used-up red state.
@@ -748,3 +763,26 @@ class PayoffsMixin:
                     block, self._particle_amount_text(amount), RED)
             return True
         return False
+
+    def _mime_draw_block(self, block):
+        """Mime: a block the marble hits draws a block out of the deck.
+
+        User request: "add an item, 'Mime': on collision, draw a block." The
+        draw goes through the ordinary door — _draw_one_item with the deck's
+        BLOCKS as its pool, exactly as Floor plans draws them — so the block is
+        dealt a free square of its own and a deck with no block left simply
+        deals nothing (the trigger is spent either way: it is the collision, not
+        the draw, that pays). Called once per trigger of the Mime block, from
+        _apply_block_score_effect.
+        """
+        if not self.deck_blocks():
+            self._spawn_block_particle(block, "No block", ORANGE)
+            return None
+        drawn = self._draw_one_item(pool=self.deck_blocks())
+        if drawn is None:
+            return None
+        self._spawn_block_particle(block, self._item_name(drawn), ORANGE)
+        self._set_shop_message(
+            f"Mime drew {self._item_name(drawn)} out of the deck")
+        sounds.play_mech()
+        return drawn

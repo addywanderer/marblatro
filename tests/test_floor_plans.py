@@ -102,11 +102,19 @@ class FloorPlansCatalogueTests(FloorPlansCase):
         self.assertTrue(discovered)
         self.assertTrue(has_icon, "Floor plans has no icon of its own")
 
-    def test_the_sidebar_states_its_contract(self):
-        rows = dict(self.game._describe_item(self._floor_plans()))
-        self.assertIn("Needs 0 targets", rows["Ability - Apply"])
-        self.assertIn("1 energy", rows["Ability - Apply"])
+    def test_the_sidebar_states_what_s_does_and_keeps_the_numbers_out(self):
+        # The row says what S does; the target count and the energy are the info
+        # box's corner boxes (user request: "remove redundant parts of the info
+        # pop-up about the item's energy or targets").
+        item = self._floor_plans()
+        rows = dict(self.game._describe_item(item))
+        self.assertEqual(rows["Ability - Apply"],
+                         f"{main.Ability.usage(main.Ability.APPLY)}.")
         self.assertIn("Magnitude", rows)
+        badges = dict(main.ui.info_badges(self.game, item))
+        self.assertEqual(badges["targets"], "0")
+        self.assertEqual(badges["energy"],
+                         f"{main.Action.energy(main.Action.FLOOR_PLANS):g}")
 
 
 class FloorPlansUseTests(FloorPlansCase):

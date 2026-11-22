@@ -504,19 +504,26 @@ class EconomyMixin:
         return RESOURCE_THRESHOLD / 2
 
     def _grant_random_component(self):
-        """Grant a random shape/effect/scorer component to the toolbox."""
+        """Grant a random shape/effect/scorer component to the toolbox.
+
+        The KIND is drawn flat (a conversion hands over a part, and which of the
+        three it is is the one thing its pool does not tier — the kinds are not
+        items), while the part itself is drawn by its RARITY, exactly as a pack
+        deals one (user request: "make the frequency of everything in the
+        collection change based on its rarity").
+        """
         kind = random.choice([Component.SHAPE, Component.EFFECT, Component.SCORER])
         if kind == Component.SHAPE:
-            value = random.choice(Shape.ORDER)
+            value = component_choice(Component.SHAPE, Shape.ORDER)
             item = Component.shape_component(value)
         elif kind == Component.EFFECT:
-            value = random.choice(Effect.ORDER)
+            value = component_choice(Component.EFFECT, Effect.ORDER)
             item = Component.effect_component(value, magnitude=roll_effect_magnitude(value))
         else:
             # Run roles are never handed out as components — the shop sells
             # them as ready-made Rect blocks, and Parts keeps to that rule.
             pool = [s for s in Scorer.SHOP_ORDER if s not in (Scorer.START, Scorer.FINISH)]
-            value = random.choice(pool)
+            value = component_choice(Component.SCORER, pool)
             item = Component.scorer_component(value, amount=roll_scorer_amount(value))
         self.toolbox.add(item)
         # A conversion hands a part over just as a pack does, so it is revealed
@@ -559,14 +566,21 @@ class EconomyMixin:
                     if v != Card.ERR_404 and len(self.cards) < self._card_capacity_for(v)]
         if not pool:
             return None
-        return random.choice(pool)
+        # Drawn by rarity (see Card.RARITIES): the cheap utility cards come up
+        # most and a Legendary is a find, the same rule a card pack follows.
+        return rarity_weighted_choice(pool, Card.rarity)
 
     def _grant_random_block(self):
-        """Grant a random block (like a shop block) to the toolbox."""
-        shape = random.choice(Shape.ORDER)
+        """Grant a random block (like a shop block) to the toolbox.
+
+        Every part is drawn by its RARITY (see component_choice /
+        effect_sample), so a conversion hands over the same blocks a block pack
+        does.
+        """
+        shape = component_choice(Component.SHAPE, Shape.ORDER)
         count = random_effect_count()
-        effects = random.sample(Effect.REAL_ORDER, count)
-        scorer = random.choice(Scorer.SHOP_ORDER)
+        effects = effect_sample(count)
+        scorer = component_choice(Component.SCORER, Scorer.SHOP_ORDER)
         shape, effects = role_block_parts(scorer, shape, effects)
         amount = roll_scorer_amount(scorer)
         amounts = roll_effect_amounts(effects)
@@ -585,7 +599,8 @@ class EconomyMixin:
         if len(self.actions) >= self.max_actions:
             self._set_shop_message(f"You can only hold {self.max_actions} actions — action withheld")
             return False
-        value = random.choice(Action.ORDER)
+        value = rarity_weighted_choice(
+            Action.ORDER, lambda a: Rarity.of_kind("action", a))
         item = ActionItem(value, Action.PRICES.get(value, 60),
                           version=rolling.random_action_version(value))
         self._adopt_action(item)

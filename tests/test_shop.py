@@ -214,13 +214,65 @@ class ShopTests(GameTestCase):
                          (group, main.Scorer.PICKY))
 
 
+    def test_the_counters_kinds_follow_their_tiers(self):
+        # User request: "make the frequency of everything in the collection
+        # change based on its rarity, including in the shop." A loose offer's
+        # KIND is a pack type, so it is drawn by Pack.RARITIES: the Common shapes
+        # come up most, the Rare cards and actions least (the mix used to be a
+        # hand-written table, SHELF_WEIGHTS). A seeded stream keeps it stable.
+        self.assertFalse(hasattr(main.Pack, "SHELF_WEIGHTS"))
+        self.assertFalse(hasattr(main.Pack, "shelf_weight"))
+        self.assertIn(main.Pack.CARD, main.Pack.SHELF_KINDS)
+        self.assertIn(main.Pack.SHAPE, main.Pack.SHELF_KINDS)
+
+        sources = []
+        roll = main.Shop._offer_of
+
+        def spy(shop, source, col, row, parts_only=False):
+            sources.append(source)
+            return roll(shop, source, col, row, parts_only=parts_only)
+
+        main.random.seed(20241121)
+        with mock.patch.object(main.Shop, "_offer_of", spy):
+            for _ in range(4000):
+                self.game.shop.roll_shelf_offer(0, 0)
+        self.assertTrue(sources)
+        self.assertEqual(set(sources) - set(main.Pack.SHELF_KINDS), set())
+        weights = main.rolling.rarity_weights(main.Pack.SHELF_KINDS,
+                                              main.Pack.rarity)
+        total = sum(weights)
+        for kind, weight in zip(main.Pack.SHELF_KINDS, weights):
+            share = sources.count(kind) / len(sources)
+            with self.subTest(kind=main.Pack.name(kind)):
+                self.assertAlmostEqual(share, weight / total, delta=0.03)
+        self.assertGreater(sources.count(main.Pack.SHAPE),
+                           sources.count(main.Pack.CARD))
+
+    def test_the_packs_it_deals_follow_their_tiers(self):
+        # ...and so does the TYPE of each pack on the counter (see
+        # Pack.RARITIES): the packs of ordinary things come up most and the Epic
+        # random pack least. A SIZE is not a collection entry and has no tier, so
+        # the four sizes are still drawn flat.
+        main.random.seed(20241122)
+        rolls = 3000
+        drawn = [self.game.shop.roll_pack_offer(0, 0) for _ in range(rolls)]
+        self.assertEqual({pack.pack_type for pack in drawn}, set(main.Pack.ORDER))
+        weights = main.rolling.rarity_weights(main.Pack.ORDER, main.Pack.rarity)
+        total = sum(weights)
+        for value, weight in zip(main.Pack.ORDER, weights):
+            share = sum(1 for pack in drawn if pack.pack_type == value) / rolls
+            with self.subTest(pack=main.Pack.name(value)):
+                self.assertAlmostEqual(share, weight / total, delta=0.03)
+        sizes = {pack.size for pack in drawn}
+        self.assertEqual(sizes, set(main.Pack.SIZE_ORDER))
+
     def test_bonus_shop_offer_kinds_follow_the_structure_odds(self):
-        # A bonus slot deals its structure at the same odds a shelf slot does
-        # (see Structure.OFFER_WEIGHTS): pits most often, mirrors rarest.
-        # Measured over enough rolls that the sampling noise is far smaller than
-        # the gaps between the odds (a seeded stream keeps the test stable).
-        # A level only deals ITS OWN structures (see components.Level), so play
-        # the last one, which authors every structure in the game.
+        # A bonus slot deals its structure by RARITY (see Structure.RARITIES):
+        # the Common doors — pits, pools, quarries — come up most and the Epic
+        # rift least. Measured over enough rolls that the sampling noise is far
+        # smaller than the gaps between the tiers (a seeded stream keeps the test
+        # stable). A level only deals ITS OWN structures (see components.Level),
+        # so play the last one, which authors every structure in the game.
         self.game.run_number = len(main.LEVELS) - 1
         self.assertEqual(
             sorted(set(self.game.current_level().authored_structures)),
@@ -233,13 +285,15 @@ class ShopTests(GameTestCase):
             self.assertEqual(item.kind, "structure")
             counts[item.value] = counts.get(item.value, 0) + 1
         self.assertEqual(sorted(counts), sorted(main.Structure.ORDER))
-        total = sum(main.Structure.OFFER_WEIGHTS.values())
-        for value in main.Structure.ORDER:
+        weights = main.rolling.rarity_weights(main.Structure.ORDER,
+                                              main.Structure.rarity)
+        total = sum(weights)
+        for value, weight in zip(main.Structure.ORDER, weights):
             with self.subTest(structure=main.Structure.name(value)):
                 share = counts[value] / rolls
-                self.assertAlmostEqual(
-                    share, main.Structure.OFFER_WEIGHTS[value] / total,
-                    delta=0.03)
+                self.assertAlmostEqual(share, weight / total, delta=0.03)
+        # ...so a Common door really does come up more often than the rift.
+        self.assertGreater(counts[main.Structure.PIT], counts[main.Structure.RIFT])
 
     def test_retrying_a_run_takes_back_only_the_cards_that_run_dealt(self):
         # A retry is a do-over of the FINISHED run, so exactly the Reroll cards
@@ -1011,9 +1065,18 @@ class ShopTests(GameTestCase):
         # formula over Rect + the role (75% of 6 + 0 + role).
         self.assertEqual(main.block_price_for(main.Shape.RECT, [], main.Scorer.START), 109)
         self.assertEqual(main.block_price_for(main.Shape.RECT, [], main.Scorer.FINISH), 53)
-        # Rarity is the inverse of price: Start is the rarer of the two roles.
-        self.assertLess(main.component_weight(main.Component.SCORER, main.Scorer.START),
-                        main.component_weight(main.Component.SCORER, main.Scorer.FINISH))
+        # A part's odds are its TIER's (see Rarity.WEIGHTS). Both roles cost more
+        # than the last band, so both are Legendary and share the one weight —
+        # which is well under any Common part's, so a role is still the rarest
+        # thing a block can be built from.
+        self.assertEqual(main.Rarity.of_kind(main.Component.SCORER, main.Scorer.START),
+                         main.Rarity.LEGENDARY)
+        self.assertEqual(main.component_weight(main.Component.SCORER, main.Scorer.START),
+                         main.component_weight(main.Component.SCORER,
+                                               main.Scorer.FINISH))
+        self.assertGreater(
+            main.component_weight(main.Component.SHAPE, main.Shape.RECT),
+            main.component_weight(main.Component.SCORER, main.Scorer.START))
 
 
     def test_the_starter_role_blocks_match_the_shop_offer(self):
@@ -1113,7 +1176,7 @@ class ShopTests(GameTestCase):
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
     def test_every_condition_and_component_has_a_price(self):
         # A component missing from COMPONENT_PRICES is priced 0, which makes it
-        # free in the shop and the most common draw (rarity weight = 1/price).
+        # free in the shop and, with no tier to read, drawn as Common.
         for condition in main.CONDITION_ORDER:
             price = main.COMPONENT_PRICES.get((main.Component.CONDITION, condition))
             self.assertIsNotNone(price,
@@ -2430,15 +2493,37 @@ class ShopTests(GameTestCase):
                     self.assertEqual(item.effects, [])
 
 
-    def test_component_weight_favors_cheaper_components(self):
-        # Rarity is the inverse of price: cheaper components are more common.
+    def test_component_weight_is_the_components_tier(self):
+        # A part's odds ARE its rarity (user request: "make the frequency of
+        # everything in the collection change based on its rarity"): the weight
+        # is its tier's Rarity.WEIGHTS row, so a Common part comes up five times
+        # as often as a Legendary one and two parts of one tier come up equally
+        # often. It used to be 1/price, which fell off far faster than the tiers.
+        for kind, pool in ((main.Component.SHAPE, main.Shape.ORDER),
+                           (main.Component.EFFECT, main.Effect.ORDER),
+                           (main.Component.SCORER, main.Scorer.ORDER)):
+            for value in pool:
+                with self.subTest(kind=kind, value=value):
+                    self.assertEqual(
+                        main.component_weight(kind, value),
+                        main.Rarity.weight(main.Rarity.of_kind(kind, value)))
+            common = [v for v in pool
+                      if main.Rarity.of_kind(kind, v) == main.Rarity.COMMON]
+            rarer = [v for v in pool
+                     if main.Rarity.of_kind(kind, v) != main.Rarity.COMMON]
+            if common and rarer:
+                self.assertGreater(main.component_weight(kind, common[0]),
+                                   main.component_weight(kind, rarer[-1]))
         self.assertGreater(main.component_weight(main.Component.SHAPE, main.Shape.RECT),
-                           main.component_weight(main.Component.SHAPE, main.Shape.CURVED_SLOPE))
-        self.assertGreater(main.component_weight(main.Component.EFFECT, main.Effect.NONE),
-                           main.component_weight(main.Component.EFFECT, main.Effect.PORTAL))
+                           main.component_weight(main.Component.SHAPE,
+                                                 main.Shape.KEY))
         self.assertGreater(main.component_weight(main.Component.SCORER, main.Scorer.NONE),
-                           main.component_weight(main.Component.SCORER, main.Scorer.MULT_MUL))
-
+                           main.component_weight(main.Component.SCORER,
+                                                 main.Scorer.START))
+        self.assertLess(main.component_weight(main.Component.EFFECT,
+                                              main.Effect.SPLITTER),
+                        main.component_weight(main.Component.EFFECT,
+                                              main.Effect.PISTON))
 
     def test_block_rarity_is_product_of_component_rarities(self):
         # A block's frequency is the product of its components' weights, so
@@ -2449,8 +2534,21 @@ class ShopTests(GameTestCase):
                     * main.component_weight(main.Component.SCORER, scorer))
 
         cheap = block_weight(main.Shape.RECT, main.Effect.NONE, main.Scorer.NONE)
-        one_rare = block_weight(main.Shape.RECT, main.Effect.NONE, main.Scorer.MULT_MUL)
-        two_rare = block_weight(main.Shape.RECT, main.Effect.PORTAL, main.Scorer.MULT_MUL)
+        one_rare = block_weight(main.Shape.RECT, main.Effect.NONE, main.Scorer.START)
+        two_rare = block_weight(main.Shape.RECT, main.Effect.SPLITTER,
+                                main.Scorer.START)
+        # The parts are chosen so each step really is a step: a Common shape and
+        # no effect, then a Legendary scorer, then a Legendary effect as well.
+        self.assertEqual(main.Rarity.of_kind(main.Component.SHAPE, main.Shape.RECT),
+                         main.Rarity.COMMON)
+        self.assertEqual(main.Rarity.of_kind(main.Component.EFFECT,
+                                             main.Effect.NONE),
+                         main.Rarity.COMMON)
+        self.assertEqual(main.Rarity.of_kind(main.Component.EFFECT,
+                                             main.Effect.SPLITTER),
+                         main.Rarity.LEGENDARY)
+        self.assertEqual(main.Rarity.of_kind(main.Component.SCORER, main.Scorer.START),
+                         main.Rarity.LEGENDARY)
 
         self.assertGreater(cheap, one_rare)
         self.assertGreater(one_rare, two_rare)

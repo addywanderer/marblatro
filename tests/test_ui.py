@@ -275,7 +275,7 @@ class UiTests(GameTestCase):
         self.assertGreater(height, 0)
         self.assertEqual(name_lines, ["Last run cash gained"])
         self.assertTrue(desc_lines)
-        self.assertEqual(hint, [])   # the readout has no action to suggest
+        self.assertEqual(hint, [])   # no suggestion line is laid out for anything
         with mock.patch("main.pygame.mouse.get_pos", return_value=rect.center), \
              mock.patch.object(self.game, "_draw_item_info") as draw:
             self.game.draw_sidebar()
@@ -764,28 +764,30 @@ class UiTests(GameTestCase):
         item = main.BlockItem(0, 0, main.Shape.CURVED_SLOPE, main.Effect.GRAVITY,
                               main.Scorer.CHIPS_ADD, 10, 20, "Curved Slope +Chips")
         rows = self.game._describe_item(item)
-        # ...then how rare it is, and the group the whole item is in last (see
-        # components.Rarity and components.Group).
+        # ...then the group the whole item is in last (see components.Group).
+        # Its TIER is not a row: it is the tag beside the item's name (see
+        # ui.draw_rarity_tag).
         self.assertEqual([label for label, _ in rows],
-                         ["Shape - Curved Slope", "Effect - Gravity", "Scorer - +Chips",
-                          "Trigger", "Rarity", "Group - Block"])
+                         ["Shape - Curved Slope", "Triggers", "Effect - Gravity",
+                          "Scorer - +Chips", "Trigger", "Group - Block"])
         self.assertIn("arc", main.shape_description(item.shape))
         self.assertIn("gravity", main.effect_description(item.effect).lower())
         self.assertIn("10", main.scorer_description(item.scorer, item.scorer_amount))
 
 
     def test_sidebar_describes_component(self):
-        # A piece's own row, then its rarity and the group it belongs to (see
-        # components.Rarity and components.Group).
+        # A piece's own row, the pair saying when it fires and what it adds, then
+        # the group it belongs to (see components.Group / Trigger); its tier rides
+        # as the tag beside the name.
         shape = main.Component.shape_component(main.Shape.SLOPE)
         self.assertEqual([label for label, _ in self.game._describe_item(shape)],
-                         ["Shape - Slope", "Rarity", "Group - Part"])
+                         ["Shape - Slope", "Triggers", "Group - Part"])
         effect = main.Component.effect_component(main.Effect.BOUNCY)
         self.assertEqual([label for label, _ in self.game._describe_item(effect)],
-                         ["Effect - Bouncy", "Rarity", "Group - Part"])
+                         ["Effect - Bouncy", "Triggers", "Group - Part"])
         scorer = main.Component.scorer_component(main.Scorer.MULT_MUL, amount=3)
         self.assertEqual([label for label, _ in self.game._describe_item(scorer)],
-                         ["Scorer - xMult", "Rarity", "Group - Part"])
+                         ["Scorer - xMult", "Triggers", "Group - Part"])
 
 
     def test_info_box_targets_hovered_shop_item_without_buying(self):
@@ -801,16 +803,19 @@ class UiTests(GameTestCase):
 
 
     def test_info_box_layout_describes_item(self):
-        # The hover info box lays out the item's name, price, description
-        # rows, and a per-item action hint.
+        # The hover info box lays out the item's name, price and description
+        # rows. The yellow suggestion it used to lay out at the bottom is gone
+        # (user request: "remove the yellow helper text at the bottom of the
+        # pop-up"), so nothing is measured for one.
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.CHIPS_ADD, 10, 20, "B")
-        width, height, name_lines, desc_lines, hint = self.game._info_layout(block, "board")
+        width, height, name_lines, desc_lines, hints = self.game._info_layout(
+            block, "board")
         self.assertGreater(width, 0)
         self.assertGreater(height, 0)
         self.assertTrue(name_lines)
         self.assertTrue(desc_lines)
-        self.assertTrue(hint)
+        self.assertEqual(hints, [])
 
 
     def test_draw_sidebar_is_noop_without_hovered_item(self):
@@ -853,38 +858,26 @@ class UiTests(GameTestCase):
         self.assertGreaterEqual(w2, w1)
 
 
-    def test_a_long_suggestion_wraps_inside_the_box(self):
-        # The yellow suggestion under a description wraps like the description
-        # itself: the Hoard rule is far wider than the box, so it runs onto
-        # several lines rather than hanging out past the box's edge.
+    def test_the_info_box_draws_no_yellow_suggestion(self):
+        # User request: "remove the yellow helper text at the bottom of the
+        # pop-up." The box is still laid out and drawn, and nothing yellow lands
+        # in it — inside it or spilling past its edge.
         self.game.cards.append(main.CardItem(main.Card.HOARD, 50))
         item = self._place_shop_offer(main.Component.SHAPE)
         pos = self._item_pos(item)
         width, height, _names, _desc, hint_lines = self.game._info_layout(item, "shop")
-        self.assertGreater(len(hint_lines), 1, hint_lines)
-        self.assertTrue(all(self.game.small_font.size(line)[0] <= width
-                            for line in hint_lines))
+        self.assertEqual(hint_lines, [])
+        self.assertGreater(width, 0)
         self.assertGreater(height, 0)
-        # Drawn on its own, the box paints those lines INSIDE its own rect: the
-        # suggestion is the box's only exact yellow, and it reaches as far down
-        # as the wrapped lines it was laid out for.
-        rect = self.game._info_box_rect(item, "shop", pos)
+        rect = self.game._info_box_rect(item, "shop")
         self.game.screen.fill((0, 0, 0))
         self.game._draw_item_info(item, "shop", pos)
-        yellow = [(px, py) for py in range(rect.top, rect.bottom)
-                  for px in range(rect.left, rect.right)
+        yellow = [(px, py)
+                  for py in range(max(0, rect.top), min(main.SCREEN_HEIGHT, rect.bottom))
+                  for px in range(max(0, rect.left - 200),
+                                  min(main.SCREEN_WIDTH, rect.right + 200))
                   if self.game.screen.get_at((px, py))[:3] == main.YELLOW]
-        rows = sorted({py for _px, py in yellow})
-        self.assertTrue(rows, "the suggestion was not drawn")
-        self.assertGreaterEqual(rows[-1] - rows[0], 17 * (len(hint_lines) - 1))
-        # ...and nothing of it spills over the box's right edge (a 200px strip
-        # is wider than any hint could run past it).
-        spilled = [(px, py)
-                   for py in range(max(0, rect.top), min(main.SCREEN_HEIGHT, rect.bottom))
-                   for px in range(rect.right,
-                                    min(main.SCREEN_WIDTH, rect.right + 200))
-                   if self.game.screen.get_at((px, py))[:3] == main.YELLOW]
-        self.assertFalse(spilled, spilled[:4])
+        self.assertFalse(yellow, yellow[:4])
 
 
     def test_the_box_adds_a_now_row_for_state_dependent_items(self):
@@ -916,16 +909,37 @@ class UiTests(GameTestCase):
         self.assertNotIn("Now", labels)
 
 
-    def test_info_box_rect_stays_onscreen(self):
-        # A box near a screen edge is clamped so it stays fully on-screen.
+    def test_the_info_box_sits_in_the_bottom_left_corner(self):
+        # User request: "put the info pop-up in the bottom-left corner with a
+        # 10px margin." Every item's box is measured to its own content but
+        # placed by the same rule, whatever the pointer is doing.
         item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                               main.Scorer.CHIPS_ADD, 10, 20, "B")
-        rect = self.game._info_box_rect(
-            item, "toolbox", (main.SCREEN_WIDTH - 5, main.SCREEN_HEIGHT - 5))
-        self.assertGreaterEqual(rect.left, 0)
-        self.assertGreaterEqual(rect.top, 0)
-        self.assertLessEqual(rect.right, main.SCREEN_WIDTH)
-        self.assertLessEqual(rect.bottom, main.SCREEN_HEIGHT)
+        for source in ("toolbox", "board", "shop", "collection"):
+            with self.subTest(source=source):
+                rect = self.game._info_box_rect(item, source)
+                self.assertEqual(rect.left, main.ui.INFO_BOX_MARGIN)
+                self.assertEqual(rect.bottom,
+                                 main.SCREEN_HEIGHT - main.ui.INFO_BOX_MARGIN)
+                self.assertGreater(rect.width, 0)
+                self.assertGreater(rect.height, 0)
+                self.assertLessEqual(rect.right, main.SCREEN_WIDTH)
+                self.assertGreaterEqual(rect.top, main.ui.INFO_BOX_MARGIN)
+
+    def test_the_corner_box_is_the_same_place_for_every_item(self):
+        # The corner is the corner: a short item and a long one differ in size
+        # only, never in where they are anchored.
+        short = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.CHIPS_ADD, 10, 20, "B")
+        self.game.cards.append(main.CardItem(main.Card.HOARD, 50))
+        long_item = self._place_shop_offer(main.Component.SHAPE)
+
+        first = self.game._info_box_rect(short, "toolbox")
+        second = self.game._info_box_rect(long_item, "shop")
+
+        self.assertEqual(first.left, second.left)
+        self.assertEqual(first.bottom, second.bottom)
+        self.assertLessEqual(first.top, second.top)   # the taller one reaches up
 
 
     def test_the_explorer_paints_the_units_a_marble_has_been_in(self):
@@ -974,7 +988,7 @@ class UiTests(GameTestCase):
         self.game.current_trial = main.Trial.CRUMBLING
         self.game.screen.fill(main.BG_COLOR)
         self.game._draw_item_info(item, "toolbox", pos)
-        rect = self.game._info_box_rect(item, "toolbox", pos)
+        rect = self.game._info_box_rect(item, "toolbox")
         tint = main.ui.panel_fill(self.game)
         self.assertEqual(tint, main.Trial.panel_color(main.Trial.CRUMBLING))
         self.assertNotEqual(tint, main.MARBLE_BOX_COLOR)
@@ -996,8 +1010,11 @@ class UiTests(GameTestCase):
                            scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
         rows = self.game._describe_item(block)
         self.assertEqual([label for label, _ in rows],
-                         ["Shape - Curved Slope", "Effect - Gravity", "Scorer - +Chips",
-                           "Trigger", "Rarity", "Group - Block"])
+                         ["Shape - Curved Slope", "Triggers", "Effect - Gravity",
+                          "Scorer - +Chips", "Trigger", "Group - Block"])
+        # The pair says when a block pays and what it pays for.
+        self.assertEqual(dict(rows)["Triggers"],
+                         "(collision -> +10 chips, gravity)")
         self.assertIn("arc", main.shape_description(block.shape))
 
 
@@ -1598,15 +1615,15 @@ class UiTests(GameTestCase):
         # A run that plays a trial draws it fresh, run by run (exactly as the
         # game always did), while a run that plays no trial draws nothing.
         self.game.difficulty = main.Difficulty.LEVEL_3  # last two runs only
-        with mock.patch("main.random.choice",
-                        return_value=main.Trial.SPEEDRUN) as choice:
+        with mock.patch.object(main.Game, "_roll_trial",
+                               return_value=main.Trial.SPEEDRUN) as roll:
             self.game._choose_trial(0)  # the round's first run: no trial
             self.assertIsNone(self.game.current_trial)
             self.game._choose_trial(1)
             self.assertEqual(self.game.current_trial, main.Trial.SPEEDRUN)
             self.game._choose_trial(2)
             self.assertEqual(self.game.current_trial, main.Trial.SPEEDRUN)
-        self.assertEqual(choice.call_count, 2, "one draw per trial run")
+        self.assertEqual(roll.call_count, 2, "one draw per trial run")
 
 
     def test_the_new_save_screen_picks_the_difficulty(self):

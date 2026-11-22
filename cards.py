@@ -17,6 +17,7 @@ from components import (
     MAGNITUDES,
     UNIT_CARD_SCORERS,
     magnitude_payoff,
+    marble_rarity,
     match_group_card_meta,
     match_group_matches_block,
     points_text,
@@ -205,6 +206,12 @@ def _named_card_units(game, measure):
       same "any point of the marble inside the unit" test as inside_time's
       locked clause, minus every frame the marble was phasing. Matrix pays
       ratio 1.5 of it, which is +45 chips a second.
+    * marbles_spent = the marbles the run has BURNED (see
+      Game.roll_marbles_spent): Attrition pays ratio 0.5 of it, which is +2 mult
+      a marble.
+    * marble_rarities = the rarity tiers the player's marbles cover (see
+      marble_rarity_count): Connoisseur pays ratio 2.0 of it, which is +0.5
+      xMult a tier.
     """
     if measure == "start":
         return 1.0
@@ -261,8 +268,18 @@ def _named_card_units(game, measure):
         return getattr(game, "discarded_items_run", 0)
     if measure == "inside_locked_no_phase":
         # Counted as the run plays, per marble, like every other second-based
-        # measure: a save or a rewind never re-derives it from positions.
+        # measure: a save or a reset roll never re-derives it from positions.
         return getattr(game, "inside_locked_no_phase_time", 0.0)
+    if measure == "marbles_spent":
+        # The marbles the run has BURNED (see Game._spend_roll_marble): the one
+        # record of what a run has spent, so Attrition cannot count a marble that
+        # a reset roll handed back.
+        return len(getattr(game, "roll_marbles_spent", ()))
+    if measure == "marble_rarities":
+        # How many rarity TIERS the player's marbles cover (see
+        # marble_rarity_count): the tray plus the marble loaded in the hole, since
+        # both are theirs.
+        return marble_rarity_count(game)
     return 0.0
 
 
@@ -452,6 +469,22 @@ def plain_rect_count(game):
                if block.shape == Shape.RECT
                and block.scorer == Scorer.NONE
                and all(effect == Effect.NONE for effect in block.effects))
+
+
+def marble_rarity_count(game):
+    """Connoisseur's measure: how many marble rarity TIERS the player's marbles cover.
+
+    The tray (Game.marbles_owned) plus the marble loaded in the hole, because both
+    are the player's — a marble sitting in the hole is still owned. Every tier
+    counts ONCE however many marbles the player has of it (see
+    components.marble_rarity), so the card measures the RANGE of the collection
+    to the ladder's five tiers: five tiers read 1..5, which is the x1..x3.5 the
+    card pays at half an xMult a tier.
+    """
+    kinds = list(getattr(game, "marbles_owned", ()) or ())
+    if getattr(game, "hole_marble", None) is not None:
+        kinds.append(game.hole_marble)
+    return len({marble_rarity(kind) for kind in kinds})
 
 
 def stencil_units(game):

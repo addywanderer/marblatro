@@ -32,17 +32,20 @@ class DeckTests(GameTestCase):
 
     def test_a_new_game_draws_a_full_hand(self):
         # User request: "make sure the player always draws 4 items, besides the
-        # start and finish." A brand-new game used to keep the four tools on the
-        # squares they were built on, which left the deck empty and dealt a hand
-        # of nothing: the tools go into the deck first now, and the opening hand
-        # is a real draw.
+        # start and finish" (six a run now — see DECK_DRAW_SIZE). A brand-new
+        # game used to keep the four tools on the squares they were built on,
+        # which left the deck empty and dealt a hand of nothing: the tools go
+        # into the deck first now, and the opening hand is a real draw. A new
+        # game only OWNS four items, so that is the whole hand.
         main.save_system.start_new_game_in_slot(self.game, 5)
 
         drawn = self.game.drawn_items()
-        self.assertEqual(len(drawn), main.DECK_DRAW_SIZE)
+        playable = [item for item in self.game.owned_items()
+                    if not self.game._stays_out_of_the_deck(item)]
+        self.assertEqual(len(drawn), min(main.DECK_DRAW_SIZE, len(playable)))
         self.assertEqual(len([item for item in drawn
                               if self.game.item_cell(item) is not None]),
-                         main.DECK_DRAW_SIZE)
+                         len(drawn))
         # The START and FINISH blocks are on the board AND not part of the draw.
         roles = [item for item in self.game.hand_items()
                  if getattr(item, "scorer", None) in (main.Scorer.START,
@@ -270,15 +273,16 @@ class DeckTests(GameTestCase):
         self.assertIn(f"{main.DECK_DRAW_SIZE} drawn",
                       main.ui.deck_button_label(self.game))
 
-    def test_a_new_game_draws_four_of_its_starting_items(self):
+    def test_a_new_game_draws_all_four_of_its_starting_items(self):
         # The four TOOLS are items like any other (user request: "shovel,
         # flashlight, screwdriver, hammer all count as items, meaning they are
         # part of the condition that only 4 items can be drawn"), so a brand-new
-        # game deals them through the same DECK_DRAW_SIZE draw a run uses.
+        # game deals them through the same DECK_DRAW_SIZE draw a run uses — all
+        # four, because four is all it owns (the draw is six a run now).
         save_system.start_new_game_in_slot(self.game, 1)
 
         drawn = self.game.drawn_items()
-        self.assertEqual(len(drawn), main.DECK_DRAW_SIZE)
+        self.assertEqual(len(drawn), 4)
         self.assertEqual(sorted(item.kind for item in drawn), ["tool"] * 4)
         # The two role blocks stand on the board without being drawn, and so does
         # the run's BALL PACK (user request: "each run, a 'ball pack' appears on

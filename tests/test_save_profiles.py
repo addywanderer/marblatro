@@ -1539,10 +1539,11 @@ class SaveSystemTests(unittest.TestCase):
     def test_undiscovered_entries_show_question_marks(self):
         # Locked collection entries show "???" for name and description. Only
         # what every game hands the player to begin with is revealed: the two
-        # run-role scorers (Start/Finish) and the four starter TOOLS. Both are
-        # reported as known without being written to the file (every game hands
-        # the player those blocks and those tools); everything else stays hidden
-        # on a fresh game.
+        # run-role scorers (Start/Finish), the four starter TOOLS, and the plain
+        # Vanilla marble every save is dealt. All three are reported as known
+        # without being written to the file (every game hands the player those
+        # blocks, tools and marbles); everything else stays hidden on a fresh
+        # game.
         entries = self.game._collection_entries()
         self.assertTrue(entries)  # every card/component/tool/trial is listed
         self.assertTrue(all(name == "???" and desc == "???"
@@ -1552,7 +1553,8 @@ class SaveSystemTests(unittest.TestCase):
         self.assertEqual(revealed,
                          [("scorer", main.Scorer.START),
                           ("scorer", main.Scorer.FINISH)]
-                         + [("tool", value) for value in main.Tool.STARTERS])
+                         + [("tool", value) for value in main.Tool.STARTERS]
+                         + [("marble", main.MarbleType.VANILLA)])
 
     def test_trial_discovered_on_cleared_run(self):
         # Beating a run with a trial reveals it in the collection.

@@ -12,6 +12,8 @@ pack's action is shelved — and the save round trip.
 
 from tests.game_test_case import *  # noqa: F401,F403
 
+import collections
+
 
 def _pack(pack_type, size, options):
     """A hand-built pack holding the given options (see main.ItemPack)."""
@@ -135,9 +137,9 @@ class PackPriceTests(GameTestCase):
         # out of step with the shop it sits in.
         shapes = [main.COMPONENT_PRICES[(main.Component.SHAPE, s)]
                   for s in main.Shape.ORDER if s != main.Shape.RECT]
-        # The expected value of a DRAWN offer is the harmonic mean of the pool
-        # (the shop weights an offer by 1/price), which is below the plain
-        # average whenever the pool has any spread at all.
+        # The expected value of a DRAWN offer is the TIER-weighted mean of the
+        # pool (the shop weights an offer by its rarity), which is below the
+        # plain average whenever a dearer part sits in a rarer tier.
         self.assertLess(components.pack_base_price(main.Pack.SHAPE),
                         sum(shapes) / len(shapes))
         effects = [main.effect_component_price(e) for e in main.Effect.REAL_ORDER]
@@ -294,6 +296,10 @@ class PackRollTests(GameTestCase):
 
     def test_a_random_pack_deals_anything_another_pack_might(self):
         kinds = set()
+        # Seeded: every kind has to turn up, and an unseeded 360-draw sample can
+        # miss the rarest one by chance (this is a distribution test, not a
+        # random one).
+        random.seed(7)
         for _ in range(60):
             pack = self.game.shop._roll_pack(main.Pack.RANDOM, main.Pack.GIGA)
             kinds |= {option.kind for option in pack.options}
@@ -303,7 +309,45 @@ class PackRollTests(GameTestCase):
                                  main.Component.SCORER, "block", "card",
                                  "action", "resource", "tool", "passive"})
 
-    def test_a_pack_never_deals_the_same_option_twice(self):
+    def test_a_pack_deals_a_rarer_item_less_often(self):
+        # User request: "make the frequency of finding an item in a pack higher
+        # if it has a lower rarity." Every option is drawn by its own tier's
+        # weight (Rarity.WEIGHTS, 1 : 0.7 : 0.5 : 0.3 : 0.2 — see
+        # rolling.rarity_weighted_choice), so the chance of one ITEM follows its
+        # rarity: a Common shape comes up five times as often as the Key or the
+        # Lock, whatever the tiers' sizes.
+        random.seed(31337)
+        held = set(self.game.shop.owned_actions())
+        cases = (
+            (main.Pack.SHAPE, lambda value: main.Rarity.of_kind(
+                main.Component.SHAPE, value),
+             [s for s in main.Shape.ORDER if s != main.Shape.RECT]),
+            (main.Pack.EFFECT, lambda value: main.Rarity.of_kind(
+                main.Component.EFFECT, value),
+             [e for e in main.Effect.ORDER if e != main.Effect.NONE]),
+            (main.Pack.ACTION, lambda value: main.Rarity.of_kind("action", value),
+             [a for a in main.Action.ORDER if a not in held]),
+            (main.Pack.TOOL, lambda entry: main.Rarity.of_kind(*entry),
+             list(main.tool_pack_options())),
+        )
+        for pack_type, tier_of, pool in cases:
+            sizes = collections.Counter(tier_of(entry) for entry in pool)
+            counted = collections.Counter()
+            draws = 3000
+            for _ in range(draws):
+                option = self.game.shop._roll_pack_option(pack_type, set())
+                counted[tier_of((option.kind, option.value)
+                                if pack_type == main.Pack.TOOL
+                                else option.value)] += 1
+            common = counted[main.Rarity.COMMON] / sizes[main.Rarity.COMMON]
+            for tier in sizes:
+                with self.subTest(pack=main.Pack.name(pack_type),
+                                  tier=main.Rarity.name(tier)):
+                    rate = counted[tier] / sizes[tier]
+                    self.assertAlmostEqual(rate / common,
+                                           main.Rarity.weight(tier),
+                                           delta=0.12)
+
         # The options are deduped like the shelf's slots (see OFFER_DUPLICATE_TRIES),
         # so a giga pack of six shapes never shows one shape twice.
         for pack_type in (main.Pack.SHAPE, main.Pack.EFFECT, main.Pack.PART,
@@ -352,24 +396,30 @@ class PackShopTests(GameTestCase):
         self.assertEqual(self.game.cash, pack.price - 1)
         self.assertIn("Need $", self.game.shop_message)
 
-    def test_the_shelf_odds_live_with_the_structure_data(self):
-        # The one place the shelf's odds are set is Structure.OFFER_WEIGHTS
-        # (user request: "assign all effect, scorer, and card magnitudes to one
-        # place" is the same rule, applied to the odds).
-        self.assertEqual(sum(main.Structure.OFFER_WEIGHTS.values()), 100)
-        self.assertEqual(sorted(main.Structure.OFFER_WEIGHTS),
-                         sorted(main.Structure.ORDER))
-        self.assertTrue(all(main.Structure.weight(structure) > 0
-                            for structure in main.Structure.ORDER))
-        # The weights are read per kind, so removing one cannot silently leave a
-        # kind dealt as a side effect of a missing entry.
-        for structure in main.Structure.ORDER:
-            self.assertGreater(main.Structure.weight(structure), 0)
+    def test_the_shelf_odds_are_the_structure_tiers(self):
+        # A random structure is drawn by its RARITY, so a structure's stripe and
+        # its odds are one number (user request: "make the frequency of
+        # everything in the collection change based on its rarity"); there is no
+        # second odds table to keep in step (it used to be OFFER_WEIGHTS).
+        self.assertFalse(hasattr(main.Structure, "OFFER_WEIGHTS"))
+        self.assertFalse(hasattr(main.Structure, "weight"))
+        rarities = {main.Structure.rarity(value) for value in main.Structure.ORDER}
+        # Structures use four of the five tiers (nothing about a door is worth
+        # the Legendary band), so the set is checked against those four.
+        self.assertEqual(rarities,
+                         set(main.Rarity.ORDER) - {main.Rarity.LEGENDARY})
+        for value in main.Structure.ORDER:
+            with self.subTest(structure=main.Structure.name(value)):
+                self.assertEqual(main.Structure.rarity(value),
+                                 main.Rarity.of_kind("structure", value))
+                self.assertGreater(main.Rarity.weight(main.Structure.rarity(value)),
+                                   0)
 
     def test_a_random_pack_option_is_drawn_from_every_source_it_may_deal(self):
-        # A RANDOM pack draws its source evenly from RANDOM_SOURCES (see
-        # Shop._roll_pack_option), so every kind it may deal turns up, and no
-        # kind outside that list ever does.
+        # A RANDOM pack draws its source by RARITY from RANDOM_SOURCES (see
+        # Shop._roll_pack_option): every kind it may deal turns up, no kind
+        # outside that list ever does, and each comes up as often as its own tier
+        # says.
         sources = []
         roll = main.Shop._offer_of
 
@@ -402,10 +452,12 @@ class PackShopTests(GameTestCase):
                 shop._roll_pack_option(main.Pack.RANDOM, set())
         self.assertTrue(sources)
         self.assertEqual(set(sources) - set(main.Pack.RANDOM_SOURCES), set())
-        expected = 1 / len(main.Pack.RANDOM_SOURCES)
-        for source in main.Pack.RANDOM_SOURCES:
+        weights = main.rolling.rarity_weights(main.Pack.RANDOM_SOURCES,
+                                              main.Pack.rarity)
+        total = sum(weights)
+        for source, weight in zip(main.Pack.RANDOM_SOURCES, weights):
             share = sources.count(source) / len(sources)
-            self.assertAlmostEqual(share, expected, delta=0.03,
+            self.assertAlmostEqual(share, weight / total, delta=0.03,
                                    msg=main.Pack.name(source))
 
     def test_buying_a_pack_reveals_its_type_in_the_collection(self):
@@ -541,6 +593,259 @@ class PackShopTests(GameTestCase):
         rows = dict(self.game._describe_item(option))
         self.assertIn(f"Shape - {main.Shape.name(option.value)}", rows)
         self.assertIn("shape", self.game._action_hint(option, "pack").lower())
+
+
+class PackSizeUpgradeTests(GameTestCase):
+    """Buying a size step (user request: "the player can upgrade any pack's size
+    for a certain price")."""
+
+    def _own(self, pack):
+        """Own the pack and select it, the way the UPGRADE tile needs it."""
+        self.game.toolbox.add(pack)
+        self.game.ensure_board_cells()
+        self.game.selected_toolbox_item = pack
+        return pack
+
+    def test_an_item_pack_walks_the_ordinary_size_ladder(self):
+        pack = self._own(_pack(main.Pack.SHAPE, main.Pack.NORMAL,
+                               [main.Component.shape_component(main.Shape.PIPE)]))
+        self.game.cash = 100000
+        self.assertEqual(pack.size, main.Pack.NORMAL)
+        self.assertEqual(self.game.pack_next_size(pack), main.Pack.BIG)
+
+        self.assertTrue(self.game._upgrade_pack_size())
+
+        self.assertEqual(pack.size, main.Pack.BIG)
+        self.assertEqual(len(pack.options), main.Pack.options(main.Pack.BIG))
+        self.assertEqual(pack.keep, main.Pack.keep(main.Pack.BIG))
+        self.assertIn("Big", pack.name)
+        # The step costs what the bigger pack's own price costs extra.
+        expected = (components.pack_price(main.Pack.SHAPE, main.Pack.BIG)
+                    - components.pack_price(main.Pack.SHAPE, main.Pack.NORMAL))
+        self.assertEqual(self.game.pack_upgrade_cost(
+            self._own(_pack(main.Pack.SHAPE, main.Pack.NORMAL, []))),
+            max(1, expected))
+
+    def test_the_ladder_stops_at_giga(self):
+        pack = self._own(_pack(main.Pack.CARD, main.Pack.GIGA, []))
+        self.game.cash = 100000
+        self.assertIsNone(self.game.pack_next_size(pack))
+        self.assertIsNone(self.game.pack_upgrade_cost(pack))
+        self.assertFalse(self.game._upgrade_pack_size())
+        self.assertIn("top size", self.game.shop_message)
+
+    def test_a_ball_pack_walks_its_own_ladder_to_its_max_level(self):
+        # User request: "the higher the ball pack size, the more options it has,
+        # from 3-5. upgrading a ball pack with 5 options allows the player to
+        # choose 2 marble types instead of 1, and this is a ball pack's max
+        # level."
+        pack = self._own(main.roll_ball_pack())
+        self.game.cash = 100000
+        self.assertEqual(pack.size, main.BALL_PACK_BASE_SIZE)
+        self.assertEqual(len(pack.options), main.BALL_PACK_BASE_SIZE)
+        for step, size in enumerate(range(main.BALL_PACK_BASE_SIZE + 1,
+                                          main.BALL_PACK_MAX_SIZE + 1)):
+            cost = self.game.pack_upgrade_cost(pack)
+            self.assertEqual(
+                cost, main.BALL_PACK_UPGRADE_COSTS[pack.size])
+            self.assertTrue(self.game._upgrade_pack_size())
+            self.assertEqual(pack.size, size)
+            self.assertEqual(len(pack.options), size)          # one more rarity
+            self.assertTrue(all(len(option.options) == size
+                                for option in pack.options))
+            self.assertTrue(all(option.keep == (main.BALL_PACK_TOP_KEEP
+                                               if size == main.BALL_PACK_MAX_SIZE
+                                               else main.BALL_PACK_KEEP)
+                                for option in pack.options))
+            self.assertEqual(pack.keep, 1)                     # still one rarity
+        # The max level: no more steps, whatever the player is holding.
+        self.assertIsNone(self.game.pack_next_size(pack))
+        self.assertIsNone(self.game.pack_upgrade_cost(pack))
+        self.assertFalse(self.game._upgrade_pack_size())
+
+    def test_an_upgrade_needs_the_cash_and_an_owned_pack(self):
+        pack = _pack(main.Pack.SHAPE, main.Pack.NORMAL, [])
+        self.game.toolbox.add(pack)
+        self.game.ensure_board_cells()
+        self.game.selected_toolbox_item = pack
+        self.game.cash = 0
+        self.assertFalse(self.game._upgrade_pack_size())
+        self.assertIn("Need $", self.game.shop_message)
+        self.assertEqual(pack.size, main.Pack.NORMAL)
+        # A pack the player does not own (a counter offer) is refused too.
+        self.game.cash = 100000
+        offer = _pack(main.Pack.SHAPE, main.Pack.NORMAL, [])
+        self.game.shop.items = [offer]
+        self.game.selected_toolbox_item = offer
+        self.assertFalse(self.game._upgrade_pack_size())
+        self.assertIn("not yours", self.game.shop_message)
+        self.assertEqual(offer.size, main.Pack.NORMAL)
+
+    def test_the_bar_tile_buys_the_step(self):
+        # The same tile that upgrades an action upgrades the selected pack
+        # (see Game._upgrade_pack_size).
+        pack = self._own(main.roll_ball_pack())
+        self.game.cash = 1000
+        self._click(main.ACTION_UPGRADE_RECT.center)
+        self.assertEqual(pack.size, main.BALL_PACK_BASE_SIZE + 1)
+        self.assertLess(self.game.cash, 1000)
+
+    def test_the_upgrade_tile_is_drawn_only_for_a_pack_with_a_step_left(self):
+        pack = self._own(main.roll_ball_pack())
+        self.game.cash = 100000
+        self.game.draw()
+        tile = self.game.screen.subsurface(main.ACTION_UPGRADE_RECT)
+        before = pygame.image.tostring(tile, "RGB")
+        # The tile appears while the pack can still be upgraded...
+        top = self._own(main.roll_ball_pack(main.BALL_PACK_MAX_SIZE))
+        self.game.draw()
+        after = pygame.image.tostring(
+            self.game.screen.subsurface(main.ACTION_UPGRADE_RECT), "RGB")
+        self.assertNotEqual(before, after)      # something was drawn for it
+        # ...and at the top of the ladder there is nothing to buy, so the tile
+        # is not drawn at all (the same rule the action tile followed).
+        self.game.selected_toolbox_item = pack
+        self.assertIsNotNone(self.game.pack_next_size(pack))
+        self.game.selected_toolbox_item = top
+        self.assertIsNone(self.game.pack_next_size(top))
+
+
+class ShopStructureTests(GameTestCase):
+    """The SHOP structure: a counter of ten offers and a paid reroll.
+
+    User request: "add a new structure, the 'shop'. when the right tool is used
+    on it, it shows a pop-up with the original shop from before the game
+    restructure: 10 items plus a reroll button."
+    """
+
+    def _shop(self):
+        """Own a SHOP structure on the board and select it with a reveal tool."""
+        item = main.StructureItem(main.Structure.SHOP, 0)
+        self.game.toolbox.add(item)
+        self.game.ensure_board_cells()
+        tool = [t for t in self.game.toolbox.items
+                if getattr(t, "kind", None) == "tool"
+                and main.Tool.verb(t.value) == main.Verb.REVEAL][0]
+        self.game.selection = [tool, item]
+        self.game.selected_tool = tool
+        self.game.energy = 50
+        return item
+
+    def test_the_structure_data(self):
+        self.assertIn(main.Structure.SHOP, main.Structure.ORDER)
+        self.assertEqual(main.Structure.name(main.Structure.SHOP), "Shop")
+        self.assertEqual(main.Structure.verbs(main.Structure.SHOP),
+                         [main.Verb.REVEAL])
+        self.assertEqual(main.Structure.result(main.Structure.SHOP,
+                                               main.Verb.REVEAL),
+                         ("shop", 0))
+        self.assertIn("counter", main.Structure.description(main.Structure.SHOP))
+        self.assertEqual(main.Structure.PRICES[main.Structure.SHOP], 0)
+        # The last level knows it, so its bonus slots can deal one.
+        self.assertIn(main.Structure.SHOP, main.LEVELS[-1].authored_structures)
+
+    def test_revealing_it_opens_ten_offers(self):
+        self._shop()
+        self.assertTrue(self.game._apply_tool())
+
+        self.assertTrue(self.game.shop_open)
+        self.assertEqual(len(self.game.shop_offers), main.SHOP_STRUCTURE_OFFERS)
+        self.assertEqual(main.SHOP_STRUCTURE_OFFERS, 10)
+        # The structure is spent: the counter was what it held.
+        self.assertFalse(any(
+            getattr(item, "value", None) == main.Structure.SHOP
+            for item in self.game.owned_items()))
+        # Seven loose offers and three packs, all of them goods the old shelf
+        # sold (a card, a part, a block, an action, a pack).
+        packs = [offer for offer in self.game.shop_offers
+                 if getattr(offer, "kind", None) == "pack"]
+        self.assertEqual(len(packs), main.SHOP_STRUCTURE_PACKS)
+        for offer in self.game.shop_offers:
+            self.assertIn(getattr(offer, "kind", None),
+                          ("shape", "effect", "scorer", "block", "card",
+                           "action", "pack"))
+
+    def test_a_click_buys_an_offer_and_it_leaves_the_counter(self):
+        self._shop()
+        self.game._apply_tool()
+        self.game.cash = 100000
+        offer = self.game.shop_offers[0]
+        price = self.game._buy_price(offer)
+        cash = self.game.cash
+
+        self.assertTrue(self.game._buy_shop_offer(0))
+
+        self.assertEqual(self.game.cash, cash - price)
+        self.assertNotIn(offer, self.game.shop_offers)
+        self.assertEqual(len(self.game.shop_offers),
+                         main.SHOP_STRUCTURE_OFFERS - 1)
+
+    def test_an_offer_that_cannot_be_bought_stays_on_the_counter(self):
+        self._shop()
+        self.game._apply_tool()
+        self.game.cash = 0
+        self.assertFalse(self.game._buy_shop_offer(0))
+        self.assertEqual(len(self.game.shop_offers), main.SHOP_STRUCTURE_OFFERS)
+
+    def test_the_reroll_deals_ten_fresh_offers_for_the_cash(self):
+        self._shop()
+        self.game._apply_tool()
+        self.game.cash = 1000
+        first = list(self.game.shop_offers)
+        cost = self.game.refresh_cost()
+
+        self.assertTrue(self.game._reroll_shop_overlay())
+
+        self.assertEqual(self.game.cash, 1000 - cost)
+        self.assertEqual(len(self.game.shop_offers), main.SHOP_STRUCTURE_OFFERS)
+        self.assertNotEqual([self.game._item_name(o) for o in first],
+                            [self.game._item_name(o) for o in self.game.shop_offers])
+        # A free reroll (Fresh) spends the free one instead of the cash.
+        self.game.free_rerolls = 1
+        self.assertTrue(self.game._reroll_shop_overlay())
+        self.assertEqual(self.game.free_rerolls, 0)
+        self.assertEqual(self.game.cash, 1000 - cost)
+        # With neither the cash nor a free one, nothing happens.
+        self.game.cash = 0
+        self.assertFalse(self.game._reroll_shop_overlay())
+        self.assertIn("Need $", self.game.shop_message)
+
+    def test_the_counter_owns_the_click_and_closes(self):
+        self._shop()
+        self.game._apply_tool()
+        self.game.cash = 100000
+        # A click on the first offer buys it (see _click_shop_overlay)...
+        rects = main.ui.shop_offer_rects(self.game)
+        self.assertEqual(len(rects), main.SHOP_STRUCTURE_OFFERS)
+        self._click(rects[0].center)
+        self.assertEqual(len(self.game.shop_offers),
+                         main.SHOP_STRUCTURE_OFFERS - 1)
+        # ...a click on REROLL deals fresh ones...
+        self._click(main.ui.shop_reroll_rect(self.game).center)
+        self.assertEqual(len(self.game.shop_offers), main.SHOP_STRUCTURE_OFFERS)
+        # ...and a click anywhere else closes it.
+        self._press(main.pygame.K_ESCAPE)
+        self.assertFalse(self.game.shop_open)
+        self.assertEqual(self.game.shop_offers, [])
+
+    def test_it_refuses_to_open_mid_roll(self):
+        shop = self._shop()
+        self.game.run_active = True
+        self.assertFalse(self.game._apply_tool())
+        self.assertIn("between rolls", self.game.shop_message)
+        self.assertFalse(self.game.shop_open)
+        # The structure is still there to open later.
+        self.assertIn(shop, self.game.toolbox.items)
+
+    def test_the_counter_comes_back_shut_after_a_save(self):
+        self._shop()
+        self.game._apply_tool()
+        self.game.save_slot = 1
+        save_system.save_game(self.game)
+        fresh = main.Game()
+        save_system.load_slot(fresh, 1)
+        self.assertFalse(fresh.shop_open)
+        self.assertEqual(fresh.shop_offers, [])
 
 
 class PackKeepTests(GameTestCase):

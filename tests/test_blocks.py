@@ -888,10 +888,27 @@ class BlocksTests(GameTestCase):
         play.assert_not_called()
 
 
-    def test_r_key_resets_the_run_with_a_sound(self):
+    def test_r_key_resets_the_roll_with_a_sound(self):
+        # R resets a ROLL (user request), so there has to be one to reset: a run
+        # that has not rolled yet only says so (see reset_roll).
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         with mock.patch("main.sounds.play_reset") as play:
             self._press(main.pygame.K_r)
+        play.assert_not_called()
+
+        self.game._load_hole_marble(0)
+        self._press(main.pygame.K_t)
+        with mock.patch("main.sounds.play_reset") as play:
+            self._press(main.pygame.K_r)
+        play.assert_called_once()
+
+
+    def test_e_key_resets_the_run_with_a_sound(self):
+        # E is the run reset's own key (user request: "pressing e resets the
+        # run"), so it answers even in the build phase.
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        with mock.patch("main.sounds.play_reset") as play:
+            self._press(main.pygame.K_e)
         play.assert_called_once()
 
 

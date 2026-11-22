@@ -258,6 +258,23 @@ class RunsTests(GameTestCase):
         self.assertEqual(self.game._compute_total_score(), 300 ** exponent)
 
 
+    def test_a_long_run_pays_half_the_time_curves_penalty(self):
+        # User request: "halve the penalty for having time longer than the
+        # threshold." Past the ideal window the time factor is
+        # 1 - TIME_PENALTY_SHARE * (run_time - ideal) ** 2 / TIME_SCALE, so a run
+        # ten seconds over pays half of what the bare quadratic asks for.
+        self.assertEqual(main.TIME_PENALTY_SHARE, 0.5)
+        self.game.run_time = main.TIME_IDEAL + 10.0
+        bare = (10.0 ** 2) / main.TIME_SCALE
+        self.assertAlmostEqual(self.game._score_factors()[0],
+                               1 - main.TIME_PENALTY_SHARE * bare)
+        # Inside the window nothing is charged at all, and a hopelessly slow run
+        # still ends up under zero: the penalty is halved, not removed.
+        self.game.run_time = main.TIME_IDEAL
+        self.assertEqual(self.game._score_factors()[0], 1.0)
+        self.game.run_time = main.TIME_IDEAL + 40.0
+        self.assertLess(self.game._score_factors()[0], 0)
+
     def test_compute_total_score_collapses_on_a_hopelessly_slow_run(self):
         # Time is the only factor the run itself can push negative: far past the
         # ideal time the quadratic penalty drags the exponent under 0, so the

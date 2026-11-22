@@ -4,10 +4,11 @@ User request: "give all items a rarity."
 
 ONE RULE: an item's tier is its PRICE's tier (`Rarity.from_price`, the bands in
 `Rarity.BANDS`). Those are the bands `Card.RARITIES` was already authored on, and
-the same number the shop draws a part by (`component_weight` is 1/price), so an
-item's stripe and its odds can never disagree. The two kinds that are not priced
-one item at a time say so themselves: a STRUCTURE is free (`Structure.RARITIES`)
-and a PACK is priced by its size (`Pack.RARITIES`). A block reads the tier of its
+the number every draw uses (`component_weight` is the part's tier weight), so an
+item's stripe and its odds can never disagree. The kinds not priced one item at a
+time say so themselves: a STRUCTURE is free (`Structure.RARITIES`), a PACK is
+priced by its size (`Pack.RARITIES`) and a TRIAL has no price at all
+(`components.TRIAL_RARITIES`). A block reads the tier of its
 parts and a Spirit token the tier of the block it keeps.
 
 The tier is shown where an item is described — a "Rarity" row in the sidebar
@@ -45,6 +46,7 @@ def _written_kinds():
     return [
         ("structure", main.Structure.ORDER, main.Structure.name),
         ("pack", main.Pack.ORDER, main.Pack.name),
+        ("trial", main.Trial.ORDER, main.Trial.name),
     ]
 
 
@@ -66,16 +68,15 @@ class ItemRarityTests(GameTestCase):
                     self.assertIsNotNone(tier, f"{name(value)} has no rarity")
                     self.assertIn(tier, components.Rarity.ORDER)
 
-    def test_every_codex_entry_has_a_tier_but_a_trial(self):
-        # A trial is a way to play a run, not an item (see components.Group), so
-        # it is the one entry the codex lists without a tier.
+    def test_every_codex_entry_has_a_tier_a_trial_included(self):
+        # Every entry the codex lists carries a tier (user request: "give all
+        # items a rarity", and "give each trial a rarity"): a trial is a way to
+        # play a run, so its tier is written down (see components.TRIAL_RARITIES)
+        # instead of following a price, but it still has one and its cell wears
+        # the tag.
         for kind, value, name, _desc, _has_icon, _seen in self.game._collection_entries():
-            tier = components.Rarity.of_kind(kind, value)
-            if kind == "trial":
-                self.assertIsNone(tier)
-                continue
             with self.subTest(entry=f"{kind}:{name}"):
-                self.assertIsNotNone(tier)
+                self.assertIsNotNone(components.Rarity.of_kind(kind, value))
 
     def test_the_bands_read_cheapest_first(self):
         # An item worth up to the band's ceiling is that tier; anything dearer
@@ -201,7 +202,11 @@ class ItemRarityTests(GameTestCase):
 
     # --- what the player READS ---------------------------------------------
 
-    def test_every_item_states_its_tier_in_the_sidebar(self):
+    def test_every_item_shows_its_tier_as_the_info_box_s_tag(self):
+        # The tier is the TAG beside the card face (or under the name when the
+        # item has none), not a row of the description (user request: "put an
+        # item's rarity directly to the right of its card ui in the top of the
+        # info pop-up, or right under its name").
         token_block = main.Block(0, 0, shape=main.Shape.RECT,
                                  scorer=main.Scorer.CHIPS_ADD, scorer_amount=6)
         items = {
@@ -221,17 +226,37 @@ class ItemRarityTests(GameTestCase):
         for label, item in items.items():
             with self.subTest(kind=label):
                 tier = components.Rarity.of(item)
-                rows = dict(self.game._describe_item(item))
-                self.assertIn("Rarity", rows, f"a {label} says no rarity")
-                self.assertEqual(rows["Rarity"], components.Rarity.name(tier))
+                self.assertNotIn("Rarity", dict(self.game._describe_item(item)),
+                                 f"a {label} still prints a rarity row")
+                tag = main.ui.rarity_tag(self.game, item)
+                self.assertEqual(tag, (components.Rarity.name(tier),
+                                       components.Rarity.color(tier)))
+                rect = main.ui.info_box_rect(self.game, item, "board")
+                box = main.ui.rarity_tag_rect(self.game, item, rect)
+                self.assertTrue(rect.contains(box), f"a {label}'s tag is outside")
 
-    def test_the_rarity_row_sits_before_the_group_row(self):
-        # How rare, then what family: the group is drawn as the highlighted box
-        # under the item's name, so the tier is the row that leads into it.
-        tool = main.ToolItem(main.Tool.PRY_BAR, main.Tool.PRICES[main.Tool.PRY_BAR])
-        labels = [label for label, _ in self.game._describe_item(tool)]
-        index = labels.index("Rarity")
-        self.assertEqual(labels[index + 1], "Group - Cards")
+    def test_the_tag_sits_beside_the_face_or_under_the_name(self):
+        # A card wears its tier to the right of its card art; an item with no
+        # art — a block, a part, a structure — wears it right under its name.
+        card = main.CardItem(main.Card.INFERNO,
+                             main.Card.PRICES[main.Card.INFERNO])
+        card_rect = main.ui.info_box_rect(self.game, card, "board")
+        face = pygame.Rect(card_rect.x + main.ui.INFO_BOX_INSET,
+                           card_rect.y + main.ui.INFO_BOX_INSET, 40, 52)
+        tag = main.ui.rarity_tag_rect(self.game, card, card_rect)
+        self.assertGreaterEqual(tag.left, face.right)
+        self.assertTrue(tag.bottom <= face.bottom + 1)
+
+        block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.START, 1, 140, "Start Block")
+        block_rect = main.ui.info_box_rect(self.game, block, "board")
+        names = self.game._wrap_text(self.game._item_name(block), self.game.font,
+                                     main.ui.INFO_TEXT_MAX_WIDTH)
+        name_bottom = (block_rect.y + main.ui.INFO_BOX_INSET
+                       + main.ui.info_badge_reserved_height(self.game, block)
+                       + len(names) * 26)
+        self.assertGreaterEqual(main.ui.rarity_tag_rect(
+            self.game, block, block_rect).top, name_bottom)
 
     def test_the_codex_tag_is_written_in_the_tier_colour(self):
         # Every entry's cell prints its tier in the tier's own colour, whatever
@@ -239,13 +264,14 @@ class ItemRarityTests(GameTestCase):
         # player learns what a stripe means, for a part as much as for a card.
         self.game._unlock_entire_collection()
         entries = self.game._collection_entries()
-        # One entry of each of three different kinds, so the tag is checked on a
-        # card and on kinds that had no tag before.
+        # One entry of each of four different kinds, so the tag is checked on a
+        # card, on the kinds that had no tag before, and on a TRIAL (which has a
+        # tier of its own now: user request "give each trial a rarity").
         wanted = {}
         for index, (kind, _value, _name, _desc, _icon, _seen) in enumerate(entries):
-            if kind in ("pack", "structure", "card") and kind not in wanted:
+            if kind in ("pack", "structure", "card", "trial") and kind not in wanted:
                 wanted[kind] = index
-        self.assertEqual(sorted(wanted), ["card", "pack", "structure"])
+        self.assertEqual(sorted(wanted), ["card", "pack", "structure", "trial"])
         for index in wanted.values():
             kind, value = entries[index][0], entries[index][1]
             tier = components.Rarity.of_kind(kind, value)

@@ -213,9 +213,70 @@ def role_block_name(scorer, shape):
 
 
 def component_weight(kind, value):
-    """Rarity weight for a component: cheaper components appear more often."""
-    price = COMPONENT_PRICES.get((kind, value), 1)
-    return 1.0 / max(price, 1)
+    """How often a component comes up: its TIER's weight (see Rarity.WEIGHTS).
+
+    A part is drawn by its rarity like every other entry in the game (user
+    request: "make the frequency of everything in the collection change based on
+    its rarity, including in the shop, in the same way that rarity affects
+    frequency in packs today"). It used to be 1/price, which agreed with the
+    rarity bands but fell off far faster than the tiers do (a $47 scorer was 16
+    times rarer than a $3 one, where Legendary is 5 times rarer than Common);
+    now a part wears exactly the odds its stripe says.
+    """
+    return Rarity.weight(Rarity.of_kind(kind, value))
+
+
+def rarity_weights(entries, rarity_of):
+    """The weights ``rarity_weighted_choice`` would draw ``entries`` with.
+
+    For the callers that need the numbers themselves — a KIND pool drawn by
+    ``random.choices``, a weighted sample without replacement — so one rule
+    (an entry's own tier, see Rarity.WEIGHTS) is spelled out in one place.
+    """
+    return [Rarity.weight(rarity_of(entry)) for entry in entries]
+
+
+def component_choice(kind, pool):
+    """One entry of a component pool (a shape, an effect or a scorer), by tier.
+
+    See component_weight: a part comes up as often as its rarity says.
+    """
+    return rarity_weighted_choice(pool, lambda value: Rarity.of_kind(kind, value))
+
+
+def effect_sample(count):
+    """``count`` DISTINCT effects, drawn by tier (see component_weight).
+
+    What a randomly built block carries (see Shop._random_block_offer): the
+    effects are picked without replacement, so one block never wears the same
+    effect twice, and each is as likely as its own tier makes it.
+    """
+    count = max(0, min(int(count), len(Effect.REAL_ORDER)))
+    return weighted_sample_without_replacement(
+        Effect.REAL_ORDER,
+        [component_weight(Component.EFFECT, value) for value in Effect.REAL_ORDER],
+        count)
+
+
+def rarity_weighted_choice(entries, rarity_of):
+    """Pick one entry, weighted by its RARITY: the rarer it is, the rarer it comes up.
+
+    Every random pool in the game is drawn this way (user requests: "make the
+    frequency of finding an item in a pack higher if it has a lower rarity" and
+    "make the frequency of everything in the collection change based on its
+    rarity, including in the shop, in the same way that rarity affects frequency
+    in packs today"). An entry's weight IS its tier's own `Rarity.WEIGHTS` row —
+    1 : 0.7 : 0.5 : 0.3 : 0.2 from Common up to Legendary — so a Common item is
+    five times as likely as a Legendary one, ITEM for item.
+
+    ``rarity_of`` answers the tier of one entry (`Rarity.of_kind` for a bare
+    component value, `Card.rarity` for a pool entry, `Rarity.of` for a whole
+    item); anything it cannot tier is weighted as Common, the tier
+    `Rarity.weight` falls back to as well.
+    """
+    entries = list(entries)
+    return random.choices(entries, weights=rarity_weights(entries, rarity_of),
+                          k=1)[0]
 
 
 def weighted_sample_without_replacement(options, weights, k):
@@ -286,10 +347,10 @@ def _random_card_scorer():
 def random_match_group():
     """A random match group, drawn from the groups alone.
 
-    Every group is COMMON, so the group cards share one tier in the shop: each
-    group comes up equally often inside it and the 32 scorer variants of a card
-    share that one chance — the scorer never affects how rare a card is (see
-    random_card_option_value, which draws the tier first and an entry second).
+    Every group is COMMON, so the group cards share one weight in a pack: each
+    group comes up equally often and the 32 scorer variants of a card share that
+    one chance — the scorer never affects how rare a card is (see
+    random_card_option_value, which weights every pool entry by its own tier).
     """
     return random.choice(MATCH_GROUPS)
 
@@ -322,23 +383,18 @@ def prebuilt_card_pool(grid_combos=10):
     return pool
 
 
-def card_offer_entries(rarity=None):
-    """The entries the shop draws a card offer from: whole cards + groups.
+def card_offer_entries():
+    """The entries a card pack draws from: whole cards + the match groups.
 
-    ``rarity`` narrows the list to one tier (see Card.rarity), which is what
-    lets the offer be drawn TIER FIRST: the tiers are drawn by Rarity.WEIGHTS
-    and only then is an entry picked inside the drawn tier, so how many cards a
-    tier happens to hold cannot change how often that tier comes up.
+    Every one of them has a tier of its own (see Card.rarity — a match group's
+    card is Common, a whole card reads Card.RARITIES), which is what the pack's
+    draw weights by (see random_card_option_value).
     """
-    pool = list(Card.ORDER) + list(MATCH_GROUPS)
-    if rarity is None:
-        return pool
-    return [entry for entry in pool if Card.rarity(entry) == rarity]
+    return list(Card.ORDER) + list(MATCH_GROUPS)
 
 
-# How many cards an offer tries inside its drawn tier before the slot gives up
-# (a card already on the row, or one the player owns, collides; re-picking
-# INSIDE the tier is what keeps the rarity ratio intact — see
+# How many cards an offer tries before the slot gives up: a card the player owns
+# collides, and the offer is simply drawn again by the same weighted rule (see
 # random_card_option_value).
 CARD_OFFER_TRIES = 8
 
@@ -354,55 +410,38 @@ def _card_option_value(entry):
     return entry
 
 
-def _random_card_rarity():
-    """A tier for a card offer, drawn by Rarity.WEIGHTS.
-
-    This is the step that ties the shop's offers to the rarity ratio, 1 : 0.7 :
-    0.5 : 0.3 : 0.2 from Common up to Legendary (see Rarity.WEIGHTS).
-    """
-    return random.choices(Rarity.ORDER,
-                          weights=[Rarity.weight(tier) for tier in Rarity.ORDER],
-                          k=1)[0]
-
-
 def random_card_option_value(excluded=()):
-    """A random shop card offer: the tier first, then a card inside it.
+    """A random card for a pack: drawn by RARITY, item for item.
 
-    The TIER is drawn first, by Rarity.WEIGHTS, so the chance an offer is
-    Common / Unusual / Rare / Epic / Legendary follows the 1 : 0.7 : 0.5 : 0.3
-    : 0.2 ratio on its own — how many cards carry a tier must not change how
-    often that tier comes up (user request: "the chance that any given card
-    option in the shop has a given rarity corresponds to its rarity ratio. The
-    number of cards with a given rarity should not affect the chance of drawing
-    a card with a given rarity."). Only then is a card picked FLAT inside the
-    drawn tier, so every card of a tier is equally likely and no scorer can tilt
-    anything: a match group card gets its scorer rolled here (all 26 groups are
-    Common, so the group cards share the Common tier).
+    User request: "make the frequency of finding an item in a pack higher if it
+    has a lower rarity." The pool is every whole card plus the match groups, and
+    each entry's weight is its own tier's `Rarity.WEIGHTS` row — 1 : 0.7 : 0.5 :
+    0.3 : 0.2 from Common up to Legendary (see rarity_weighted_choice) — so a
+    Common card is five times as likely as a Legendary one. A match group's card
+    gets its scorer rolled here, which never tilts anything: all 26 groups are
+    Common, so they share the Common tier's weight.
 
-    ``excluded`` are card values this offer must avoid — the cards already on
-    the shop row and the ones the player owns. A collision is resolved by
-    re-picking INSIDE the drawn tier, never by drawing the tier again (which is
-    what would tilt the odds toward the tier with the most cards), so the ratio
-    holds for a whole row of offers, not just for a lone draw. None is returned
-    only when every card of every tier is excluded (a player who owns the whole
-    catalogue); the shop then falls back to an unrestricted draw.
+    ``excluded`` are card values this offer must avoid — the cards the player
+    already owns. A collision is re-drawn by the same weighted rule, so the odds
+    hold for a whole pack, not just for a lone draw. None is returned only when
+    every card of every tier is excluded (a player who owns the whole
+    catalogue); the caller then deals something else.
     """
     taken = set(excluded)
-    entries = card_offer_entries(_random_card_rarity()) or card_offer_entries()
     for _ in range(CARD_OFFER_TRIES):
-        value = _card_option_value(random.choice(entries))
+        entry = rarity_weighted_choice(card_offer_entries(), Card.rarity)
+        value = _card_option_value(entry)
         if value is not None and value not in taken:
             return value
     return None
 
 
 def random_card_option_values(count, excluded=()):
-    """``count`` shop card offers: distinct, and away from ``excluded``.
+    """``count`` packed cards: distinct, and away from ``excluded``.
 
-    A card slot that cannot be filled from its own tier (the player owns every
-    card of it) keeps the row full by falling back to an unrestricted draw, as
-    the row did before; the tier of such a slot is the only one that can be
-    overridden, and only when its whole tier is unavailable.
+    Each one is a rarity-weighted draw (see random_card_option_value); a slot
+    that can only be filled by dropping the exclusions falls back to an
+    unrestricted one, which is the only way a card is ever repeated.
     """
     values = []
     taken = set(excluded)

@@ -56,6 +56,7 @@ from components import (
     effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
+    marble_rarity,
     match_group_card,
     match_group_card_meta,
     match_group_label,
@@ -84,6 +85,7 @@ from items import (
     make_card_item,
     offer_key,
     resource_point_label,
+    roll_ball_pack,
 )
 from marble import Marble, _configure_marble_type
 from physics import PhysicsEngine
@@ -226,7 +228,10 @@ class StoreMixin:
             if not pool:
                 self._set_shop_message(f"You can only hold {self.max_cards} cards")
                 return
-            value = random.choice(pool)
+            # Drawn by rarity, the same way a card pack deals one (see
+            # Card.RARITIES): the joke card pays out a cheap card far more often
+            # than a Legendary one.
+            value = rarity_weighted_choice(pool, Card.rarity)
             # Duplicates are blocked unless the player owns the Showman card.
             if self._owns_card(value) and not self._has_card(Card.SHOWMAN):
                 self._set_shop_message("Already own this card")
@@ -467,6 +472,119 @@ class StoreMixin:
         else:
             self._set_shop_message(f"{pack.name}: everything kept")
 
+    def pack_size_level(self, pack):
+        """Where this pack sits on its own size ladder, and its top.
+
+        Returns ``(index, count)`` — the pack's place in the ladder and how many
+        rungs it has — so the UI and the upgrade both read one answer. An ITEM
+        pack walks components.Pack.SIZE_ORDER (Normal -> Giga, see
+        components.Pack.options/keep); a BALL pack walks its own ladder
+        (config.BALL_PACK_MIN_SIZE .. BALL_PACK_MAX_SIZE), whose size IS the
+        option count its marble packs deal (user request: "the higher the ball
+        pack size, the more options it has, from 3-5").
+        """
+        if getattr(pack, "pack_type", None) == "ball":
+            ladder = list(range(BALL_PACK_MIN_SIZE, BALL_PACK_MAX_SIZE + 1))
+            size = getattr(pack, "size", BALL_PACK_BASE_SIZE)
+            return (ladder.index(size) if size in ladder else 0, len(ladder))
+        ladder = list(Pack.SIZE_ORDER)
+        size = getattr(pack, "size", Pack.NORMAL)
+        return (ladder.index(size) if size in ladder else 0, len(ladder))
+
+    def pack_next_size(self, pack):
+        """The size one paid step up from this pack is, or None at the top.
+
+        A ball pack's top is its max level — 5 options AND two marbles kept — so
+        nothing can be bought past it (user request: "this is a ball pack's max
+        level").
+        """
+        if getattr(pack, "pack_type", None) == "ball":
+            size = getattr(pack, "size", BALL_PACK_BASE_SIZE)
+            if size >= BALL_PACK_MAX_SIZE:
+                return None
+            return size + 1
+        return Pack.next_size(getattr(pack, "size", Pack.NORMAL))
+
+    def pack_upgrade_cost(self, pack):
+        """The cash one size step costs for this pack, or None at the top.
+
+        An ITEM pack's step costs exactly what the bigger pack's own price costs
+        extra (see items.pack_price), so the upgrade is priced like the goods it
+        widens and follows the Inflation trial with everything else. A BALL pack
+        has no price of its own — it is dealt, never sold — so its ladder is
+        priced by config.BALL_PACK_UPGRADE_COSTS. The WHOLESALER card takes its
+        discount off either ladder (user request: "wholesaler: pack size upgrades
+        cost 25% less"), exactly as Coupon discounts the shelf.
+        """
+        next_size = self.pack_next_size(pack)
+        if next_size is None:
+            return None
+        if getattr(pack, "pack_type", None) == "ball":
+            return self._upgrade_price(BALL_PACK_UPGRADE_COSTS.get(
+                getattr(pack, "size", BALL_PACK_BASE_SIZE), 0))
+        rise = (pack_price(pack.pack_type, next_size)
+                - pack_price(pack.pack_type, pack.size))
+        return self._upgrade_price(max(1, int(rise)))
+
+    def _upgrade_price(self, amount):
+        """A size upgrade's price after the WHOLESALER card, then Inflation."""
+        if self._has_card(Card.WHOLESALER):
+            amount = int(amount * (1.0 - MAGNITUDES.WHOLESALER_DISCOUNT))
+        return self._inflated(amount)
+
+    def _upgrade_pack_size(self):
+        """Buy one size step for the selected pack (the bar's UPGRADE tile).
+
+        User request: "the player can upgrade any pack's size for a certain
+        price". The pack keeps everything that identifies it — its type, its
+        rarity, its square — and re-deals its options at the bigger size, so an
+        upgraded pack reads exactly like one that had been dealt that size in the
+        first place. A BALL pack walks its own ladder: each step shows one more
+        rarity, deals marble packs with one more option, and the top step (5)
+        keeps TWO marbles from them. A pack the player does not own (a shelf
+        offer) and a pack that is already open are refused, and nothing is spent.
+        """
+        pack = self.selected_toolbox_item
+        if getattr(pack, "kind", None) != "pack":
+            self._set_shop_message("Select a pack to upgrade")
+            return False
+        if self.is_shop_offer(pack) or not self.owns_item(pack):
+            self._set_shop_message(
+                f"{self._item_name(pack)} is not yours yet — buy it first")
+            return False
+        if self.open_pack is pack:
+            self._set_shop_message("Finish picking from it first")
+            return False
+        next_size = self.pack_next_size(pack)
+        if next_size is None:
+            self._set_shop_message(f"{pack.name} is already at its top size")
+            return False
+        cost = self.pack_upgrade_cost(pack)
+        if self.cash < cost:
+            self._set_shop_message(f"Need ${cost} to upgrade {pack.name}")
+            return False
+        self.cash -= cost
+        if getattr(pack, "pack_type", None) == "ball":
+            # Every marble pack it can deal follows the new size, and the top of
+            # the ladder keeps two marbles (see items.roll_ball_pack).
+            bigger = roll_ball_pack(next_size)
+            pack.options = bigger.options
+            pack.keep = bigger.keep
+            pack.size = bigger.size
+        else:
+            dealt = self.shop._roll_pack(pack.pack_type, next_size)
+            pack.options = dealt.options
+            pack.keep = Pack.keep(next_size)
+            pack.size = next_size
+            pack.price = pack_price(pack.pack_type, next_size)
+            pack.name = f"{Pack.size_name(next_size)} {Pack.name(pack.pack_type)}"
+        self._set_shop_message(
+            f"{pack.name} is now size {pack.size} "
+            f"({Pack.options(pack.size) if pack.pack_type != 'ball' else pack.size}"
+            f" options, keep {pack.keep}) — ${cost}")
+        sounds.play_coin()
+        return True
+
     def pack_keep(self, pack):
         """How many options a pack lets the player keep (see Card.BULK_ORDER).
 
@@ -506,6 +624,126 @@ class StoreMixin:
                        else f"{message} — left {left} option{plural} behind")
             self.open_pack = None
         self._set_shop_message(message)
+
+    # --- The SHOP structure's counter ---------------------------------------
+    # User request: "add a new structure, the 'shop'. when the right tool is used
+    # on it, it shows a pop-up with the original shop from before the game
+    # restructure: 10 items plus a reroll button." The counter is the shelf the
+    # game had before its levels took the structures over (see
+    # Shop.roll_shelf_offer / roll_pack_offer): ten offers, bought for cash, and
+    # a paid reroll. It is modal like an open pack — the overlay owns the
+    # screen's clicks until it is closed — and it is NOT the board's shelf:
+    # those structures stay exactly where the level laid them.
+    def open_shop(self):
+        """Open the SHOP structure's counter (see _apply_tool).
+
+        The SHOPKEEPER card hands over its free reroll here (user request:
+        "shopkeeper: the shop counter ... its first reroll each run is free"): the
+        credit is run state through FREE_REROLLS_RUN_GAIN's own bookkeeping, so a
+        run cannot carry it into the next one (see reset_run).
+        """
+        self.shop_open = True
+        self.shop_offers = []
+        self._deal_shop_offers()
+        if self._has_card(Card.SHOPKEEPER):
+            self.free_rerolls += MAGNITUDES.SHOPKEEPER_REROLLS
+            self.free_rerolls_run_gain += MAGNITUDES.SHOPKEEPER_REROLLS
+        sounds.play_coin()
+        self._set_shop_message(
+            f"The shop is open — {len(self.shop_offers)} offers, "
+            f"${self.refresh_cost()} to reroll")
+
+    def _deal_shop_offers(self):
+        """Deal the counter: SHOP_STRUCTURE_OFFERS offers, fresh ones every time.
+
+        SHOP_STRUCTURE_ITEMS loose offers (a shape, effect, scorer, block, card or
+        action, its kind drawn by that pack type's RARITY: see
+        Pack.SHELF_KINDS) and
+        SHOP_STRUCTURE_PACKS item packs, in that order, which is the order the
+        overlay draws them in (see ui.shop_offer_rects). The SHOPKEEPER card adds
+        its own offers on the end (user request: "the shop counter deals 2 more
+        offers"), which is why the panel's height is worked out from what was
+        dealt rather than from the count of a fresh counter.
+        """
+        self.shop_offers = []
+        used = set()
+        for index in range(SHOP_STRUCTURE_ITEMS):
+            offer = self.shop.roll_shelf_offer(0, 0, used=used)
+            self.shop_offers.append(offer)
+        for _ in range(SHOP_STRUCTURE_PACKS):
+            self.shop_offers.append(self.shop.roll_pack_offer(0, 0))
+        extra = (MAGNITUDES.SHOPKEEPER_OFFERS
+                 if self._has_card(Card.SHOPKEEPER) else 0)
+        for _ in range(extra):
+            offer = self.shop.roll_shelf_offer(0, 0, used=used)
+            self.shop_offers.append(offer)
+        return self.shop_offers
+
+    def shop_offer_at(self, pos):
+        """Which counter offer a screen position is over, or None."""
+        if not self.shop_open:
+            return None
+        for index, rect in enumerate(ui.shop_offer_rects(self)):
+            if rect.collidepoint(pos):
+                return index
+        return None
+
+    def _click_shop_overlay(self, pos):
+        """Handle a click while the counter is open (see handle_events).
+
+        A click on an offer buys it (the purchase path is the shelf's own — see
+        _buy_shop_item, so prices, discounts, duplicates and refusals all behave
+        exactly as they did), a click on REROLL deals ten fresh offers for the
+        cash, and a click anywhere else closes the counter.
+        """
+        index = self.shop_offer_at(pos)
+        if index is not None:
+            self._buy_shop_offer(index)
+            return
+        if ui.shop_reroll_rect(self).collidepoint(pos):
+            self._reroll_shop_overlay()
+            return
+        self.close_shop()
+
+    def _buy_shop_offer(self, index):
+        """Buy one offer of the counter; a bought offer leaves the counter."""
+        if not 0 <= index < len(self.shop_offers):
+            return False
+        offer = self.shop_offers[index]
+        cash = self.cash
+        self._buy_shop_item(offer)
+        bought = self.cash < cash or self.owns_item(offer)
+        if bought and offer in self.shop_offers:
+            self.shop_offers.remove(offer)
+        return bought
+
+    def _reroll_shop_overlay(self):
+        """REROLL: ten fresh offers for the cash fee (or a free reroll)."""
+        if self.free_rerolls > 0:
+            self.free_rerolls -= 1
+            self._deal_shop_offers()
+            self._set_shop_message(
+                f"Rerolled the counter{self._tesseract_reroll_note()}")
+            sounds.play_coin()
+            return True
+        cost = self.refresh_cost()
+        if self.cash < cost:
+            self._set_shop_message(f"Need ${cost} to reroll the counter")
+            return False
+        self.cash -= cost
+        self._deal_shop_offers()
+        self._set_shop_message(
+            f"Rerolled the counter (${cost}){self._tesseract_reroll_note()}")
+        sounds.play_coin()
+        return True
+
+    def close_shop(self):
+        """Close the counter, leaving its offers (they die with the structure)."""
+        if not self.shop_open:
+            return
+        self.shop_open = False
+        self.shop_offers = []
+        self._set_shop_message("The shop is closed")
 
     def _receive_pack_item(self, option):
         """Hand one pack option over. Returns (taken, message).
@@ -655,6 +893,21 @@ class StoreMixin:
         if collection.discover_structure(value):
             self._push_popup("New structure", Structure.name(value),
                              (170, 148, 126))
+
+    def _discover_tray_marbles(self):
+        """Discover the marble types the player is holding; pop up the new ones.
+
+        The tray is what the player OWNS, and the marble sitting in the hole has
+        left the tray for this roll, so both are the player's marbles. Every way
+        a marble arrives -- a marble pack, the Marble Bag, a loaded save -- ends
+        in sync_marble_box (see game_runs), which calls this, so holding one is
+        the single door that reveals a marble in the codex.
+        """
+        for value in list(self.marbles_owned) + [self.hole_marble]:
+            if value is None or not collection.discover_marble(value):
+                continue
+            self._push_popup("New marble", MarbleType.name(value),
+                             Rarity.COLORS[marble_rarity(value)])
 
     def _discover_component(self, kind, value):
         """Discover a component in the collection; pop it up if it's new."""

@@ -1,12 +1,13 @@
-"""Collection codex: the cards, actions, components, packs and trials the player
-has seen.
+"""Collection codex: the cards, actions, components, packs, marbles and trials
+the player has seen.
 
 A card, action, component or pack is discovered the first time the player buys
 it (a pack by its TYPE: its size is not a separate entry); a trial is discovered
-the first time a run with it is beaten. Discoveries are persisted per profile in
-``collection.json`` inside the active profile's folder (see ``profiles``), not
-per save slot. In the collection tab, undiscovered entries show "???" instead of
-their name/description/icon.
+the first time a run with it is beaten; a marble is discovered the first time it
+lands in the player's tray (see Game.sync_marble_box). Discoveries are persisted
+per profile in ``collection.json`` inside the active profile's folder (see
+``profiles``), not per save slot. In the collection tab, undiscovered entries
+show "???" instead of their name/description/icon.
 """
 
 import json
@@ -35,7 +36,13 @@ ALWAYS_DISCOVERED_COMPONENTS = frozenset({
 # file, for the same reason as the two role scorers above.
 ALWAYS_DISCOVERED_TOOLS = frozenset(components.Tool.STARTERS)
 
-_DATA = None  # {"cards": set, "actions": set, "components": set of (kind, value), "match_groups": set, "packs": set, "trials": set, "tools": set, "passives": set, "structures": set}
+# Every new save is dealt MARBLE_START_COUNT plain Vanilla marbles (see
+# components.MARBLE_START_COUNT), so the first marble the player ever rolls with
+# is not a discovery. Read as discovered rather than written to the file, for the
+# same reason as the two role scorers above.
+ALWAYS_DISCOVERED_MARBLES = frozenset({components.MarbleType.VANILLA})
+
+_DATA = None  # {"cards": set, "actions": set, "components": set of (kind, value), "match_groups": set, "packs": set, "trials": set, "tools": set, "passives": set, "structures": set, "marbles": set}
 
 
 def _empty():
@@ -43,15 +50,16 @@ def _empty():
 
     Every kind of item the game can put in a player's hands has a section of
     its own -- the components a block is made of, whole cards, match groups,
-    actions, packs, trials, and the three kinds that are items in their own
-    right: TOOLS (the verbs), PASSIVES (unplayable items) and STRUCTURES (what
-    the level stands on the board). A kind with no section here could never
-    appear in the collection, which is what "make sure all items are in the
-    collection" asks for.
+    actions, packs, trials, the MARBLES a run is rolled with, and the three
+    kinds that are items in their own right: TOOLS (the verbs), PASSIVES
+    (unplayable items) and STRUCTURES (what the level stands on the board). A
+    kind with no section here could never appear in the collection, which is
+    what "make sure all items are in the collection" asks for.
     """
     return {"cards": set(), "actions": set(), "components": set(),
             "match_groups": set(), "packs": set(), "trials": set(),
-            "tools": set(), "passives": set(), "structures": set()}
+            "tools": set(), "passives": set(), "structures": set(),
+            "marbles": set()}
 
 
 def _load():
@@ -72,6 +80,7 @@ def _load():
         _DATA["tools"] = set(data.get("tools", []))
         _DATA["passives"] = set(data.get("passives", []))
         _DATA["structures"] = set(data.get("structures", []))
+        _DATA["marbles"] = set(data.get("marbles", []))
     except (OSError, ValueError):
         pass
 
@@ -90,6 +99,7 @@ def _save():
             "tools": sorted(_DATA["tools"]),
             "passives": sorted(_DATA["passives"]),
             "structures": sorted(_DATA["structures"]),
+            "marbles": sorted(_DATA["marbles"]),
         }, f)
 
 
@@ -250,6 +260,22 @@ def discover_structure(value):
     return True
 
 
+def discover_marble(value):
+    """Record a marble the player has been dealt; returns True if new.
+
+    An always-known marble (the plain Vanilla every save is dealt) is never
+    news, so it is not written to the file either.
+    """
+    if value in ALWAYS_DISCOVERED_MARBLES:
+        return False
+    _load()
+    if value in _DATA["marbles"]:
+        return False
+    _DATA["marbles"].add(value)
+    _save()
+    return True
+
+
 def is_tool_discovered(value):
     _load()
     return value in ALWAYS_DISCOVERED_TOOLS or value in _DATA["tools"]
@@ -263,3 +289,8 @@ def is_passive_discovered(value):
 def is_structure_discovered(value):
     _load()
     return value in _DATA["structures"]
+
+
+def is_marble_discovered(value):
+    _load()
+    return value in ALWAYS_DISCOVERED_MARBLES or value in _DATA["marbles"]

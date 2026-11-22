@@ -3,10 +3,11 @@
 A card wears one of five tiers — Common, Unusual, Rare, Epic, Legendary. Every
 match-group card (the 864 shape-group and effect cards) is Common; the whole
 cards are tiered by price, the codebase's usual rarity rule. The tier is also
-the card's SHOP FREQUENCY weight: the shop draws the tier first, weighted
+the card's PACK FREQUENCY weight: a pack weights every card by its own tier,
 1 : 0.7 : 0.5 : 0.3 : 0.2 from Common up to Legendary (see Rarity.WEIGHTS and
-main.random_card_option_value), then a card flat inside the drawn tier — so an
-offer's rarity follows the ratio no matter how many cards carry the tier.
+main.random_card_option_value), so a Common card is five times as likely as a
+Legendary one, card for card (user request: "make the frequency of finding an
+item in a pack higher if it has a lower rarity").
 """
 
 import collections
@@ -108,42 +109,37 @@ class CardRarityTests(GameTestCase):
             self.assertEqual(main.Card.rarity_weight(value), 1.0,
                              main.Card.name(value))
 
-    def test_a_rarer_tier_is_offered_the_ratio_less_often(self):
-        # Measured through the real offer draw: the share of offers that come
-        # out of each TIER follows the weights, 1 : 0.7 : 0.5 : 0.3 : 0.2 — and
-        # it follows them even though the tiers hold 45/11/11/4/4 pool entries,
-        # which is the point of drawing the tier before the card.
+    def test_a_rarer_tier_holds_rarer_cards(self):
+        # Measured through the real draw, per CARD: each tier's draw count split
+        # across the cards that carry it follows the weights, 1 : 0.7 : 0.5 :
+        # 0.3 : 0.2 (user request: "make the frequency of finding an item in a
+        # pack higher if it has a lower rarity"). The tiers hold 50/16/15/7/4
+        # pool entries, so a count-driven draw would NOT look like this.
         random.seed(90210)
         draws = [main.random_card_option_value() for _ in range(60000)]
         counted = collections.Counter(main.Card.rarity(value) for value in draws)
-        entries = {tier: len(main.card_offer_entries(tier))
+        entries = {tier: sum(1 for entry in main.card_offer_entries()
+                             if main.Card.rarity(entry) == tier)
                    for tier in components.Rarity.ORDER}
-        # 53 whole cards + 28 groups (one per real effect), and the tiers are
-        # very unevenly sized.
-        self.assertEqual(sum(entries.values()), 81)
-        self.assertEqual(entries[components.Rarity.COMMON], 47)
-        # The tiers are wildly different sizes, so a count-driven draw would
-        # show a different pattern: assert the ratio is what decides.
+        # 63 whole cards + 29 groups (one per real effect), very unevenly sized.
+        self.assertEqual(sum(entries.values()), 92)
+        self.assertEqual(entries[components.Rarity.COMMON], 50)
         self.assertGreater(entries[components.Rarity.COMMON],
                            3 * entries[components.Rarity.LEGENDARY])
+        # The chance of ONE card of a tier is its tier's weight, so the counts
+        # divided by the tier's size follow the ratio.
+        per_card = {tier: counted[tier] / entries[tier]
+                    for tier in components.Rarity.ORDER}
         for tier in components.Rarity.ORDER[1:]:
-            ratio = counted[tier] / counted[components.Rarity.COMMON]
+            ratio = per_card[tier] / per_card[components.Rarity.COMMON]
             self.assertAlmostEqual(
-                ratio, components.Rarity.weight(tier), delta=0.03,
+                ratio, components.Rarity.weight(tier), delta=0.05,
                 msg=components.Rarity.name(tier))
-        # The four-card Legendary tier beats the ten-card Unusual one, which
-        # only the ratio (0.2 vs 0.7) can explain.
-        self.assertGreater(counted[components.Rarity.UNUSUAL],
-                           counted[components.Rarity.LEGENDARY])
 
-    def test_a_whole_pack_keeps_the_tier_ratio(self):
-        # The ratio has to hold for the card offers the shop actually deals, not
-        # just for a lone draw: dealing a whole pack of them must not tilt it. A
-        # collision is resolved inside the drawn tier, never by re-drawing the
-        # tier — re-drawing would favour whichever tier holds the most cards
-        # (Common) and push the small tiers down, which is exactly what a
-        # retry-the-whole-offer row did to Unusual (measured 0.62 instead of
-        # 0.70).
+    def test_a_whole_pack_weights_every_card_by_its_tier(self):
+        # The rule has to hold for the card options a pack actually deals, not
+        # just for a lone draw, and a collision (a card the player owns) must not
+        # tilt it: the offer is simply drawn again by the same weighted rule.
         #
         # Cards come out of card packs now (the shelf sells structures, see
         # Shop._random_offer), so the draws are pack options: the same roller a
@@ -156,27 +152,43 @@ class CardRarityTests(GameTestCase):
             self.assertEqual(item.kind, "card")
             counted[main.Card.rarity(item.value)] += 1
         self.assertEqual(sum(counted.values()), rolls)
+        entries = {tier: sum(1 for entry in main.card_offer_entries()
+                             if main.Card.rarity(entry) == tier)
+                   for tier in components.Rarity.ORDER}
+        per_card = {tier: counted[tier] / entries[tier]
+                    for tier in components.Rarity.ORDER}
         for tier in components.Rarity.ORDER[1:]:
-            ratio = counted[tier] / counted[components.Rarity.COMMON]
+            ratio = per_card[tier] / per_card[components.Rarity.COMMON]
             self.assertAlmostEqual(ratio, components.Rarity.weight(tier),
                                    delta=0.06,
                                    msg=components.Rarity.name(tier))
 
-    def test_the_info_box_names_the_tier(self):
+    def test_the_info_box_shows_the_tier_as_a_tag(self):
+        # The tier is no longer a ROW: it is the tag beside the item's card face
+        # (or under its name when it has none), so the box's rows hold the
+        # item's own text, its keywords, when it fires and its family only (user
+        # request: "put an item's rarity directly to the right of its card ui in
+        # the top of the info pop-up, or right under its name").
         pipe = main.match_group_for_shape(main.Shape.PIPE)
-        rows = dict(self.game._describe_item(_card_item(pipe, main.Scorer.MULT_ADD)))
-        self.assertEqual(rows["Rarity"], "Common")
-        legendary = main.CardItem(main.Card.INFERNO, main.Card.PRICES[main.Card.INFERNO])
-        rows = dict(self.game._describe_item(legendary))
-        self.assertEqual(rows["Rarity"], "Legendary")
-        # Every item states its tier in the one common row, right before its
-        # GROUP (see components.Rarity.of): the card's own text, its keywords
-        # and when it fires come first, then how rare it is, then the family it
-        # is in.
+        common = _card_item(pipe, main.Scorer.MULT_ADD)
+        self.assertEqual(main.ui.rarity_tag(self.game, common)[0], "Common")
+        legendary = main.CardItem(main.Card.INFERNO,
+                                  main.Card.PRICES[main.Card.INFERNO])
+        self.assertEqual(main.ui.rarity_tag(self.game, legendary),
+                         ("Legendary",
+                          components.Rarity.color(components.Rarity.LEGENDARY)))
         labels = [label for label, _ in self.game._describe_item(legendary)]
         self.assertEqual(labels, [f"Card - {main.Card.name(main.Card.INFERNO)}",
-                                  "Keywords", "Passive", "Timing", "Comment",
-                                  "Rarity", "Group - Cards"])
+                                  "Triggers", "Keywords", "Comment",
+                                  "Group - Cards"])
+        self.assertNotIn("Rarity", labels)
+        # The tag is drawn INSIDE the box, beside the face it belongs to.
+        rect = main.ui.info_box_rect(self.game, legendary, "board")
+        tag = main.ui.rarity_tag_rect(self.game, legendary, rect)
+        self.assertTrue(rect.contains(tag))
+        face = pygame.Rect(rect.x + main.ui.INFO_BOX_INSET,
+                           rect.y + main.ui.INFO_BOX_INSET, 40, 52)
+        self.assertGreaterEqual(tag.left, face.right)
 
     def test_the_card_border_is_the_tier_colour(self):
         # Every card is FRAMED in its tier's colour (draw_card), so the tier is

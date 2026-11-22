@@ -38,10 +38,11 @@ class ReusableKeywordTests(GameTestCase):
         self.assertIn("discard", description)
         self.assertIn("not", description)
 
-    def test_every_tool_says_consume_or_reusable(self):
+    def test_a_tool_never_claims_both_words(self):
         # "when a card is used, discard it unless it has the keyword reusable":
-        # every tool that can be used states which way it goes, and no tool
-        # claims both.
+        # the two words are opposites, so no tool wears both — and a tool that
+        # wears one wears the one its table says (see Tool.SILENT for the ones
+        # that wear neither).
         for value in main.Tool.ORDER:
             with self.subTest(tool=main.Tool.name(value)):
                 item = self._tool(value)
@@ -49,11 +50,14 @@ class ReusableKeywordTests(GameTestCase):
                 consume = main.Keyword.CONSUME in words
                 reusable = main.Keyword.REUSABLE in words
                 self.assertFalse(consume and reusable)
-                if main.Tool.consumes(value):
-                    self.assertTrue(consume)
-                elif main.Tool.opens_structures(value) or main.Tool.modifies(value):
-                    self.assertTrue(reusable)
-                else:
+                if consume:
+                    self.assertTrue(main.Tool.consumes(value))
+                    self.assertTrue(main.Tool.states_fate(value))
+                if reusable:
+                    self.assertFalse(main.Tool.consumes(value))
+                if not main.Tool.states_fate(value):
+                    self.assertFalse(consume or reusable)
+                if not main.Tool.opens_structures(value) and not main.Tool.modifies(value):
                     # A lump of dirt can never be used at all, so neither word
                     # applies: it is simply unplayable.
                     self.assertEqual(words, (main.Keyword.UNPLAYABLE,))
@@ -68,11 +72,58 @@ class ReusableKeywordTests(GameTestCase):
             main.Keyword.line(self._tool(main.Tool.MULTI_TOOL)),
             "dig, reveal, fix, break, reusable")
 
-    def test_a_one_shot_tool_still_reads_consume(self):
+    def test_some_tools_state_neither_way_they_go(self):
+        # User request: "make some tools have neither the consume nor reusable
+        # keyword." The ones that say it in their own line are silent here: a
+        # brick and a glowstick are "used up", a spark burns out, and a match and
+        # a pry bar are "never used up"/"never spent".
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.BRICK)),
-                         "break, dig, consume")
+                         "break, dig")
+        self.assertEqual(main.Keyword.line(self._tool(main.Tool.GLOWSTICK)),
+                         "reveal")
+        self.assertEqual(main.Keyword.line(self._tool(main.Tool.SPARK)),
+                         "reveal, temporary")
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.MATCH)),
-                         "reveal, consume, draw 1")
+                         "reveal, draw 1")
+        self.assertEqual(main.Keyword.line(self._tool(main.Tool.PRY_BAR)),
+                         "dig, break")
+        for value in main.Tool.SILENT:
+            with self.subTest(tool=main.Tool.name(value)):
+                words = main.Keyword.of(self._tool(value))
+                self.assertNotIn(main.Keyword.CONSUME, words)
+                self.assertNotIn(main.Keyword.REUSABLE, words)
+                # ...and the tool says which way it goes in its own text.
+                description = main.Tool.description(value).lower()
+                self.assertTrue(
+                    any(phrase in description for phrase in
+                        ("used up", "burns out", "never used up", "never spent")),
+                    description)
+
+    def test_a_tool_that_charges_energy_reads_reusable(self):
+        # User request: "remove the 'consume' keyword from all tools with energy
+        # cost that is not equal to 0."
+        for value in (main.Tool.CHISEL, main.Tool.GILDING_CLOTH,
+                      main.Tool.WRECKING_BAR, main.Tool.VODKA):
+            with self.subTest(tool=main.Tool.name(value)):
+                self.assertIn(main.Keyword.REUSABLE,
+                              main.Keyword.of(self._tool(value)))
+                self.assertNotIn(main.Keyword.CONSUME,
+                                 main.Keyword.of(self._tool(value)))
+
+    def test_the_word_is_never_the_rule(self):
+        # A silent tool still follows its TABLE: a brick (no word at all) is used
+        # up by its opening, and a match (no word at all) survives it and draws.
+        brick = self._tool(main.Tool.BRICK)
+        self.game.toolbox.add(brick)
+        self.assertNotIn(main.Keyword.CONSUME, main.Keyword.of(brick))
+        self.assertTrue(self.game._use_up_tool(brick))
+        self.assertFalse(self.game.owns_item(brick))
+
+        match = self._tool(main.Tool.MATCH)
+        self.game.toolbox.add(match)
+        self.assertNotIn(main.Keyword.REUSABLE, main.Keyword.of(match))
+        self.game._use_up_tool(match)
+        self.assertTrue(self.game.owns_item(match))
 
     def test_a_plain_action_reads_consume(self):
         # User request: "give all cards that used to be actions the keyword
@@ -274,44 +325,53 @@ class ReusableSidebarTests(GameTestCase):
     def test_the_info_box_names_the_keyword(self):
         # A plain action says "consume"; a reusable one replaces the word (user
         # request: "give all cards that used to be actions the keyword
-        # 'consume' because that is how they behave").
+        # 'consume' because that is how they behave"). The word alone is on the
+        # row: its RULE is what hovering the word shows (see ui.draw_item_info).
         action = main.ActionItem(main.Action.STRENGTH, main.Action.PRICES[main.Action.STRENGTH])
         rows = dict(self.game._describe_item(action))
         self.assertEqual(rows["Keywords"], "consume")
-        self.assertIn("Consume", rows)
+        self.assertIn("consume",
+                      dict(main.Keyword.tokens(action)).values())
         main.Modifier.add(action, main.Modifier.REUSABLE, 1)
         rows = dict(self.game._describe_item(action))
         self.assertEqual(rows["Keywords"], "reusable")
-        self.assertNotIn("Consume", rows)
-        # ...and the ability line says the card is not discarded.
-        ability = rows["Ability - Apply"]
-        self.assertIn("not discarded", ability)
+        # ...and the word is the only place it is said: the ROW is what S does,
+        # with no cost in it (user request: "remove redundant parts of the info
+        # pop-up about the item's energy or targets").
+        self.assertEqual(rows["Ability - Apply"],
+                         f"{main.Ability.usage(main.Ability.APPLY)}.")
 
-    def test_a_plain_actions_ability_states_the_energy_alone(self):
-        # What a used card spends of ITSELF is its keyword now ("consume"), so
-        # the contract names no cost of its own (user request: "make all cards
-        # homogenous").
+    def test_a_plain_actions_ability_row_carries_no_cost(self):
+        # What a used card spends of ITSELF is its keyword now ("consume") and
+        # its energy is the info box's corner box, so the row says only what S
+        # does (user request: "make all cards homogenous").
         action = main.ActionItem(main.Action.STRENGTH, main.Action.PRICES[main.Action.STRENGTH])
         rows = dict(self.game._describe_item(action))
-        self.assertIn("Costs nothing.", rows["Ability - Apply"])
+        self.assertNotIn("Costs", rows["Ability - Apply"])
 
-    def test_a_reusable_energy_card_states_the_energy_alone(self):
+    def test_a_reusable_energy_card_keeps_its_energy_out_of_the_row(self):
         action = main.ActionItem(main.Action.EYEBALL, main.Action.PRICES[main.Action.EYEBALL])
         main.Modifier.add(action, main.Modifier.REUSABLE, 1)
         rows = dict(self.game._describe_item(action))
-        self.assertIn("1 energy", rows["Ability - Apply"])
+        self.assertNotIn("energy", rows["Ability - Apply"])
+        # ...it is the corner box's business (see ui.info_badges).
+        self.assertEqual(dict(main.ui.info_badges(self.game, action))["energy"],
+                         f"{main.Action.energy(main.Action.EYEBALL):g}")
 
     def test_a_tools_keywords_row_carries_the_word(self):
         rows = dict(self.game._describe_item(
             main.ToolItem(main.Tool.SHOVEL, main.Tool.PRICES[main.Tool.SHOVEL])))
         self.assertEqual(rows["Keywords"], "dig, reusable")
 
-    def test_a_reusable_one_shot_tool_drops_its_consume_row(self):
-        # The sidebar is consistent with the word: a brick marked reusable says
-        # "reusable" in its keywords and no longer claims to be consumed.
+    def test_a_reusable_one_shot_tool_gains_the_word(self):
+        # The sidebar is consistent with the word: a brick says nothing about its
+        # fate (its own text does, see Tool.SILENT), and a brick marked reusable
+        # says "reusable" instead.
         brick = main.ToolItem(main.Tool.BRICK, main.Tool.PRICES[main.Tool.BRICK])
-        self.assertIn("Consume", dict(self.game._describe_item(brick)))
+        self.assertNotIn(main.Keyword.CONSUME, main.Keyword.of(brick))
+        self.assertNotIn(main.Keyword.REUSABLE, main.Keyword.of(brick))
         main.Modifier.add(brick, main.Modifier.REUSABLE, 1)
         rows = dict(self.game._describe_item(brick))
         self.assertEqual(rows["Keywords"], "break, dig, reusable")
-        self.assertNotIn("Consume", rows)
+        self.assertNotIn(main.Keyword.CONSUME, main.Keyword.of(brick))
+        self.assertNotIn("consume", rows["Keywords"])

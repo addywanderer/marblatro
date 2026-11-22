@@ -132,6 +132,13 @@ class BuildMixin:
         """
         if not self.in_hand or self.is_cell_locked(gx, gy):
             return False
+        # A placement is a BOARD EDIT, and an edit invalidates the roll the
+        # marble is playing: the ROLL is reset here, before the block goes down,
+        # so the move is applied to the board the reset handed back instead of
+        # being undone with it (user request: "make moving a block reset the
+        # roll"; see _reset_roll_for_edit). The RUN — its trial, its earlier
+        # rolls and the energy this build phase has spent — is untouched.
+        self._reset_roll_for_edit()
         item = self.selected_toolbox_item
         # A Block (picked up off the board) and a player's own BlockItem are both
         # blocks to build; anything else — a component, a card, an action, and a

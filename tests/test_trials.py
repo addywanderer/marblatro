@@ -638,10 +638,10 @@ class TrialsTests(GameTestCase):
     def test_any_other_trial_leaves_the_games_first_shop_full(self):
         full = len(self.game.shop.items)
         self.game.trials_enabled = True
-        with mock.patch("main.random.choice",
-                        side_effect=lambda seq: (main.Trial.HANDS_TIED
-                                                 if seq is main.Trial.ORDER
-                                                 else seq[0])):
+        # The trial is drawn through Game._roll_trial (see it for the rarity
+        # weighting), so forcing one means replacing that roll.
+        with mock.patch.object(main.Game, "_roll_trial",
+                               return_value=main.Trial.HANDS_TIED):
             self.game.reset_game()
         self.assertEqual(self.game.current_trial, main.Trial.HANDS_TIED)
         self.assertEqual(len(self.game.shop.items), full)
@@ -796,22 +796,28 @@ class TrialsTests(GameTestCase):
 
 
     def test_trial_change_never_offers_the_trial_already_running(self):
-        # The reroll passes only OTHER trials to random.choice, so the bought
-        # trial is always a different one.
+        # The reroll hands only OTHER trials to the draw (see
+        # Game._random_other_trial), so the bought trial is always a different
+        # one — and the draw is weighted by tier, like every other pool.
         self.game.trials_enabled = True
         self.game.cash = 100000
         seen = {}
 
-        def pick(sequence):
-            seen["candidates"] = list(sequence)
-            return sequence[0]
+        def pick(entries, weights=None, k=1):
+            seen["candidates"] = list(entries)
+            seen["weights"] = list(weights or [])
+            return [entries[0]]
 
         self.game.current_trial = main.Trial.DEAD_ZONE
-        with mock.patch("main.random.choice", side_effect=pick):
+        with mock.patch("main.random.choices", side_effect=pick):
             self.game._click_trial_display(
                 (main.TRIAL_BOX_RECT.left + 5, main.TRIAL_BOX_RECT.centery))
         self.assertNotIn(main.Trial.DEAD_ZONE, seen["candidates"])
         self.assertEqual(len(seen["candidates"]), len(main.Trial.ORDER) - 1)
+        self.assertEqual(
+            seen["weights"],
+            [main.Rarity.weight(main.Trial.rarity(value))
+             for value in seen["candidates"]])
         self.assertNotEqual(self.game.current_trial, main.Trial.DEAD_ZONE)
 
 
@@ -917,11 +923,8 @@ class TrialsTests(GameTestCase):
         # Reaching the last run draws a trial from the ordinary pool, exactly
         # as every other run does (the draw is pinned here so it is checkable),
         # and that run's trial display is live like any other run's.
-        def fake_choice(sequence):
-            return (main.Trial.SKY_HIGH if sequence == main.Trial.ORDER
-                    else sequence[0])
-
-        with mock.patch("main.random.choice", side_effect=fake_choice):
+        with mock.patch.object(main.Game, "_roll_trial",
+                               return_value=main.Trial.SKY_HIGH):
             for _ in range(main.TOTAL_RUNS - 1):
                 self._complete_run(1000000)
                 self.game._continue_run()
@@ -1153,6 +1156,106 @@ class TrialsTests(GameTestCase):
         main.ui.draw_run_dots(self.game)
         self.assertEqual(self.game.screen.get_at((cx, cy))[:3], main.RED)
         self.assertEqual(self.game.screen.get_at((nx, ny))[:3], main.RED)
+
+
+class TrialRarityTests(GameTestCase):
+    """Every trial has a tier, and the tier is how often the trial is drawn.
+
+    User request: "give each trial a rarity. make the frequency of everything in
+    the collection change based on its rarity, including in the shop, in the same
+    way that rarity affects frequency in packs today."
+    """
+
+    def _tier_shares(self, trials, draws):
+        """The share of ``draws`` each TIER got, from a list of drawn trials."""
+        counts = {}
+        for value in trials:
+            tier = main.Trial.rarity(value)
+            counts[tier] = counts.get(tier, 0) + 1
+        return {tier: count / draws for tier, count in counts.items()}
+
+    def test_every_trial_has_a_tier(self):
+        self.assertEqual(sorted(main.TRIAL_RARITIES), sorted(main.Trial.ORDER))
+        for value in main.Trial.ORDER:
+            with self.subTest(trial=main.Trial.name(value)):
+                tier = main.Trial.rarity(value)
+                self.assertIn(tier, main.Rarity.ORDER)
+                self.assertEqual(main.Rarity.of_kind("trial", value), tier)
+
+    def test_the_trials_spread_across_the_whole_ladder(self):
+        # A tier nothing sits in would mean a whole frequency band the trial
+        # draw never uses.
+        self.assertEqual({main.Trial.rarity(value) for value in main.Trial.ORDER},
+                         set(main.Rarity.ORDER))
+
+    def test_the_crippling_trials_are_the_rare_ones(self):
+        # The tier follows what the trial COSTS the player (see
+        # components.TRIAL_RARITIES): the two that double the target or set the
+        # marble growing are the rarest, and the mild ones are Common.
+        self.assertEqual(main.Trial.rarity(main.Trial.SKY_HIGH),
+                         main.Rarity.LEGENDARY)
+        self.assertEqual(main.Trial.rarity(main.Trial.SINGULARITY),
+                         main.Rarity.LEGENDARY)
+        for value in (main.Trial.HANDS_TIED, main.Trial.LONG_RUN,
+                      main.Trial.SLIM_PICKINGS, main.Trial.X_RAY):
+            with self.subTest(trial=main.Trial.name(value)):
+                self.assertEqual(main.Trial.rarity(value), main.Rarity.COMMON)
+
+    def test_a_runs_trial_is_drawn_by_its_tier(self):
+        # The draw weighs each trial by its own tier, so a Common trial comes up
+        # five times as often as a Legendary one, item for item.
+        main.random.seed(20241119)
+        draws = 4000
+        picked = [self.game._roll_trial() for _ in range(draws)]
+        shares = self._tier_shares(picked, draws)
+        weights = main.rolling.rarity_weights(main.Trial.ORDER, main.Trial.rarity)
+        total = sum(weights)
+        for tier in main.Rarity.ORDER:
+            expected = sum(weight for value, weight
+                           in zip(main.Trial.ORDER, weights)
+                           if main.Trial.rarity(value) == tier) / total
+            with self.subTest(tier=main.Rarity.name(tier)):
+                self.assertAlmostEqual(shares.get(tier, 0.0), expected, delta=0.03)
+        self.assertGreater(picked.count(main.Trial.HANDS_TIED),
+                           picked.count(main.Trial.SKY_HIGH))
+
+    def test_buying_a_different_trial_is_weighted_by_tier_too(self):
+        # The display's CHANGE half draws from the same weighted pool, and still
+        # never hands back the trial already running.
+        main.random.seed(20241120)
+        self.game.current_trial = main.Trial.HANDS_TIED
+        picks = [self.game._random_other_trial() for _ in range(3000)]
+        self.assertNotIn(main.Trial.HANDS_TIED, picks)
+        self.assertIn(main.Trial.SKY_HIGH, picks)          # every trial can come up
+        self.assertGreater(picks.count(main.Trial.LONG_RUN),
+                           picks.count(main.Trial.SINGULARITY))
+
+    def test_the_trial_display_states_its_tier(self):
+        # The tier is written along the bottom of the trial box in the tier's own
+        # colour (see ui.draw_trial_box), so the player learns how rare the run's
+        # rule is right where the rule is read.
+        self.game.title_screen = False
+        box = main.TRIAL_BOX_RECT
+        for value, tier in ((main.Trial.SKY_HIGH, main.Rarity.LEGENDARY),
+                            (main.Trial.HANDS_TIED, main.Rarity.COMMON)):
+            with self.subTest(trial=main.Trial.name(value)):
+                self.game.current_trial = value
+                self.game.screen.fill((0, 0, 0))
+                main.ui.draw_trial_box(self.game)
+                colour = main.Rarity.color(tier)
+                found = any(
+                    all(abs(a - b) <= 30 for a, b in
+                        zip(tuple(self.game.screen.get_at((px, py)))[:3], colour))
+                    for px in range(box.left + 4, box.right - 4)
+                    for py in range(box.bottom - 22, box.bottom - 2))
+                self.assertTrue(found, "no tier named in the trial box")
+
+    def test_no_second_table_of_odds_is_kept(self):
+        # The tier IS the frequency (see Rarity.WEIGHTS), so there is no
+        # hand-written odds table beside it to drift out of step.
+        self.assertFalse(hasattr(main.Trial, "WEIGHTS"))
+        self.assertEqual(main.Rarity.weight(main.Trial.rarity(main.Trial.X_RAY)),
+                         main.Rarity.WEIGHTS[main.Rarity.COMMON])
 
 
 class ChallengerTests(GameTestCase):

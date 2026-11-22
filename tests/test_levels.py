@@ -56,27 +56,34 @@ class LevelTests(LevelCase):
 
     def test_enemies_stand_where_their_level_puts_them(self):
         # Every enemy has its own square, so a level decides exactly where its
-        # cast stands: level 16 puts one at the very top and one at the very
-        # bottom of its tower.
+        # cast stands: level 16 puts one at the very top of its tower and one in
+        # its middle (the bottom one is the cast's one foe given up by
+        # LEVEL_ENEMY_CUT — user request: "remove 1 enemy from each level").
         self._start_level(15)
         level = self.game.current_level()
         spots = {(enemy.x, enemy.y) for enemy in self.game.live_enemies()}
         self.assertEqual(len(spots), level.enemy_count)
         rows = {dy for _, _, dy in level.enemy_spawns}
         self.assertEqual(min(rows), -5)
-        self.assertEqual(max(rows), 5)
+        self.assertEqual(rows, {dy for _, _, dy in main.LEVELS[15].enemy_spawns})
 
     def test_a_levels_enemies_sit_in_its_own_areas(self):
-        # Different levels put their cast in different places: level 17's five
-        # enemies stand in four corner rooms and the middle, so most of them are
-        # outside the arena level 1 uses.
+        # Different levels put their cast in different places: level 17's
+        # enemies stand in its corner rooms and the middle, so most of them are
+        # outside the arena level 1 uses. Level 17 authors five foes and gives up
+        # one to LEVEL_ENEMY_CUT.
         self._start_level(16)
         level = self.game.current_level()
-        self.assertEqual(level.enemy_count, 5)
+        self.assertEqual(level.enemy_count, len(level.enemy_spawns))
+        self.assertEqual(level.enemy_count, 4)          # five authored, one cut
+        self.assertEqual(len(main.LEVELS[16].enemy_spawns), 4)
         arena = {(main.GRID_WIDTH // 2 + dx, main.GRID_HEIGHT // 2 + dy)
                  for dx in range(-3, 4) for dy in range(-2, 3)}
         spots = {(enemy.x, enemy.y) for enemy in self.game.live_enemies()}
-        self.assertGreaterEqual(len(spots - arena), 4)
+        outside = {(main.GRID_WIDTH // 2 + dx, main.GRID_HEIGHT // 2 + dy)
+                   for _, dx, dy in level.enemy_spawns} - arena
+        self.assertEqual(spots - arena, outside)
+        self.assertGreaterEqual(len(spots - arena), 3)
         self._start_level(0)
         first = {(enemy.x, enemy.y) for enemy in self.game.live_enemies()}
         self.assertNotEqual(spots, first)
@@ -117,6 +124,25 @@ class LevelTests(LevelCase):
             enemy.step(0.1, [marble], self.game.unlocked_cells)
             self.assertIn(enemy.cell_at(enemy.float_x, enemy.float_y),
                           self.game.unlocked_cells)
+
+    def test_every_level_gives_up_one_enemy(self):
+        # User request: "remove 1 enemy from each level for both adventure and
+        # endless." The authored cast is one foe longer than the one a run is
+        # dealt, no level is left with nothing to fight, and the foe that goes is
+        # never one the level BURIES — being walled in is the level's design.
+        for level in main.LEVELS:
+            with self.subTest(level=level.number):
+                # A level that authors a single foe keeps it: the cut never
+                # leaves a run with nothing to fight.
+                given_up = min(main.LEVEL_ENEMY_CUT,
+                               len(level.authored_enemies) - 1)
+                self.assertEqual(len(level.enemy_spawns),
+                                 len(level.authored_enemies) - given_up)
+                self.assertGreaterEqual(level.enemy_count, 1)
+                for spawn in level.authored_enemies:
+                    _type, dx, dy = spawn
+                    if level.is_buried(dx, dy):
+                        self.assertIn(spawn, level.enemy_spawns)
 
     def test_a_level_lays_out_its_enemies(self):
         level = self._start_level()
@@ -239,10 +265,10 @@ class LevelHealthBudgetTests(LevelCase):
         # Grace v2 sets a run's target to 0; the enemies are then worth almost
         # nothing, but they are still there to be hit.
         self.game.required_score = 0
-        self._start_level(11)                       # level 12: four enemies
+        self._start_level(11)                       # level 12: four authored foes
         enemies = self.game.live_enemies()
         self.assertEqual(len(enemies), self.game.current_level().enemy_count)
-        self.assertEqual([enemy.max_hp for enemy in enemies], [1, 1, 1, 1])
+        self.assertEqual([enemy.max_hp for enemy in enemies], [1] * len(enemies))
 
     def test_a_doubled_target_is_a_doubled_level(self):
         # Sky High doubles the run's required score, so the level it plays asks

@@ -63,6 +63,7 @@ from components import (
     effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
+    marble_rarity,
     match_group_card,
     match_group_card_meta,
     match_group_label,
@@ -104,16 +105,16 @@ from physics import PhysicsEngine
 from shop import Shop
 from toolbox import Toolbox
 
-# Everything a ROLL can change about the run, by attribute name: R rewinds a
+# Everything a ROLL can change about the run, by attribute name: R resets a
 # roll to exactly this (see Game._roll_snapshot / _restore_roll). The board
 # itself is captured separately (its blocks come back, a destroyed one included),
 # and `armed_quick` is copied shallowly — it holds the player's own card ITEMS,
-# whose identity must survive a rewind.
+# whose identity must survive a reset.
 #
 # The MARBLES are deliberately NOT here: the tray, the hole and what a run has
 # spent are kept in one place, by Game.start_roll / _spend_roll_marble, and a
-# rewind hands the roll's marble back through that same place (see
-# Game.rewind_roll). A snapshot that also carried them made the bookkeeping
+# reset hands the roll's marble back through that same place (see
+# Game.reset_roll). A snapshot that also carried them made the bookkeeping
 # count the same marble twice — the hole got it back AND the spent list kept it
 # — which is what let a retry mint marbles.
 ROLL_STATE_FIELDS = (
@@ -130,6 +131,16 @@ ROLL_STATE_FIELDS = (
     "touch_shape_counts", "touch_effect_counts", "touch_scorer_counts",
 )
 
+# WHERE a block stands, kept apart from the rest of a block's state: a rewind
+# puts every block back on the pixel it stood on, and these are the fields that
+# say where that is. A cable car's travel IS its position (see Effect.GONDOLA),
+# and a Coward's own movement reads the float pair rather than the rect. An
+# ENEMY goes back with everything else, so R undoes the ground a roll gave away
+# as well as its damage (user request: "when the player presses r, reset the
+# positions of all enemies").
+ROLL_PLACE_FIELDS = ("rect", "float_x", "float_y", "gondola_travel",
+                     "gondola_dir")
+
 
 class RunsMixin:
     """A run: starting one, the trial it plays under, its score, the
@@ -142,10 +153,18 @@ class RunsMixin:
         The run is stopped at the game-over/after-run states and needs a START
         block to release from. ``marble`` is handed in by start_roll (which took
         it out of the tray) and is recorded as SPENT here, so the run knows what a
-        retry owes back; a run begun any other way (a retry, a board edit, a test)
-        passes none, rolls the save's own marble type and spends nothing. Nothing
-        else touches the tray: the marbles are start_roll's alone (see
+        retry owes back; a run begun any other way (a retry, E, a test) passes
+        none, rolls the save's own marble type and spends nothing. Nothing else
+        touches the tray: the marbles are start_roll's alone (see
         _spend_roll_marble).
+
+        Laying a run out always hands its ENERGY back: a run that begins, is
+        undone by E or is retried is a fresh budget ("energy resets to max each
+        run"). A BOARD EDIT no longer comes through here at all — an edit resets
+        the ROLL it invalidated and nothing else (see _reset_roll_for_edit), which
+        is what keeps a placement from minting energy (user report: "when I fixed
+        a structure using a screwdriver, it consumed 1 energy like it is supposed
+        to. then I placed down the screwdriver and gained 1 energy somehow").
         """
         if self.game_over or self.awaiting_after_run:
             return False
@@ -301,9 +320,17 @@ class RunsMixin:
         # Fresh run: the TOOLS are back to full energy (user request: "energy
         # resets to max each run"). Every use of a tool spends one (see
         # _apply_tool), so this is what makes opening structures a per-run
-        # decision, and restarting or retrying a run gives the same budget back
-        # — the run being thrown away did not keep what it spent.
+        # decision, and restarting (E) or retrying a run gives the same budget
+        # back — the run being thrown away did not keep what it spent.
+        #
+        # A BOARD EDIT does not come through here at all: it resets the ROLL it
+        # invalidated, never the run (see _reset_roll_for_edit), so nudging an
+        # item cannot top the bar back up.
         self.energy = self.max_energy
+        # The TINKERER card's free tool use is part of the same bar: a run that
+        # gets its energy back is a run that gets its free use back, and an edit
+        # must not hand it out again any more than it hands back the energy.
+        self.tinkerer_used = False
         # Fresh run: no blocks destroyed yet (Undertaker) and no Debt block has
         # cancelled the run's interest yet.
         self.run_blocks_destroyed = 0
@@ -431,10 +458,10 @@ class RunsMixin:
         in ``roll_marbles_spent`` for the rest of the run, which is the one record
         of what the run has burned: a RETRY hands the list back (a run that was
         undone never happened) and R takes this roll's marble out of it again (see
-        Game.rewind_roll). Nothing else may add to or clear the list.
+        Game.reset_roll). Nothing else may add to or clear the list.
 
         ``marble`` is None when the run is begun by something other than T (a
-        retry, a board edit, a test): it then rolls the save's own marble type and
+        retry, E, a test): it then rolls the save's own marble type and
         spends nothing, which is how the tray can never be charged twice for one
         roll.
         """
@@ -546,38 +573,40 @@ class RunsMixin:
                 "The roll is over — drag another marble in and press T, or Y to "
                 "give up on this level")
 
-    def rewind_roll(self):
+    def reset_roll(self):
         """R: put the board back to how it was when the last roll started.
 
-        User request: "pressing r should reset to the last roll, instead of the
-        entire run." So R is a do-over of the ROLL in flight (or of the one that
-        just ended), not of the run: the damage it did is undone, the drifters it
-        slid go back to where they stood, its marble is handed back to the hole,
+        User request: "make it so that pressing r resets the roll, and pressing e
+        resets the run." So R is a do-over of the ROLL in flight (or of the one
+        that just ended), never of the run: the damage it did is undone, its
+        marble is handed back to the HOLE (user request: "when either the run or
+        roll is reset, keep the marble that was used for that roll in the hole"),
         and the trial, the level's other rolls and the player's build all stay
-        exactly as they are.
+        exactly as they are. The board goes back whole, the FOES included: a
+        drifter returns up its lane and a Coward back to the spot it fled from,
+        so R hands back the roll's damage, its score AND the ground it gave away
+        (user request: "when the player presses r, reset the positions of all
+        enemies"; see ROLL_PLACE_FIELDS). A foe the PLAYER moved is a board edit
+        rather than a roll, so it stays where they put it.
 
-        A run that has not rolled yet has nothing to rewind, so R falls back to
-        the old full reset (see reset_run) — which is also how a player gets out
-        of a board they have painted themselves into.
+        A run that has not rolled yet has nothing to reset, and nothing here may
+        throw the run away: that is E's job (see restart_run).
 
-        This is the one place the marbles a rewind hands back are accounted for:
+        This is the one place the marbles a reset hands back are accounted for:
         the roll's marble comes out of `roll_marbles_spent` and back into the
         hole, and whatever was waiting in the hole (the next marble _end_roll
         loaded) goes back to the tray. The snapshot does not carry the marbles at
-        all, so nothing here can be counted twice — and a rewind that has already
-        happened is not done again, so holding R cannot mint marbles either.
+        all, so nothing here can be counted twice — and a roll that has already
+        been reset is not reset again, so holding R cannot mint marbles either.
         """
         snapshot = getattr(self, "_roll_undo", None)
         if snapshot is None:
-            # Nothing rolled yet: the run has not started, so R resets it (the
-            # old meaning). No marble was rolled, and reset_run spends none, so
-            # the hole and the tray are left exactly as they are.
-            if not self.reset_run():
-                return False
-            self._discard_run()
-            self.roll_marble = None
-            self.roll_marbles_spent = []
-            return True
+            # Nothing has been rolled since the board was last laid out, so
+            # there is no roll to put back: the run, the build phase and the
+            # marble loaded in the hole are all left exactly as they are.
+            self._set_shop_message(
+                "Nothing to reset — no roll has started yet (E resets the run)")
+            return False
         if getattr(self, "_roll_undo_done", False):
             self._set_shop_message(
                 "This roll is already back at its start — press T to roll it "
@@ -588,7 +617,8 @@ class RunsMixin:
         self._restore_roll(snapshot)
         # The marble the roll used was never spent, and the one that was waiting
         # in the hole was never needed: both go back where the player can see
-        # them.
+        # them, the roll's own into the hole so the same roll can be played
+        # again.
         if waiting is not None:
             self.marbles_owned.append(waiting)
         self.hole_marble = rolled
@@ -598,8 +628,69 @@ class RunsMixin:
         self.run_started = True
         self.sync_marble_box()
         self._set_shop_message(
-            "Roll rewound — the marble is back in the hole, its damage and its "
-            "drift undone")
+            "Roll reset — the marble is back in the hole and the roll's damage "
+            "is undone")
+        return True
+
+    def restart_run(self):
+        """E: throw the run away and lay it out from the top.
+
+        User request: "pressing e resets the run." Everything the run did goes
+        back — every roll's damage and score, the triggers it spent, its layout
+        and its enemies (see reset_run) — exactly as a retry of a finished run
+        does, and the SAME trial is played again rather than rolled fresh:
+        reset_run is passed choose_trial=False for the reason a retry does, so
+        replaying a run can never reroll its trial.
+
+        The marble the LAST roll used does not go back to the tray with the
+        others: it is left in the hole (user request: "when either the run or
+        roll is reset, keep the marble that was used for that roll in the
+        hole"), so the run can be rolled again straight away with T. A run that
+        has not rolled yet keeps whichever marble the player had already loaded.
+        """
+        spent = list(getattr(self, "roll_marbles_spent", []))
+        used = spent[-1] if spent else None
+        waiting = self.hole_marble
+        if not self.reset_run(False):
+            return False
+        self._discard_run()
+        # Every marble the run rolled is the player's again, except the one the
+        # last roll used: the hole holds ONE marble, so a marble already loaded
+        # there gives it up and goes back to the tray.
+        self.marbles_owned.extend(spent[:-1] if used is not None else spent)
+        if used is not None:
+            if waiting is not None:
+                self.marbles_owned.append(waiting)
+            self.hole_marble = used
+        self.sync_marble_box()
+        self._set_shop_message(
+            "Run reset — the level is laid out again, and the marble of its last "
+            "roll is in the hole: press T to roll it")
+        return True
+
+    def _reset_roll_for_edit(self):
+        """A board edit makes the roll in flight invalid, so the ROLL is reset.
+
+        User request: "make moving a block reset the roll." Placing, moving or
+        assembling anything changes the board the marble was rolling over, so
+        the roll it played is taken back — its damage, its score and its marble,
+        which returns to the hole (see reset_roll) — while the RUN, its trial,
+        its earlier rolls and the energy the build phase has already spent all
+        stay. It is called BEFORE the edit lands (see _place_block_at), so the
+        edit is applied to the board the reset handed back instead of being
+        undone with the roll.
+
+        A build phase with nothing rolled has nothing to reset, so this is a
+        quiet no-op there — E is the key that throws a run away (see
+        restart_run), and an edit must never do that by accident.
+        """
+        if getattr(self, "_roll_undo", None) is None:
+            return False
+        if not self.reset_roll():
+            return False
+        self._set_shop_message(
+            "Board edited — the roll was reset and its marble is back in the "
+            "hole: press T to roll it again")
         return True
 
     def _load_hole_marble(self, index=0, drop=None):
@@ -646,7 +737,9 @@ class RunsMixin:
         drag into the hole, a retry handing marbles back) and once a frame, so a
         marble that arrives is DROPPED into the box and one that leaves goes with
         it. Idempotent and cheap: it only adds or drops bodies when the count
-        changed.
+        changed. Holding a marble is also the moment the codex learns of it (see
+        _discover_tray_marbles), which makes this the one door every arrival --
+        a marble pack, the Marble Bag, a loaded save -- already walks through.
         """
         box = getattr(self, "marble_box", None)
         if box is None:
@@ -657,6 +750,7 @@ class RunsMixin:
             # (see MarbleBox.drop_into_hole); this is what a spent roll leaves.
             box.clear_hole()
         box.sync(self.marbles_owned)
+        self._discover_tray_marbles()
 
     def marble_at(self, pos):
         """The box index of the marble under ``pos``, or None (see MarbleBox)."""
@@ -777,11 +871,11 @@ class RunsMixin:
                 "random_rolls": dict(getattr(block, "random_rolls", None) or {}),
                 # WHERE the block stands, not just which cell it belongs to: a
                 # drifter is a foe wearing a cable car (see Effect.GONDOLA), and
-                # the car's travel IS its position, so a rewind has to slide it
-                # back to where the roll found it (user request: "make resetting
-                # a roll also reset the positions of drifters"). The float copy is
-                # kept too, because that is what an enemy's own movement (a
-                # Coward's flee) reads instead of the rect.
+                # the car's travel IS its position, so the rewind has to know it.
+                # It is restored for EVERY block, an enemy included — R puts the
+                # foes back where the roll found them (see _restore_roll). The
+                # float copy is kept too, because that is what an enemy's own
+                # movement (a Coward's flee) reads instead of the rect.
                 "rect": (pygame.Rect(block.rect)
                          if getattr(block, "rect", None) is not None else None),
             }
@@ -822,7 +916,7 @@ class RunsMixin:
         """Put the board and the run's bookkeeping back as the snapshot has it.
 
         The MARBLES are not part of this: they are handed back by the caller (see
-        rewind_roll), which is the only place the tray, the hole and the spent
+        reset_roll), which is the only place the tray, the hole and the spent
         list are written outside start_roll / _end_roll.
         """
         self.grid = dict(snapshot["grid"])
@@ -833,13 +927,23 @@ class RunsMixin:
             for name, value in state.items():
                 if name == "random_rolls":
                     block.random_rolls = dict(value)
-                elif name == "rect":
-                    # A moved block (a drifter slid along its lane) goes back on
-                    # the pixel it stood on when the roll started; its geometry
-                    # is built from the rect, so it is rebuilt to match.
-                    if value is not None and block.rect != value:
-                        block.rect = pygame.Rect(value)
-                        block._refresh_geometry()
+                elif name in ROLL_PLACE_FIELDS:
+                    # Where it stood — an ENEMY included: a roll slides a
+                    # drifter along its lane and sends a Coward running, and R
+                    # puts every foe back on the pixel it held when the roll
+                    # started, along with the damage and score the roll did
+                    # (user request: "when the player presses r, reset the
+                    # positions of all enemies").
+                    if name == "rect":
+                        # A moved block (a cable car slid along its lane) goes
+                        # back on the pixel it stood on when the roll started; its
+                        # geometry is built from the rect, so it is rebuilt to
+                        # match.
+                        if value is not None and block.rect != value:
+                            block.rect = pygame.Rect(value)
+                            block._refresh_geometry()
+                    else:
+                        setattr(block, name, value)
                 elif value is None and not hasattr(block, name):
                     # None means "this block has no such attribute" for the ones
                     # only some blocks carry (a plain block has no hp, no
@@ -856,40 +960,23 @@ class RunsMixin:
         self.armed_quick.clear()
         self.roll_marble = None
 
-    def _reset_run_for_edit(self):
-        """A board edit throws the run away and keeps the marbles.
-
-        Editing the board is a build-phase action: the run in flight is discarded
-        (its trial, counters and layout go back to the start — see reset_run) so
-        the edit is played from the top. Nothing was rolled, so nothing is spent:
-        the marbles the discarded run rolled go back to the tray and the hole
-        keeps whatever it was holding (see _discard_run).
-        """
-        spent = list(getattr(self, "roll_marbles_spent", []))
-        if not self.reset_run(False):
-            return False
-        self._discard_run()
-        # The run is thrown away, so the marbles it rolled are handed back —
-        # reset_run spent none and cleared the list, so they are put back here.
-        self.marbles_owned.extend(spent)
-        self.roll_marbles_spent = []
-        self.roll_marble = None
-        # The hole keeps the marble the player dragged into it (it was never
-        # rolled), and the box takes back the ones the run burned.
-        self.sync_marble_box()
-        return True
     def _discard_run(self):
         """Go back to building: the run in flight is thrown away with its marble.
 
         User request: "create a marble only when the player presses t to start
         the run. delete the marble when the run is reset." A marble lives exactly
         as long as the run it is playing: reset_run releases it, and every path
-        that resets the board back to the build phase — R, a retry, unlocking a
-        square, moving an item about — takes it away again, so the build phase
-        never shows a marble nobody is playing with.
+        that throws a run away — E, a retry — takes it away again, so the build
+        phase never shows a marble nobody is playing with.
+
+        There is no roll left to reset either: the snapshot reset_run took would
+        only replay a board nobody has rolled on, and would take the hole's
+        marble away with it (see reset_roll).
         """
         self.marbles = []
         self.run_active = False
+        self._roll_undo = None
+        self._roll_undo_done = False
 
     # --- levels ---------------------------------------------------------
 
@@ -993,7 +1080,8 @@ class RunsMixin:
         structures = []
         for _ in range(min(wanted_structures, len(free))):
             cell = free.pop()
-            structures.append([random.choice(Structure.ORDER),
+            structures.append([rarity_weighted_choice(Structure.ORDER,
+                                                      Structure.rarity),
                                cell[0] - cx, cell[1] - cy])
         return {"run": self.run_number, "structures": structures,
                 "enemies": enemies}
@@ -1052,6 +1140,10 @@ class RunsMixin:
             # not a run start, so it deals none (see save_system's _load_save_data
             # — the packs the save holds come back with its items).
             self._place_ball_pack()
+            # The MARBLE BAG's marbles are handed over here too, for the same
+            # reason: this block runs once per LEVEL VISIT, so a retry, a board
+            # edit, an R and a load never deal the bag a second time.
+            self._deal_marble_bag()
 
     def _place_ball_pack(self):
         """Put this run's BALL PACK on the board (see items.roll_ball_pack).
@@ -1062,11 +1154,55 @@ class RunsMixin:
         the player's item, not the level's: it takes a free square the way any
         gained pack does, is opened with S like any pack, and its pick puts a
         MARBLE pack on the board (see Game._receive_pack_item).
+
+        The PROSPECTOR card deals it one rung up its ladder (user request:
+        "prospector: the run's ball pack is dealt one size bigger"), so a
+        Prospector run starts with a 4-option ball pack — or the top 5, which is
+        the one that keeps two marbles — without paying for the upgrade.
         """
-        pack = roll_ball_pack()
+        size = None
+        if self._has_card(Card.PROSPECTOR):
+            size = min(BALL_PACK_MAX_SIZE,
+                       BALL_PACK_BASE_SIZE + MAGNITUDES.PROSPECTOR_SIZE_BONUS)
+        pack = roll_ball_pack(size=size)
         self._adopt_pack(pack)
         self._on_item_gained(pack)
         return pack
+
+    def _deal_marble_bag(self):
+        """Hand over the MARBLE BAG card's marbles for this run.
+
+        User request: "marble bag: start each run with 2 extra marbles of the
+        rarest type you own." The marbles go into the TRAY like any the player
+        wins (see _receive_pack_item, the one place a pack grows the tray), so
+        the box, the hole and the spent list stay consistent — the invariant that
+        keeps the count from drifting.
+
+        Called from _begin_level's once-per-level block, next to the ball pack: a
+        retry, a board edit and a load all leave the bag alone, so the card
+        cannot mint marbles by being reset.
+        """
+        if not self._has_card(Card.MARBLE_BAG):
+            return []
+        kind = self._rarest_owned_marble()
+        copies = MAGNITUDES.MARBLE_BAG_COPIES
+        self.marbles_owned.extend([kind] * copies)
+        self.sync_marble_box()
+        return [kind] * copies
+
+    def _rarest_owned_marble(self):
+        """The rarest marble type the player owns, or vanilla when they own none.
+
+        "Rarest" is the marble rarity ladder's order (see components.marble_rarity
+        and Rarity.ORDER): the top tier the tray or the hole holds. Vanilla is the
+        plain marble a save starts with, so the bag is never empty-handed.
+        """
+        kinds = list(self.marbles_owned)
+        if self.hole_marble is not None:
+            kinds.append(self.hole_marble)
+        if not kinds:
+            return MarbleType.VANILLA
+        return max(kinds, key=lambda kind: Rarity.ORDER.index(marble_rarity(kind)))
 
     def _open_level_region(self, cells):
         """Unlock the board squares this level opens up.
@@ -1181,6 +1317,13 @@ class RunsMixin:
         planned = [(index, rerolled.get(index, value), dx, dy)
                    for index, (value, dx, dy)
                    in enumerate(level.structure_spawns)]
+        # The CONTRACTOR card's extra structure is one more entry of the same
+        # plan, keyed by the next free plan index so a reroll of it is its own
+        # (see _contractor_spawn).
+        extra = self._contractor_spawn(level)
+        if extra is not None:
+            index = len(level.structure_spawns)
+            planned.append((index, rerolled.get(index, extra[0]), extra[1], extra[2]))
         still_needed = {}
         for _index, value, _dx, _dy in planned:
             still_needed[value] = still_needed.get(value, 0) + 1
@@ -1250,6 +1393,26 @@ class RunsMixin:
         # ...and Picky's permanent structures stand alongside the level's own.
         self._place_bonus_structures(level, taken)
 
+    def _contractor_spawn(self, level):
+        """The extra structure the CONTRACTOR card lays out, or None.
+
+        User request: "contractor: every run lays out one more structure." It is
+        one more entry of the level's OWN plan — the level's next authored kind,
+        on the first of its squares the plan does not already use — so it is
+        DERIVED rather than rolled: a retry, an R, a board edit and a load all
+        land the same structure on the same square, and nothing needs saving.
+        """
+        if not self._has_card(Card.CONTRACTOR):
+            return None
+        kinds = tuple(getattr(level, "authored_structures", ()) or (Structure.PIT,))
+        value = kinds[level.number % len(kinds)]
+        used = {(dx, dy) for _, dx, dy in level.structure_spawns}
+        free = [cell for cell in sorted(level.cells) if cell not in used]
+        if not free:
+            return None
+        dx, dy = free[0]
+        return (value, dx, dy)
+
     def _reroll_bonus_structures(self):
         """Roll this run's Picky structures: one random structure per point.
 
@@ -1263,7 +1426,8 @@ class RunsMixin:
         """
         count = max(0, int(getattr(self, "bonus_structures", 0)))
         self.bonus_structure_values = [
-            random.choice(Structure.ORDER) for _ in range(count)]
+            rarity_weighted_choice(Structure.ORDER, Structure.rarity)
+            for _ in range(count)]
 
     def _refresh_bonus_structures(self):
         """Top this run's Picky structures up after another one is banked.
@@ -1276,7 +1440,8 @@ class RunsMixin:
         """
         while len(getattr(self, "bonus_structure_values", [])) < int(
                 getattr(self, "bonus_structures", 0)):
-            self.bonus_structure_values.append(random.choice(Structure.ORDER))
+            self.bonus_structure_values.append(
+                rarity_weighted_choice(Structure.ORDER, Structure.rarity))
         taken = set(self._player_block_cells())
         for item in self.shop.items:
             cell = self.item_cell(item)
@@ -1307,7 +1472,8 @@ class RunsMixin:
         # before this reward (or a test that set only the count) has no values,
         # and an old count may have left extras behind.
         while len(values) < count:
-            values.append(random.choice(Structure.ORDER))
+            values.append(rarity_weighted_choice(Structure.ORDER,
+                                                 Structure.rarity))
         del values[count:]
         self.bonus_structure_values = list(values)
         spent = getattr(self, "spent_bonus_structures", set())
@@ -1634,8 +1800,12 @@ class RunsMixin:
 
         Enemies are handed the unlocked squares, so a moving enemy keeps to the
         board the player can actually reach: it turns round at the edge of its
-        room instead of sliding over locked squares.
+        room instead of sliding over locked squares. The ANCHOR card pins every
+        foe where it stands (user request: "anchor: enemies cannot move"), so a
+        coward cannot back away from the marble either.
         """
+        if self._has_card(Card.ANCHOR):
+            return
         for block in self.board_blocks():
             if getattr(block, "is_enemy", False):
                 block.step(dt, self.marbles, self.unlocked_cells)
@@ -1702,7 +1872,7 @@ class RunsMixin:
         if next_run % RUNS_PER_ROUND < self.trials_without_trial_runs:
             self.current_trial = None
         else:
-            self.current_trial = random.choice(Trial.ORDER)
+            self.current_trial = self._roll_trial()
         self.run_seed = random.randrange(1 << 31)
         self.run_rng = random.Random(self.run_seed)
         # The trial's own random picks belong to the trial that was just chosen.
@@ -1750,14 +1920,28 @@ class RunsMixin:
             return None
         return "left" if pos[0] < TRIAL_BOX_RECT.centerx else "right"
 
+    def _roll_trial(self):
+        """Draw a run's trial, weighted by its RARITY (see Trial.RARITIES).
+
+        User request: "give each trial a rarity. make the frequency of everything
+        in the collection change based on its rarity ... in the same way that
+        rarity affects frequency in packs today." So a mild trial (a longer run, a
+        smaller shelf) comes up five times as often as the two that double the
+        target or set the marble growing, item for item (see
+        rolling.rarity_weighted_choice).
+        """
+        return rarity_weighted_choice(Trial.ORDER, Trial.rarity)
+
     def _random_other_trial(self):
-        """A random trial that is different from the one running now.
+        """A random trial that is different from the one running now, by rarity.
 
         With no trial running (the player bought it away) every trial is a
-        candidate, so the left half also brings a trial back.
+        candidate, so the left half also brings a trial back. The tier decides how
+        often each comes up (see _roll_trial), so buying a different trial is
+        still most likely to hand over a mild one.
         """
         choices = [t for t in Trial.ORDER if t != self.current_trial]
-        return random.choice(choices or list(Trial.ORDER))
+        return rarity_weighted_choice(choices or list(Trial.ORDER), Trial.rarity)
 
     def trial_change_cost(self):
         """Cash the trial display's CHANGE half charges (Challenger halves it).
@@ -2134,11 +2318,14 @@ class RunsMixin:
         # Time is the only factor the run itself can push NEGATIVE: anything at
         # or under the ideal time earns the whole contribution, and past it the
         # run pays a quadratic penalty (which a hopelessly slow run drives under
-        # zero, taking the total score's exponent with it).
+        # zero, taking the total score's exponent with it). TIME_PENALTY_SHARE is
+        # the dial on that penalty: it pays half the curve's own overshoot (user
+        # request: "halve the penalty for having time longer than the threshold").
         if 0 <= self.run_time <= ideal_time:
             time_good = 1.0
         else:
-            time_good = 1 - (self.run_time - ideal_time) ** 2 / TIME_SCALE
+            time_good = 1 - (TIME_PENALTY_SHARE
+                             * (self.run_time - ideal_time) ** 2 / TIME_SCALE)
         # The Watch whole card makes the time factor always the best it can be:
         # the run's LENGTH never costs score again (it still earns no more than
         # the ceiling). Without it the factor is a quadratic penalty on a long
@@ -2291,7 +2478,11 @@ class RunsMixin:
         would make the cars faster the more marbles a run has — and before the
         frame's block list is built, so the marbles meet each car where it has
         just moved to. Their travel is per-run state, undone by _reset_gondola.
+        The ANCHOR card stops the cars where they are (user request: "anchor:
+        enemies cannot move at all").
         """
+        if self._has_card(Card.ANCHOR):
+            return
         gondolas = [block for block in self.board_blocks()
                     if block.has_effect(Effect.GONDOLA)]
         if not gondolas:

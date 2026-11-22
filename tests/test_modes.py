@@ -160,8 +160,12 @@ class EndlessSaveTests(GameTestCase):
     def test_every_run_lays_random_enemies(self):
         enemies = self.game.live_enemies()
         low, high = main.ENDLESS_ENEMY_COUNT
-        self.assertGreaterEqual(len(enemies), low)
-        self.assertLessEqual(len(enemies), high)
+        # The wave rolls between those bounds and gives up LEVEL_ENEMY_CUT of
+        # them, exactly as an authored level does (user request: "remove 1 enemy
+        # from each level for both adventure and endless"). A wave that rolls the
+        # lowest count still keeps a foe.
+        self.assertGreaterEqual(len(enemies), max(1, low - main.LEVEL_ENEMY_CUT))
+        self.assertLessEqual(len(enemies), high - main.LEVEL_ENEMY_CUT)
         for enemy in enemies:
             self.assertIn(enemy.enemy_type, main.EnemyType.ORDER)
             self.assertIn((enemy.x, enemy.y), self.game.unlocked_cells)

@@ -287,6 +287,13 @@ class InputMixin:
                     self.collection_scroll -= event.y * 40
                 continue
             elif event.type == pygame.KEYDOWN:
+                # The SHOP structure's counter is modal: ESC (or S) closes it and
+                # nothing behind it takes the key while it is up (see
+                # Game._click_shop_overlay for its clicks).
+                if self.shop_open:
+                    if event.key in (pygame.K_ESCAPE, pygame.K_s):
+                        self.close_shop()
+                    continue
                 # Any key during the post-run state acts as RETRY first (undo
                 # the run), then the key's normal action plays out. Y is the
                 # CONTINUE key, so it must NOT retry — it moves on instead.
@@ -298,15 +305,19 @@ class InputMixin:
                 elif event.key == pygame.K_SPACE:
                     self.paused = not self.paused
                 elif event.key == pygame.K_r:
-                    # R undoes the last ROLL (user request: "pressing r should
-                    # reset to the last roll, instead of the entire run"): the
-                    # marble goes back to the hole, its damage is undone, and the
-                    # trial, the build and the run's earlier rolls all stay. A
-                    # run that has not rolled yet has nothing to rewind, so R
-                    # falls back to resetting the run (see rewind_roll).
-                    if self.rewind_roll():
+                    # R resets the ROLL (user request: "make it so that pressing
+                    # r resets the roll, and pressing e resets the run"): the
+                    # marble goes back into the hole and the roll's damage is
+                    # undone, while the trial, the build and the run's earlier
+                    # rolls all stay (see reset_roll).
+                    if self.reset_roll():
                         sounds.play_reset()
-                    self._discard_run()
+                elif event.key == pygame.K_e:
+                    # E resets the RUN: it is thrown away and laid out from the
+                    # top, with the marble of its last roll left in the hole so
+                    # it can be rolled again straight away (see restart_run).
+                    if self.restart_run():
+                        sounds.play_reset()
                 elif event.key == pygame.K_t:
                     # T rolls the marble loaded in the hole — which is also what
                     # starts the run (see start_roll).
@@ -432,6 +443,13 @@ class InputMixin:
                             # _click_pack) until the pack is closed.
                             self._click_pack(mouse_pos)
                             continue
+                        if self.shop_open:
+                            # The SHOP structure's counter owns the click for the
+                            # same reason: its ten offers and its two buttons are
+                            # what the player is looking at (see
+                            # _click_shop_overlay).
+                            self._click_shop_overlay(mouse_pos)
+                            continue
                         if self.begin_marble_drag(mouse_pos):
                             # The marble box and the hole are DRAG targets: a
                             # marble is carried from the box into the hole, and
@@ -477,9 +495,14 @@ class InputMixin:
                             keep_selection = True
                             self._click_trial_display(mouse_pos)
                         elif ACTION_UPGRADE_RECT.collidepoint(mouse_pos):
-                            # The action-upgrade button upgrades the selected action.
+                            # The bar's upgrade tile: an ACTION's version, or the
+                            # selected PACK's size (see _upgrade_action /
+                            # _upgrade_pack_size).
                             keep_selection = True
-                            self._upgrade_action()
+                            if self.selected_action is not None:
+                                self._upgrade_action()
+                            else:
+                                self._upgrade_pack_size()
                         elif (cell is not None and self.is_cell_locked(*cell)
                                 and not self.selection
                                 and self.selected_toolbox_item is None):
@@ -491,16 +514,16 @@ class InputMixin:
                             # that is not on an item (user request).
                             keep_selection = True
                             if self.board_units > 0:
+                                # Unlocking edits the board like placing a block
+                                # does, so the roll it invalidates is reset FIRST
+                                # — never the run (see _reset_roll_for_edit).
+                                self._reset_roll_for_edit()
                                 self._unlock_cell(*cell)
                                 self.board_units -= 1
                                 self._set_shop_message(
                                     f"Square unlocked "
                                     f"({self.board_units} unit(s) left)")
                                 sounds.play_mech()
-                                # Unlocking edits the board like placing a block:
-                                # any active run is reset back to build state,
-                                # marble and all (see _discard_run).
-                                self._reset_run_for_edit()
                             else:
                                 self._set_shop_message(
                                     f"Locked square — buy a Board Unit "
@@ -581,12 +604,9 @@ class InputMixin:
         if inside_grid and not self.pan_moved:
             # Blocks can only be built on unlocked squares (see
             # _place_block_at); any other item simply moves to the square the
-            # player dropped it on.
+            # player dropped it on. The placement is a board edit, so IT resets
+            # the roll (before it lands — see _reset_roll_for_edit); a release
+            # that puts nothing down edits nothing either.
             if (self.drawing and self.in_hand
                     and not self.is_cell_locked(grid_x, grid_y)):
                 self._place_block_at(grid_x, grid_y)
-            if self.drawing:
-                # Building/editing the board keeps the current run's trial, and
-                # throws the run (and its marble) away ? the build phase is for
-                # building (see _discard_run).
-                self._reset_run_for_edit()

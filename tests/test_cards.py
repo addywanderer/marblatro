@@ -251,7 +251,8 @@ class CardsTests(GameTestCase):
         self.game.run_time = main.TIME_IDEAL
         self.assertEqual(self.game._score_factors()[0], main.TIME_GOOD_MAX)
         # Without the card that same long run is a heavy penalty instead: the
-        # factor goes negative once a run passes ideal + sqrt(TIME_SCALE).
+        # factor goes negative once a run passes
+        # ideal + sqrt(TIME_SCALE / TIME_PENALTY_SHARE).
         self.game.cards = []
         self.game.run_time = 20.0
         self.assertLess(self.game._score_factors()[0], 0)

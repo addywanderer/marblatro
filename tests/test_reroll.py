@@ -228,8 +228,11 @@ class RerollCardTests(GameTestCase):
     def test_the_sidebar_says_what_it_needs(self):
         action = self._reroll()
         rows = dict(self.game._describe_item(action))
-        lines = " ".join(f"{label} {text}" for label, text in rows.items())
-        self.assertIn("1 target", lines)
+        self.assertEqual(rows["Ability - Apply"],
+                         f"{main.Ability.usage(main.Ability.APPLY)}.")
+        # The count is the corner box, and the hint still names the structure.
+        self.assertEqual(dict(main.ui.info_badges(self.game, action))["targets"],
+                         "1")
         self.assertIn("structure", self.game._action_hint(action, "board"))
 
     # --- the reroll sticks --------------------------------------------------

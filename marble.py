@@ -221,7 +221,7 @@ class Marble:
         self.collisions_this_tick = []
 
 
-def _configure_marble_type(marble, marble_type):
+def _configure_marble_type(marble, marble_type, colors=None):
     """Apply a marble type's look and behaviour to a freshly made marble.
 
     Called when a marble is released for a roll (see Game._release_start_marble),
@@ -230,6 +230,10 @@ def _configure_marble_type(marble, marble_type):
     (one row per type: mass, bounciness, size, what slows it, what it does on a
     touch) and the COLOURS from config.MARBLE_PALETTE, so a new marble is a row
     in each table rather than another branch here.
+
+    ``colors`` overrides the palette draw: a marble on SHOW wants the same
+    colours on every frame (see display_marble), where a played one picks a
+    random pair so a pile of one type wears several coats.
     """
     stats = marble_stats(marble_type)
     marble.marble_type = marble_type
@@ -260,10 +264,63 @@ def _configure_marble_type(marble, marble_type):
     marble.launch_speed = stats["launch"]
     if stats["phase"]:
         marble.phase_timer = max(marble.phase_timer, stats["phase"])
+    if colors is None:
+        palette = MARBLE_PALETTE.get(marble_type) or (MARBLE_COLOR,)
+        color = random.choice(palette)
+        colors = (color, random.choice([c for c in palette if c != color])
+                  if len(palette) > 1 else color)
+    marble.color, marble.color2 = colors
+
+
+def marble_display_colors(marble_type):
+    """The colours a marble TYPE is DISPLAYED in: the head of its palette.
+
+    A PLAYED marble draws from its type's palette at random (see
+    _configure_marble_type), so a pile of one type wears several coats. A
+    DISPLAYED one must not: it is redrawn every frame, and a fresh draw each
+    frame reads as flicker (user report: "when marbles are displayed, they
+    flicker because their color changes each frame"). The head of the palette —
+    its first colour, and the first one that differs from it, which is the same
+    pair a two-shade art like the steel ball's is designed around — never
+    changes.
+    """
     palette = MARBLE_PALETTE.get(marble_type) or (MARBLE_COLOR,)
-    marble.color = random.choice(palette)
-    marble.color2 = (random.choice([c for c in palette if c != marble.color])
-                     if len(palette) > 1 else marble.color)
+    color = palette[0]
+    return color, next((c for c in palette if c != color), color)
+
+
+# The on-show body of each marble type (see display_marble): one per type, so a
+# displayed marble keeps its colours instead of being rebuilt every frame.
+_DISPLAY_MARBLES = {}
+
+
+def display_marble(marble_type):
+    """The on-show marble for a TYPE: one body, fixed colours, turning slowly.
+
+    User request: "when marbles are displayed, they flicker because their color
+    changes each frame. instead, make them rotate slowly when displayed, with a
+    fixed color." A marble on show — a codex cell, a pack's option, the hole in
+    the tray, the new-save screen's ladder — is not being played: nothing moves
+    it. It used to be built again on every frame, and building one draws colours
+    from the type's palette at random, so it changed colour every frame. One
+    body per type is kept instead (wearing marble_display_colors) and its SPIN
+    comes from the clock, so the painted face rolls slowly round exactly as a
+    played marble's does (see ui._marble_roll).
+
+    The caller places the body before drawing it (its position and radius): this
+    is one shared marble, not a copy.
+    """
+    display = _DISPLAY_MARBLES.get(marble_type)
+    if display is None:
+        display = Marble(0, 0)
+        _configure_marble_type(display, marble_type,
+                               colors=marble_display_colors(marble_type))
+        display.phase_timer = 0.0      # nothing on show is phasing anywhere
+        display.velocity = np.array([0.0, 0.0])
+        _DISPLAY_MARBLES[marble_type] = display
+    display.spin_angle = (pygame.time.get_ticks() / 1000.0
+                          * 2.0 * math.pi / MARBLE_DISPLAY_TURN_SECONDS)
+    return display
 
 
 class MarbleBox:

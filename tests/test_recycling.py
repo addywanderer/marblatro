@@ -61,16 +61,18 @@ class RecyclingCatalogueTests(GameTestCase):
         self.assertTrue(discovered)
         self.assertTrue(has_icon, "Recycling has no icon of its own")
 
-    def test_the_sidebar_states_its_contract(self):
+    def test_the_sidebar_states_what_s_does_and_keeps_the_numbers_out(self):
         item = main.ActionItem(main.Action.RECYCLING,
                                main.Action.PRICES[main.Action.RECYCLING])
         rows = dict(self.game._describe_item(item))
-        self.assertIn("Needs 1 target", rows["Ability - Apply"])
-        # 0 energy means the card costs nothing to use; what it spends of ITSELF
-        # is its own keyword (see components.Keyword).
-        self.assertIn("Costs nothing.", rows["Ability - Apply"])
+        self.assertEqual(rows["Ability - Apply"],
+                         f"{main.Ability.usage(main.Ability.APPLY)}.")
         self.assertEqual(rows["Keywords"], "consume")
         self.assertIn("Magnitude", rows)
+        # Its target count and its (free) energy are the corner boxes' business.
+        badges = dict(main.ui.info_badges(self.game, item))
+        self.assertEqual(badges["targets"], "1")
+        self.assertNotIn("energy", badges)
 
 
 class RecyclingUseTests(GameTestCase):

@@ -253,9 +253,10 @@ class ToolItem(Modifiable):
     """A tool: the verb(s) a structure is opened with (see Tool).
 
     The four the player starts with are never spent, so a structure can always
-    be opened. The one-shot ones (a brick, a match) are CONSUMED by using them
-    and draw for the player afterwards; a tool's own table says which it is (see
-    Tool.ENERGY / CONSUMES / DRAWS), so this class only carries the values.
+    be opened. Only a tool that costs no energy is CONSUMED by using it, and the
+    match draws for the player whether or not it survives; a tool's own table
+    says which it is (see Tool.ENERGY / CONSUMES / DRAWS), so this class only
+    carries the values.
     """
     kind = "tool"
 
@@ -293,13 +294,18 @@ class ToolItem(Modifiable):
 
     @property
     def consumes(self):
-        """True when using this tool destroys it (the "consume" keyword).
+        """True when using this tool destroys it.
 
-        Read from the item's keywords rather than from the tool table alone, so
-        a one-shot tool that has been marked REUSABLE survives its use (see
-        components.Keyword.of).
+        Read from the tool's own table (see components.Tool.CONSUMES), not from
+        the word it wears: a few tools print neither "consume" nor "reusable"
+        because their description already says which way they go (see
+        components.Tool.SILENT), and their fate is the table's. The one thing
+        that overrides the table is a modifier: a tool marked REUSABLE survives
+        its use (see components.Keyword.of).
         """
-        return components.Keyword.has(self, components.Keyword.CONSUME)
+        return (Tool.consumes(self.value)
+                and not components.Keyword.has(self,
+                                               components.Keyword.REUSABLE))
 
     @property
     def draws(self):
@@ -473,11 +479,19 @@ class OfferPack(Modifiable):
     components.Pack: that table is the shelf's own catalogue (sizes, prices, the
     codex), and a ball pack is never sold — it is dealt onto the board at the
     start of every run (see Game._place_ball_pack).
+
+    A ball pack's SIZE is its own ladder (user request: "the higher the ball
+    pack size, the more options it has, from 3-5. upgrading a ball pack with 5
+    options allows the player to choose 2 marble types instead of 1, and this is
+    a ball pack's max level"): the size is how many rarity options the ball pack
+    shows AND how many options every marble pack it can deal offers, and at the
+    top of the ladder the marble pack keeps two marbles instead of one. A paid
+    upgrade walks it up a step (see Game._upgrade_pack_size).
     """
     kind = "pack"
 
-    def __init__(self, pack_type, options, name, price=0, keep=1, kept=0,
-                 rarity=None):
+    def __init__(self, pack_type, options, name, price=0, keep=None, kept=0,
+                 rarity=None, size=None):
         # "ball" or "marble" — a marker, never a components.Pack constant, so
         # nothing that asks "what kind of pack is this?" mistakes one for a
         # shelf pack (see Game._receive_pack_item).
@@ -485,17 +499,18 @@ class OfferPack(Modifiable):
         self.rarity = rarity
         self.options = list(options)
         self.price = price
-        # One pick per pack: a ball pack is a choice of RARITY, a marble pack a
-        # choice of MARBLE (user request: "ball packs give 1 of 5 options").
-        self.keep = keep
+        # How many picks the pack gives: a ball pack is a choice of RARITY and a
+        # marble pack a choice of MARBLE, and the two keep BALL_PACK_KEEP (or
+        # BALL_PACK_TOP_KEEP at the top of the ball pack's ladder).
+        self.keep = len(self.options) if keep is None else keep
         self.kept = kept
         self.col = 0
         self.row = 0
         self.board_cell = None
         self.name = name
-        # The pack's own size is how many options it deals: the option count IS
-        # the rarity's rule (3..6), so there is nothing else to store.
-        self.size = len(self.options)
+        # The pack's size: the option count for a ball pack (its own ladder,
+        # 3..5) and the number of options it dealt for a marble pack.
+        self.size = len(self.options) if size is None else size
         self.amount = 0
 
     @property
@@ -509,35 +524,57 @@ class OfferPack(Modifiable):
         return self.remaining > 0 and bool(self.options)
 
 
-def roll_marble_pack(rarity):
+def roll_marble_pack(rarity, options=None, keep=None):
     """A marble pack of the given tier: its options, drawn from its own pool.
 
-    The option count and the copies come from the tier (see
-    components.MARBLE_PACK_OPTIONS / MARBLE_PACK_COPIES), and every option is a
-    type from that tier's pool. A pool shorter than the option count repeats its
-    types — what the user's own rule says ("a pack's options repeat a type when
-    that rarity's pool is short") — and the order is shuffled so a repeated type
-    does not read as a bug.
+    The copies come from the tier (see components.MARBLE_PACK_COPIES) and every
+    option is a type from that tier's pool. A pool shorter than the option count
+    repeats its types — what the user's own rule says ("a pack's options repeat a
+    type when that rarity's pool is short") — and the order is shuffled so a
+    repeated type does not read as a bug.
+
+    ``options``/``keep`` are what a BALL PACK's size says the pack deals (user
+    request: "make all marble packs the player can get from a ball pack have the
+    same number of options"): a size-4 ball pack deals marble packs of four
+    options, and a size-5 one deals five and keeps TWO marbles (its max level).
+    With neither given, the pack falls back to its own tier's option count and
+    one pick, which is what a marble pack handed out any other way deals.
     """
     pool = list(marble_pool(rarity))
-    count = marble_pack_option_count(rarity)
+    count = marble_pack_option_count(rarity) if options is None else int(options)
     copies = marble_pack_copies(rarity)
+    picks = BALL_PACK_KEEP if keep is None else int(keep)
     options = [MarbleItem(pool[index % len(pool)], copies)
                for index in range(count)]
     random.shuffle(options)
-    return OfferPack("marble", options, marble_pack_name(rarity), rarity=rarity)
+    return OfferPack("marble", options, marble_pack_name(rarity), rarity=rarity,
+                     keep=picks, size=count)
 
 
-def roll_ball_pack():
-    """The ball pack a run deals: one option per rarity, commonest first.
+def roll_ball_pack(size=None):
+    """The ball pack a run deals: one marble pack per rarity, commonest first.
 
     User request: "ball packs give 1 of 5 options, where each option is a pack
     that contains marbles of a different rarity". The options are marble packs,
     NOT opened: keeping one puts it on the board (see Game._receive_pack_item),
     and the player opens that one with S.
+
+    ``size`` is the ball pack's own ladder (3..5, see config.BALL_PACK_*): it
+    shows the first `size` rarities (so every step up adds a rarer one) and every
+    marble pack it deals offers `size` options, keeping 2 marbles at the top.
     """
-    options = [roll_marble_pack(rarity) for rarity in Rarity.ORDER]
-    return OfferPack("ball", options, "Ball pack")
+    size = int(BALL_PACK_BASE_SIZE if size is None else size)
+    size = max(BALL_PACK_MIN_SIZE, min(BALL_PACK_MAX_SIZE, size))
+    picks = (BALL_PACK_TOP_KEEP if size >= BALL_PACK_MAX_SIZE
+             else BALL_PACK_KEEP)
+    rarities = list(Rarity.ORDER)[:size]
+    options = [roll_marble_pack(rarity, options=size, keep=picks)
+               for rarity in rarities]
+    # The ball pack itself is still ONE pick — a choice of RARITY (user request:
+    # "ball packs give 1 of 5 options, where each option is a pack that contains
+    # marbles of a different rarity"). The SECOND marble is a pick from the
+    # marble pack, which is what the top of the ladder gives (see picks above).
+    return OfferPack("ball", options, "Ball pack", keep=BALL_PACK_KEEP, size=size)
 
 
 def resource_point_label(scorer):

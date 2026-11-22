@@ -191,6 +191,17 @@ class DeckMixin:
         return [item for item in self.drawable_deck_items()
                 if getattr(item, "kind", None) == "block"]
 
+    def deck_tools(self):
+        """The TOOLS waiting in the deck (what a Mime block's use draws).
+
+        A tool is an item whose kind is "tool" (see items.ToolItem). The four
+        starters are items like any other — the run's draw can deal them and the
+        ones it did not deal wait in the deck (see _stays_out_of_the_deck) — so
+        this is the pool a Mime draws from (see Game._use_mime).
+        """
+        return [item for item in self.drawable_deck_items()
+                if getattr(item, "kind", None) == "tool"]
+
     def drawable_deck_items(self):
         """The deck items a draw may deal: everything not FORGOTTEN.
 

@@ -48,7 +48,7 @@ class NamedCardCatalogueTests(GameTestCase):
                           "Ripped Card", "Cozy", "Painting", "Synthesizer",
                           "Island", "Fountain", "Intangible",
                           "Swashbuckler", "Stencil", "Claustrophobia",
-                          "Matrix", "Trash Can"])
+                          "Matrix", "Trash Can", "Attrition", "Connoisseur"])
         for value in components.NAMED_CARD_ORDER:
             with self.subTest(card=main.Card.name(value)):
                 # A whole card: in the catalogue (so the shop offers it and the
@@ -71,10 +71,10 @@ class NamedCardCatalogueTests(GameTestCase):
         self.assertEqual(starts, {"Joker", "Pillar", "Banker", "Glitch",
                                   "Ripped Card", "Cozy", "Painting",
                                   "Synthesizer", "Swashbuckler", "Stencil",
-                                  "Claustrophobia"})
+                                  "Claustrophobia", "Connoisseur"})
         self.assertEqual(ends, {"Explorer", "Astronaut", "Plane", "Skater",
                                 "Fountain", "Island", "Intangible", "Matrix",
-                                "Trash Can"})
+                                "Trash Can", "Attrition"})
         self.assertEqual([name for name, phase in phases.items()
                           if phase == "fragile"], ["Wrecking Ball"])
         # A card that is not named has no start/end/fragile phase at all: the
@@ -122,6 +122,15 @@ class NamedCardCatalogueTests(GameTestCase):
             "Trash Can": ("end", main.Scorer.CHIPS_ADD,
                           main.MAGNITUDES.TRASH_CAN_CHIPS
                           / main.MAGNITUDES.CHIPS_PER_UNIT, "items_discarded"),
+            # The two measured cards that reach the MARBLES: Attrition pays its
+            # mult magnitude over the standard +4 mult unit, and Connoisseur its
+            # xMult magnitude over the standard +0.25 xMult unit.
+            "Attrition": ("end", main.Scorer.MULT_ADD,
+                          main.MAGNITUDES.ATTRITION_MULT
+                          / main.MAGNITUDES.MULT_PER_UNIT, "marbles_spent"),
+            "Connoisseur": ("start", main.Scorer.MULT_MUL,
+                            main.MAGNITUDES.CONNOISSEUR_XMULT
+                            / main.MAGNITUDES.XMULT_PER_UNIT, "marble_rarities"),
         }
         for value in components.NAMED_CARD_ORDER:
             meta = components.named_card_meta(value)
@@ -155,7 +164,7 @@ class NamedCardCatalogueTests(GameTestCase):
         # tiers arrive later: Swashbuckler ($42) is Rare, Stencil ($46) is Epic
         # and Claustrophobia ($40) is the second Rare.
         self.assertEqual(tiers[components.Rarity.COMMON], 13)
-        self.assertEqual(tiers[components.Rarity.UNUSUAL], 5)
+        self.assertEqual(tiers[components.Rarity.UNUSUAL], 6)
         self.assertEqual(tiers[components.Rarity.RARE], 2)
         self.assertEqual({main.Card.rarity(v) for v in
                           (main.Card.EXPLORER, main.Card.SKATER,
@@ -174,7 +183,7 @@ class NamedCardCatalogueTests(GameTestCase):
             self.assertGreater(art.get_bounding_rect().width, 0,
                                main.Card.name(value))
             drawings.add(pygame.image.tobytes(art, "RGBA"))
-        self.assertEqual(len(drawings), 21)
+        self.assertEqual(len(drawings), 23)
 
 class TrashCanTests(GameTestCase):
     """The Trash Can: +20 chips at the end of the run per item discarded this run.

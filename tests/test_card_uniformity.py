@@ -70,6 +70,9 @@ class CardKeywordTests(GameTestCase):
         self.assertEqual(main.Keyword.of(item), (main.Keyword.REUSABLE,))
 
     def test_a_tool_still_reads_its_verbs_and_which_way_it_goes(self):
+        # Every tool's text LEADS with its verbs; the ones that state their fate
+        # add the word, and the silent ones (see Tool.SILENT) say it in their own
+        # description instead.
         for value in _tools():
             with self.subTest(tool=main.Tool.name(value)):
                 item = main.ToolItem(value, main.Tool.PRICES.get(value, 0))
@@ -77,7 +80,10 @@ class CardKeywordTests(GameTestCase):
                 verbs = [main.Keyword.for_verb(verb)
                          for verb in main.Tool.verbs(value)]
                 self.assertEqual(list(words[:len(verbs)]), verbs)
-                if main.Tool.opens_structures(value) or main.Tool.modifies(value):
+                if not main.Tool.states_fate(value):
+                    self.assertNotIn(main.Keyword.REUSABLE, words)
+                    self.assertNotIn(main.Keyword.CONSUME, words)
+                elif main.Tool.opens_structures(value) or main.Tool.modifies(value):
                     self.assertIn(
                         main.Keyword.REUSABLE if not main.Tool.consumes(value)
                         else main.Keyword.CONSUME, words)
@@ -113,40 +119,62 @@ class CardInfoBoxTests(GameTestCase):
         item = main.CardItem(main.Card.JOKER, 24)
         rows = self._rows(item)
         self.assertEqual(rows["Keywords"], "unplayable")
-        self.assertIn("Cannot be used", rows["Passive"])
-        self.assertIn("start of every run", rows["Timing"])
+        # The word's RULE is no longer a row of its own: the box lists the
+        # words, and each one says its rule when the player hovers it (user
+        # request: "show the description of a keyword when the player hovers
+        # over that keyword in the item's info pop-up").
+        self.assertNotIn("Passive", rows)
+        self.assertIn("Cannot be used",
+                      main.Keyword.description(main.Keyword.UNPLAYABLE))
+        # WHEN it fires and WHAT it does, as one pair (user request: "format them
+        # in the following way: ([trigger] -> [effect])").
+        self.assertEqual(rows["Triggers"], "(start -> adds 4 mult)")
 
     def test_every_whole_card_says_when_it_acts(self):
-        # Nothing a card does is left to the word "card" to imply: a measured
-        # card fires at the start or the end of a run (or on a fragile break), a
-        # match-group card fires on a collision, and every other whole card is
-        # always on.
+        # Nothing a card does is left to the word "card" to imply: every whole
+        # card wears a (trigger -> effect) pair, its trigger taken from the
+        # card's own row — start/end/break for a measured card, collision for a
+        # match-group card, always for the rest — and its effect being the card's
+        # own text without that timing clause.
         for value in _whole_cards():
             with self.subTest(card=main.Card.name(value)):
-                rows = self._rows(main.CardItem(value,
-                                                main.Card.PRICES.get(value, 20)))
-                self.assertIn("Timing", rows)
-                self.assertTrue(rows["Timing"])
-                self.assertNotIn("action", rows["Timing"].lower())
-        self.assertIn("collides", self._rows(
-            main.CardItem(main.match_group_card(main.MATCH_GROUPS[0],
-                                                main.CARD_SCORERS[0]), 20)
-        )["Timing"])
+                item = main.CardItem(value, main.Card.PRICES.get(value, 20))
+                rows = self._rows(item)
+                self.assertIn("Triggers", rows)
+                pair = rows["Triggers"]
+                self.assertTrue(pair.startswith("(") and pair.endswith(")"), pair)
+                trigger, effect = pair[1:-1].split(" -> ", 1)
+                self.assertIn(trigger, main.Trigger.NAMES.values())
+                self.assertEqual(trigger, main.Trigger.name(main.Trigger.of(item)))
+                self.assertTrue(effect)
+        # A match-group card fires on a collision, and its pair says so.
+        group_card = main.CardItem(
+            main.match_group_card(main.MATCH_GROUPS[0], main.CARD_SCORERS[0]), 20)
+        self.assertTrue(self._rows(group_card)["Triggers"].startswith("(collision -> "))
 
     def test_an_action_states_what_using_it_costs_it(self):
         rows = self._rows(main.ActionItem(main.Action.EYEBALL, 28))
         self.assertEqual(rows["Keywords"], "consume")
-        self.assertIn("Destroyed", rows["Consume"])
-        # The energy it asks for is the contract's business; the card spending
-        # ITSELF is the keyword's, so the contract does not say it again.
-        self.assertIn("Costs 1 energy.", rows["Ability - Apply"])
-        self.assertNotIn("the action itself", rows["Ability - Apply"])
+        # The rule of "consume" is the word's own, shown when the word is
+        # hovered; the box no longer prints it under the row.
+        self.assertNotIn("Consume", rows)
+        self.assertIn("Destroyed", main.Keyword.description(main.Keyword.CONSUME))
+        # The row says WHAT S DOES and nothing more: the energy it asks for is
+        # the info box's corner box (user request: "remove redundant parts of
+        # the info pop-up about the item's energy or targets").
+        self.assertEqual(rows["Ability - Apply"],
+                         f"{main.Ability.usage(main.Ability.APPLY)}.")
+        self.assertNotIn("energy", rows["Ability - Apply"])
 
-    def test_a_tool_states_its_keywords_energy_and_contract(self):
+    def test_a_tool_states_its_keywords_and_what_s_does(self):
         rows = self._rows(main.ToolItem(main.Tool.SHOVEL, 0))
         self.assertEqual(rows["Keywords"], "dig, reusable")
+        # The ENERGY row is what the run has left, not what a use costs: the
+        # cost is the corner box (see ui.info_badges).
         self.assertIn("Energy", rows)
-        self.assertIn("Costs 1 energy.", rows["Ability - Open"])
+        self.assertEqual(rows["Energy"], f"{self.game.energy} left this run")
+        self.assertEqual(rows["Ability - Open"],
+                         f"{main.Ability.usage(main.Ability.OPEN)}.")
 
     def test_every_card_in_the_box_wears_a_face(self):
         # The mini face at the top of the box was a card's and an action's; a
@@ -172,12 +200,16 @@ class CardInfoBoxTests(GameTestCase):
                     self.assertNotIn("this action", text)
                     self.assertNotIn("an action", text)
 
-    def test_the_ability_cost_is_the_energy_alone(self):
-        # What a used card spends of itself is its keyword ("consume"), so the
-        # table's own cost for applying a card is nothing.
-        self.assertEqual(main.Ability.COSTS[main.Ability.APPLY], "nothing")
-        self.assertEqual(main.Ability.contract(main.Ability.APPLY, 1),
-                         "Needs 1 target. Costs nothing.")
+    def test_the_ability_row_carries_no_cost_or_count(self):
+        # What a used card spends of itself is its keyword ("consume"), the
+        # energy is the corner box, and the target count is the one beside it —
+        # so the row is the usage line alone.
+        self.assertEqual(main.Ability.usage(main.Ability.APPLY),
+                         "Use it on its target with S")
+        rows = dict(self.game._describe_item(
+            main.ActionItem(main.Action.EYEBALL, 28)))
+        self.assertNotIn("Needs", rows["Ability - Apply"])
+        self.assertNotIn("Costs", rows["Ability - Apply"])
 
 
 class CodexHoverTests(GameTestCase):

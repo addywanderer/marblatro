@@ -18,8 +18,8 @@ class AbilityTableTests(GameTestCase):
             with self.subTest(ability=main.Ability.name(ability)):
                 self.assertTrue(main.Ability.name(ability))
                 self.assertIn(ability, main.Ability.NEEDS)
-                self.assertIn(ability, main.Ability.COSTS)
-                self.assertTrue(main.Ability.cost_text(ability))
+                self.assertIn(ability, main.Ability.USAGE)
+                self.assertTrue(main.Ability.usage(ability))
                 # Every row names a Game method, and that method exists.
                 handler = main.Ability.handler(ability)
                 self.assertTrue(handler)
@@ -28,27 +28,26 @@ class AbilityTableTests(GameTestCase):
     def test_the_order_covers_every_ability_exactly_once(self):
         rows = [main.Ability.OPEN, main.Ability.APPLY,
                 main.Ability.OPEN_PACK, main.Ability.DISCARD,
-                main.Ability.MODIFY]
+                main.Ability.MODIFY, main.Ability.DRAW_TOOL]
         self.assertEqual(sorted(main.Ability.ORDER), sorted(rows))
         self.assertEqual(len(set(main.Ability.ORDER)), len(main.Ability.ORDER))
 
-    def test_the_contract_reads_as_needs_then_cost(self):
-        self.assertEqual(main.Ability.contract(main.Ability.OPEN),
-                         "Needs 1 structure. Costs 1 energy.")
-        self.assertEqual(main.Ability.contract(main.Ability.DISCARD),
-                         "Needs 1 other item. "
-                         "Costs this item and the one with it.")
-        # A pack needs no target, so its line is the cost alone (never a
-        # dangling "Needs .").
-        self.assertEqual(main.Ability.contract(main.Ability.OPEN_PACK),
-                         "Costs nothing.")
-        # An action's own count is what the grammar prints. What a used card
-        # spends of ITSELF is its own keyword now ("consume"), so the contract
-        # names no cost of its own (user request: "make all cards homogenous").
-        self.assertEqual(main.Ability.contract(main.Ability.APPLY, 2),
-                         "Needs 2 targets. Costs nothing.")
-        self.assertEqual(main.Ability.contract(main.Ability.APPLY, 1),
-                         "Needs 1 target. Costs nothing.")
+    def test_the_usage_line_says_what_s_does_and_no_numbers(self):
+        # The numbers are the info box's corner boxes now (user request: "remove
+        # redundant parts of the info pop-up about the item's energy or
+        # targets"), so the row says the one thing they cannot: what the key is
+        # for, with no count and no cost in it.
+        for ability in main.Ability.ORDER:
+            with self.subTest(ability=main.Ability.name(ability)):
+                text = main.Ability.usage(ability)
+                self.assertTrue(text)
+                self.assertIn("S", text)
+                for number in ("1", "2", "energy", "targets", "Needs", "Costs"):
+                    self.assertNotIn(number, text)
+        self.assertEqual(main.Ability.usage(main.Ability.OPEN),
+                         "Use it on a structure with S")
+        self.assertEqual(main.Ability.usage(main.Ability.OPEN_PACK),
+                         "Open it with S")
 
     def test_every_ability_is_reachable_from_some_item(self):
         # A row nothing can fire would be dead data: the derivation must reach
@@ -60,11 +59,22 @@ class AbilityTableTests(GameTestCase):
             main.Ability.OPEN_PACK: self._pack(),
             main.Ability.DISCARD: self._wasteful_block(),
             main.Ability.MODIFY: main.ToolItem(main.Tool.VODKA),
+            main.Ability.DRAW_TOOL: self._mime_block(),
         }
         self.assertEqual(sorted(samples), sorted(main.Ability.ORDER))
         for ability, item in samples.items():
             with self.subTest(ability=main.Ability.name(ability)):
                 self.assertEqual(main.Ability.of(item), ability)
+
+    def test_only_the_mime_ability_costs_energy_of_its_own(self):
+        # A tool's and an action's energy is their own table's; the ability
+        # table only prices the uses their KIND never charges for.
+        self.assertEqual(main.Ability.energy(main.Ability.DRAW_TOOL), 1)
+        for ability in main.Ability.ORDER:
+            if ability == main.Ability.DRAW_TOOL:
+                continue
+            self.assertEqual(main.Ability.energy(ability), 0,
+                             main.Ability.name(ability))
 
     # --- the items every test needs ---------------------------------------
 
@@ -80,6 +90,13 @@ class AbilityTableTests(GameTestCase):
     def _wasteful_block(self):
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.WASTEFUL,
                                main.Scorer.CHIPS_ADD, 0, 30, "Wasteful Rect")
+        self.game.toolbox.add(block)
+        self.game.ensure_board_cells()
+        return block
+
+    def _mime_block(self):
+        block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.MIME,
+                               main.Scorer.NONE, 0, 42, "Mime Rect")
         self.game.toolbox.add(block)
         self.game.ensure_board_cells()
         return block
@@ -179,16 +196,18 @@ class AbilitySidebarTests(GameTestCase):
                     if getattr(item, "kind", None) == "tool")
         rows = self._rows(tool)
         self.assertEqual(rows["Ability - Open"],
-                         "Needs 1 structure. Costs 1 energy. "
-                         "Press S to use it.")
+                         f"{main.Ability.usage(main.Ability.OPEN)}.")
+        # ...with no numbers in it: the targets and the energy are the info
+        # box's corner boxes (user request: "remove redundant parts of the info
+        # pop-up about the item's energy or targets").
+        self.assertNotIn("energy", rows["Ability - Open"])
+        self.assertNotIn("structure.", rows["Ability - Open"])
 
     def test_a_wasteful_block_reports_the_discard_ability(self):
         block = main.Block(0, 0, effects=[main.Effect.WASTEFUL])
         rows = self._rows(block)
         self.assertEqual(rows["Ability - Discard"],
-                         "Needs 1 other item. "
-                         "Costs this item and the one with it. "
-                         "Press S to use it.")
+                         f"{main.Ability.usage(main.Ability.DISCARD)}.")
 
     def test_a_plain_block_has_no_ability_row(self):
         labels = [label for label, _ in self.game._describe_item(main.Block(0, 0))]

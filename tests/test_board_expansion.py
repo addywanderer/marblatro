@@ -411,8 +411,14 @@ class DynamiteTests(GameTestCase):
         action = self._dynamite()
         rows = dict(self.game._describe_item(action))
         ability = rows["Ability - Apply"]
-        self.assertIn("no target, or 1 structure", ability)
-        self.assertIn("2 energy", ability)
+        # The row is what S does; the two modes of its target and its cost are
+        # the corner boxes (user request: "remove redundant parts of the info
+        # pop-up about the item's energy or targets").
+        self.assertEqual(ability, f"{main.Ability.usage(main.Ability.APPLY)}.")
+        badges = dict(main.ui.info_badges(self.game, action))
+        self.assertEqual(badges["targets"], "0-1")
+        self.assertEqual(badges["energy"],
+                         f"{main.Action.energy(main.Action.DYNAMITE):g}")
         hint = self.game._action_hint(action, "board")
         self.assertIn("nothing selected", hint)
         self.assertIn("dig or reveal", hint)

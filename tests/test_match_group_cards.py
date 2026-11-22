@@ -186,15 +186,16 @@ class MatchGroupRarityTests(GameTestCase):
                             main.match_group_for_shape(main.Shape.SLOPE)))
 
     def test_every_group_is_offered_as_often_as_any_other(self):
-        # Every group holds exactly one entry per scorer in its tier's pool (see
-        # main.card_offer_entries: the tier is drawn first, then a card FLAT
-        # inside it), so no group is rarer than any other and no scorer can tilt
-        # it. The pool itself is the exact answer; the draw is measured too, but
+        # Every group holds exactly one entry in the pool and every one of them
+        # is Common (see main.card_offer_entries), so they all carry the same
+        # weight: no group is rarer than any other and no scorer can tilt it.
+        # The pool itself is the exact answer; the draw is measured too, but
         # with a sample big enough that the sampling noise cannot flake.
-        common = main.card_offer_entries(components.Rarity.COMMON)
+        pool = main.card_offer_entries()
         for group in components.MATCH_GROUPS:
-            self.assertEqual(common.count(group), 1,
+            self.assertEqual(pool.count(group), 1,
                              components.match_group_label(group))
+            self.assertEqual(main.Card.rarity(group), components.Rarity.COMMON)
         random.seed(4242)
         counts = collections.Counter()
         for _ in range(60000):
@@ -219,22 +220,18 @@ class MatchGroupRarityTests(GameTestCase):
                                 for scorer in components.CARD_SCORERS})
 
     def test_the_offer_pool_is_the_whole_cards_plus_the_groups(self):
-        # The pool is still the whole cards plus the groups, but the draw picks
-        # a TIER first (see Rarity.WEIGHTS and main.card_offer_entries) and a
-        # card inside that tier second, so the whole cards' share is each tier's
-        # weighted share times the fraction of that tier's entries that are
-        # whole cards.
+        # The pool is the whole cards plus the groups, and every entry carries
+        # its own tier's weight (see rarity_weighted_choice), so the whole
+        # cards' share is their weight over the pool's.
         random.seed(11)
         draws = [main.random_card_option_value() for _ in range(3000)]
         whole = sum(1 for value in draws if value in main.Card.ORDER)
-        weights = [components.Rarity.weight(tier)
-                   for tier in components.Rarity.ORDER]
-        total = sum(weights)
-        share = 0.0
-        for tier, weight in zip(components.Rarity.ORDER, weights):
-            entries = main.card_offer_entries(tier)
-            whole_entries = [entry for entry in entries if entry in main.Card.ORDER]
-            share += weight / total * len(whole_entries) / len(entries)
+        weight_of = (lambda entry: components.Rarity.weight(
+            main.Card.rarity(entry)))
+        pool = main.card_offer_entries()
+        share = (sum(weight_of(entry) for entry in pool
+                     if entry in main.Card.ORDER)
+                 / sum(weight_of(entry) for entry in pool))
         self.assertAlmostEqual(whole / len(draws), share, delta=0.03)
         # ...and each of a group's scorer variants is offered a fraction as often
         # as the group is, because the scorer is drawn after the group.

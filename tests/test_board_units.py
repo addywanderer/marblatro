@@ -590,13 +590,79 @@ class BoardTests(unittest.TestCase):
         cell = self._start_cell()
         self.assertEqual(g.screen.get_at(self._cell_center(*cell))[:3],
                          main.MARBLE_BOX_COLOR)
-        # The grid overlay stays across locked squares so the player can see
-        # the unit boundaries: a grid line between two locked squares of the
-        # margin left of the region is the thin grid-line color.
-        line_x = main.MARBLE_BOX_COORDS[0] + 1 * main.GRID_SIZE
+        # The grid overlay covers the PLAYABLE region only (user request:
+        # "remove grid lines that are between locked board squares"): a line
+        # inside the region is the board's own faint line colour, while the
+        # margin left of the region — locked squares all the way out — is one
+        # unbroken stretch of void with no grid on it at all.
+        cell = self._start_cell()
+        line_x = main.MARBLE_BOX_COORDS[0] + (cell[0] + 1) * main.GRID_SIZE
         self.assertEqual(g.screen.get_at((line_x,
                                           self._cell_center(*cell)[1]))[:3],
-                         (30, 30, 30))
+                         main.ui.grid_line_color(g))
+        void_line_x = main.MARBLE_BOX_COORDS[0] + 1 * main.GRID_SIZE
+        self.assertEqual(g.screen.get_at((void_line_x,
+                                          self._cell_center(*cell)[1]))[:3],
+                         main.BG_COLOR)
+
+    def test_the_grid_stops_at_the_playable_region(self):
+        # The rule behind the request: a line is drawn when at least one of the
+        # two squares it separates is BOARD, and not when both are locked. So the
+        # region keeps every square it owns (its own outer edge included) while
+        # the void around it has no grid at all.
+        g = self._start_locked_game()
+        main.ui.draw_board(g)
+        cell_x, cell_y = self._start_cell()
+        cy = self._cell_center(cell_x, cell_y)[1]
+        x0 = main.MARBLE_BOX_COORDS[0]
+        line = main.ui.grid_line_color(g)
+
+        # (From column 1: column 0's left edge is the window's own frame.)
+        for gx in range(1, cell_x):
+            with self.subTest(column=gx):
+                self.assertEqual(
+                    g.screen.get_at((x0 + gx * main.GRID_SIZE, cy))[:3],
+                    main.BG_COLOR)
+        # The region's own left edge is one of the lines kept: the void stops
+        # there, and the square beside it is board.
+        self.assertEqual(
+            g.screen.get_at((x0 + cell_x * main.GRID_SIZE, cy))[:3], line)
+        # ...and so is every line inside the region.
+        self.assertEqual(
+            g.screen.get_at((x0 + (cell_x + 1) * main.GRID_SIZE, cy))[:3], line)
+        row = self._cell_center(cell_x, cell_y)[0]
+        self.assertEqual(
+            g.screen.get_at((row,
+                             main.MARBLE_BOX_COORDS[1]
+                             + (cell_y + 1) * main.GRID_SIZE))[:3], line)
+
+    def test_the_grid_lines_are_faint(self):
+        # User request: "make the grid lines more faint". The line is the board's
+        # own fill, barely darkened, instead of the near-black it used to be —
+        # and it is still darker than the board, so it reads as a line at all.
+        g = self._start_locked_game()
+        fill = main.MARBLE_BOX_COLOR
+        line = main.ui.grid_line_color(g)
+        self.assertEqual(line, main.ui.grid_line_color(g))
+        self.assertLess(sum(line), sum(fill))
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(line, fill)), 60)
+        self.assertGreater(main.ui.GRID_LINE_FADE, 0.0)
+        self.assertLess(main.ui.GRID_LINE_FADE, 0.5)
+        # A trial tints the board, and the grid follows it rather than staying a
+        # fixed colour that would then read as too dark (or too light).
+        g.trials_enabled = True
+        g.current_trial = main.Trial.CRUMBLING
+        tint = components.Trial.panel_color(main.Trial.CRUMBLING)
+        self.assertEqual(main.ui.grid_line_color(g),
+                         main.ui._shade(tint, 1.0 - main.ui.GRID_LINE_FADE))
+        # ...and it is the colour really painted.
+        g.trials_enabled = False
+        main.ui.draw_board(g)
+        cell_x, cell_y = self._start_cell()
+        self.assertEqual(
+            g.screen.get_at((main.MARBLE_BOX_COORDS[0]
+                             + (cell_x + 1) * main.GRID_SIZE,
+                             self._cell_center(cell_x, cell_y)[1]))[:3], line)
 
     def test_locked_squares_wear_the_backgrounds_pattern(self):
         # A locked square is not board — it is the void the board floats in — so
@@ -664,15 +730,15 @@ class BoardTests(unittest.TestCase):
                     self.assertEqual(g.screen.get_at(inside)[:3],
                                      main.MARBLE_BOX_COLOR, (gx, gy))
         self.assertGreater(checked, 0)
-        # The overlay across the locked squares themselves stays thin: two
-        # squares away from the playable region only the line's own pixel is
-        # dark, and its neighbours are still the void colour (sampled mid-cell
-        # so the perpendicular grid line is not in the way).
+        # The void itself has no grid at all: two squares away from the playable
+        # region there is no dark pixel where the thin line used to run, not
+        # even its own column (user request: "remove grid lines that are between
+        # locked board squares").
         far_x = x0 + 1 * main.GRID_SIZE
         far_y = y0 + main.GRID_SIZE + 5
-        self.assertEqual(g.screen.get_at((far_x, far_y))[:3], border)
-        self.assertEqual(g.screen.get_at((far_x - 1, far_y))[:3], main.BG_COLOR)
-        self.assertEqual(g.screen.get_at((far_x + 1, far_y))[:3], main.BG_COLOR)
+        for dx in (-2, -1, 0, 1, 2):
+            self.assertEqual(g.screen.get_at((far_x + dx, far_y))[:3],
+                             main.BG_COLOR, dx)
 
     def test_the_locked_boundarys_corners_are_filled(self):
         # Each band runs a full border width past both ends, so the outline's

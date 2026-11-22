@@ -60,7 +60,8 @@ class CollectionCoverageTests(GameTestCase):
     def test_every_kind_of_item_has_a_section_of_its_own(self):
         kinds = self._values_by_kind()
         for kind in ("card", "match_group", "action", "shape", "effect",
-                     "scorer", "tool", "passive", "structure", "pack", "trial"):
+                     "scorer", "tool", "passive", "structure", "pack", "marble",
+                     "trial"):
             with self.subTest(kind=kind):
                 self.assertIn(kind, kinds, "this kind can never be seen")
 
@@ -196,7 +197,8 @@ class CollectionCoverageTests(GameTestCase):
         # is the ONLY way the packs section can be filled in play.
         self.assertFalse(collection.is_pack_discovered(main.Pack.PART))
 
-        self.game._adopt_reward(self.game._structure_reward("pack", main.Pack.PART))
+        self.game._adopt_rewards(
+            self.game._structure_rewards("pack", main.Pack.PART))
 
         self.assertTrue(collection.is_pack_discovered(main.Pack.PART))
 
@@ -218,7 +220,8 @@ class CollectionCoverageTests(GameTestCase):
         value = main.Action.EXPANSION
         self.assertFalse(collection.is_action_discovered(value))
 
-        self.game._adopt_reward(self.game._structure_reward("action", value))
+        self.game._adopt_rewards(
+            self.game._structure_rewards("action", value))
 
         self.assertTrue(collection.is_action_discovered(value))
 
@@ -254,8 +257,10 @@ class CollectionCoverageTests(GameTestCase):
         self.game._grant_random_component()
         granted = self.game.toolbox.items[-1]
         part = (granted.kind, granted.value)
-        self.game._adopt_reward(self.game._structure_reward("pack", main.Pack.PART))
-        self.game._adopt_reward(self.game._structure_reward("action", main.Action.EXPANSION))
+        self.game._adopt_rewards(
+            self.game._structure_rewards("pack", main.Pack.PART))
+        self.game._adopt_rewards(
+            self.game._structure_rewards("action", main.Action.EXPANSION))
         self.game._clear_toolbox_selection()
         self.game.selection = []
         self.game._assemble_block()
@@ -276,6 +281,8 @@ class CollectionCoverageTests(GameTestCase):
             self.assertTrue(collection.is_passive_discovered(value))
         for value in main.Structure.ORDER:
             self.assertTrue(collection.is_structure_discovered(value))
+        for value in main.MarbleType.ORDER:
+            self.assertTrue(collection.is_marble_discovered(value))
 
     # --- the screen ----------------------------------------------------------
 
@@ -286,14 +293,158 @@ class CollectionCoverageTests(GameTestCase):
         self.assertGreater(len(self._entries()), 200)
 
 
+class MarbleCodexTests(GameTestCase):
+    """The marbles a run is rolled with, one codex entry per TYPE.
+
+    User request: "add marbles to the collection." A marble is a pack's
+    contents rather than a thing the shelf sells, so it is revealed by HOLDING
+    one: every door a marble arrives through (a marble pack, the Marble Bag, a
+    loaded save) ends in Game.sync_marble_box, which is the tray's one writer
+    (see Game._discover_tray_marbles). The three plain Vanillas every save is
+    dealt are known from the first game, like a starter tool.
+    """
+
+    def _marbles(self):
+        return [entry for entry in self.game._collection_entries()
+                if entry[0] == "marble"]
+
+    def _marble(self, value):
+        return next(entry for entry in self._marbles() if entry[1] == value)
+
+    def test_every_marble_is_listed_once(self):
+        listed = [entry[1] for entry in self._marbles()]
+        self.assertEqual(listed, list(main.MarbleType.ORDER))
+
+    def test_an_unseen_marble_says_question_marks(self):
+        entry = self._marble(main.MarbleType.BOULDER)
+        self.assertEqual(entry[2], "???")
+        self.assertEqual(entry[3], "???")
+        self.assertFalse(entry[5])
+
+    def test_the_plain_marble_is_known_from_the_first_game(self):
+        # Every save is dealt MARBLE_START_COUNT plain Vanillas, so the codex
+        # can never hold that one back as a discovery.
+        self.assertIn(main.MarbleType.VANILLA,
+                      collection.ALWAYS_DISCOVERED_MARBLES)
+        self.assertTrue(collection.is_marble_discovered(main.MarbleType.VANILLA))
+        self.assertFalse(collection.is_marble_discovered(main.MarbleType.BOULDER))
+
+    def test_keeping_a_marble_from_a_pack_reveals_it(self):
+        value = main.MarbleType.PING_PONG
+        option = main.MarbleItem(value, 2)
+        self.assertFalse(collection.is_marble_discovered(value))
+
+        kept, _message = self.game._receive_pack_item(option)
+
+        self.assertTrue(kept)
+        self.assertIn(value, self.game.marbles_owned)
+        self.assertTrue(collection.is_marble_discovered(value))
+        self.assertTrue(any(popup.title == "New marble"
+                            and popup.description == main.MarbleType.name(value)
+                            for popup in self.game.popups))
+
+    def test_a_marble_kept_twice_only_pops_once(self):
+        option = main.MarbleItem(main.MarbleType.GUM_BALL, 1)
+        self.game._receive_pack_item(option)
+        self.game.popups = []
+
+        self.game._receive_pack_item(main.MarbleItem(main.MarbleType.GUM_BALL, 1))
+
+        self.assertFalse(any(popup.title == "New marble"
+                             for popup in self.game.popups))
+
+    def test_a_tray_that_was_loaded_reveals_what_it_holds(self):
+        # A save made before marbles were in the codex still reveals them: a
+        # load ends in sync_marble_box (see save_system), the tray's one door.
+        self.game.marbles_owned = [main.MarbleType.GLASS_BALL]
+
+        self.game.sync_marble_box()
+
+        self.assertTrue(collection.is_marble_discovered(
+            main.MarbleType.GLASS_BALL))
+
+    def test_the_marble_in_the_hole_is_a_marble_that_is_held(self):
+        # A rolled marble has left the tray for the hole, but the player still
+        # owns it (see the tray + hole + spent invariant), so it is revealed.
+        self.game.marbles_owned = []
+        self.game.hole_marble = main.MarbleType.GHOST_BALL
+
+        self.game.sync_marble_box()
+
+        self.assertTrue(collection.is_marble_discovered(
+            main.MarbleType.GHOST_BALL))
+
+    def test_a_marble_discovery_survives_a_reload(self):
+        self.game._receive_pack_item(main.MarbleItem(main.MarbleType.SUPER_BALL, 1))
+
+        collection.reset()          # the next game reads the file again
+
+        self.assertTrue(collection.is_marble_discovered(main.MarbleType.SUPER_BALL))
+
+    def test_a_marble_entry_wears_its_tier_and_says_where_it_comes_from(self):
+        value = main.MarbleType.RUBBER_BALL
+        collection.discover_marble(value)
+        entry = self._marble(value)
+        _kind, _value, name, desc, has_icon, discovered = entry
+        self.assertTrue(discovered)
+        self.assertTrue(has_icon)
+        self.assertEqual(name, main.MarbleType.name(value))
+        self.assertEqual(desc, main.MarbleType.description(value))
+        # Its family is the PACK it comes out of, and its tier is the ladder's.
+        self.assertEqual(main.ui.collection_entry_group("marble"), main.Group.PACK)
+        rarity = main.marble_rarity(value)
+        self.assertEqual(main.Rarity.of_kind("marble", value), rarity)
+        # ...and its info box is the marble's own: what it rolls like, the tier
+        # whose pack deals it, and how many copies that pack hands over.
+        item = self.game._collection_entry_item(entry)
+        self.assertEqual(getattr(item, "kind", None), "marble")
+        rows = dict(self.game._describe_item(item))
+        self.assertEqual(rows[f"Marble - {name}"],
+                         main.MarbleType.description(value))
+        self.assertIn(main.Rarity.name(rarity), rows["Tier"])
+        self.assertIn(f"{main.marble_pack_copies(rarity)} per pick", rows["Copies"])
+
+    def test_a_marble_cell_is_a_hover_target(self):
+        # Hovering the cell shows the marble's own info box: the hit test finds
+        # the entry and the entry builds the item (see ui.draw_collection).
+        entries = self.game._collection_entries()
+        index = next(i for i, entry in enumerate(entries) if entry[0] == "marble")
+        rect = main.ui.collection_entry_rect(index)
+        self.game.collection_scroll = max(0, rect.top - 300)
+        rect.y -= self.game.collection_scroll
+
+        entry = self.game.collection_entry_at(rect.center)
+
+        self.assertIsNotNone(entry)
+        self.assertEqual((entry[0], entry[1]), ("marble", entries[index][1]))
+        self.assertEqual(getattr(self.game._collection_entry_item(entry), "kind", None),
+                         "marble")
+
+    def test_a_marble_cell_draws_its_own_sphere(self):
+        # Every marble's cell is a sphere of its own (its type's art) on its
+        # tier's colour (see ui.draw_collection_icon), so no two read alike.
+        rect = pygame.Rect(10, 10, main.GRID_SIZE, main.GRID_SIZE)
+        pictures = {}
+        for value in main.MarbleType.ORDER:
+            with self.subTest(marble=main.MarbleType.name(value)):
+                self.game.screen.fill((0, 0, 0))
+                main.ui.draw_collection_icon(self.game, "marble", value, rect)
+                picture = pygame.image.tostring(
+                    self.game.screen.subsurface(rect).copy(), "RGBA")
+                pictures.setdefault(picture, []).append(value)
+        duplicates = [values for values in pictures.values() if len(values) > 1]
+        self.assertEqual(duplicates, [], "two marbles share one picture")
+
+
 class CollectionGroupBoxTests(GameTestCase):
     """Every codex cell says which GROUP its entry is in, and says it short.
 
     User request: "add a box in each entry of the collection that shows which
     group that item is in (without the group's description)." The box lives in
     the cell's bottom corner and carries the family's name ALONE
-    (ui.draw_collection_group) — the info box's badge prints the family's line
-    under that name (ui._draw_group_badge), and a cell has no room for it.
+    (ui.draw_collection_group) — the info box's badge names the family and hands
+    out what it is for on hover (ui._draw_group_badge), and a cell is no hover
+    target.
     """
 
     def _index_of(self, kind, value):
@@ -336,12 +487,13 @@ class CollectionGroupBoxTests(GameTestCase):
 
         box = self._drawn_box(cell, group)
 
-        # Only the name fits: the box is shorter than the info box's badge needs
-        # just to write the name, before it starts on the family's line.
+        # Only the name fits: the cell's box is no taller than the info box's
+        # badge needs just to write the name.
         self.assertEqual(box.height, main.ui.COLLECTION_GROUP_H)
-        self.assertLess(box.height, main.ui.group_badge_height(("CARDS", [])))
+        self.assertLessEqual(box.height,
+                             main.ui.group_badge_height("CARDS"))
         # ...and what it drew is the name in the family's colour, with none of
-        # the grey the description under it would have been drawn in.
+        # the grey a description would have been drawn in.
         colour = main.Group.color(group)
         inside = [(x, y) for x in range(box.left + 2, box.right - 2)
                   for y in range(box.top + 2, box.bottom - 2)]

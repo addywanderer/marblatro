@@ -163,6 +163,11 @@ RUN_BASE_MULT = 4
 # better (no par time).
 TIME_IDEAL = 2.0  # ideal time for max time contribution
 TIME_SCALE = 50.0  # leniency on how close time can be for more exponent effect
+# How much of the quadratic overshoot PAST the ideal time a run has to pay: the
+# time factor is 1 - TIME_PENALTY_SHARE * (run_time - ideal) ** 2 / TIME_SCALE,
+# so the share is the penalty's own dial (user request: "halve the penalty for
+# having time longer than the threshold" — it was 1.0, i.e. the bare curve).
+TIME_PENALTY_SHARE = 0.5
 DISTANCE_SCALE = 5000.0  # px traveled that count as a 1/2 distance contribution
 UNIQUE_SCALE = 20  # unique shape/effect/scorer types for a 1/2 uniqueness contribution
 CASH_SCALE = 25
@@ -215,9 +220,11 @@ SHOP_MESSAGE_DURATION = 90  # Frames a shop purchase message stays visible
 # or quits, so a long session could lose everything since the last one.
 AUTOSAVE_INTERVAL = 30.0
 # The offer row's old slot layout: SHOP_ITEM_SLOTS structures plus
-# SHOP_PACK_SLOTS item packs. The shelf deals NOTHING now (structures are part of
-# the level and the per-run packs are gone -- see Shop.refresh), so these only
-# say where a save written before that change re-seats the offers it still holds.
+# SHOP_PACK_SLOTS item packs. The board's shelf deals NOTHING now (structures are
+# part of the level and the per-run packs are gone -- see Shop.refresh), so these
+# only say where a save written before that change re-seats the offers it still
+# holds. The SHOP STRUCTURE's overlay deals its own counter from them (see
+# config.SHOP_STRUCTURE_ITEMS / SHOP_STRUCTURE_PACKS).
 SHOP_ITEM_SLOTS = 5
 SHOP_PACK_SLOTS = 3
 SHOP_ITEM_ROW = 1
@@ -237,8 +244,40 @@ OFFER_DUPLICATE_TRIES = 8
 # DECK_DRAW_SIZE items drawn from it (see Game._cycle_deck), and the rest wait in
 # the deck until the next run draws them again. The Start and Finish blocks are
 # never in the deck — they stay on the board so a run can always be built.
-DECK_DRAW_SIZE = 4
+# Six a run (user request: "make the player draw 6 items instead of 4 each run").
+DECK_DRAW_SIZE = 6
 SHOP_ACTION_SLOTS = 2
+# --- The SHOP structure's counter (see Structure.SHOP) ------------------------
+# User request: "add a new structure, the 'shop'. when the right tool is used on
+# it, it shows a pop-up with the original shop from before the game restructure:
+# 10 items plus a reroll button." The overlay deals SHOP_STRUCTURE_ITEMS loose
+# offers (a shape, effect, scorer, block, card or action, its kind drawn by that
+# pack type's RARITY: see components.Pack.SHELF_KINDS) and SHOP_STRUCTURE_PACKS
+# item packs, and its reroll charges SHOP_REFRESH_COST (or spends a free one).
+SHOP_STRUCTURE_ITEMS = 7
+SHOP_STRUCTURE_PACKS = 3
+SHOP_STRUCTURE_OFFERS = SHOP_STRUCTURE_ITEMS + SHOP_STRUCTURE_PACKS
+# The overlay's grid: five tiles across, so ten offers read as two rows.
+SHOP_OVERLAY_COLS = 5
+# --- Pack sizes (user request: "the player can upgrade any pack's size for a
+# certain price") --------------------------------------------------------------
+# An ITEM pack walks components.Pack.SIZE_ORDER (Normal -> Giga) and an upgrade
+# costs what the bigger pack's own price costs extra (see items.pack_price), so
+# the step is priced exactly like the goods.
+# A BALL pack has a ladder of its own: its SIZE is how many options the marble
+# packs it deals offer (3..5), and the top of the ladder also lets the player
+# keep TWO marbles instead of one (user request: "upgrading a ball pack with 5
+# options allows the player to choose 2 marble types instead of 1, and this is a
+# ball pack's max level"). A fresh ball pack is dealt at BALL_PACK_BASE_SIZE.
+BALL_PACK_BASE_SIZE = 3
+BALL_PACK_MIN_SIZE = 3
+BALL_PACK_MAX_SIZE = 5
+BALL_PACK_KEEP = 1
+BALL_PACK_TOP_KEEP = 2
+# What one step up the ball pack's ladder costs, keyed by the size it upgrades
+# FROM: reaching 4 options costs $45, and reaching the top (5 options and the
+# second marble) costs $80.
+BALL_PACK_UPGRADE_COSTS = {3: 45, 4: 80}
 # Spirit tokens (see Action.SPIRIT): a token keeps the whole block a Spirit
 # destroyed and is drawn as that block (see ui.draw_token). A token is PART of
 # the inventory rather than an area of its own: it takes the inventory cell
@@ -596,6 +635,11 @@ MARBLE_PALETTE: dict[int, tuple] = {
     MarbleType.BOULDER: ((140, 120, 100), (80, 66, 54)),
     MarbleType.ANTIGRAVITY_BALL: ((200, 225, 255), (120, 150, 255)),
 }
+# How long a DISPLAYED marble (a codex cell, a pack's option, the new-save
+# screen's ladder) takes for one full turn. A displayed marble is not being
+# played, so nothing moves it: it turns slowly instead, which is what shows its
+# painted face is a rolling surface (see marble.display_marble).
+MARBLE_DISPLAY_TURN_SECONDS = 6.0
 # The Gum Ball sticks where it first lands and then springs off (user request:
 # "gumball (rare)"): how long it is held, and the fraction of its speed it keeps
 # when it lets go (the same damping a sticky block uses, see STICKY_SPEED_REF).

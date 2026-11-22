@@ -5,10 +5,14 @@ one per gap in the catalogue (see components.Tool):
 
     Glowstick      -- reveal, 0 energy, consumed: the free one-shot
     Pry Bar        -- dig + break, 2 energy, never spent: the two-verb tool
-    Chisel         -- fix, 1 energy, consumed, AMOUNT = pack sizes up the reward
-    Gilding Cloth  -- fix + reveal, 2 energy, consumed, AMOUNT = quality tiers up
-    Wrecking Bar   -- break, 1 energy, consumed, takes the neighbours with it
-    Multi-Tool     -- every verb, 3 energy, never spent: answers any door, once
+    Chisel         -- fix, 1 energy, AMOUNT = pack sizes up the reward
+    Gilding Cloth  -- fix + reveal, 2 energy, AMOUNT = quality tiers up
+    Wrecking Bar   -- break, 1 energy, takes the neighbours with it
+    Multi-Tool     -- every verb, 1 energy: answers any door, once
+
+A tool that charges energy is never spent (user request: "remove the 'consume'
+keyword from all tools with energy cost that is not equal to 0"), so the
+glowstick is the only one of these six that is used up.
 
 These tests pin the table rows down and then play each tool: what it opens, what
 it spends, whether it survives, and what it does to the reward.
@@ -47,16 +51,33 @@ class ToolTableTests(GameTestCase):
         expected = {
             tool.GLOWSTICK: (0, (main.Verb.REVEAL,), True),
             tool.PRY_BAR: (2, (main.Verb.DIG, main.Verb.BREAK), False),
-            tool.CHISEL: (1, (main.Verb.FIX,), True),
-            tool.GILDING_CLOTH: (2, (main.Verb.FIX, main.Verb.REVEAL), True),
-            tool.WRECKING_BAR: (1, (main.Verb.BREAK,), True),
-            tool.MULTI_TOOL: (3, tuple(main.Verb.ORDER), False),
+            tool.CHISEL: (1, (main.Verb.FIX,), False),
+            tool.GILDING_CLOTH: (2, (main.Verb.FIX, main.Verb.REVEAL), False),
+            tool.WRECKING_BAR: (1, (main.Verb.BREAK,), False),
+            tool.MULTI_TOOL: (1, tuple(main.Verb.ORDER), False),
         }
         for value, (energy, verbs, consumes) in expected.items():
             with self.subTest(tool=tool.name(value)):
                 self.assertEqual(tool.energy(value), energy)
                 self.assertEqual(tool.verbs(value), verbs)
                 self.assertEqual(tool.consumes(value), consumes)
+
+    def test_only_a_free_tool_is_spent(self):
+        # User request: "remove the 'consume' keyword from all tools with energy
+        # cost that is not equal to 0" — so paying for a tool is what keeps it.
+        for value in main.Tool.ORDER:
+            with self.subTest(tool=main.Tool.name(value)):
+                if main.Tool.consumes(value):
+                    self.assertEqual(main.Tool.energy(value), 0)
+        self.assertEqual(
+            [value for value in main.Tool.ORDER if main.Tool.consumes(value)],
+            [main.Tool.BRICK, main.Tool.GLOWSTICK, main.Tool.SPARK])
+        for value in (main.Tool.MATCH, main.Tool.CHISEL,
+                      main.Tool.GILDING_CLOTH, main.Tool.WRECKING_BAR,
+                      main.Tool.VODKA):
+            with self.subTest(tool=main.Tool.name(value)):
+                self.assertGreater(main.Tool.energy(value), 0)
+                self.assertFalse(main.Tool.consumes(value))
 
     def test_the_two_amount_tools_carry_their_number(self):
         tool = main.Tool
@@ -215,27 +236,31 @@ class NewToolPlayTests(GameTestCase):
 
     # --- Multi-tool ---------------------------------------------------------
 
-    def test_a_multi_tool_opens_any_door_for_all_three_energy(self):
+    def test_a_multi_tool_opens_any_door_for_one_energy(self):
+        # User request: "make multitool cost 1 energy." What it charges for is
+        # the one opening it does a run, not the breadth it picks it from.
         multi_tool = self._tool(main.Tool.MULTI_TOOL)
-        for index, value in enumerate((main.Structure.QUARRY,
-                                       main.Structure.SHRINE,
-                                       main.Structure.VAULT,
-                                       main.Structure.LIBRARY)):
+        for value in (main.Structure.QUARRY, main.Structure.SHRINE,
+                      main.Structure.VAULT, main.Structure.LIBRARY):
             with self.subTest(structure=main.Structure.name(value)):
                 structure = self._structure(value, self._free_cell())
                 self._use(multi_tool, structure, energy=main.MAX_ENERGY)
-                self.assertEqual(self.game.energy, 0)
+                self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
                 self.assertTrue(self.game.owns_item(multi_tool))
                 self.assertNotIn(structure, self._structures())
 
-    def test_a_multi_tool_needs_the_whole_run_s_energy(self):
+    def test_a_multi_tool_needs_one_energy(self):
         multi_tool = self._tool(main.Tool.MULTI_TOOL)
         quarry = self._structure(main.Structure.QUARRY, self._free_cell())
 
-        self._use(multi_tool, quarry, energy=main.MAX_ENERGY - 1)
+        self._use(multi_tool, quarry, energy=0)
 
-        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
-        self.assertIn(quarry, self._structures())
+        self.assertEqual(self.game.energy, 0)
+        self.assertIn(quarry, self._structures())      # refused, nothing spent
+
+        self._use(multi_tool, quarry, energy=1)
+        self.assertEqual(self.game.energy, 0)
+        self.assertNotIn(quarry, self._structures())
 
     # --- Chisel -------------------------------------------------------------
 
@@ -246,8 +271,9 @@ class NewToolPlayTests(GameTestCase):
         original = random.choice
         random.choice = lambda _sizes: main.Pack.NORMAL
         try:
-            plain = self.game._structure_reward("pack", main.Pack.PART, None)
-            chiselled = self.game._structure_reward("pack", main.Pack.PART, chisel)
+            plain, = self.game._structure_rewards("pack", main.Pack.PART, None)
+            chiselled, = self.game._structure_rewards("pack", main.Pack.PART,
+                                                     chisel)
         finally:
             random.choice = original
 
@@ -262,20 +288,75 @@ class NewToolPlayTests(GameTestCase):
         original = random.choice
         random.choice = lambda _sizes: main.Pack.NORMAL
         try:
-            chiselled = self.game._structure_reward("pack", main.Pack.PART, chisel)
+            chiselled, = self.game._structure_rewards("pack", main.Pack.PART,
+                                                     chisel)
         finally:
             random.choice = original
 
         self.assertEqual(chiselled.size, main.Pack.JUMBO)
 
-    def test_a_chisel_opens_a_fix_structure_and_is_used_up(self):
+    def test_a_pack_door_gets_a_bigger_pack_not_two_of_them(self):
+        # A pack has a SIZE to grow, so the step goes there and the door still
+        # hands over one reward (see _structure_rewards).
+        chisel = self._tool(main.Tool.CHISEL)
+
+        rewards = self.game._structure_rewards("pack", main.Pack.PART, chisel)
+
+        self.assertEqual(len(rewards), 1)
+        self.assertIn(rewards[0].size, main.Pack.SIZE_ORDER)
+
+    def test_a_chisel_hands_over_a_copy_of_a_door_that_holds_one_item(self):
+        # User request: "for structures that do not give packs, make tools that
+        # push a structure's pack size higher just add another copy of whatever
+        # that structure gives." The mirror is the fix door that holds a single
+        # ACTION (a Recognition), which has no pack to grow — so the chisel's
+        # step comes out as a second copy of that action.
+        chisel = self._tool(main.Tool.CHISEL)
+        mirror = self._structure(main.Structure.MIRROR, self._free_cell())
+
+        self._use(chisel, mirror, energy=1)
+
+        copies = [item for item in self.game.actions
+                  if item.value == main.Action.RECOGNITION]
+        self.assertEqual(len(copies), 2)
+        for copy in copies:
+            self.assertTrue(self.game.owns_item(copy))
+            self.assertIsNotNone(self._item_cell(copy))    # both laid out
+        self.assertIn("2x Recognition", self.game.shop_message)
+        # The copies are what the STEP buys: the tool is not spent for them.
+        self.assertTrue(self.game.owns_item(chisel))
+        self.assertEqual(self.game.energy, 0)
+        self.assertNotIn(mirror, self._structures())
+
+    def test_a_golden_chisel_hands_over_two_extra_copies(self):
+        # The amount is how many steps the shaping makes, and each step is a
+        # copy on a door with no pack: two steps, three copies.
+        chisel = self._tool(main.Tool.CHISEL)
+        chisel.amount = 2
+        mirror = self._structure(main.Structure.MIRROR, self._free_cell())
+
+        self._use(chisel, mirror, energy=1)
+
+        copies = [item for item in self.game.actions
+                  if item.value == main.Action.RECOGNITION]
+        self.assertEqual(len(copies), 3)
+        self.assertIn("3x Recognition", self.game.shop_message)
+
+    def test_a_single_item_door_hands_over_one_without_a_shaping_tool(self):
+        # The copy rule belongs to the TOOL, not to the door: bare, the door is
+        # still worth exactly one reward.
+        rewards = self.game._structure_rewards("action", main.Action.RECOGNITION)
+
+        self.assertEqual(len(rewards), 1)
+
+    def test_a_chisel_opens_a_fix_structure_and_is_never_used_up(self):
         chisel = self._tool(main.Tool.CHISEL)
         shrine = self._structure(main.Structure.SHRINE, self._free_cell())
 
         self._use(chisel, shrine, energy=1)
 
         self.assertEqual(self.game.energy, 0)
-        self.assertFalse(self.game.owns_item(chisel))
+        self.assertTrue(self.game.owns_item(chisel))
         packs = self._rewards("pack")
         self.assertEqual(len(packs), 1)
         self.assertGreaterEqual(packs[0].size, main.Pack.BIG)
@@ -292,7 +373,7 @@ class NewToolPlayTests(GameTestCase):
                    if item.value == main.Action.CLEANSING]
         self.assertEqual(len(actions), 1)
         self.assertEqual(main.Quality.of(actions[0]), main.Quality.GOLDEN)
-        self.assertFalse(self.game.owns_item(cloth))
+        self.assertTrue(self.game.owns_item(cloth))
 
     def test_a_gilding_cloth_tiers_up_every_option_of_a_pack(self):
         cloth = self._tool(main.Tool.GILDING_CLOTH)
@@ -321,7 +402,7 @@ class NewToolPlayTests(GameTestCase):
         self.assertNotIn(depot, self._structures())      # opened with it
         self.assertIn(library, self._structures())       # a reveal-only door
         self.assertEqual(len(self._rewards("pack")), 2)
-        self.assertFalse(self.game.owns_item(bar))
+        self.assertTrue(self.game.owns_item(bar))
 
     def test_a_wrecking_bar_leaves_a_lone_structure_alone(self):
         bar = self._tool(main.Tool.WRECKING_BAR)

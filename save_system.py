@@ -780,8 +780,10 @@ def _save_data(game):
         "board_units": game.board_units,
         # The energy the tools have left THIS RUN: a load is not a new run, so it
         # must not hand back what the run has already spent (see reset_run for
-        # the refill).
+        # the refill). Tinkerer's free use is part of the same budget, so whether
+        # it has been spent rides with it.
         "energy": game.energy,
+        "tinkerer_used": bool(getattr(game, "tinkerer_used", False)),
         # Which LEVEL the game is on, how many of its enemies this level has
         # already seen off (see components.LEVELS), how many it owes in all, and
         # which cast entries the player has SETTLED — killed, or taken apart and
@@ -868,6 +870,9 @@ def _load_save_data(game, data, slot):
     # Game.max_energy), so it is read here from the game itself.
     game.energy = max(0, min(int(data.get("energy", game.max_energy)),
                              game.max_energy))
+    # A save from before Tinkerer has no flag to read, and a run that has not
+    # used a tool still owes its free use — which is what False means here.
+    game.tinkerer_used = bool(data.get("tinkerer_used", False))
     game.cash = data.get("cash", game.cash)
     game.run_number = data.get("run_number", 0)
     game.round_index = data.get("round_index", 0)
@@ -1066,6 +1071,9 @@ def _load_save_data(game, data, slot):
     # back to the base 3 by the read the bar got before the cards were back.
     game.energy = max(0, min(int(data.get("energy", game.max_energy)),
                              game.max_energy))
+    # The Tinkerer card's free use is part of the same budget, so a load is not
+    # a re-arm either (see Game.reset_run, which refills both together).
+    game.tinkerer_used = bool(data.get("tinkerer_used", False))
     # The shelf's CELLS belong to the layout rather than to the save: re-seat the
     # offers the save hands back, so a save written under a different shelf — an
     # older one, or one whose offers all sat in a single row — cannot bring
@@ -1086,6 +1094,11 @@ def _load_save_data(game, data, slot):
     # saved on their own — see Game.open_pack / pending_pack_action).
     open_pack = data.get("open_pack")
     game.open_pack = _deserialize_item(open_pack) if open_pack else None
+    # The SHOP structure's counter is not saved: walking up to a shop is a build
+    # phase thing, and its offers belong to the structure that is spent once it
+    # opens (see Game.open_shop), so a load comes back with the counter shut.
+    game.shop_open = False
+    game.shop_offers = []
     pending = data.get("pending_pack_action")
     game.pending_pack_action = _deserialize_item(pending) if pending else None
     if game.pending_pack_action is not None:

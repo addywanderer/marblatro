@@ -17,6 +17,7 @@ from components import (
     Effect,
     Pack,
     Passive,
+    Rarity,
     Scorer,
     Shape,
     Structure,
@@ -127,6 +128,50 @@ class Shop:
         self.items = [item for item in self.items
                       if getattr(item, "is_level_structure", False)]
         self.locked = []
+
+    def roll_shelf_offer(self, col, row, used=None):
+        """One loose offer for the SHOP structure's counter (see Structure.SHOP).
+
+        User request: "add a new structure, the 'shop'. when the right tool is
+        used on it, it shows a pop-up with the original shop from before the game
+        restructure: 10 items plus a reroll button." This is the shelf's ORIGINAL
+        roller: a card, a scorer, a block, an action, an effect or a shape. Which
+        KIND comes up is decided by its RARITY, like everything else a pool deals
+        (user request: "make the frequency of everything in the collection change
+        based on its rarity, including in the shop, in the same way that rarity
+        affects frequency in packs today"): the kind is a pack TYPE, so it weighs
+        what Pack.RARITIES says — the Common shapes most often, the Rare cards
+        and actions least — and the item inside it is drawn by its own tier (see
+        _offer_of). ``used`` keeps two offers of the counter apart, as it did on
+        the shelf (see offer_key / OFFER_DUPLICATE_TRIES).
+
+        _random_offer deals a STRUCTURE (a level's own scenery) and is left
+        exactly as it was: this is the counter's roller, not the board's.
+        """
+        kinds = list(Pack.SHELF_KINDS)
+        weights = rarity_weights(kinds, Pack.rarity)
+        offer = None
+        for _ in range(OFFER_DUPLICATE_TRIES if used is not None else 1):
+            source = random.choices(kinds, weights=weights, k=1)[0]
+            offer = self._offer_of(source, col, row)
+            key = offer_key(offer)
+            if used is None or key is None or key not in used:
+                if used is not None and key is not None:
+                    used.add(key)
+                break
+        return offer
+
+    def roll_pack_offer(self, col, row):
+        """One PACK for the counter: a drawn type at a drawn size (see _roll_pack).
+
+        The TYPE is drawn by its rarity (see Pack.RARITIES): the packs that hand
+        over the ordinary things come up most, the card and action packs least. A
+        SIZE is not a collection entry and has no tier, so the four sizes are
+        drawn flat — a size is what a pack is WORTH, not what it is.
+        """
+        return self._roll_pack(rarity_weighted_choice(Pack.ORDER, Pack.rarity),
+                               random.choice(Pack.SIZE_ORDER),
+                               col=col, row=row)
 
     def _bonus_cells(self):
         """The cells an offer may take past the two standard rows, in order.
@@ -273,22 +318,20 @@ class Shop:
         chance is the product of its parts' weights — a Splitter block is far
         rarer than a plain wall. A block has no effect 1/4 of the time
         (rolling.random_effect_count), and otherwise 1, 2, 3 ... effects on the
-        geometric schedule. Any shape or scorer may turn up (a plain Rect block
-        with no scorer is a legitimately useful wall) except that a block built
-        around a run ROLE is always a plain Rect (see role_block_parts). The
-        magnitudes are rolled here, once, exactly as a component's are, so
-        Earthquake raises them (see _quake_scorer / _quake_effect_amounts).
+        geometric schedule, each drawn by its tier too. Any shape or scorer may
+        turn up (a plain Rect block with no scorer is a legitimately useful wall)
+        except that a block built around a run ROLE is always a plain Rect (see
+        role_block_parts). The magnitudes are rolled here, once, exactly as a
+        component's are, so Earthquake raises them (see _quake_scorer /
+        _quake_effect_amounts).
 
         The ONE roller for a random block: the shelf's offers, a generated
         structure and a block pack all deal the same blocks (see _random_offer
         and _roll_pack), so they can never drift apart.
         """
-        shape_weights = [component_weight(Component.SHAPE, s) for s in Shape.ORDER]
-        scorer_weights = [component_weight(Component.SCORER, s)
-                          for s in Scorer.SHOP_ORDER]
-        shape = random.choices(Shape.ORDER, weights=shape_weights, k=1)[0]
-        effects = random.sample(Effect.REAL_ORDER, random_effect_count())
-        scorer = random.choices(Scorer.SHOP_ORDER, weights=scorer_weights, k=1)[0]
+        shape = component_choice(Component.SHAPE, Shape.ORDER)
+        effects = effect_sample(random_effect_count())
+        scorer = component_choice(Component.SCORER, Scorer.SHOP_ORDER)
         shape, effects = role_block_parts(scorer, shape, effects)
         name = role_block_name(scorer, shape)
         return BlockItem(col, row, shape, Effect.NONE, scorer,
@@ -298,14 +341,19 @@ class Shop:
                          effect_amounts=self._quake_effect_amounts(effects))
 
     def _random_offer(self, col, row, used=None):
-        """One shelf offer: a STRUCTURE, at the odds Structure.OFFER_WEIGHTS sets.
+        """One shelf offer: a STRUCTURE, drawn by its RARITY.
 
         Structures are what the shelf shows now (user request: "replace shop
         items with structures"), and they are FREE (user request: "make all
         structures free"): one lies on the board, wearing no padlock, until a
-        tool opens it where it is (see Structure / Game._apply_tool). Pits are the
-        plainest and most common, mirrors the rarest — the odds live with the
-        structure data so there is one place to tune them.
+        tool opens it where it is (see Structure / Game._apply_tool). A
+        structure's tier IS its frequency (user request: "make the frequency of
+        everything in the collection change based on its rarity"): the plainest
+        doors — pits, pools, quarries — are Common and come up most, and the rift,
+        which can deal anything any other door can, is Epic and comes up least
+        (see Structure.RARITIES and rarity_weighted_choice). The odds used to be
+        a table of their own (OFFER_WEIGHTS); there was never a reason for a
+        structure's odds and its stripe to be two different numbers.
 
         ``used`` is the set of structure values already on this shelf: they are
         left out of the draw, so a shelf of five slots shows all three kinds
@@ -321,8 +369,7 @@ class Shop:
         pool = [value for value in pool if used is None or value not in used]
         if not pool:
             pool = list(Structure.ORDER)
-        weights = [Structure.weight(value) for value in pool]
-        value = random.choices(pool, weights=weights, k=1)[0]
+        value = rarity_weighted_choice(pool, Structure.rarity)
         if used is not None:
             used.add(value)
         return StructureItem(value, Structure.PRICES[value], col=col, row=row)
@@ -363,10 +410,14 @@ class Shop:
         _scorer_offer), so a part pack passes it to rule the roles out.
         """
         if source == Pack.SHAPE:
-            value = random.choice([s for s in Shape.ORDER if s != Shape.RECT])
+            pool = [s for s in Shape.ORDER if s != Shape.RECT]
+            value = rolling.rarity_weighted_choice(
+                pool, lambda s: Rarity.of_kind(Component.SHAPE, s))
             return Component.shape_component(value, col=col, row=row)
         if source == Pack.EFFECT:
-            value = random.choice([e for e in Effect.ORDER if e != Effect.NONE])
+            pool = [e for e in Effect.ORDER if e != Effect.NONE]
+            value = rolling.rarity_weighted_choice(
+                pool, lambda e: Rarity.of_kind(Component.EFFECT, e))
             return Component.effect_component(value,
                                               magnitude=self._quake_effect(value),
                                               col=col, row=row)
@@ -379,7 +430,9 @@ class Shop:
                 # scorer pack still may.
                 pool = [s for s in pool
                         if s not in (Scorer.START, Scorer.FINISH)]
-            return self._scorer_offer(random.choice(pool), col, row)
+            value = rolling.rarity_weighted_choice(
+                pool, lambda s: Rarity.of_kind(Component.SCORER, s))
+            return self._scorer_offer(value, col, row)
         if source == Pack.BLOCK:
             return self._random_block_offer(col, row)
         if source == Pack.CARD:
@@ -396,7 +449,8 @@ class Shop:
         pool = [a for a in Action.ORDER if a not in held]
         if not pool:
             pool = list(Action.ORDER)
-        value = random.choice(pool)
+        value = rolling.rarity_weighted_choice(
+            pool, lambda a: Rarity.of_kind("action", a))
         return ActionItem(value, Action.PRICES.get(value, 60),
                           version=rolling.random_action_version(value),
                           col=col, row=row)
@@ -409,13 +463,16 @@ class Shop:
         components.tool_pack_options), so the level's structures can hand over
         something to use up: a brick to open a structure for free, a match to
         reveal one and draw for it, or a passive that simply pays. ``used`` keeps
-        an option off the ones already dealt, exactly as every other pack does.
+        an option off the ones already dealt, exactly as every other pack does,
+        and the draw is by RARITY, item for item (see rarity_weighted_choice): a
+        cheap brick comes up far more often than the multi-tool.
         """
         pool = [entry for entry in tool_pack_options()
                 if entry not in (used or ())]
         if not pool:
             pool = list(tool_pack_options())
-        kind, value = random.choice(pool)
+        kind, value = rolling.rarity_weighted_choice(
+            pool, lambda entry: Rarity.of_kind(*entry))
         if kind == "passive":
             return PassiveItem(value, Passive.PRICES.get(value, 16))
         return ToolItem(value, Tool.PRICES.get(value, 12))
@@ -433,7 +490,9 @@ class Shop:
         ``used`` is what the pack has dealt so far: a scorer the pack has not
         shown YET is preferred, so a resource pack is a real choice between the
         four resources (a giga pack of six shows all four before it repeats
-        one) rather than four draws that can all land on Rubbish.
+        one) rather than four draws that can all land on Rubbish. The draw
+        itself is by RARITY like every other pack option (see
+        rarity_weighted_choice), so the cheapest resource comes up most.
         """
         dealt = {key[1] for key in (used or ())
                  if isinstance(key, tuple) and key[:1] == ("resource",)}
@@ -442,7 +501,8 @@ class Shop:
             pool = list(Scorer.RESOURCE_RATE)
         option = None
         for _ in range(OFFER_DUPLICATE_TRIES):
-            scorer = random.choice(pool)
+            scorer = rolling.rarity_weighted_choice(
+                pool, lambda s: Rarity.of_kind(Component.SCORER, s))
             amount = self._quake_scorer(scorer)
             points = RESOURCE_PACK_FACTOR * resource_points_for(scorer, amount)
             option = ResourceOption(scorer, amount, points)
@@ -474,14 +534,24 @@ class Shop:
         them go through the same roller a shelf offer does, so a card pack's
         cards obey the shop's ownership rule and a block pack's blocks are the
         shelf's own blocks. ``used`` keeps an option off the ones already dealt.
+
+        WHAT comes up is decided by RARITY, item for item: every draw inside a
+        pack is weighted by the item's tier (`rolling.rarity_weighted_choice`
+        over the same `Rarity.WEIGHTS` ratio the shop uses), so a pack is mostly
+        what its type deals cheapest and a Legendary is a find (user requests:
+        "make the frequency of finding an item in a pack higher if it has a
+        lower rarity" and "make the frequency of everything in the collection
+        change based on its rarity"). A mixed pack's SOURCE is a kind, and a kind
+        is a pack TYPE with a tier of its own, so the source comes up as often as
+        its tier says too.
         """
         if pack_type == Pack.PART:
-            source = random.choice(Pack.PART_SOURCES)
+            source = rarity_weighted_choice(Pack.PART_SOURCES, Pack.rarity)
             # A part pack deals PARTS: its scorer draw is a piece, never a run
             # role (see _offer_of).
             parts_only = source == Pack.SCORER
         elif pack_type == Pack.RANDOM:
-            source = random.choice(Pack.RANDOM_SOURCES)
+            source = rarity_weighted_choice(Pack.RANDOM_SOURCES, Pack.rarity)
             parts_only = False
         else:
             source = pack_type
