@@ -102,19 +102,34 @@ class PhysicsEngine:
         if (not phased and getattr(marble, "phase_block", None) is not None
                 and self._block_collision(marble, marble.phase_block) is None):
             marble.phase_block = None
-        # Gravity points down by default — or wherever the Vertigo trial's rolled
-        # direction pulls (marble.base_gravity_dir, set when the marble was
-        # released). A gravity-effect block redirects it to the direction its
-        # indicator points while the marble is under its influence (in contact
-        # with the shape, or inside the cell for Shape.NONE), and the default is
-        # put back every frame, so a redirect ends with the influence.
+        # A marble's gravity points down unless something changes it. The
+        # Vertigo trial gives a marble its own default when it is released
+        # (marble.base_gravity_dir), and a GRAVITY block REDIRECTS it: touching
+        # one points the marble's gravity the way the block's arrow faces, and
+        # the redirect STAYS there — the marble keeps the gravity it was given
+        # until another gravity block touches it. That is what "redirects
+        # gravity to the direction of its arrow" means, and it is how the
+        # effect's siblings behave: Growing doubles the radius when touched and
+        # it stays doubled, while an effect that lasts a set time says so (see
+        # Phase's second).
+        #
+        # It is a COLLISION trigger, NOT a field: the marble has to touch the
+        # block, and one that merely passes close by is not affected at all —
+        # unlike a black hole, which pulls from a distance (see BLACK_HOLE_RANGE
+        # below). The contact test is the accelerator's, which is the game's one
+        # answer to "is the marble touching this block", including the shapes
+        # with no hitbox whose CELL is their contact (a Shape.NONE field, a Key,
+        # an opened Lock).
         base_dir = getattr(marble, "base_gravity_dir", None)
-        self.gravity_dir = (np.array(base_dir, dtype=float) if base_dir
-                            else DOWN_GRAVITY)
+        base_dir = (np.array(base_dir, dtype=float) if base_dir is not None
+                    else DOWN_GRAVITY)
+        redirect = getattr(marble, "gravity_dir_override", None)
         for block in blocks:
             if block.has_effect(Effect.GRAVITY) and self._accelerating(marble, block):
-                self.gravity_dir = block.get_gravity_direction
+                redirect = block.get_gravity_direction
+                marble.gravity_dir_override = redirect
                 break
+        self.gravity_dir = redirect if redirect is not None else base_dir
         # Gravity does not scale below mass 1: a very light marble (the
         # ping-pong ball, mass 0.35) falls at the same speed as a normal one,
         # like real life. Heavier marbles (the Singularity boss) still fall

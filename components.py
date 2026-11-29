@@ -197,6 +197,18 @@ class Effect:
         REPULSOR: "px/s^2", CONVEYOR: "px/s", ROTATE: "deg/s",
         BOUNCY: "%", STICKY: "s", PHASE: "s", GONDOLA: "px/s",
     }
+    # How rare each effect is, as a MULTIPLIER on the price-derived weight its
+    # draws use (see main.effect_draw_weight): an effect not named here is as
+    # likely as its own price makes it, and a named one is dealt `factor` times
+    # as often as that (so 0.5 is half). This is a RARITY dial, not a price one:
+    # an effect's price is what it costs and what everything built from it
+    # costs, which the Splitter's entry deliberately leaves alone (user request:
+    # "make the splitter effect 2x rarer"). Every draw of an effect reads it,
+    # so the shelf's effect slots, effect packs, random blocks and the
+    # component/block/token grants cannot drift apart.
+    RARITY_FACTORS: ClassVar[dict[int, float]] = {
+        SPLITTER: 0.5,   # half as likely as its $124 already makes it
+    }
 
     @classmethod
     def magnitude(cls, effect):
@@ -428,6 +440,13 @@ class Scorer:
 # Scorer.RESOURCE_RATE). The Factory whole card halves the points a conversion
 # needs, which is now a real half point rather than a rounding-up fudge.
 RESOURCE_THRESHOLD = 1.0
+# Decimal places the banked resource points are snapped to before a conversion
+# (see main.Game._convert_banked_points). The fractions a trigger banks (1/3,
+# 1/2, scaled by a rolled magnitude) accumulate float dust, so a bank that
+# should sit exactly on a point can read 0.9999999999999999 and lose the reward
+# it earned. This is orders of magnitude finer than any fraction a trigger can
+# bank, so no real point is ever rounded away.
+RESOURCE_POINT_PRECISION = 9
 
 
 class TileArt:
@@ -1133,7 +1152,7 @@ class Card:
         COZY: "Adds 90 chips at the start of the run while 10 or fewer board units are unlocked",
         PAINTING: "Adds 3 chips at the start of the run for each $1 of the total sell price of the blocks on your board",
         SYNTHESIZER: "Adds 3 mult at the start of the run for each card in your card area",
-        ISLAND: "Adds 0.5 xMult at the end of the run for each unconnected group of unlocked board units",
+        ISLAND: "Adds 0.125 xMult at the end of the run for each unconnected group of unlocked board units",
         FOUNTAIN: "Adds 0.25 xMult at the end of the run for every 3 different Pipe, Drain or Pipe Bend blocks the marble touches in a row",
         INTANGIBLE: "Adds, at the end of the run, 0.5 mult a second inside a block and 15 a second inside a locked board unit",
         ERR_404: r"\marblatro\main.py, line 2339: 'self._return_card()' CardNotFoundError: Card was not found [FATAL]",
@@ -1443,7 +1462,7 @@ class Card:
         SYNTHESIZER: ("start", Scorer.MULT_ADD, 0.75, "synthesizer"),
         # Island is an xMult card, and xMult is a run-end calculation: it pays
         # with the other end cards rather than at the start of the run.
-        ISLAND: ("end", Scorer.MULT_MUL, 2.0, "island"),
+        ISLAND: ("end", Scorer.MULT_MUL, 0.5, "island"),
         # The first card in this table that was never a named condition: it
         # measures a run the same way the rest of them do, so it plays through
         # the same start/end machinery. Its ratio is exactly 1.0, which is what
@@ -2549,27 +2568,38 @@ COMPONENT_PRICES = {
     (Component.SHAPE, Shape.KEY): 8,
     (Component.SHAPE, Shape.LOCK): 10,
     (Component.EFFECT, Effect.NONE): 6,
-    (Component.EFFECT, Effect.BOUNCY): 28,
-    (Component.EFFECT, Effect.ACCELERATOR): 25,
-    (Component.EFFECT, Effect.PISTON): 36,
-    (Component.EFFECT, Effect.GRAVITY): 20,
-    (Component.EFFECT, Effect.BLACK_HOLE): 23,
-    (Component.EFFECT, Effect.PORTAL): 31,
-    (Component.EFFECT, Effect.ROTATE): 16,
-    (Component.EFFECT, Effect.SLIPPERY): 12,
-    (Component.EFFECT, Effect.FRAGILE): 20,
-    (Component.EFFECT, Effect.GROWING): 24,
-    (Component.EFFECT, Effect.SHRINKING): 24,
-    (Component.EFFECT, Effect.STICKY): 22,
-    (Component.EFFECT, Effect.REPULSOR): 23,
-    (Component.EFFECT, Effect.CONVEYOR): 20,
-    (Component.EFFECT, Effect.ZIPPER): 22,
-    (Component.EFFECT, Effect.PHASE): 26,
-    (Component.EFFECT, Effect.SPLITTER): 124,
+    # Every effect the shop SELLS is HALVED from the prices above (rounded
+    # down): a block is mostly its effect, and the effect is what makes it worth
+    # building, so this row is what an effect-heavy build actually pays for.
+    # Everything priced FROM this table follows, because none of it keeps a
+    # table of its own — a block carrying an effect (see block_price_for), and
+    # the pack bases averaged out of these very prices, the effect pack included
+    # (see pack_base_price / _drawn_average). Rarity follows too: an offer's
+    # weight is 1/price (see main.component_weight), so every effect is commoner
+    # now. Effect.NONE is deliberately NOT halved (it is the empty-slot row a
+    # plain wall or a role block pays for, not an effect the game sells; halving
+    # it would shave $2 off every one of those).
+    (Component.EFFECT, Effect.BOUNCY): 14,
+    (Component.EFFECT, Effect.ACCELERATOR): 12,
+    (Component.EFFECT, Effect.PISTON): 18,
+    (Component.EFFECT, Effect.GRAVITY): 10,
+    (Component.EFFECT, Effect.BLACK_HOLE): 11,
+    (Component.EFFECT, Effect.PORTAL): 15,
+    (Component.EFFECT, Effect.ROTATE): 8,
+    (Component.EFFECT, Effect.SLIPPERY): 6,
+    (Component.EFFECT, Effect.FRAGILE): 10,
+    (Component.EFFECT, Effect.GROWING): 12,
+    (Component.EFFECT, Effect.SHRINKING): 12,
+    (Component.EFFECT, Effect.STICKY): 11,
+    (Component.EFFECT, Effect.REPULSOR): 11,
+    (Component.EFFECT, Effect.CONVEYOR): 10,
+    (Component.EFFECT, Effect.ZIPPER): 11,
+    (Component.EFFECT, Effect.PHASE): 13,
+    (Component.EFFECT, Effect.SPLITTER): 62,
     # The gondola is a moving platform: dearer than a static wall effect (it
     # patrols a whole lane and can carry a marble with it), but nowhere near
     # the splitter's "another marble" price.
-    (Component.EFFECT, Effect.GONDOLA): 46,
+    (Component.EFFECT, Effect.GONDOLA): 23,
     (Component.SCORER, Scorer.NONE): 6,
     (Component.SCORER, Scorer.CHIPS_ADD): 12,
     (Component.SCORER, Scorer.MULT_ADD): 17,
@@ -2684,8 +2714,8 @@ def effect_component_price(effect):
     return COMPONENT_PRICES.get((Component.EFFECT, effect), 0)
 
 
-def block_price_for(shape, effects, scorer):
-    """A block's price is 75% of the sum of its parts' CATALOG prices.
+def block_price_for(shape, effects, scorer, part_price=None):
+    """A block's price is 75% of the sum of its parts' prices.
 
     Deliberately blind to the rolled magnitudes: two blocks built from the same
     shape, effects and scorer cost the same whether the scorer rolled 6 chips
@@ -2693,10 +2723,22 @@ def block_price_for(shape, effects, scorer):
     buy and the roll on the shelf is free upside (see scorer_component_price).
     A plain shape/scorer lookup still prices the bare block, and the free
     defaults (Rect shape, no effect, no scorer) add nothing.
+
+    ``part_price`` is HOW a part is priced. It defaults to the catalogue row, a
+    fixed number — what a pack's bases average (see pack_base_price) and what a
+    block offer's own stamp is built from. A game passes its own lookup to price
+    a block from what its parts cost RIGHT NOW (see Game._part_price_now), which
+    is what makes a block follow the parts it is made of: buying a Black Hole
+    effect raises the price of every block carrying one, and buying a block —
+    which counts each of its parts, see Game._record_component_purchases —
+    raises the price of those parts and of every other block sharing them.
     """
-    total = (COMPONENT_PRICES.get((Component.SHAPE, shape), 0)
-             + sum(effect_component_price(e) for e in effects)
-             + scorer_component_price(scorer))
+    if part_price is None:
+        def part_price(kind, value):
+            return COMPONENT_PRICES.get((kind, value), 0)
+    total = (part_price(Component.SHAPE, shape)
+             + sum(part_price(Component.EFFECT, effect) for effect in effects)
+             + part_price(Component.SCORER, scorer))
     return int(total * 0.75)
 
 
@@ -2790,13 +2832,16 @@ def average_card_price():
 def pack_base_price(pack_type):
     """The average value of ONE option of a pack of this type.
 
-    * a shape/effect/scorer pack deals that pool, drawn as the shop draws it;
+    * a shape/effect/scorer pack deals that pool, drawn as the shop draws it
+      (by price, so the pool's expected price is its HARMONIC mean — see
+      _drawn_average);
     * a PART pack draws its kind evenly, so it is worth the mean of the three;
     * a BLOCK pack deals ready-made blocks, whose price is 75% of the sum of
       their parts (see block_price_for): one shape, one scorer and the average
-      1.5 effects a random block rolls (see main.random_effect_count);
+      1.5 effects a random block rolls (see main.random_effect_count), each of
+      those drawn by price like the parts of any other offer;
     * a CARD pack deals shop card offers (see average_card_price);
-    * an ACTION pack deals actions, drawn evenly from the catalogue;
+    * an ACTION pack deals actions, drawn by price like everything else;
     * a RESOURCE pack deals resource points, each worth RESOURCE_PACK_FACTOR
       times what a trigger banks: the average option is worth that many points
       times the price of ONE conversion (a card, a block or an action — the
@@ -2816,12 +2861,12 @@ def pack_base_price(pack_type):
                               for kind in Pack.PART_SOURCES])
     if pack_type == Pack.BLOCK:
         return 0.75 * (_drawn_average(shape_pool_prices())
-                       + _flat_average(effect_pool_prices()) * AVERAGE_BLOCK_EFFECTS
+                       + _drawn_average(effect_pool_prices()) * AVERAGE_BLOCK_EFFECTS
                        + _drawn_average(scorer_pool_prices()))
     if pack_type == Pack.CARD:
         return average_card_price()
     if pack_type == Pack.ACTION:
-        return _flat_average(list(Action.PRICES.values()))
+        return _drawn_average(list(Action.PRICES.values()))
     if pack_type == Pack.RESOURCE:
         scorers = list(Scorer.RESOURCE_RATE)
         points = _flat_average([RESOURCE_PACK_FACTOR
@@ -2838,15 +2883,27 @@ def pack_base_price(pack_type):
     return 0.0
 
 
+# Every pack except the SHAPE pack is half its catalogue price (user request:
+# "Make all packs other than shape packs 50% cheaper"). The discount is applied
+# ONCE, at the very end of pack_price, and deliberately NOT inside
+# pack_base_price: the bases compose each other (a part pack is the mean of the
+# shape, effect and scorer bases, and a random pack averages all of them), so
+# discounting a base would discount everything built on it a second time.
+NON_SHAPE_PACK_PRICE_FACTOR = 0.5
+
+
 def pack_price(pack_type, size):
     """A pack's price: one option's value x the size's multiplier (see Pack).
 
     Rounded down to a whole dollar and never free, and blind to the options the
     pack actually rolled: two jumbo shape packs cost the same however well or
     badly their five shapes landed, exactly as a component's own roll never
-    changes its price (see scorer_component_price).
+    changes its price (see scorer_component_price). Every type but the shape
+    pack is then halved (see NON_SHAPE_PACK_PRICE_FACTOR).
     """
     base = pack_base_price(pack_type) * Pack.SIZE_PRICE_FACTORS.get(size, 1.0)
+    if pack_type != Pack.SHAPE:
+        base *= NON_SHAPE_PACK_PRICE_FACTOR
     return max(1, int(base))
 
 
@@ -3078,7 +3135,7 @@ NAMED_CONDITION_RATIO = {
     # units, so it is the same 1 on the starter 2x3 board as on a board that
     # has been unlocked into one big continent: what it rewards is a board left
     # broken into separate islands.
-    Condition.ISLAND: 2.0,
+    Condition.ISLAND: 0.5,
 }
 # The named conditions, in a stable display order (collision conditions follow
 # them in CONDITION_ORDER).

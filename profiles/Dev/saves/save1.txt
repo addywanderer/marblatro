@@ -1,46 +1,28 @@
 {
   "version": 1,
-  "cash": 60,
-  "run_number": 0,
+  "cash": 45,
+  "run_number": 1,
   "round_index": 0,
-  "run_in_round": 0,
-  "required_score": 100,
+  "run_in_round": 1,
+  "required_score": 200,
+  "target_forced": false,
   "required_scores": [
-    100
+    100,
+    200
   ],
-  "run_results": [],
-  "runs_cleared": 0,
+  "run_results": [
+    true
+  ],
+  "runs_cleared": 1,
   "failed_runs": 0,
-  "current_trial": 6,
+  "current_trial": 13,
   "trial_decision": {
-    "trial": 6
+    "trial": 13
   },
   "difficulty": 4,
-  "final_boss": null,
   "cards": [],
   "actions": [],
-  "toolbox": [
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 0,
-      "row": 1,
-      "shape": 0,
-      "effects": [],
-      "effect_amounts": {},
-      "scorer": 5,
-      "scorer_amount": 0.0,
-      "price": 53,
-      "name": "Finish Block",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": null,
-      "triggers_left": null,
-      "random_rolls": null
-    }
-  ],
+  "toolbox": [],
   "grid": [
     {
       "kind": "block",
@@ -48,7 +30,9 @@
       "x": 4,
       "y": 6,
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
@@ -63,176 +47,286 @@
       "fragile_shape": null,
       "resale_price": 109,
       "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 4,
+      "y": 8,
+      "shape": 0,
+      "effects": [
+        17
+      ],
+      "effect_amounts": {},
+      "scorer": 6,
+      "scorer_amount": 0.0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 105,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 5,
+      "y": 8,
+      "shape": 0,
+      "effects": [
+        5
+      ],
+      "effect_amounts": {
+        "5": 3005.0
+      },
+      "scorer": 0,
+      "scorer_amount": 0.0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 17,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 5,
+      "y": 6,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 5,
+      "scorer_amount": 0.0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 53,
+      "random_rolls": null
     }
   ],
   "shop": [
     {
-      "kind": "shape",
-      "value": 2,
-      "amount": 0,
-      "price": 12,
-      "name": "Line",
+      "kind": "action",
+      "value": 11,
+      "price": 24,
+      "version": 1,
       "col": 1,
-      "row": 1
+      "row": 1,
+      "name": "Inaction"
     },
     {
-      "kind": "shape",
-      "value": 15,
+      "kind": "scorer",
+      "value": 6,
       "amount": 0,
-      "price": 9,
-      "name": "Corner",
+      "price": 16,
+      "name": "Quick",
       "col": 2,
       "row": 1
     },
     {
-      "kind": "effect",
-      "value": 15,
-      "amount": 0,
-      "price": 22,
-      "name": "Zipper",
-      "col": 3,
-      "row": 1
-    },
-    {
-      "kind": "effect",
-      "value": 9,
+      "kind": "scorer",
+      "value": 13,
       "amount": 0,
       "price": 20,
-      "name": "Fragile",
+      "name": "Random",
+      "col": 3,
+      "row": 1
+    },
+    {
+      "kind": "block",
+      "placed": false,
       "col": 4,
-      "row": 1
+      "row": 1,
+      "shape": 12,
+      "effects": [
+        17,
+        12
+      ],
+      "effect_amounts": {
+        "12": 0.3912
+      },
+      "scorer": 8,
+      "scorer_amount": 5.391,
+      "price": 136,
+      "name": "Half Pipe Sharp",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null
     },
     {
-      "kind": "scorer",
-      "value": 16,
-      "amount": 0.754,
-      "price": 17,
-      "name": "Picky",
+      "kind": "action",
+      "value": 12,
+      "price": 90,
+      "version": 1,
       "col": 5,
-      "row": 1
+      "row": 1,
+      "name": "Foresight"
     },
     {
-      "kind": "scorer",
-      "value": 10,
-      "amount": 0.355,
-      "price": 16,
-      "name": "Shreds",
-      "col": 6,
-      "row": 1
-    },
-    {
-      "kind": "scorer",
-      "value": 25,
-      "amount": 1.264,
-      "price": 24,
-      "name": "Rally",
-      "col": 7,
-      "row": 1
-    },
-    {
-      "kind": "card",
-      "value": 91,
-      "price": 40,
-      "amount": 0,
+      "kind": "pack",
+      "pack_type": 1,
+      "size": 3,
+      "keep": 2,
+      "kept": 0,
+      "price": 29,
       "col": 1,
       "row": 3,
-      "name": "Watch",
-      "random_rolls": null
+      "name": "Mega Effect Pack",
+      "options": [
+        {
+          "kind": "effect",
+          "value": 10,
+          "amount": 0,
+          "price": 24,
+          "name": "Growing",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "effect",
+          "value": 3,
+          "amount": 1792.0,
+          "price": 36,
+          "name": "Piston",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "effect",
+          "value": 14,
+          "amount": 299.2,
+          "price": 20,
+          "name": "Conveyor",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "effect",
+          "value": 5,
+          "amount": 1138.0,
+          "price": 23,
+          "name": "Black Hole",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "effect",
+          "value": 15,
+          "amount": 0,
+          "price": 22,
+          "name": "Zipper",
+          "col": 0,
+          "row": 0
+        }
+      ]
     },
     {
-      "kind": "card",
-      "value": 83,
-      "price": 44,
-      "amount": 0,
+      "kind": "pack",
+      "pack_type": 5,
+      "size": 2,
+      "keep": 1,
+      "kept": 0,
+      "price": 26,
       "col": 2,
       "row": 3,
-      "name": "Pedestal",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 85,
-      "price": 46,
-      "amount": 0,
-      "col": 3,
-      "row": 3,
-      "name": "Doppelganger",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 95,
-      "price": 42,
-      "amount": 0,
-      "col": 4,
-      "row": 3,
-      "name": "1000-handed",
-      "random_rolls": null
-    },
-    {
-      "kind": "action",
-      "value": 1,
-      "price": 24,
-      "version": 1,
-      "col": 5,
-      "row": 3,
-      "name": "Recognition"
-    },
-    {
-      "kind": "action",
-      "value": 5,
-      "price": 36,
-      "version": 1,
-      "col": 6,
-      "row": 3,
-      "name": "Spirit"
-    },
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 7,
-      "row": 3,
-      "shape": 15,
-      "effects": [
-        8
-      ],
-      "effect_amounts": {},
-      "scorer": 9,
-      "scorer_amount": 1.117,
-      "price": 24,
-      "name": "Corner Parts",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": null,
-      "triggers_left": null,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": false,
-      "col": 8,
-      "row": 3,
-      "shape": 11,
-      "effects": [
-        4
-      ],
-      "effect_amounts": {},
-      "scorer": 25,
-      "scorer_amount": 0.708,
-      "price": 42,
-      "name": "Curved Slope Line Rally",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": null,
-      "triggers_left": null,
-      "random_rolls": null
+      "name": "Jumbo Card Pack",
+      "options": [
+        {
+          "kind": "card",
+          "value": 83,
+          "price": 44,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Pedestal",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 9,
+          "price": 19,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "[ERR 404: CARD NOT FOUND]",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 3089,
+          "price": 42,
+          "amount": 3.37,
+          "col": 0,
+          "row": 0,
+          "name": "Key/Lock card (Frontier)",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 24,
+          "price": 24,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Gate",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 12,
+          "price": 34,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Fountain",
+          "random_rolls": null
+        }
+      ]
     }
   ],
-  "component_purchases": [],
+  "open_pack": null,
+  "pending_pack_action": null,
+  "shop_locked": [],
+  "component_purchases": [
+    [
+      "scorer",
+      6,
+      1
+    ],
+    [
+      "effect",
+      17,
+      1
+    ],
+    [
+      "effect",
+      5,
+      1
+    ]
+  ],
   "wrecking_bonus": [
     [
       1,
@@ -255,8 +349,17 @@
   "free_rerolls": 0,
   "option_points": 0,
   "bonus_slots": 0,
+  "inaction_used": 0,
+  "card_slots_won": 0,
+  "action_slots_won": 0,
+  "action_slots_unlimited": false,
+  "inaccessible": [],
+  "resource_gain_mult": 1.0,
+  "resource_gain_bonus": 1.0,
+  "reroll_discount": 1.0,
+  "run_xmult_bonus": 0.0,
   "marble_type": 2,
-  "upgrades_enabled": false,
+  "upgrades_enabled": true,
   "game_over": false,
   "game_won": false,
   "game_perfect": false,

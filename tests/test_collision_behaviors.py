@@ -145,6 +145,87 @@ class CollisionBehaviorTests(unittest.TestCase):
         self.assertGreater(marble.position[1], 150.0)
         self.assertAlmostEqual(marble.position[0], start_x, delta=1e-6)
 
+    def test_an_up_gravity_block_lifts_a_marble_off_its_top(self):
+        # The arrow's default angle points UP (see Block's angle=0), and that is
+        # the direction that used to do nothing: the redirect was re-derived
+        # every frame from CONTACT, so the marble left the block's surface on the
+        # first frame of the lift, the redirect ended, gravity snapped back, and
+        # it fell onto the block again — jittering in place (the user's report:
+        # "the gravity effect doesn't work"). Touching a gravity block now SETS
+        # the marble's gravity, so the lift completes.
+        block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.GRAVITY,
+                           scorer=main.Scorer.NONE, angle=0)
+        marble = main.Marble(block.rect.centerx,
+                             block.rect.top - main.MARBLE_RADIUS - 1)
+        marble.velocity = np.array([0.0, 0.0])
+        start_y = marble.position[1]
+
+        peak = start_y
+        for _ in range(60):
+            marble.physics.update(marble, main.DT, [block])
+            peak = min(peak, float(marble.position[1]))
+
+        # It was thrown clear of the block's top rather than hovering over it,
+        # and it ends up high above where it started — it rose until the board's
+        # own top edge stopped it (see keep_in_bounds).
+        self.assertLess(peak, block.rect.top - main.GRID_SIZE)
+        self.assertLess(peak, start_y - main.GRID_SIZE)
+        self.assertLess(float(marble.position[1]), start_y - main.GRID_SIZE)
+        # ...and the redirect it was given is still in force.
+        self.assertLess(float(marble.physics.gravity_dir[1]), 0.0)
+
+    def test_gravity_is_a_collision_not_a_proximity_effect(self):
+        # The user's rule: a gravity block is triggered by a COLLISION, not by
+        # proximity — it is not a black hole. A marble that passes a cell away
+        # from it, or hangs in the air beside it, is untouched; only a marble
+        # that reaches the block is redirected.
+        block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.GRAVITY,
+                           scorer=main.Scorer.NONE, angle=90)
+
+        near = main.Marble(block.rect.centerx,
+                           block.rect.top - main.MARBLE_RADIUS - 30)
+        near.physics.update(near, main.DT, [block])
+        self.assertAlmostEqual(float(near.physics.gravity_dir[1]), 1.0)  # still down
+        self.assertIsNone(near.gravity_dir_override)
+
+        touching = main.Marble(block.rect.centerx,
+                               block.rect.top - main.MARBLE_RADIUS - 1)
+        touching.physics.update(touching, main.DT, [block])
+        self.assertAlmostEqual(float(touching.physics.gravity_dir[0]), 1.0)
+        self.assertIsNotNone(touching.gravity_dir_override)
+
+    def test_the_redirect_stays_after_the_marble_leaves_the_block(self):
+        # "Redirects gravity" is a state, not a push: the marble keeps the
+        # direction the block gave it for the rest of its life, so it carries on
+        # moving that way once it is clear of the block (see
+        # Marble.gravity_dir_override).
+        block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.GRAVITY,
+                           scorer=main.Scorer.NONE, angle=90)
+        marble = main.Marble(block.rect.centerx,
+                             block.rect.top - main.MARBLE_RADIUS - 1)
+        marble.physics.update(marble, main.DT, [block])
+        self.assertAlmostEqual(float(marble.physics.gravity_dir[0]), 1.0)
+
+        # Long after it has left the block — and with no blocks at all in the
+        # list — its gravity is still the one it was given, and it has carried
+        # on moving that way until the board's edge stopped it.
+        for _ in range(120):
+            marble.physics.update(marble, main.DT, [])
+        self.assertAlmostEqual(float(marble.physics.gravity_dir[0]), 1.0)
+        self.assertAlmostEqual(float(marble.physics.gravity_dir[1]), 0.0)
+        self.assertGreater(float(marble.position[0]), block.rect.right)
+
+        # Touching a gravity block that points elsewhere changes it again.
+        other = main.Block(5, 8, shape=main.Shape.RECT,
+                           effect=main.Effect.GRAVITY, scorer=main.Scorer.NONE,
+                           angle=180)
+        marble.position = np.array([other.rect.centerx,
+                                    other.rect.top - main.MARBLE_RADIUS - 1],
+                                   dtype=float)
+        marble.velocity = np.array([0.0, 0.0])
+        marble.physics.update(marble, main.DT, [other])
+        self.assertAlmostEqual(float(marble.physics.gravity_dir[1]), 1.0)
+
     def test_gravity_effect_is_shop_available_and_priced(self):
         self.assertIn(main.Effect.GRAVITY, main.Effect.ORDER)
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.EFFECT, main.Effect.GRAVITY)], 0)

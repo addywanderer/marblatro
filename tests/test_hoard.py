@@ -82,6 +82,42 @@ class HoardCardTests(GameTestCase):
         self.assertIsNot(self.game.shop.item_at(self._cell_pos(held)), held)
 
 
+    def test_buying_a_held_offer_takes_it_off_the_shelf(self):
+        # A purchase clears the offer's cell like any other (see
+        # _consume_shop_offer), and a hold cannot survive the offer it holds:
+        # the cell stands empty, so the hold is released with it.
+        self._own_hoard()
+        held = self._offer(0)
+        self.assertTrue(self.game._toggle_shop_lock(self._cell_pos(held)))
+        self.game.cash = 10000
+
+        self.game._buy_shop_item(held)
+
+        self.assertNotIn(held, self.game.shop.items)
+        self.assertEqual(self.game.shop.locked, [])
+
+
+    def test_buying_an_item_that_was_never_on_the_shelf_keeps_the_hold(self):
+        # Only a purchase FROM the shelf clears a cell. An item that was never
+        # offered (a test's hand-built one) has no cell of its own, so buying it
+        # must not release a hold that belongs to a real offer — even one that
+        # happens to sit in the same cell.
+        self._own_hoard()
+        held = self._offer(0)
+        self.game._toggle_shop_lock(self._cell_pos(held))
+        self.game.cash = 1000
+        stranger = main.BlockItem(held.col, held.row, main.Shape.RECT,
+                                  main.Effect.NONE, main.Scorer.NONE, 0, 5,
+                                  "stranger")
+
+        self.game._buy_shop_item(stranger)
+
+        self.assertIn(stranger, self.game.toolbox.items)
+        self.assertIn(held, self.game.shop.items)
+        self.assertEqual(self.game.shop.locked,
+                         [self.game.shop.slot_key(held)])
+
+
     def test_a_second_hold_needs_a_second_copy_of_the_card(self):
         self._own_hoard()
         first, second = self._offer(0), self._offer(1)

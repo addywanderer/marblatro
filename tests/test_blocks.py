@@ -1501,6 +1501,11 @@ class BlocksTests(GameTestCase):
 
 
     def test_upgrade_trigger_limit_only_for_blocks(self):
+        # The shelf's kinds are drawn by weight (see shelf_offer_weights), so a
+        # test that needs one particular kind pins it rather than waiting for
+        # the roll to deal one.
+        with mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.SHAPE,)):
+            self.game.shop.refresh()
         comp = next(i for i in self.game.shop.items if i.kind == main.Component.SHAPE)
         self.game.selected_toolbox_item = comp
         self.game.cash = 1000
@@ -1726,6 +1731,35 @@ class BlocksTests(GameTestCase):
 
         self.assertTrue(self.game.reset_run())
         self.assertEqual(self.game.grid[(4, 5)].triggers_left, 3)
+
+
+    def test_a_new_run_hands_a_toolbox_block_its_triggers_back(self):
+        # The carried count lives in the build state only (see _refund_block):
+        # starting a run deals a fresh set to the blocks on the BOARD and to the
+        # ones waiting in the toolbox. Without the toolbox half, a v2 block
+        # picked up after scoring once keeps its one leftover trigger, and the
+        # clamp in _place_block_at then places it in the next run as a v1 block.
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        item = main.BlockItem(0, 0, main.Shape.CIRCLE, main.Effect.NONE,
+                              main.Scorer.CHIPS_ADD, 10, 20, "Circle +Chips",
+                              trigger_limit=2)
+        self.game.toolbox.add(item)
+        self.game._equip_block(item)
+        self.assertTrue(self.game._place_block_at(1, 1))
+        block = self.game.grid[(1, 1)]
+        self.assertEqual(block.triggers_left, 2)   # a fresh v2 block is dealt two
+
+        block.triggers_left = 1          # it scored once this run
+        self.game._erase_block_at(1, 1)  # the move carries the count
+        kept = self.game.toolbox.items[-1]
+        self.assertEqual(kept.triggers_left, 1)
+
+        self.assertTrue(self.game.reset_run())
+
+        self.game._equip_block(kept)
+        self.assertTrue(self.game._place_block_at(4, 5))
+        # The v2 block scores twice in the new run, not once.
+        self.assertEqual(self.game.grid[(4, 5)].triggers_left, 2)
 
 
     def test_upgraded_block_scores_multiple_times_per_run(self):

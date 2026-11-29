@@ -1,1 +1,497 @@
-{"version": 1}
+{
+  "version": 1,
+  "cash": 22,
+  "run_number": 1,
+  "round_index": 0,
+  "run_in_round": 1,
+  "required_score": 200,
+  "target_forced": false,
+  "required_scores": [
+    100,
+    200
+  ],
+  "run_results": [
+    true
+  ],
+  "runs_cleared": 1,
+  "failed_runs": 0,
+  "current_trial": 14,
+  "trial_decision": {
+    "trial": 14
+  },
+  "difficulty": 4,
+  "cards": [],
+  "actions": [],
+  "toolbox": [
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 0,
+      "scorer_amount": 0.0,
+      "price": 0,
+      "name": "Rect None",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": 0,
+      "triggers_left": 0,
+      "random_rolls": null
+    }
+  ],
+  "grid": [
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 4,
+      "y": 6,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 4,
+      "scorer_amount": 0.0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 109,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 4,
+      "y": 8,
+      "shape": 0,
+      "effects": [
+        7
+      ],
+      "effect_amounts": {
+        "7": 826.5
+      },
+      "scorer": 1,
+      "scorer_amount": 28.71,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 21,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 5,
+      "y": 6,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 7,
+      "scorer_amount": 15.58,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 10,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 5,
+      "y": 8,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 5,
+      "scorer_amount": 0.0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 53,
+      "random_rolls": null
+    }
+  ],
+  "shop": [
+    {
+      "kind": "effect",
+      "value": 16,
+      "amount": 0.97,
+      "price": 26,
+      "name": "Phase",
+      "col": 1,
+      "row": 1
+    },
+    {
+      "kind": "card",
+      "value": 3398,
+      "price": 32,
+      "amount": 0.00859,
+      "col": 2,
+      "row": 1,
+      "name": "Gravity card (Voyager)",
+      "random_rolls": null
+    },
+    {
+      "kind": "card",
+      "value": 87,
+      "price": 46,
+      "amount": 0,
+      "col": 3,
+      "row": 1,
+      "name": "Coupon",
+      "random_rolls": null
+    },
+    {
+      "kind": "effect",
+      "value": 7,
+      "amount": 826.5,
+      "price": 16,
+      "name": "Rotate",
+      "col": 4,
+      "row": 1
+    },
+    {
+      "kind": "action",
+      "value": 1,
+      "price": 24,
+      "version": 1,
+      "col": 5,
+      "row": 1,
+      "name": "Recognition"
+    },
+    {
+      "kind": "pack",
+      "pack_type": 0,
+      "size": 4,
+      "keep": 2,
+      "kept": 0,
+      "price": 30,
+      "col": 1,
+      "row": 3,
+      "name": "Giga Shape Pack",
+      "options": [
+        {
+          "kind": "shape",
+          "value": 2,
+          "amount": 0,
+          "price": 12,
+          "name": "Line",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "shape",
+          "value": 10,
+          "amount": 0,
+          "price": 12,
+          "name": "Flat Line",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "shape",
+          "value": 1,
+          "amount": 0,
+          "price": 11,
+          "name": "Slope",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "shape",
+          "value": 21,
+          "amount": 0,
+          "price": 10,
+          "name": "Lock",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "shape",
+          "value": 9,
+          "amount": 0,
+          "price": 8,
+          "name": "Convex Slope",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "shape",
+          "value": 4,
+          "amount": 0,
+          "price": 8,
+          "name": "Circle",
+          "col": 0,
+          "row": 0
+        }
+      ]
+    },
+    {
+      "kind": "pack",
+      "pack_type": 4,
+      "size": 2,
+      "keep": 1,
+      "kept": 0,
+      "price": 96,
+      "col": 2,
+      "row": 3,
+      "name": "Jumbo Block Pack",
+      "options": [
+        {
+          "kind": "block",
+          "placed": false,
+          "col": 0,
+          "row": 0,
+          "shape": 2,
+          "effects": [
+            7,
+            1
+          ],
+          "effect_amounts": {
+            "7": 903.1,
+            "1": 129.0
+          },
+          "scorer": 1,
+          "scorer_amount": 32.59,
+          "price": 51,
+          "name": "Line +Chips",
+          "portal_number": 0,
+          "key_number": 0,
+          "trigger_limit": 1,
+          "trigger_paid": 0,
+          "angle": null,
+          "triggers_left": null,
+          "random_rolls": null
+        },
+        {
+          "kind": "block",
+          "placed": false,
+          "col": 0,
+          "row": 0,
+          "shape": 21,
+          "effects": [
+            16
+          ],
+          "effect_amounts": {
+            "16": 0.835
+          },
+          "scorer": 15,
+          "scorer_amount": 0.464,
+          "price": 37,
+          "name": "Lock Fresh",
+          "portal_number": 0,
+          "key_number": 0,
+          "trigger_limit": 1,
+          "trigger_paid": 0,
+          "angle": null,
+          "triggers_left": null,
+          "random_rolls": null
+        },
+        {
+          "kind": "block",
+          "placed": false,
+          "col": 0,
+          "row": 0,
+          "shape": 14,
+          "effects": [
+            18
+          ],
+          "effect_amounts": {
+            "18": 89.91
+          },
+          "scorer": 8,
+          "scorer_amount": 2.482,
+          "price": 58,
+          "name": "Platform Sharp",
+          "portal_number": 0,
+          "key_number": 0,
+          "trigger_limit": 1,
+          "trigger_paid": 0,
+          "angle": null,
+          "triggers_left": null,
+          "random_rolls": null
+        },
+        {
+          "kind": "block",
+          "placed": false,
+          "col": 0,
+          "row": 0,
+          "shape": 6,
+          "effects": [
+            15,
+            3,
+            10,
+            7,
+            12
+          ],
+          "effect_amounts": {
+            "3": 605.0,
+            "7": 471.8,
+            "12": 0.49
+          },
+          "scorer": 20,
+          "scorer_amount": 11.329,
+          "price": 114,
+          "name": "Pipe Airball",
+          "portal_number": 0,
+          "key_number": 0,
+          "trigger_limit": 1,
+          "trigger_paid": 0,
+          "angle": null,
+          "triggers_left": null,
+          "random_rolls": null
+        },
+        {
+          "kind": "block",
+          "placed": false,
+          "col": 0,
+          "row": 0,
+          "shape": 8,
+          "effects": [
+            9,
+            1,
+            14
+          ],
+          "effect_amounts": {
+            "1": 119.8,
+            "14": 295.8
+          },
+          "scorer": 28,
+          "scorer_amount": 3.595,
+          "price": 76,
+          "name": "Pipe Bend Frontier",
+          "portal_number": 0,
+          "key_number": 0,
+          "trigger_limit": 1,
+          "trigger_paid": 0,
+          "angle": null,
+          "triggers_left": null,
+          "random_rolls": null
+        }
+      ]
+    }
+  ],
+  "open_pack": null,
+  "pending_pack_action": null,
+  "shop_locked": [],
+  "component_purchases": [
+    [
+      "scorer",
+      1,
+      1
+    ],
+    [
+      "scorer",
+      7,
+      1
+    ],
+    [
+      "effect",
+      7,
+      1
+    ]
+  ],
+  "wrecking_bonus": [
+    [
+      1,
+      0
+    ],
+    [
+      2,
+      0
+    ],
+    [
+      3,
+      1.0
+    ]
+  ],
+  "tesseract_bonus": 1.0,
+  "tokens": [],
+  "shred_points": 0,
+  "rubble_points": 0,
+  "idea_points": 0,
+  "free_rerolls": 0,
+  "option_points": 0,
+  "bonus_slots": 0,
+  "inaction_used": 0,
+  "card_slots_won": 0,
+  "action_slots_won": 0,
+  "action_slots_unlimited": false,
+  "inaccessible": [],
+  "resource_gain_mult": 1.0,
+  "resource_gain_bonus": 1.0,
+  "reroll_discount": 1.0,
+  "run_xmult_bonus": 0.0,
+  "marble_type": 2,
+  "upgrades_enabled": true,
+  "game_over": false,
+  "game_won": false,
+  "game_perfect": false,
+  "continue_past_game_over": false,
+  "score_chips": 30,
+  "score_mult": 4,
+  "last_run_cash_gained": 0,
+  "last_run_cash_breakdown": {},
+  "unlocked_cells": [
+    [
+      5,
+      8
+    ],
+    [
+      4,
+      6
+    ],
+    [
+      5,
+      7
+    ],
+    [
+      5,
+      6
+    ],
+    [
+      4,
+      8
+    ],
+    [
+      4,
+      7
+    ]
+  ],
+  "board_units": 0
+}

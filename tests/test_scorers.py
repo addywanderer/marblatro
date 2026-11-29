@@ -295,9 +295,9 @@ class ScorersTests(GameTestCase):
         self.assertEqual(self._component_count(), 0)
 
 
-    def test_parts_reward_is_withheld_when_the_inventory_is_full(self):
-        # A full inventory withholds the banked components (the same rule the
-        # instant grant followed) rather than overfilling the toolbox.
+    def test_parts_reward_is_granted_even_into_a_huge_inventory(self):
+        # The inventory is unbounded (see Toolbox.add), so a banked component is
+        # never withheld: both Parts triggers are handed over.
         self.game.toolbox.items.clear()
         filler = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                 main.Scorer.NONE, 0, 5, "filler")
@@ -308,10 +308,9 @@ class ScorersTests(GameTestCase):
         self.game.run_complete = True
         self.game.awaiting_after_run = True
         self.game._continue_run()
-        self.assertEqual(self._component_count(), 0)
-        self.assertEqual(len(self.game.toolbox.items), capacity)
+        self.assertEqual(self._component_count(), 2)
+        self.assertEqual(len(self.game.toolbox.items), capacity + 2)
         self.assertEqual(self.game.parts_run_gain, 0)
-        self.assertIn("withheld", self.game.shop_message)
 
 
     def test_parts_description_states_when_the_reward_arrives(self):
@@ -1341,7 +1340,11 @@ class ScorersTests(GameTestCase):
 
 
     def test_a_naturally_v2_action_is_already_maxed(self):
-        with mock.patch("main.random_action_version", return_value=2):
+        # The shelf's kinds are drawn by weight (see shelf_offer_weights), so a
+        # test that needs one particular kind pins it rather than waiting for
+        # the roll to deal one.
+        with mock.patch("main.random_action_version", return_value=2), \
+             mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.ACTION,)):
             self.game.shop.refresh()
         action = next(i for i in self.game.shop.items if i.kind == "action")
         self.game.actions.append(action)
@@ -1384,6 +1387,8 @@ class ScorersTests(GameTestCase):
     def test_a_bought_block_keeps_its_own_effects_and_scorer(self):
         # A shop block's components carry their own rolled magnitudes, and the
         # block keeps them when it is bought, placed, erased and returned.
+        with mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.BLOCK,)):
+            self.game.shop.refresh()
         block = next(i for i in self.game.shop.items if i.kind == "block")
         amount = block.scorer_amount
         amounts = dict(block.effect_amounts)

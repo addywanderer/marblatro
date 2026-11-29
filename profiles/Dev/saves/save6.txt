@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "cash": 5797,
+  "cash": 5244,
   "run_number": 33,
   "round_index": 11,
   "run_in_round": 0,
@@ -139,6 +139,15 @@
       "col": 5,
       "row": 3,
       "name": "Expansion"
+    },
+    {
+      "kind": "action",
+      "value": 12,
+      "price": 90,
+      "version": 1,
+      "col": 0,
+      "row": 0,
+      "name": "Foresight"
     }
   ],
   "toolbox": [
@@ -227,7 +236,7 @@
       "name": "Half Pipe Drill",
       "portal_number": 0,
       "key_number": 0,
-      "trigger_limit": 1,
+      "trigger_limit": 2,
       "trigger_paid": 0,
       "angle": null,
       "triggers_left": null,
@@ -303,6 +312,196 @@
       "angle": null,
       "triggers_left": null,
       "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 4,
+      "effects": [
+        5
+      ],
+      "effect_amounts": {
+        "5": 2540.0
+      },
+      "scorer": 2,
+      "scorer_amount": 2.71,
+      "price": 36,
+      "name": "Circle +Mult",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null
+    },
+    {
+      "kind": "effect",
+      "value": 3,
+      "amount": 1828.0,
+      "price": 36,
+      "name": "Piston",
+      "col": 0,
+      "row": 0
+    },
+    {
+      "kind": "effect",
+      "value": 2,
+      "amount": 14236.0,
+      "price": 25,
+      "name": "Accelerator",
+      "col": 0,
+      "row": 0
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 16,
+      "effects": [
+        18,
+        16,
+        7
+      ],
+      "effect_amounts": {
+        "18": 61.75,
+        "16": 0.935,
+        "7": 1088.4
+      },
+      "scorer": 18,
+      "scorer_amount": 5.049,
+      "price": 95,
+      "name": "Peg Satanic",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 21,
+      "effects": [
+        13,
+        17,
+        10
+      ],
+      "effect_amounts": {
+        "13": 2534.0
+      },
+      "scorer": 1,
+      "scorer_amount": 27.67,
+      "price": 144,
+      "name": "Lock +Chips",
+      "portal_number": 0,
+      "key_number": 1,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 20,
+      "effects": [
+        13,
+        17,
+        10
+      ],
+      "effect_amounts": {
+        "13": 2534.0
+      },
+      "scorer": 1,
+      "scorer_amount": 27.67,
+      "price": 144,
+      "name": "Lock +Chips",
+      "portal_number": 0,
+      "key_number": 1,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 0,
+      "effects": [
+        2
+      ],
+      "effect_amounts": {
+        "2": 18219.0
+      },
+      "scorer": 32,
+      "scorer_amount": 0.1141,
+      "price": 42,
+      "name": "Rect Colossus",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 17,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 23,
+      "scorer_amount": 0.0,
+      "price": 26,
+      "name": "Sawtooth Lucky",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 1,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 32,
+      "scorer_amount": 0.1169,
+      "price": 27,
+      "name": "Slope Colossus",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null
     }
   ],
   "grid": [
@@ -357,162 +556,207 @@
   ],
   "shop": [
     {
-      "kind": "shape",
-      "value": 20,
-      "amount": 0,
-      "price": 8,
-      "name": "Key",
+      "kind": "block",
+      "placed": false,
       "col": 1,
-      "row": 1
-    },
-    {
-      "kind": "shape",
-      "value": 17,
-      "amount": 0,
-      "price": 11,
-      "name": "Sawtooth",
-      "col": 2,
-      "row": 1
-    },
-    {
-      "kind": "effect",
-      "value": 7,
-      "amount": 1581.1,
-      "price": 16,
-      "name": "Rotate",
-      "col": 3,
-      "row": 1
-    },
-    {
-      "kind": "effect",
-      "value": 6,
-      "amount": 0,
-      "price": 31,
-      "name": "Portal",
-      "col": 4,
-      "row": 1
-    },
-    {
-      "kind": "scorer",
-      "value": 9,
-      "amount": 0.863,
-      "price": 11,
-      "name": "Parts",
-      "col": 5,
-      "row": 1
-    },
-    {
-      "kind": "scorer",
-      "value": 22,
-      "amount": 2.342,
-      "price": 24,
-      "name": "Drill",
-      "col": 6,
-      "row": 1
-    },
-    {
-      "kind": "scorer",
-      "value": 25,
-      "amount": 0.835,
-      "price": 24,
-      "name": "Rally",
-      "col": 7,
-      "row": 1
-    },
-    {
-      "kind": "card",
-      "value": 92,
-      "price": 21,
-      "amount": 0,
-      "col": 1,
-      "row": 3,
-      "name": "Painting",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 79,
-      "price": 23,
-      "amount": 0,
-      "col": 2,
-      "row": 3,
-      "name": "Cozy",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 90,
-      "price": 26,
-      "amount": 0,
-      "col": 3,
-      "row": 3,
-      "name": "Market",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 17,
-      "price": 46,
-      "amount": 0,
-      "col": 4,
-      "row": 3,
-      "name": "Stencil",
+      "row": 1,
+      "shape": 10,
+      "effects": [
+        9,
+        17
+      ],
+      "effect_amounts": {},
+      "scorer": 16,
+      "scorer_amount": 1.175,
+      "price": 129,
+      "name": "Flat Line Picky",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
       "random_rolls": null
     },
     {
       "kind": "action",
-      "value": 2,
-      "price": 28,
+      "value": 11,
+      "price": 24,
       "version": 1,
-      "col": 6,
-      "row": 3,
-      "name": "Deja Vu"
+      "col": 2,
+      "row": 1,
+      "name": "Inaction"
     },
     {
-      "kind": "block",
-      "placed": false,
-      "col": 7,
-      "row": 3,
-      "shape": 9,
-      "effects": [
-        4
-      ],
-      "effect_amounts": {},
-      "scorer": 0,
-      "scorer_amount": 0.0,
-      "price": 25,
-      "name": "Convex Slope None",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": null,
-      "triggers_left": null,
-      "random_rolls": null
+      "kind": "scorer",
+      "value": 1,
+      "amount": 17.99,
+      "price": 12,
+      "name": "+Chips",
+      "col": 3,
+      "row": 1
     },
     {
-      "kind": "block",
-      "placed": false,
-      "col": 8,
+      "kind": "shape",
+      "value": 15,
+      "amount": 0,
+      "price": 9,
+      "name": "Corner",
+      "col": 4,
+      "row": 1
+    },
+    {
+      "kind": "scorer",
+      "value": 7,
+      "amount": 11.89,
+      "price": 14,
+      "name": "Cash",
+      "col": 5,
+      "row": 1
+    },
+    {
+      "kind": "pack",
+      "pack_type": 5,
+      "size": 4,
+      "keep": 2,
+      "kept": 0,
+      "price": 48,
+      "col": 1,
       "row": 3,
-      "shape": 0,
-      "effects": [
-        6
-      ],
-      "effect_amounts": {},
-      "scorer": 0,
-      "scorer_amount": 0.0,
+      "name": "Giga Card Pack",
+      "options": [
+        {
+          "kind": "card",
+          "value": 1,
+          "price": 32,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Explorer",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 3047,
+          "price": 52,
+          "amount": 3.679,
+          "col": 0,
+          "row": 0,
+          "name": "Platform/Corner card (Satanic)",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 7,
+          "price": 32,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Skater",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 10,
+          "price": 33,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Blueprint",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 87,
+          "price": 46,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Coupon",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 6,
+          "price": 27,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Wrecking Ball",
+          "random_rolls": null
+        }
+      ]
+    },
+    {
+      "kind": "pack",
+      "pack_type": 2,
+      "size": 4,
+      "keep": 2,
+      "kept": 0,
       "price": 32,
-      "name": "Rect None",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": null,
-      "triggers_left": null,
-      "random_rolls": null
+      "col": 3,
+      "row": 3,
+      "name": "Giga Scorer Pack",
+      "options": [
+        {
+          "kind": "scorer",
+          "value": 10,
+          "amount": 0.662,
+          "price": 16,
+          "name": "Shreds",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "scorer",
+          "value": 26,
+          "amount": 0,
+          "price": 34,
+          "name": "Echo",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "scorer",
+          "value": 32,
+          "amount": 0.0905,
+          "price": 26,
+          "name": "Colossus",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "scorer",
+          "value": 31,
+          "amount": 4.169,
+          "price": 24,
+          "name": "Cluster",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "scorer",
+          "value": 3,
+          "amount": 1.226,
+          "price": 25,
+          "name": "xMult",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "scorer",
+          "value": 20,
+          "amount": 7.835,
+          "price": 24,
+          "name": "Airball",
+          "col": 0,
+          "row": 0
+        }
+      ]
     }
   ],
+  "open_pack": null,
+  "pending_pack_action": null,
   "shop_locked": [],
   "component_purchases": [
     [
@@ -524,6 +768,16 @@
       "scorer",
       34,
       3
+    ],
+    [
+      "effect",
+      3,
+      1
+    ],
+    [
+      "effect",
+      2,
+      1
     ]
   ],
   "wrecking_bonus": [
@@ -665,7 +919,7 @@
   "rubble_points": 0,
   "idea_points": 0,
   "free_rerolls": 0,
-  "option_points": 0,
+  "option_points": 0.665,
   "bonus_slots": 0,
   "inaction_used": 0,
   "card_slots_won": 0,

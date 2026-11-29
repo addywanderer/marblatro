@@ -1,7 +1,8 @@
-"""Collection codex: the cards, actions, components, and trials the player has seen.
+"""Collection codex: the cards, actions, packs, components, and trials seen.
 
-A card, action, or component is discovered the first time the player buys it;
-a trial is discovered the first time a run with it is beaten. Discoveries are
+A card, action, pack or component is discovered the first time the player buys
+it; a trial is discovered the first time a run with it is beaten. A pack is
+recorded by its TYPE (the nine bundles), not by its size. Discoveries are
 persisted per profile in ``collection.json`` inside the active profile's folder
 (see ``profiles``), not per save slot. In the collection tab, undiscovered
 entries show "???" instead of their name/description/icon.
@@ -27,7 +28,7 @@ ALWAYS_DISCOVERED_COMPONENTS = frozenset({
     (components.Component.SCORER, components.Scorer.FINISH),
 })
 
-_DATA = None  # {"cards": set, "actions": set, "components": set of (kind, value), "match_groups": set, "trials": set}
+_DATA = None  # {"cards": set, "actions": set, "packs": set, "components": set of (kind, value), "match_groups": set, "trials": set}
 
 
 def _load():
@@ -35,13 +36,14 @@ def _load():
     global _DATA
     if _DATA is not None:
         return
-    _DATA = {"cards": set(), "actions": set(), "components": set(),
-             "match_groups": set(), "trials": set()}
+    _DATA = {"cards": set(), "actions": set(), "packs": set(),
+             "components": set(), "match_groups": set(), "trials": set()}
     try:
         with open(FILE_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
         _DATA["cards"] = set(data.get("cards", []))
         _DATA["actions"] = set(data.get("actions", []))
+        _DATA["packs"] = set(data.get("packs", []))
         _DATA["components"] = {(k, v) for k, v in data.get("components", [])}
         _DATA["match_groups"] = set(data.get("match_groups", []))
         _DATA["trials"] = set(data.get("trials", []))
@@ -56,6 +58,7 @@ def _save():
         json.dump({
             "cards": sorted(_DATA["cards"]),
             "actions": sorted(_DATA["actions"]),
+            "packs": sorted(_DATA["packs"]),
             "components": sorted([list(c) for c in _DATA["components"]]),
             "match_groups": sorted(_DATA["match_groups"]),
             "trials": sorted(_DATA["trials"]),
@@ -84,6 +87,16 @@ def discover_action(value):
     if value in _DATA["actions"]:
         return False
     _DATA["actions"].add(value)
+    _save()
+    return True
+
+
+def discover_pack(value):
+    """Record a bought pack TYPE; returns True only if it was newly discovered."""
+    _load()
+    if value in _DATA["packs"]:
+        return False
+    _DATA["packs"].add(value)
     _save()
     return True
 
@@ -144,6 +157,11 @@ def is_card_discovered(value):
 def is_action_discovered(value):
     _load()
     return value in _DATA["actions"]
+
+
+def is_pack_discovered(value):
+    _load()
+    return value in _DATA["packs"]
 
 
 def is_component_discovered(kind, value):

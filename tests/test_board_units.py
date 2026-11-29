@@ -150,7 +150,7 @@ class BoardTests(unittest.TestCase):
         g = self._start_locked_game()
         g.shop.refresh()
         # The top row is the shelf's "any item" slots: five of them, from the
-        # second column, each one offer of a uniformly chosen kind.
+        # second column, each one offer of a kind drawn by weight.
         items = [i for i in g.shop.items if i.row == main.SHOP_ITEM_ROW]
         self.assertEqual([i.col for i in items], [1, 2, 3, 4, 5])
         self.assertTrue(all(

@@ -822,6 +822,12 @@ class SaveSystemTests(unittest.TestCase):
         fresh.title_screen = False
         fresh.trials_enabled = False
         save_system.load_slot(fresh, 5)
+        # Loading rebuilds the game from a clean base (see _load_save_data),
+        # which turns the trial system back on — and the run's drawn trial comes
+        # back with the save, so it must be switched off again HERE for the run
+        # below to be the plain run this test is about (a Deal breaker draw
+        # would silence the board and the token with it).
+        fresh.trials_enabled = False
         self.assertEqual(fresh.tokens[0].block.random_rolls,
                          token.block.random_rolls)
         fresh.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)

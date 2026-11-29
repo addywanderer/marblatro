@@ -18,6 +18,7 @@ from components import (
     MATCH_GROUPS,
     PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
+    RESOURCE_POINT_PRECISION,
     RESOURCE_THRESHOLD,
     Action,
     Card,
@@ -126,15 +127,15 @@ RECENT_SPEED_DECAY = 0.9
 # each fresh touch. Shrinking clamps at MIN_MARBLE_RADIUS so a marble never
 # shrinks to nothing.
 GROW_RADIUS_FACTOR = 2.0
-SHRINK_RADIUS_FACTOR = 0.5
-MIN_MARBLE_RADIUS = 1.0
+SHRINK_RADIUS_FACTOR = 0.8
+MIN_MARBLE_RADIUS = 8.0
 # Marble trails: small marble-colored dots shrink and fade behind a moving
 # marble. TRAIL_SPACING is the distance (px) between dots, TRAIL_LIFE how long
 # each dot lasts, and TRAIL_RADIUS_SCALE the dot's starting size as a fraction
 # of the marble's radius.
 TRAIL_SPACING = 4.0
-TRAIL_LIFE = 0.6
-TRAIL_RADIUS_SCALE = 0.5
+TRAIL_LIFE = 1.2
+TRAIL_RADIUS_SCALE = 0.8
 # Trials: exactly one run-wide modifier per run. Hands tied takes this many
 # triggers away from a random 1/4 of the marble-box blocks: a block that could
 # score 3 times scores twice instead, and one out of triggers entirely (0) is
@@ -154,6 +155,16 @@ SHOP_MESSAGE_DURATION = 90  # Frames a shop purchase message stays visible
 # or quits, so a long session could lose everything since the last one.
 AUTOSAVE_INTERVAL = 30.0
 TOOLBOX_COORDS = (620, 190, 400, 280)  # x, y, width, height of the toolbox (the inventory)
+# The inventory is UNBOUNDED (see Toolbox): the panel shows a random SELECTION
+# of it the size of its own grid, and this box on the panel's right edge lists
+# the WHOLE inventory, scrolled with the mouse wheel (see ui.draw_all_items).
+ALL_ITEMS_RECT = pygame.Rect(TOOLBOX_COORDS[0] + TOOLBOX_COORDS[2] + 10, 400,
+                             160, 340)
+# Discards: a scarce per-game resource. Each one replaces up to
+# DISCARD_MAX_ITEMS marked inventory items with fresh random items of the same
+# kind (see Game._discard_selected).
+STARTING_DISCARDS = 2
+DISCARD_MAX_ITEMS = 4
 ASSEMBLER_COORDS = (620, 670, 320, 80)  # x, y, width, height of the assembler/disassembler (overlay on the shop's bottom-left)
 MAX_CARDS = 5  # Maximum owned cards the card area can hold at once
 # Owned-card row above the inventory's top-LEFT corner.
@@ -181,6 +192,27 @@ OFFER_DUPLICATE_TRIES = 8
 # Shop._offer_of).
 SHELF_OFFER_TYPES = (Pack.SHAPE, Pack.EFFECT, Pack.SCORER, Pack.BLOCK,
                      Pack.CARD, Pack.ACTION)
+# How much likelier a SCORER offer is than any other single kind of shelf offer
+# (user request: "make scorers 2.5x more likely to appear in the shop"). Every
+# kind draws by one weight and the scorer's is this many times everyone else's,
+# so a scorer turns up 2.5x as often as a shape, an effect, a block, a card or
+# an action: a third of the shelf, on average, is scorer offers
+# (2.5 / (2.5 + 5)).
+SHELF_SCORER_WEIGHT = 2.5
+
+
+def shelf_offer_weights(kinds=None):
+    """The kind weights a shelf slot draws by, aligned with ``kinds``.
+
+    One weight per entry: 1.0 for every kind but the scorer, which carries
+    SHELF_SCORER_WEIGHT (see Shop._roll_random_offer). Read as a function, and
+    from the module attribute at CALL time, so a test that swaps
+    SHELF_OFFER_TYPES out for its own kinds still draws by weights that line up
+    with what it substituted.
+    """
+    kinds = SHELF_OFFER_TYPES if kinds is None else kinds
+    return [SHELF_SCORER_WEIGHT if kind == Pack.SCORER else 1.0
+            for kind in kinds]
 SHOP_ACTION_SLOTS = 2
 # Spirit tokens (see Action.SPIRIT): a token keeps the whole block a Spirit
 # destroyed and is drawn as that block, in a column to the right of the
@@ -228,6 +260,25 @@ DUPLICATE_PRICE_INCREMENT = 0.5  # per-purchase price factor: each copy of a com
 # counts as a purchase of that scorer, so both its shop price and the next
 # upgrade rise by the same duplicate-price step a real purchase would cause.
 TRIGGER_UPGRADE_MARKUP = 1.1
+# A block the shop or a pack deals is not always a v1 block: this fraction of
+# them arrive already upgraded to v2 (a free saving of one trigger upgrade — see
+# _trigger_upgrade_cost), and each step above that follows TRIGGER_EXTRA_CHANCE,
+# so a v3 needs the first roll AND the tail (0.25 x 0.25) and a v5+ is about 1 in
+# 250 (see random_trigger_limit). Like every other roll on the shelf this is
+# free upside: the price is the parts' catalogue sum and never the trigger
+# count (see block_price_for), exactly as a randomly upgraded ACTION already
+# arrives for the price of a v1 one (see ACTION_V2_CHANCE / random_action_version).
+# TRIGGER_LIMIT_MAX is the ceiling the tail stops at. It is deliberately far
+# past anything a real draw can reach — every step needs another 1-in-4 roll, so
+# even a v20 is about 1 in 10^11 and a v1000 is 1 in 10^600, i.e. no practical
+# ceiling at all — but it must stay FINITE: it is the only thing that keeps the
+# roll's loop finite however the RNG is driven, and a test that pins
+# random.random to 0.0 would otherwise spin forever (the same reason
+# random_effect_count caps at the effects available). Raising it is safe;
+# setting it to infinity HANGS THE SUITE.
+TRIGGER_V2_CHANCE = 0.25
+TRIGGER_EXTRA_CHANCE = 0.25
+TRIGGER_LIMIT_MAX = 1000
 # A portal pair can be travelled through at most this many times per run (a
 # marble teleporting through either portal counts once); once the pair is used
 # up it stops teleporting until the run resets it. This caps the free movement
@@ -1145,6 +1196,38 @@ def random_action_version():
     return 2 if random.random() < ACTION_V2_CHANCE else 1
 
 
+def random_trigger_limit(scorer=None):
+    """The trigger limit a newly created shop/pack block starts at.
+
+    v1 for most blocks; TRIGGER_V2_CHANCE of them arrive at v2 — a free saving
+    of one trigger upgrade (see _trigger_upgrade_cost) — and every step above
+    that follows TRIGGER_EXTRA_CHANCE, so v2 is 1 in 4, v3+ is 1 in 16, v4+ is
+    1 in 64 and v5+ is about 1 in 250. The tail stops at TRIGGER_LIMIT_MAX,
+    which only ever truncates a draw of about 1 in 10^600 (see the constant). The
+    roll is blind to the block's own price, like every other roll the shelf
+    makes: a lucky block is a windfall, not a dearer offer (see
+    block_price_for).
+
+    A block with no scorer to repeat always arrives at v1, whatever the roll:
+    a plain wall and a run role never spend a trigger, so an upgraded one would
+    only print a version on its name and promise a repeat that never comes. The
+    scorer is the whole test, so a block that rolled NO scorer is plain however
+    its other parts landed.
+
+    A block that was not rolled here keeps the limit it was built with: an
+    assembled block is v1 until the player pays to upgrade it, and a save
+    restores the limit it stored (see save_system).
+    """
+    if scorer in (Scorer.NONE, Scorer.START, Scorer.FINISH):
+        return 1
+    if random.random() >= TRIGGER_V2_CHANCE:
+        return 1
+    limit = 2
+    while limit < TRIGGER_LIMIT_MAX and random.random() < TRIGGER_EXTRA_CHANCE:
+        limit += 1
+    return limit
+
+
 def random_effect_count():
     """How many effects a random shop block has.
 
@@ -1272,10 +1355,50 @@ def role_block_name(scorer, shape):
     return f"{Shape.name(shape)} {Scorer.name(scorer)}"
 
 
+def price_weight(price):
+    """The rarity weight of a PRICE: 1/price, so dearer things are rarer.
+
+    The shop's one rarity rule, used by every pool it deals from — components,
+    a block's parts, the card tiers' own weights aside — and by the pack bases
+    that average a pool (see components.pack_base_price).
+    """
+    return 1.0 / max(price, 1)
+
+
 def component_weight(kind, value):
     """Rarity weight for a component: cheaper components appear more often."""
-    price = COMPONENT_PRICES.get((kind, value), 1)
-    return 1.0 / max(price, 1)
+    return price_weight(COMPONENT_PRICES.get((kind, value), 1))
+
+
+def effect_draw_weight(effect):
+    """How likely an effect is when the game deals one at random.
+
+    Effects are drawn by PRICE like every other part — a $124 Splitter turns up
+    far less often than a $28 Bouncy (see component_weight) — scaled by the
+    effect's own RARITY_FACTORS entry, which is the dial for a part whose
+    RARITY should not be its price alone: the Splitter is dealt HALF as often as
+    its $124 already makes it (user request: "make the splitter effect 2x
+    rarer"). Its price is untouched, so what a Splitter component (or a block
+    carrying one) COSTS is exactly what it was.
+    """
+    return (Effect.RARITY_FACTORS.get(effect, 1.0)
+            * component_weight(Component.EFFECT, effect))
+
+
+def effect_draw_weights(effects):
+    """effect_draw_weight for each of ``effects``, for a weighted draw."""
+    return [effect_draw_weight(effect) for effect in effects]
+
+
+def draw_random_effect(pool):
+    """One effect drawn from ``pool`` at the effects' own rarity."""
+    return random.choices(pool, weights=effect_draw_weights(pool), k=1)[0]
+
+
+def draw_random_effects(count):
+    """``count`` DISTINCT real effects, drawn at the effects' own rarity."""
+    return weighted_sample_without_replacement(
+        Effect.REAL_ORDER, effect_draw_weights(Effect.REAL_ORDER), count)
 
 
 def weighted_sample_without_replacement(options, weights, k):
@@ -1959,10 +2082,12 @@ class Shop:
     def refresh(self):
         """Reroll the shelf: SHOP_ITEM_SLOTS random offers and SHOP_PACK_SLOTS packs.
 
-        The five item slots each hold ONE offer of a uniformly chosen kind — a
-        shape/effect/scorer component, a ready-made block, a card or an action
-        (see _random_offer) — so the shelf shows a mix rather than a fixed
-        layout, and no two slots show the same thing. The three pack slots hold
+        The five item slots each hold ONE offer of a kind drawn by
+        shelf_offer_weights — a shape/effect/scorer component, a ready-made
+        block, a card or an action (see _random_offer), with scorers
+        SHELF_SCORER_WEIGHT times as likely as any of the others — so the shelf
+        shows a mix rather than a fixed layout, and no two slots show the same
+        thing. The three pack slots hold
         ITEM PACKS (see components.Pack), each of a randomly drawn type AND
         size, which the player buys and then keeps part of (see _roll_pack).
 
@@ -1981,7 +2106,8 @@ class Shop:
                        if self.slot_key(item) in self.locked}
         self.items = []
         # SHOP_ITEM_SLOTS "any item" offers along the shelf's top row: each is
-        # one component, block, card or action, drawn uniformly and kept apart
+        # one component, block, card or action, drawn by shelf_offer_weights and
+        # kept apart
         # from the other slots (see _random_offer).
         used = set()
         for index in range(SHOP_ITEM_SLOTS):
@@ -2028,8 +2154,10 @@ class Shop:
         #     self.items.append(self._random_block_offer(block_col, 3))
         # Picky bonus slots: each banked slot adds one extra random offer to
         # the shop, with the offer's kind (shape/effect/scorer/block/card/
-        # action) chosen uniformly. The offers sit in the rows below the
-        # standard ones and reappear every time the shop refreshes.
+        # action) drawn by the same weights the shelf's own slots use, so a
+        # bonus slot is as scorer-heavy as they are (see shelf_offer_weights).
+        # The offers sit in the rows below the standard ones and reappear every
+        # time the shop refreshes.
         bcol, brow = 1, 5
         for _ in range(self.bonus_slots):
             self.items.append(self._random_offer(col=bcol, row=brow))
@@ -2151,18 +2279,19 @@ class Shop:
         scorer_weights = [component_weight(Component.SCORER, s)
                           for s in Scorer.SHOP_ORDER]
         shape = random.choices(Shape.ORDER, weights=shape_weights, k=1)[0]
-        effects = random.sample(Effect.REAL_ORDER, random_effect_count())
+        effects = draw_random_effects(random_effect_count())
         scorer = random.choices(Scorer.SHOP_ORDER, weights=scorer_weights, k=1)[0]
         shape, effects = role_block_parts(scorer, shape, effects)
         name = role_block_name(scorer, shape)
         return BlockItem(col, row, shape, Effect.NONE, scorer,
                          self._quake_scorer(scorer),
                          block_price_for(shape, effects, scorer), name,
+                         trigger_limit=random_trigger_limit(scorer),
                          effects=effects,
                          effect_amounts=self._quake_effect_amounts(effects))
 
     def _random_offer(self, col, row, used=None):
-        """One shop offer of a uniformly chosen kind.
+        """One shop offer of a kind drawn by weight.
 
         ``used`` is the set of offers already on this shelf (or, for a random
         pack, already in that pack), as (kind, value) keys: an offer that is
@@ -2181,8 +2310,14 @@ class Shop:
         return offer
 
     def _roll_random_offer(self, col, row):
-        """One random offer of a uniformly chosen kind, before any dedupe."""
-        return self._offer_of(random.choice(SHELF_OFFER_TYPES), col, row)
+        """One random offer of a weighted kind, before any dedupe.
+
+        The kind is drawn by shelf_offer_weights, so a scorer offer is
+        SHELF_SCORER_WEIGHT times as likely as any other single kind.
+        """
+        kind = random.choices(SHELF_OFFER_TYPES,
+                              weights=shelf_offer_weights(), k=1)[0]
+        return self._offer_of(kind, col, row)
 
     def _offer_of(self, source, col, row, parts_only=False):
         """An offer of one PACK TYPE's goods, at this shop's rolls and prices.
@@ -2191,19 +2326,23 @@ class Shop:
         one of the Component kind strings: the one roller behind a shelf slot,
         a Picky bonus slot and every pack option, so a shape pack, a part pack
         and a random pack all deal exactly the shape a shelf slot would deal
-        (see _random_offer and _roll_pack_option). A resource option is not a
-        shelf item — points are not an item — so it is only ever dealt inside a
-        pack (see _roll_resource_option).
+        (see _random_offer and _roll_pack_option). Every pool is drawn by PRICE
+        (see component_weight), so a pack holds what the shop would sell: a
+        dear part is as rare inside a pack as it is on the shelf. A resource
+        option is not a shelf item — points are not an item — so it is only
+        ever dealt inside a pack (see _roll_resource_option).
 
         ``parts_only`` asks for a PART rather than whatever the source deals:
         only the scorer branch has anything whole in it (a run role, see
         _scorer_offer), so a part pack passes it to rule the roles out.
         """
         if source == Pack.SHAPE:
-            value = random.choice([s for s in Shape.ORDER if s != Shape.RECT])
+            pool = [s for s in Shape.ORDER if s != Shape.RECT]
+            weights = [component_weight(Component.SHAPE, s) for s in pool]
+            value = random.choices(pool, weights=weights, k=1)[0]
             return Component.shape_component(value, col=col, row=row)
         if source == Pack.EFFECT:
-            value = random.choice([e for e in Effect.ORDER if e != Effect.NONE])
+            value = draw_random_effect([e for e in Effect.ORDER if e != Effect.NONE])
             return Component.effect_component(value,
                                               magnitude=self._quake_effect(value),
                                               col=col, row=row)
@@ -2216,7 +2355,9 @@ class Shop:
                 # scorer pack still may.
                 pool = [s for s in pool
                         if s not in (Scorer.START, Scorer.FINISH)]
-            return self._scorer_offer(random.choice(pool), col, row)
+            weights = [component_weight(Component.SCORER, s) for s in pool]
+            return self._scorer_offer(random.choices(pool, weights=weights, k=1)[0],
+                                      col, row)
         if source == Pack.BLOCK:
             return self._random_block_offer(col, row)
         if source == Pack.CARD:
@@ -2233,7 +2374,8 @@ class Shop:
         pool = [a for a in Action.ORDER if a not in held]
         if not pool:
             pool = list(Action.ORDER)
-        value = random.choice(pool)
+        weights = [price_weight(Action.PRICES.get(a, 60)) for a in pool]
+        value = random.choices(pool, weights=weights, k=1)[0]
         return ActionItem(value, Action.PRICES.get(value, 60),
                           version=random_action_version(), col=col, row=row)
 
@@ -2324,39 +2466,100 @@ class Shop:
         return None
 
 class Toolbox:
-    """Inventory of bought blocks, styled like the marble box and shop."""
+    """The player's inventory: UNBOUNDED storage behind a sampled view.
+
+    Every item the player owns lives in ``items``, and there is no limit on how
+    many: the inventory is infinite, so nothing is ever refused for lack of
+    room (see add). The PANEL can only show ``cols * rows`` of them at once, so
+    what it shows is a random SELECTION of the inventory (see view): a sample
+    the size of the panel, redrawn whenever an action is used (see
+    Game._consume_action) or a discard is spent (see Game._discard_selected).
+    """
+
     def __init__(self, rect):
         self.rect = pygame.Rect(rect)
         self.cols = rect[2] // GRID_SIZE
         self.rows = rect[3] // GRID_SIZE
+        # The WHOLE inventory — every item owned, however many that is.
         self.items = []
+        # The selection of items the panel is currently showing (see view).
+        self._view = []
+
+    @property
+    def capacity(self):
+        """How many items the panel can show at once (its own grid)."""
+        return self.cols * self.rows
+
+    def view(self):
+        """The random SELECTION of inventory items the panel shows.
+
+        At most ``capacity`` of them — everything, in a random order, while the
+        inventory is smaller than the panel. The selection is REPAIRED rather
+        than redrawn when the inventory changes underneath it: an item that has
+        gone (placed, sold, consumed) drops out and the gap is filled from the
+        items not already shown, in inventory order, so buying or using one
+        thing never reshuffles everything the player is looking at — and the
+        repair draws NO dice, so what the panel displays never moves the game's
+        random stream. A fresh random selection is drawn only by resample —
+        when an action is used, when a discard is spent, and on a load.
+        """
+        # Multiset repair: one copy of each shown item is claimed from the
+        # inventory, so two identical ITEMS (a duplicated component) are both
+        # kept and neither is counted twice.
+        pool = list(self.items)
+        kept = []
+        for item in self._view:
+            if item in pool:
+                pool.remove(item)
+                kept.append(item)
+        limit = min(self.capacity, len(self.items))
+        self._view = kept[:limit]
+        missing = limit - len(self._view)
+        if missing > 0:
+            self._view += pool[:missing]
+        return self._view
+
+    def resample(self):
+        """Draw a fresh random selection for the panel (see view)."""
+        self._view = random.sample(self.items,
+                                   min(self.capacity, len(self.items)))
+        return self._view
 
     def add(self, item):
-        """Add a bought block config; returns False if the toolbox is full."""
-        if len(self.items) >= self.cols * self.rows:
-            return False
+        """Put ``item`` in the inventory. It NEVER refuses — the inventory is infinite.
+
+        The item is also put in view, so the thing the player just bought can be
+        used straight away: while the panel has room it is simply part of the
+        selection, and once the inventory outgrows the panel it takes the LAST
+        cell (displacing the item shown there, which stays in the inventory and
+        comes back on the next resample).
+        """
         self.items.append(item)
+        view = self.view()
+        if item not in view and view:
+            view[-1] = item
         return True
 
     def item_at(self, pos):
-        """Return the owned item at a screen position, or None."""
+        """Return the item shown at a screen position, or None."""
         if not self.rect.collidepoint(pos):
             return None
         gx = (pos[0] - self.rect.x) // GRID_SIZE
         gy = (pos[1] - self.rect.y) // GRID_SIZE
         index = gy * self.cols + gx
-        if 0 <= index < len(self.items):
-            return self.items[index]
+        view = self.view()
+        if 0 <= index < len(view):
+            return view[index]
         return None
 
     def index_at(self, pos):
-        """Return the toolbox index (cell) at a screen position, or None."""
+        """Return the panel index (cell) at a screen position, or None."""
         if not self.rect.collidepoint(pos):
             return None
         gx = (pos[0] - self.rect.x) // GRID_SIZE
         gy = (pos[1] - self.rect.y) // GRID_SIZE
         index = gy * self.cols + gx
-        if 0 <= index < len(self.items):
+        if 0 <= index < len(self.view()):
             return index
         return None
 
@@ -2422,6 +2625,13 @@ class Marble:
         # a phase block can't re-arm the phase forever.
         self.phase_timer = 0.0
         self.phase_block = None
+        # Gravity-effect state: the direction a gravity block pointed this
+        # marble's gravity to the last time the marble TOUCHED one (None = its
+        # own default, down or the Vertigo trial's direction). Touching a
+        # gravity block sets this and it STAYS: the effect redirects the
+        # marble's gravity rather than pushing it (see
+        # physics.PhysicsEngine.update).
+        self.gravity_dir_override = None
         # The key numbers this marble has collected this run: passing through a
         # Key block remembers its pairing number (see Game._gate_key_and_lock),
         # and the Gate whole card pays when THIS marble then passes through the
@@ -2724,7 +2934,7 @@ class Game:
         self.free_rerolls_run_gain = 0
         self.option_points = 0
         # Bonus shop slots banked by Picky points (every 2 points). Each slot
-        # adds one extra random offer (of a uniformly chosen kind) to every
+        # adds one extra random offer (of a weighted kind) to every
         # shop refresh; the slots are permanent once banked.
         self.bonus_slots = 0
         # Resource points earned THIS RUN. Like the wrecking ball's per-run
@@ -2888,6 +3098,13 @@ class Game:
         # The shop shows this many extra Picky offers on every refresh.
         self.shop.bonus_slots = self.bonus_slots
         self.toolbox = Toolbox(TOOLBOX_COORDS)
+        # How many DISCARDs are left this game (see _discard_selected), and the
+        # shown inventory items marked for the next one (shift-click).
+        self.discards = STARTING_DISCARDS
+        self.discard_selection = []
+        # Which row of the WHOLE-inventory box is scrolled to (see
+        # ui.draw_all_items).
+        self.all_items_scroll = 0
         self.assembler = Assembler(ASSEMBLER_COORDS)
         # Bought cards (like Balatro jokers) live in the card area above the
         # toolbox and apply their effects every run while owned.
@@ -3379,6 +3596,8 @@ class Game:
             collection.discover_component(Component.SCORER, value)
         for value in Trial.ORDER:
             collection.discover_trial(value)
+        for value in Pack.ORDER:
+            collection.discover_pack(value)
 
     def _switch_profile(self, name):
         """Make ``name`` the active profile from the title screen.
@@ -3600,6 +3819,10 @@ class Game:
                 elif event.key == pygame.K_b:
                     # B: sell the selected block or component.
                     self._sell_selected_item()
+                elif event.key == pygame.K_f:
+                    # F: spend a discard on the marked inventory items (see
+                    # _discard_selected; shift-click marks them).
+                    self._discard_selected()
                 elif event.key == pygame.K_g:
                     # G: Odyssey puts the selected block/component away for the
                     # run (it comes back, and pays, after the run is continued).
@@ -3723,7 +3946,11 @@ class Game:
                             self._pick_action_subject(owned, card, grid_block)
                         elif owned is not None:
                             keep_selection = True
-                            if getattr(owned, "kind", None) == "block":
+                            if pygame.key.get_mods() & pygame.KMOD_SHIFT:
+                                # Shift-click marks an inventory item for the
+                                # next discard instead of selecting it.
+                                self._toggle_discard_selection(owned)
+                            elif getattr(owned, "kind", None) == "block":
                                 self._equip_block(owned, self.toolbox.index_at(mouse_pos))
                             else:
                                 self._select_toolbox_component(owned, self.toolbox.index_at(mouse_pos))
@@ -3806,6 +4033,12 @@ class Game:
                     self.drawing = False
                 elif event.button == 3:
                     self.erasing = False
+
+            elif (event.type == pygame.MOUSEWHEEL
+                    and ALL_ITEMS_RECT.collidepoint(mouse_pos)):
+                # The whole-inventory box scrolls with the wheel (see
+                # ui.draw_all_items); it is clamped where it is read.
+                self.all_items_scroll = max(0, self.all_items_scroll - event.y)
 
         if inside_grid \
             and 0 <= grid_x < GRID_WIDTH and 0 <= grid_y < GRID_HEIGHT:
@@ -3976,7 +4209,8 @@ class Game:
         self.has_selected = True
         self.selected_toolbox_item = item
         if index is None:
-            index = self.toolbox.items.index(item) if item in self.toolbox.items else None
+            view = self.toolbox.view()
+            index = view.index(item) if item in view else None
         self.selected_toolbox_index = index
         # Selecting a block switches to block mode: any half-built assembly is
         # dropped so S places/disassembles the block instead of assembling it.
@@ -4057,10 +4291,11 @@ class Game:
         self._clear_toolbox_selection()
         self.selected_toolbox_item = component
         if index is None:
+            view = self.toolbox.view()
             try:
-                index = self.toolbox.items.index(component)
+                index = view.index(component)
             except ValueError:
-                index = None  # not owned by the toolbox; no cell to highlight
+                index = None  # not shown in the panel; no cell to highlight
         self.selected_toolbox_index = index
         # COMMENTED OUT with the conditions: a Condition component started the
         # card builder here, and a Scorer picked while a condition was assigned
@@ -4167,8 +4402,6 @@ class Game:
         """
         a = self.assembler
         consumed = [c for c in (a.shape, a.scorer, *a.effects) if c is not None]
-        # Room check after the assigned components are freed up.
-        free = self.toolbox.cols * self.toolbox.rows - (len(self.toolbox.items) - len(consumed))
         # Missing parts become the free defaults: Rect shape, no effect, no scorer.
         effects = [e.value for e in a.effects]
         # Each effect piece carries its own rolled magnitude (a 1350 px/s piston,
@@ -4178,10 +4411,6 @@ class Game:
         shape = a.shape.value if a.shape is not None else Shape.RECT
         # The other half of a Key/Lock pair (None for every other shape).
         pair_shape = paired_shape(shape)
-        needs = 2 if (Effect.PORTAL in effects or pair_shape is not None) else 1
-        if free < needs:
-            self._set_shop_message("Inventory needs room for the new block")
-            return
         scorer = a.scorer.value if a.scorer is not None else Scorer.NONE
         amount = a.scorer.amount if a.scorer is not None else 0
         name = f"{Shape.name(shape)} {Scorer.name(scorer)}"
@@ -4261,6 +4490,10 @@ class Game:
         starts arrives fresh. Its own ROTATION and the mark the trial put on it
         (see _carry_trial_mark) ride along too, so putting the block down again
         is a move in those respects as well.
+
+        Returns the toolbox item the block went back as, or None when the
+        inventory had no room for it (the block is then left where it is — see
+        _erase_block_at).
         """
         # A fragile block that shattered is stored with its original shape, so
         # erasing/replacing it returns that shape instead of a Shape.NONE.
@@ -4300,15 +4533,32 @@ class Game:
                     group.discard(block)
                     group.add(item)
         self.toolbox.add(item)
+        return item
 
     def _erase_block_at(self, grid_x, grid_y):
-        """Remove a block from the grid and return it to the toolbox as a block."""
-        block = self.grid.pop((grid_x, grid_y), None)
-        if block is not None:
-            self._refund_block(block)
-            if block.scorer == Scorer.START:
-                # Erasing a start block removes the marble released from it.
-                self.marbles = [m for m in self.marbles if getattr(m, "start_block", None) is not block]
+        """Remove a block from the grid and return it to the toolbox as a block.
+
+        Returns the toolbox item the block went back as, or None when there was
+        nothing to erase. The inventory is unbounded (see Toolbox.add), so a
+        refund is never refused and nothing is ever lost to a full inventory.
+
+        A block that WAS the player's selection hands the selection to the item
+        it went back as. Leaving the selection on the erased block let the tool
+        keep placing it while the refunded copy sat in the inventory, which
+        duplicated the block: one on the board AND one in the toolbox.
+        """
+        block = self.grid.get((grid_x, grid_y))
+        if block is None:
+            return None
+        was_selected = block is self.selected_toolbox_item
+        item = self._refund_block(block)
+        self.grid.pop((grid_x, grid_y))
+        if was_selected:
+            self._equip_block(item)
+        if block.scorer == Scorer.START:
+            # Erasing a start block removes the marble released from it.
+            self.marbles = [m for m in self.marbles if getattr(m, "start_block", None) is not block]
+        return item
 
     def _record_component_purchases(self, item):
         """Count a purchase toward each component's permanent price.
@@ -4347,6 +4597,32 @@ class Game:
         """``amount`` rounded up to the nearest dollar under the inflation trial."""
         return int(amount * self._inflation_factor() + 0.5)
 
+    def _part_price_now(self, kind, value):
+        """What one part costs right now, before the shop's own discounts.
+
+        A part costs its catalogue row raised by every purchase of it — the
+        same duplicate-price curve a component offer is charged on (see
+        _buy_price), which is what a bought BLOCK counts toward for each of its
+        parts (see _record_component_purchases). The Coupon discount and the
+        inflation trial are deliberately NOT in here: they belong to the offer
+        the player is buying and are applied once, on top (see _shop_discount /
+        _inflated).
+        """
+        base = COMPONENT_PRICES.get((kind, value), 0)
+        bought = self.component_purchases.get((kind, value), 0)
+        return int(base * (1 + DUPLICATE_PRICE_INCREMENT * math.sqrt(bought)))
+
+    def _block_price_now(self, item):
+        """A block offer's price right now: 75% of its parts' current prices.
+
+        The one place a block's price comes from, so a block can never be
+        dearer or cheaper than the parts it is made of — see
+        components.block_price_for, whose default lookup prices the catalogue
+        (what a pack's bases and a block's own stamp use).
+        """
+        return block_price_for(item.shape, item.effects, item.scorer,
+                               part_price=self._part_price_now)
+
     def _buy_price(self, item):
         """Effective buy price for a shop item.
 
@@ -4356,8 +4632,18 @@ class Game:
         smaller increment and prices climb more and more slowly. Rarity is
         unaffected: shop generation uses only the base COMPONENT_PRICES. The
         inflation trial raises the final price 50% on top.
+
+        A BLOCK follows the parts it is made of: it is priced from their
+        CURRENT prices (see _block_price_now), so buying a Black Hole effect
+        raises the price of every block carrying one, and buying a block —
+        which counts each of its parts, see _record_component_purchases —
+        raises the price of those parts and of every other block that shares
+        them. The catalog stamp the offer was rolled with is only a starting
+        point (and what a pack's bases are averaged from).
         """
-        if getattr(item, "kind", None) in ("block", "card", "action", "pack"):
+        if getattr(item, "kind", None) == "block":
+            return self._inflated(self._shop_discount(self._block_price_now(item)))
+        if getattr(item, "kind", None) in ("card", "action", "pack"):
             return self._inflated(self._shop_discount(item.price))
         bought = self.component_purchases.get((item.kind, item.value), 0)
         base = self._shop_discount(item.price)
@@ -4377,20 +4663,27 @@ class Game:
         return int(amount * COUPON_PRICE_FACTOR)
 
     def _consume_shop_offer(self, item):
-        """Take a bought card or action off the shop's shelf for this refresh.
+        """Take a bought offer off the shop's shelf for the rest of the refresh.
 
-        A bought card moves into the card area and a bought action into the
-        action area, so leaving the offer on the shelf showed the same purchase
-        twice — and let the same action be bought again. The offer is removed
-        exactly like a Slim pickings removal (see _trim_shop_for_trial): the
-        slot simply stands empty until the next refresh. Components and blocks
-        are NOT removed: they are repeatable buys whose price rises with every
-        purchase (see _buy_price), so their offer is meant to stay.
+        BUYING ANYTHING clears the offer's cell: the shelf shows what is still
+        for sale, so a purchase must not leave its own option sitting there as
+        an offer the player has already paid for (and could click again by
+        accident). The offer is removed exactly like a Slim pickings removal
+        (see _trim_shop_for_trial): the cell simply stands empty until the next
+        reroll rebuilds the row (see refresh). That goes for every kind —
+        blocks and components included. They stay REPEATABLE buys across
+        rerolls (a fresh cell can deal the same part again, dearer as its price
+        has risen, see _buy_price); it is only the copy just bought that leaves
+        the shelf.
+
+        A bought offer cannot be held either: its cell stands empty until the
+        next refresh, so the Hoard hold it had (if any) is released with it. An
+        item that was never on the shelf (a test buying a hand-built one) has
+        nothing to remove and holds no cell of its own.
         """
-        if item in self.shop.items:
-            self.shop.items.remove(item)
-        # A bought offer cannot be held: its cell stands empty until the next
-        # refresh, so the hold it had (if any) is released with it.
+        if item not in self.shop.items:
+            return
+        self.shop.items.remove(item)
         slot = self.shop.slot_key(item)
         if slot in self.shop.locked:
             self.shop.locked.remove(slot)
@@ -4400,6 +4693,13 @@ class Game:
         if self.cash < price:
             self._set_shop_message(f"Need ${price} for {item.name}")
             return
+        # A block follows its parts (see _buy_price), so the stamp it carries is
+        # refreshed to what it costs NOW. The resale/refund paths read that
+        # stamp (see block_resale_price / _sell_price), which is what keeps a
+        # block worth what the player actually paid for it — a pair's copies are
+        # built from it just below, so they carry it too.
+        if getattr(item, "kind", None) == "block":
+            item.price = self._block_price_now(item)
         # A PACK is bought to be opened: the cash buys the options, and the
         # player then keeps the ones the size allows (see _open_pack).
         if getattr(item, "kind", None) == "pack":
@@ -4465,21 +4765,23 @@ class Game:
         # A portal block is bought as a pair: two identical blocks that share a
         # fresh pairing number (they teleport marbles between each other).
         if getattr(item, "kind", None) == "block" and item.has_effect(Effect.PORTAL):
-            if len(self.toolbox.items) + 2 > self.toolbox.cols * self.toolbox.rows:
-                self._set_shop_message("Inventory needs room for the portal pair")
-                return
             number = next_portal_number()
             self.toolbox.add(BlockItem(0, 0, item.shape, Effect.NONE, item.scorer,
                                        item.scorer_amount, item.price, item.name, portal_number=number,
+                                       trigger_limit=getattr(item, "trigger_limit", 1),
+                                       trigger_paid=getattr(item, "trigger_paid", 0),
                                        effects=item.effects,
                                        effect_amounts=getattr(item, "effect_amounts", None)))
             self.toolbox.add(BlockItem(0, 0, item.shape, Effect.NONE, item.scorer,
                                        item.scorer_amount, item.price, item.name, portal_number=number,
+                                       trigger_limit=getattr(item, "trigger_limit", 1),
+                                       trigger_paid=getattr(item, "trigger_paid", 0),
                                        effects=item.effects,
                                        effect_amounts=getattr(item, "effect_amounts", None)))
             self._record_component_purchases(item)
             self._discover_block(item)
             self.cash -= price
+            self._consume_shop_offer(item)
             self._set_shop_message(f"Bought {item.name} (portal pair #{number})")
             sounds.play_coin()
             return
@@ -4488,28 +4790,31 @@ class Game:
         # number. Both halves keep the offer's effects and scorer.
         pair_shape = paired_shape(getattr(item, "shape", None))
         if getattr(item, "kind", None) == "block" and pair_shape is not None:
-            if len(self.toolbox.items) + 2 > self.toolbox.cols * self.toolbox.rows:
-                self._set_shop_message("Inventory needs room for the key/lock pair")
-                return
             number = next_key_number()
             self.toolbox.add(BlockItem(0, 0, item.shape, Effect.NONE, item.scorer,
                                        item.scorer_amount, item.price, item.name,
-                                       key_number=number, effects=item.effects,
+                                       key_number=number,
+                                       trigger_limit=getattr(item, "trigger_limit", 1),
+                                       trigger_paid=getattr(item, "trigger_paid", 0),
+                                       effects=item.effects,
                                        effect_amounts=getattr(item, "effect_amounts", None)))
             self.toolbox.add(BlockItem(0, 0, pair_shape, Effect.NONE, item.scorer,
                                        item.scorer_amount, item.price,
                                        f"{Shape.name(pair_shape)} {Scorer.name(item.scorer)}",
-                                       key_number=number, effects=item.effects,
+                                       key_number=number,
+                                       trigger_limit=getattr(item, "trigger_limit", 1),
+                                       trigger_paid=getattr(item, "trigger_paid", 0),
+                                       effects=item.effects,
                                        effect_amounts=getattr(item, "effect_amounts", None)))
             self._record_component_purchases(item)
             self._discover_block(item)
             self._discover_component(Component.SHAPE, pair_shape)
             self.cash -= price
+            self._consume_shop_offer(item)
             self._set_shop_message(f"Bought {item.name} (key/lock pair #{number})")
             sounds.play_coin()
             return
-        if not self.toolbox.add(item):
-            self._set_shop_message("Inventory is full")
+        if not self.toolbox.add(item):  # never refuses: the inventory is infinite
             return
         self._record_component_purchases(item)
         if getattr(item, "kind", None) == "block":
@@ -4517,6 +4822,7 @@ class Game:
         else:
             self._discover_component(item.kind, item.value)
         self.cash -= price
+        self._consume_shop_offer(item)
         self._set_shop_message(f"Bought {item.name}")
         sounds.play_coin()
 
@@ -4532,6 +4838,7 @@ class Game:
         self.cash -= price
         self._consume_shop_offer(pack)
         self.open_pack = pack
+        self._discover_pack(pack.pack_type)
         sounds.play_coin()
         self._set_shop_message(
             f"{pack.name} (${price}) — keep {pack.remaining} of "
@@ -4635,8 +4942,6 @@ class Game:
         if kind == "block":
             pair_shape = paired_shape(option.shape)
             if option.has_effect(Effect.PORTAL) or pair_shape is not None:
-                if len(self.toolbox.items) + 2 > self.toolbox.cols * self.toolbox.rows:
-                    return False, "Inventory needs room for the pair — kept as an option"
                 number = (next_portal_number() if option.has_effect(Effect.PORTAL)
                           else next_key_number())
                 second = (option.shape if option.has_effect(Effect.PORTAL)
@@ -4647,17 +4952,17 @@ class Game:
                                   option.scorer_amount, option.price, option.name,
                                   portal_number=number if option.has_effect(Effect.PORTAL) else 0,
                                   key_number=0 if option.has_effect(Effect.PORTAL) else number,
+                                  trigger_limit=getattr(option, "trigger_limit", 1),
+                                  trigger_paid=getattr(option, "trigger_paid", 0),
                                   effects=option.effects,
                                   effect_amounts=getattr(option, "effect_amounts", None)))
                 self._discover_block(option)
                 return True, f"Kept {option.name} (pair)"
-            if not self.toolbox.add(option):
-                return False, "Inventory is full — kept as an option"
+            self.toolbox.add(option)
             self._discover_block(option)
             return True, f"Kept {option.name}"
         # A component part (shape, effect or scorer): into the inventory.
-        if not self.toolbox.add(option):
-            return False, "Inventory is full — kept as an option"
+        self.toolbox.add(option)
         self._record_component_purchases(option)
         self._discover_component(option.kind, option.value)
         return True, f"Kept {option.name}"
@@ -4739,6 +5044,16 @@ class Game:
         """Discover a bought action in the collection; pop it up if new."""
         if collection.discover_action(value):
             self._push_popup("New action", Action.name(value), (200, 120, 255))
+
+    def _discover_pack(self, pack_type):
+        """Discover a bought pack in the collection; pop it up if new.
+
+        A pack is recorded by its TYPE, not by the size: the nine bundles are
+        what the codex lists, and a big shape pack reveals the same entry a
+        normal one does (see collection.discover_pack).
+        """
+        if collection.discover_pack(pack_type):
+            self._push_popup("New pack", Pack.name(pack_type), (255, 170, 90))
 
     def _discover_trial(self, trial):
         """Discover a beaten trial in the collection; pop it up if new."""
@@ -5147,7 +5462,7 @@ class Game:
                 break
             scorer = random.choice(pool)
             shape = random.choice(Shape.ORDER)
-            effects = random.sample(Effect.REAL_ORDER, random_effect_count())
+            effects = draw_random_effects(random_effect_count())
             shape, effects = role_block_parts(scorer, shape, effects)
             block = Block(0, 0, shape=shape, effect=Effect.NONE, scorer=scorer,
                           scorer_amount=roll_scorer_amount(scorer),
@@ -5279,13 +5594,127 @@ class Game:
 
         An action a PACK handed over is not in the action area at all, so it is
         spent by clearing the pending slot instead (see
-        _keep_action_from_pack). Everything else leaves the action area.
+        _keep_action_from_pack). Everything else leaves the action area. Using
+        an action also RE-ROLLS the inventory panel's selection: the panel shows
+        a random sample of the (unbounded) inventory, and spending an action is
+        what reshuffles it (see Toolbox.resample).
         """
         if action is self.pending_pack_action:
             self.pending_pack_action = None
         elif action in self.actions:
             self.actions.remove(action)
         self._clear_action_selection()
+        self._resample_inventory()
+
+    def _resample_inventory(self):
+        """Draw a new random selection for the inventory panel (see Toolbox.view)."""
+        self.discard_selection = []
+        return self.toolbox.resample()
+
+    def _toggle_discard_selection(self, item):
+        """Mark (or unmark) an inventory item for the next discard (shift-click).
+
+        Returns True — the click was the discard selection's business, so the
+        caller does not also select the item for the assembler. At most
+        DISCARD_MAX_ITEMS may be marked, the size of one discard.
+        """
+        if item in self.discard_selection:
+            self.discard_selection.remove(item)
+            self._set_shop_message(
+                f"Unmarked {self._item_name(item)} "
+                f"({len(self.discard_selection)}/{DISCARD_MAX_ITEMS} marked)")
+            return True
+        if len(self.discard_selection) >= DISCARD_MAX_ITEMS:
+            self._set_shop_message(
+                f"A discard takes at most {DISCARD_MAX_ITEMS} items — "
+                f"press F to spend it")
+            return True
+        self.discard_selection.append(item)
+        self._set_shop_message(
+            f"Marked {self._item_name(item)} "
+            f"({len(self.discard_selection)}/{DISCARD_MAX_ITEMS}) — F to discard")
+        return True
+
+    def _discard_selected(self):
+        """Spend a discard on the marked items (the F key).
+
+        Each marked item is DESTROYED and replaced by a fresh random item of the
+        same kind (see _random_replacement), in the inventory and in the panel
+        slot it was shown in. The player has STARTING_DISCARDS of them per game;
+        pressing F with 1..DISCARD_MAX_ITEMS marked spends one.
+        """
+        chosen = [item for item in self.discard_selection
+                  if item in self.toolbox.items]
+        if not chosen:
+            self._set_shop_message(
+                f"Shift-click up to {DISCARD_MAX_ITEMS} inventory items, "
+                f"then press F to discard them")
+            return False
+        if self.discards <= 0:
+            self._set_shop_message("No discards left this game")
+            self.discard_selection = []
+            return False
+        self.discards -= 1
+        self.discard_selection = []
+        view = self.toolbox.view()
+        for item in chosen:
+            self.toolbox.items.remove(item)
+        replaced = 0
+        for item in chosen:
+            replacement = self._random_replacement(item)
+            self.toolbox.items.append(replacement)
+            self._discover_inventory_item(replacement)
+            if item in view:
+                # The replacement takes the slot its discard stood in, so the
+                # panel shows exactly what changed instead of reshuffling.
+                view[view.index(item)] = replacement
+                replaced += 1
+        # Normalise the panel (a discard taken out of view, or a smaller
+        # inventory than the panel, is repaired here).
+        self.toolbox.view()
+        plural = "" if replaced == 1 else "s"
+        self._set_shop_message(
+            f"Discarded {len(chosen)} item{'s' if len(chosen) != 1 else ''}: "
+            f"{replaced} replacement{plural} in their places "
+            f"({self.discards} discard{'s' if self.discards != 1 else ''} left)")
+        sounds.play_mech()
+        return True
+
+    def _random_replacement(self, item):
+        """A fresh random item to replace a discarded one with.
+
+        The SAME KIND as the item it replaces: a block for a block, and a
+        component of the same part for a shape, an effect or a scorer — drawn
+        the way the game draws a free one (see _grant_random_block /
+        _grant_random_component), so a discard can never turn a shape into a
+        block. The roll (a component's magnitude, a block's effects) is fresh,
+        which is the point of the discard.
+        """
+        kind = getattr(item, "kind", None)
+        if kind == "block":
+            return self._random_block_item()
+        if kind == Component.SHAPE:
+            return Component.shape_component(random.choice(Shape.ORDER))
+        if kind == Component.EFFECT:
+            value = random.choice(Effect.REAL_ORDER)
+            return Component.effect_component(
+                value, magnitude=roll_effect_magnitude(value))
+        if kind == Component.SCORER:
+            # Run roles are never handed out as components (see
+            # _grant_random_component).
+            pool = [s for s in Scorer.SHOP_ORDER
+                    if s not in (Scorer.START, Scorer.FINISH)]
+            value = random.choice(pool)
+            return Component.scorer_component(
+                value, amount=roll_scorer_amount(value))
+        return Component.shape_component(random.choice(Shape.ORDER))
+
+    def _discover_inventory_item(self, item):
+        """Reveal a newly obtained inventory item in the collection."""
+        if getattr(item, "kind", None) == "block":
+            self._discover_block(item)
+        else:
+            self._discover_component(item.kind, item.value)
 
     def _action_cleansweep(self, action):
         """Cleansweep fills every empty card slot with a random card.
@@ -5597,7 +6026,7 @@ class Game:
         if self.cash < price:
             self._set_shop_message(f"Need ${price} to duplicate this block")
             return False
-        if not self.toolbox.add(copy):
+        if not self.toolbox.add(copy):  # never refuses: the inventory is infinite
             self._set_shop_message("Inventory is full")
             return False
         self.cash -= price
@@ -6024,25 +6453,13 @@ class Game:
         if not self.inaccessible:
             return 0
         paid = 0
-        waiting = 0
         for item in list(self.inaccessible):
-            if not self.toolbox.add(item):
-                waiting += 1
-                continue
+            self.toolbox.add(item)
             self.inaccessible.remove(item)
             paid += self._bank_value(item)
         if paid:
             self.cash += paid
-        if waiting and not paid:
-            self._set_shop_message(
-                f"Odyssey: no room in the inventory for "
-                f"{waiting} banked item{'s' if waiting != 1 else ''}")
-        elif waiting:
-            self._set_shop_message(
-                f"Odyssey returned ${paid} — {waiting} item"
-                f"{'s' if waiting != 1 else ''} still wait for room")
-        else:
-            self._set_shop_message(f"Odyssey returned your item(s): ${paid}")
+        self._set_shop_message(f"Odyssey returned your item(s): ${paid}")
         return paid
 
     def token_at(self, pos):
@@ -6403,6 +6820,17 @@ class Game:
         grant leaves its points banked for next time.
         """
         cost = self._resource_cost()
+        # The bank is snapped to RESOURCE_POINT_PRECISION first: the triggers
+        # that filled it each banked a fraction of their own ROLLED magnitude,
+        # and those fractions accumulate float dust, so a bank that should sit
+        # exactly on a point can read 0.9999999999999999 and lose the reward it
+        # earned. The precision is orders of magnitude finer than any fraction a
+        # trigger can bank, so no real point is rounded away — and no point is
+        # spent that the player had not banked.
+        self.shred_points = round(self.shred_points, RESOURCE_POINT_PRECISION)
+        self.rubble_points = round(self.rubble_points, RESOURCE_POINT_PRECISION)
+        self.idea_points = round(self.idea_points, RESOURCE_POINT_PRECISION)
+        self.option_points = round(self.option_points, RESOURCE_POINT_PRECISION)
         while self.shred_points >= cost and self._grant_random_card():
             self.shred_points -= cost
         while self.rubble_points >= cost and self._grant_random_block():
@@ -6450,15 +6878,12 @@ class Game:
 
     def _grant_random_component(self):
         """Grant a random shape/effect/scorer component to the toolbox."""
-        if len(self.toolbox.items) >= self.toolbox.cols * self.toolbox.rows:
-            self._set_shop_message("Inventory is full — component withheld")
-            return False
         kind = random.choice([Component.SHAPE, Component.EFFECT, Component.SCORER])
         if kind == Component.SHAPE:
             value = random.choice(Shape.ORDER)
             item = Component.shape_component(value)
         elif kind == Component.EFFECT:
-            value = random.choice(Effect.ORDER)
+            value = draw_random_effect(Effect.ORDER)
             item = Component.effect_component(value, magnitude=roll_effect_magnitude(value))
         else:
             # Run roles are never handed out as components — the shop sells
@@ -6505,25 +6930,26 @@ class Game:
             return None
         return random.choice(pool)
 
-    def _grant_random_block(self):
-        """Grant a random block (like a shop block) to the toolbox."""
-        if len(self.toolbox.items) >= self.toolbox.cols * self.toolbox.rows:
-            self._set_shop_message("Inventory is full — block withheld")
-            return False
+    def _random_block_item(self):
+        """A random block, exactly as a shop block or a conversion rolls one."""
         shape = random.choice(Shape.ORDER)
         count = random_effect_count()
-        effects = random.sample(Effect.REAL_ORDER, count)
+        effects = draw_random_effects(count)
         scorer = random.choice(Scorer.SHOP_ORDER)
         shape, effects = role_block_parts(scorer, shape, effects)
         amount = roll_scorer_amount(scorer)
         amounts = roll_effect_amounts(effects)
-        name = role_block_name(scorer, shape)
-        item = BlockItem(0, 0, shape, Effect.NONE, scorer, amount,
-                         block_price_for(shape, effects, scorer), name,
+        return BlockItem(0, 0, shape, Effect.NONE, scorer, amount,
+                         block_price_for(shape, effects, scorer),
+                         role_block_name(scorer, shape),
                          effects=effects, effect_amounts=amounts)
+
+    def _grant_random_block(self):
+        """Grant a random block (like a shop block) to the toolbox."""
+        item = self._random_block_item()
         self.toolbox.add(item)
         self._discover_block(item)
-        self._set_shop_message(f"Converted a block: {name}")
+        self._set_shop_message(f"Converted a block: {item.name}")
         sounds.play_coin()
         return True
 
@@ -6654,9 +7080,6 @@ class Game:
             return
         parts = self._block_parts(item)
         in_toolbox = item in self.toolbox.items
-        if len(self.toolbox.items) + len(parts) - (1 if in_toolbox else 0) > self.toolbox.cols * self.toolbox.rows:
-            self._set_shop_message("Inventory needs room for the parts")
-            return
         # Remove the block (from the grid if it was placed, else the toolbox).
         if isinstance(item, Block):
             self.grid.pop((item.x, item.y), None)
@@ -6805,7 +7228,7 @@ class Game:
                 (f"Pack - {Pack.name(item.pack_type)}",
                  Pack.description(item.pack_type)),
                 (f"Size - {Pack.size_name(item.size)}",
-                 f"{Pack.options(item.size)} options, "
+                 f"{Pack.options(item.size)} options, "  # noqa: ISC004
                  f"{Pack.size_description(item.size)}"),
                 ("Kept", f"{item.kept} of {item.keep} kept so far"),
             ]
@@ -6817,7 +7240,7 @@ class Game:
             return [
                 (f"Resource - {Scorer.name(item.scorer)}",
                  scorer_description(item.scorer, item.amount)),
-                ("Option", f"Banks {points_text(item.points)} "
+                ("Option", f"Banks {points_text(item.points)} "  # noqa: ISC004
                            f"{resource_point_label(item.scorer)} point{plural} "
                            f"at once"),
             ]
@@ -7488,6 +7911,18 @@ class Game:
             # Every Lock closes again at the start of each run, so the marble
             # must reach its Key again this run (see _unlock_matching_locks).
             block.locked = block.shape == Shape.LOCK
+        # A block SITTING IN THE TOOLBOX is handed its triggers back too. An
+        # erased block carries the triggers it had left (see _refund_block), and
+        # that count belongs to the run it was spent in: without this, a v2
+        # block picked up after scoring once is placed in the next run with the
+        # ONE trigger it had left (see _place_block_at's clamp) and so scores
+        # half as often as it should. Dropping the count — rather than writing a
+        # fresh one — leaves the item FRESH, so the next placement deals the
+        # limit the block has then (Concert included), exactly as this loop
+        # does for the blocks on the board.
+        for item in self.toolbox.items:
+            if hasattr(item, "triggers_left"):
+                del item.triggers_left
         self.marbles = []
         for start_block in starts:
             self._release_start_marble(start_block)
@@ -7567,6 +8002,12 @@ class Game:
         self.run_rng = random.Random(self.run_seed)
         # The trial's own random picks belong to the trial that was just chosen.
         self.trial_decision = None
+        # Deal breaker's gag is armed with the trial that carries it: this is
+        # the one place a new run's trial is drawn, so a run that draws it again
+        # is gagged again and must pay again. The player can pay it off any time
+        # after this — while building for the run or while playing it — because
+        # re-applying the trial does not re-arm it (see _apply_trial).
+        self.deal_breaker_released = False
 
     @property
     def trials_without_trial_runs(self):
@@ -7664,6 +8105,10 @@ class Game:
                 return False
             self.cash -= change_cost
             self.current_trial = self._random_other_trial()
+            # The bought trial arrives unpaid: Deal breaker arms its gag with
+            # the trial, so a payoff made on the trial it replaced does not
+            # carry over to this one (see _choose_trial / _apply_trial).
+            self.deal_breaker_released = False
             self._apply_trial()
             # A bought Slim pickings bites the shop already on screen, exactly
             # as a rerolled one would (see _trim_shop_for_trial).
@@ -7781,8 +8226,10 @@ class Game:
         blocks once a marble touches and leaves, then rebuild next run). Marble
         weight uses a decided heavier-or-lighter drive-push factor (read when
         each marble is released). Vertigo sets the direction the run's gravity
-        pulls in. Deal breaker starts the run with the board GAGGED: no block
-        scores until a card is sold (see _deal_breaker_gags).
+        pulls in. Deal breaker starts a run it was drawn for with the board
+        GAGGED: no block scores until a card is sold (see _deal_breaker_gags). A
+        payoff the player already made while building STANDS — nothing is armed
+        here — because the trial is announced before the run.
 
         Three trials have nothing to apply here: Slim pickings acts on the SHOP
         rather than on the board or the card area, so it is applied wherever a
@@ -7807,9 +8254,13 @@ class Game:
         self.disabled_card = None
         # A non-MARBLE_WEIGHT trial keeps the normal 1.0 factor.
         self.trial_marble_weight = 1.0
-        # The deal-breaker trial gags every block scorer until a card is sold
-        # (see _deal_breaker_gags / _card_sold_message); no other trial gags.
-        self.deal_breaker_released = False
+        # Deal breaker is deliberately NOT re-armed here. This runs again for
+        # the trial already in play — every run start, every restart — and the
+        # trial is announced BEFORE the run, so the player pays it off while
+        # BUILDING (buying a card to sell it, if the area is empty). Re-arming
+        # the gag here would charge them that card and then disable the board
+        # anyway. The gag is armed where the trial is CHOSEN or BOUGHT (see
+        # _choose_trial / _click_trial_display), one paid-off gag per trial.
         # Only a Vertigo run redraws gravity (see _release_start_marble).
         self.trial_gravity_dir = None
         # Shuffled turns the player's cards face over for the run; every other
@@ -8529,6 +8980,13 @@ class Game:
         copy.bouncy_castle = getattr(marble, "bouncy_castle", False)
         copy.effect_mass_mult = getattr(marble, "effect_mass_mult", 1.0)
         copy.start_block = getattr(marble, "start_block", None)
+        # The gravity the parent was given: the direction a gravity block
+        # redirected it to (gravity_dir_override) and, for a Vertigo run, the
+        # marble's own default (base_gravity_dir). Without these the two halves
+        # would fall differently, which the "stay identical apart from their
+        # velocity" rule above rules out.
+        copy.base_gravity_dir = getattr(marble, "base_gravity_dir", None)
+        copy.gravity_dir_override = getattr(marble, "gravity_dir_override", None)
         # The keys the half came from its parent carrying: a split copy is a full
         # marble, so a key one half collected still opens its lock for it (see
         # _gate_key_and_lock).
@@ -8935,10 +9393,16 @@ class Game:
         still spent, so the block shows its used-up red state and a run cannot
         bank triggers.
 
-        Selling any card releases the board for the rest of the run — the sale
-        is registered in _card_sold_message, the one place a card leaves by sale
-        — and the gag comes back whenever the trial is applied again (a new run,
-        a restart, or a retry: see _apply_trial).
+        Selling any card releases the board for the rest of that trial — the
+        sale is registered in _card_sold_message, the one place a card leaves by
+        sale. The gag comes armed with the trial that carries it: a new run
+        draws its trial (see _choose_trial, and _click_trial_display for one
+        bought onto the run), and that is when the release is cleared. Nothing
+        re-arms it afterwards — in particular re-applying the trial at a run's
+        start does not (see _apply_trial) — because the trial is announced
+        BEFORE the run, so the player pays it off while BUILDING (buying a card
+        to sell it, when the card area is empty) and that payoff belongs to the
+        run it was bought for.
         """
         return (self.active_trial == Trial.DEAL_BREAKER
                 and not self.deal_breaker_released)
@@ -9495,9 +9959,9 @@ class Game:
         for block in self.grid.values():
             block.trial_fragile = False
         self.trial_marble_weight = 1.0
-        # ...and nothing of the new trials is left either: no gag on the board,
-        # no gravity pulled sideways, and no card left face over.
-        self.deal_breaker_released = False
+        # ...and nothing of the new trials is left either: no gravity pulled
+        # sideways and no card left face over. (The Deal breaker gag is armed
+        # by the _choose_trial above, which draws the next run's trial.)
         self.trial_gravity_dir = None
         for card in self.cards:
             card.flipped = False
@@ -9818,6 +10282,14 @@ class Game:
             d = collection.is_trial_discovered(value)
             entries.append(("trial", value, Trial.name(value) if d else "???",
                             Trial.description(value) if d else "???", True, d))
+        # The packs: one entry per TYPE — the nine bundles the shop sells — each
+        # revealed by buying a pack of that type, whatever its size. The sizes
+        # share the entry (the bundle is the same; the size is how many options
+        # it deals and how many of them are kept — see Pack.SIZE_OPTIONS).
+        for value in Pack.ORDER:
+            d = collection.is_pack_discovered(value)
+            entries.append(("pack", value, Pack.name(value) if d else "???",
+                            Pack.description(value) if d else "???", True, d))
         return entries
 
     def _toggle_crt_filter(self):

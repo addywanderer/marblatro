@@ -38,6 +38,8 @@ BOARD_UNIT_ROW = _ui_source.BOARD_UNIT_ROW
 ACTION_AREA_COORDS = _ui_source.ACTION_AREA_COORDS
 ACTION_UPGRADE_COST = _ui_source.ACTION_UPGRADE_COST
 ACTION_UPGRADE_RECT = _ui_source.ACTION_UPGRADE_RECT
+ALL_ITEMS_RECT = _ui_source.ALL_ITEMS_RECT
+DISCARD_MAX_ITEMS = _ui_source.DISCARD_MAX_ITEMS
 CARD_AREA_COORDS = _ui_source.CARD_AREA_COORDS
 CARD_COLOR = _ui_source.CARD_COLOR
 Difficulty = _ui_source.Difficulty
@@ -98,6 +100,7 @@ ActionItem = _ui_source.ActionItem
 Block = _ui_source.Block
 BlockItem = _ui_source.BlockItem
 CardItem = _ui_source.CardItem
+ItemPack = _ui_source.ItemPack
 MarbleType = _ui_source.MarbleType
 achievements = _ui_source.achievements
 collection = _ui_source.collection
@@ -3274,6 +3277,7 @@ def draw(game):
     draw_score_display(game)
     draw_trial_box(game)
     draw_toolbox(game)
+    draw_all_items(game)
     draw_cards(game)
     draw_action_area(game)
     draw_tokens(game)
@@ -3472,7 +3476,15 @@ def draw_run_dots(game):
 
 
 def draw_toolbox(game):
-    """Draw the toolbox panel: its grid, title, and green selection borders."""
+    """Draw the inventory panel: its grid, title, and the selection borders.
+
+    The panel shows a random SELECTION of the (unbounded) inventory — the
+    panel-sized sample in Toolbox.view — so the cells drawn are that view, not
+    the whole inventory (see draw_all_items for the box that lists everything).
+    Green borders mark the selected/assigned items, gold the card builder's
+    parts, and ORANGE marks items picked for the next discard (shift-click,
+    then F — see Game._discard_selected).
+    """
     box = game.toolbox
     draw_marble_box(game.screen, box.rect.x, box.rect.y, box.cols, box.rows,
                     fill=panel_fill(game))
@@ -3484,37 +3496,42 @@ def draw_toolbox(game):
         title = game.font.render("INVENTORY", True, WHITE)
         game.screen.blit(title, (box.rect.x + 8, box.rect.bottom - 26))
 
+    view = box.view()
+
     # Green border cells: the currently selected item (block or component)
     # plus each assigned component. Index-based, so a duplicated component
     # only lights up the exact cell that was clicked/assigned — not every
     # copy that shares the same identity.
     green_indexes = set()
     si = game.selected_toolbox_index
-    if (si is not None and 0 <= si < len(box.items)
-            and box.items[si] is game.selected_toolbox_item):
+    if (si is not None and 0 <= si < len(view)
+            and view[si] is game.selected_toolbox_item):
         green_indexes.add(si)
     for comp, idx in game.assigned_toolbox_indexes.items():
-        if 0 <= idx < len(box.items) and box.items[idx] is comp:
+        if 0 <= idx < len(view) and view[idx] is comp:
             green_indexes.add(idx)
         else:
-            # The toolbox list shifted; fall back to the first occurrence.
+            # The selection shifted; fall back to the first occurrence. The
+            # component may not be shown at all (the panel shows a SAMPLE of
+            # the inventory), in which case it has no cell to highlight.
             try:
-                green_indexes.add(box.items.index(comp))
+                green_indexes.add(view.index(comp))
             except ValueError:
                 pass
 
     # Gold border cells: the condition + scorer assigned to the card builder.
     gold_indexes = set()
     for comp, idx in getattr(game, "card_builder_indexes", {}).items():
-        if 0 <= idx < len(box.items) and box.items[idx] is comp:
+        if 0 <= idx < len(view) and view[idx] is comp:
             gold_indexes.add(idx)
         else:
             try:
-                gold_indexes.add(box.items.index(comp))
+                gold_indexes.add(view.index(comp))
             except ValueError:
                 pass
 
-    for index, item in enumerate(box.items):
+    marked = game.discard_selection
+    for index, item in enumerate(view):
         col = index % box.cols
         row = index // box.cols
         rect = pygame.Rect(box.rect.x + col * GRID_SIZE, box.rect.y + row * GRID_SIZE, GRID_SIZE, GRID_SIZE)
@@ -3523,10 +3540,55 @@ def draw_toolbox(game):
             pygame.draw.rect(game.screen, GREEN, rect, 3)
         elif index in gold_indexes:
             pygame.draw.rect(game.screen, (255, 215, 0), rect, 3)
+        # Picked for the next discard (shift-click, then F).
+        if item in marked:
+            pygame.draw.rect(game.screen, (255, 140, 0), rect, 3)
         # The subject of an active action (a toolbox block) is gold-outlined.
         if (game.selected_action is not None and getattr(item, "kind", None) == "block"
                 and game.selected_action_subject is item):
             pygame.draw.rect(game.screen, (255, 215, 0), rect, 3)
+
+
+def draw_all_items(game):
+    """Draw the box that lists the WHOLE inventory (see ALL_ITEMS_RECT).
+
+    The inventory panel shows a random selection of the (unbounded) inventory;
+    this box on its right edge shows every item owned, scrolled a row at a time
+    with the mouse wheel (see Game.all_items_scroll), so nothing the player owns
+    is unreachable. The footer carries the game's discard count — the resource
+    the F key spends on the marked items (shift-click marks them, and a marked
+    item is ringed orange here and in the panel).
+    """
+    rect = ALL_ITEMS_RECT
+    pygame.draw.rect(game.screen, panel_fill(game), rect, border_radius=8)
+    pygame.draw.rect(game.screen, (30, 30, 30), rect, 2, border_radius=8)
+    items = game.toolbox.items
+    cols = 4
+    rows = (rect.height - 60) // GRID_SIZE          # the icon grid's rows
+    per_page = cols * rows
+    pages = max(1, -(-len(items) // per_page))
+    scroll = max(0, min(game.all_items_scroll, pages - 1))
+    game.all_items_scroll = scroll
+    title = game.tiny_font.render(f"ALL ITEMS ({len(items)})", True, WHITE)
+    game.screen.blit(title, (rect.x + 5, rect.y + 3))
+    start = scroll * per_page
+    marked = game.discard_selection
+    for offset, item in enumerate(items[start:start + per_page]):
+        col = offset % cols
+        row = offset // cols
+        cell = pygame.Rect(rect.x + col * GRID_SIZE, rect.y + 18 + row * GRID_SIZE,
+                           GRID_SIZE, GRID_SIZE)
+        draw_shop_item(game.screen, item, cell)
+        if item in marked:
+            pygame.draw.rect(game.screen, (255, 140, 0), cell, 3)
+    footer = game.tiny_font.render(
+        f"page {scroll + 1}/{pages}  •  DISCARD: {game.discards}", True,
+        (255, 200, 120) if marked else WHITE)
+    game.screen.blit(footer, (rect.x + 5, rect.bottom - 34))
+    hint = game.small_font.render(
+        f"shift-click + F  ({len(marked)}/{DISCARD_MAX_ITEMS})", True,
+        (255, 140, 0) if marked else (170, 170, 180))
+    game.screen.blit(hint, (rect.x + 5, rect.bottom - 19))
 
 
 def draw_cards(game):
@@ -3536,10 +3598,15 @@ def draw_cards(game):
     The card currently selected for selling gets a green outline. The area is
     one slot smaller while the Essence card is owned (see Game.max_cards), so
     the tray and the slots both follow the game's own size.
+
+    The tray is a panel like the inventory and the shop, so it is filled the
+    same way (see panel_fill): the running trial's own colour. A card's rounded
+    corners are what leave that fill visible, so a tray left on the game's own
+    panel colour showed red pixels around every card.
     """
     x, y = CARD_AREA_COORDS[0], CARD_AREA_COORDS[1]
     slots = game.max_cards
-    draw_marble_box(game.screen, x, y, slots, 1)
+    draw_marble_box(game.screen, x, y, slots, 1, fill=panel_fill(game))
     title = game.small_font.render("CARDS", True, WHITE)
     game.screen.blit(title, (x + 8, y - 14))
     for i in range(slots):
@@ -3657,7 +3724,9 @@ def draw_action_area(game):
     x, y = game.action_area_x(), ACTION_AREA_COORDS[1]
     slots = game.action_slots_shown()
     start, count, paging = game.action_row_window()
-    draw_marble_box(game.screen, x, y, slots, 1)
+    # The same panel fill the inventory uses (see panel_fill, and draw_cards):
+    # the running trial's own colour, so both trays read as part of the run.
+    draw_marble_box(game.screen, x, y, slots, 1, fill=panel_fill(game))
     title = game.small_font.render("ACTIONS", True, WHITE)
     game.screen.blit(title, (x + 8, y - 14))
     for i in range(slots):
@@ -4178,6 +4247,12 @@ def draw_collection_icon(game, kind, value, rect):
     if kind == "action":
         draw_action(game.screen, ActionItem(value, 0), rect)
         return
+    if kind == "pack":
+        # A pack's codex icon is the bundle the shop sells it as, drawn at the
+        # pack's NORMAL size: the entry is the pack TYPE, and every size wears
+        # the same bundle (only the count under it changes — see draw_pack).
+        draw_pack(game.screen, ItemPack(value, Pack.NORMAL, [], 0), rect)
+        return
     if kind == "match_group":
         # A match group's icon: the mini shape (its first member) or effect its
         # cards trigger on, on a white tile like the condition tiles used to be.
@@ -4312,7 +4387,7 @@ def draw_collection(game):
     heading = game.main_title_font.render("COLLECTION", True, (255, 215, 0))
     game.screen.blit(heading, heading.get_rect(center=(SCREEN_WIDTH // 2, 46)))
     hint = game.tiny_font.render(
-        "Buy a card/action/component or beat a run with a trial to reveal it  •  scroll to browse",
+        "Buy a card/action/pack/component or beat a run with a trial to reveal it  •  scroll to browse",
         True, (180, 180, 180))
     game.screen.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, 92)))
     back = COLLECTION_BACK_BUTTON_RECT

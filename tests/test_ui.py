@@ -1257,7 +1257,11 @@ class UiTests(GameTestCase):
 
 
     def test_a_rolled_v2_action_shows_up_in_the_shop_and_in_grants(self):
-        with mock.patch("main.random_action_version", return_value=2):
+        # The shelf's kinds are drawn by weight, so they are pinned to actions
+        # here: the test is about the VERSION an action rolls, not about the
+        # shelf's mix (see shelf_offer_weights).
+        with mock.patch("main.random_action_version", return_value=2), \
+             mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.ACTION,)):
             self.game.shop.refresh()
             shop_actions = [i for i in self.game.shop.items if i.kind == "action"]
             self.assertTrue(shop_actions)
@@ -1266,7 +1270,8 @@ class UiTests(GameTestCase):
             self.assertTrue(self.game._grant_random_action())
             self.assertEqual(self.game.actions[-1].version, 2)
 
-        with mock.patch("main.random_action_version", return_value=1):
+        with mock.patch("main.random_action_version", return_value=1), \
+             mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.ACTION,)):
             self.game.shop.refresh()
             self.assertTrue(all(a.version == 1 for a in self.game.shop.items
                                 if a.kind == "action"))
@@ -1566,12 +1571,18 @@ class UiTests(GameTestCase):
                                                main.Trial.ALL_FINISHES))
 
     def test_a_running_trials_panels_take_its_own_colour(self):
-        # The board, the inventory and the shop are filled with the running
-        # trial's tile colour, a little lighter, so the play areas take the
-        # run's palette instead of the game's own panel colour.
+        # The board, the inventory, the shop and BOTH trays (the card area and
+        # the action row) are filled with the running trial's tile colour, a
+        # little lighter, so the play areas take the run's palette instead of the
+        # game's own panel colour.
         self.game.trials_enabled = True
         self.game.unlocked_cells = {(x, y) for x in range(main.GRID_WIDTH)
                                     for y in range(main.GRID_HEIGHT)}
+        # One owned card and one owned action: their rounded corners are what
+        # leave the tray's own fill visible (an empty slot is a square-backed
+        # cell and covers its cell completely).
+        self.game.cards = [main.CardItem(main.Card.COUPON, 40)]
+        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)]
         self.game.screen.fill((1, 2, 3))
         self.game.current_trial = main.Trial.SPEEDRUN
         main.ui.draw(self.game)
@@ -1584,7 +1595,11 @@ class UiTests(GameTestCase):
                            ("inventory", (main.TOOLBOX_COORDS[0] + 3,
                                           main.TOOLBOX_COORDS[1] + 3)),
                            ("shop", (main.SHOP_COORDS[0] + 3,
-                                     main.SHOP_COORDS[1] + 3))):
+                                     main.SHOP_COORDS[1] + 3)),
+                           ("card tray", (main.CARD_AREA_COORDS[0] + 1,
+                                          main.CARD_AREA_COORDS[1] + 1)),
+                           ("action row", (self.game.action_area_x() + 1,
+                                           main.ACTION_AREA_COORDS[1] + 1))):
             with self.subTest(panel=label):
                 self.assertEqual(tuple(self.game.screen.get_at(pos))[:3], tint)
         # A different trial tints them differently, and no trial at all keeps
@@ -1698,6 +1713,33 @@ class UiTests(GameTestCase):
         # ...while an undiscovered trial still shows the ??? square.
         entry = next(e for e in entries
                      if e[0] == "trial" and e[1] == main.Trial.INFLATION)
+        self.assertTrue(entry[4])
+        self.assertFalse(entry[5])
+
+    def test_a_discovered_packs_collection_icon_is_its_bundle(self):
+        # The collection shows a pack as the sealed bundle the shop sells it as
+        # (see draw_pack), in the type's own colour...
+        collection.discover_pack(main.Pack.RESOURCE)
+        entries = self.game._collection_entries()
+        entry = next(e for e in entries
+                     if e[0] == "pack" and e[1] == main.Pack.RESOURCE)
+        self.assertTrue(entry[4], "a pack needs an icon in the collection")
+        self.assertTrue(entry[5], "the pack was just discovered")
+
+        self.game.screen.fill(main.BG_COLOR)
+        icon_rect = pygame.Rect(40, 40, 40, 40)
+        main.ui.draw_collection_icon(self.game, "pack", main.Pack.RESOURCE,
+                                     icon_rect)
+        colour = tuple(main.Pack.color(main.Pack.RESOURCE))
+        # The bundle's outline and the band across the middle are the type's
+        # colour (the band's middle pixel is its keep pip, hence the offset).
+        self.assertEqual(tuple(self.game.screen.get_at(icon_rect.topleft))[:3],
+                         colour)
+        self.assertEqual(tuple(self.game.screen.get_at(
+            (icon_rect.left + 8, icon_rect.centery)))[:3], colour)
+        # ...while an undiscovered pack still shows the ??? square.
+        entry = next(e for e in entries
+                     if e[0] == "pack" and e[1] == main.Pack.CARD)
         self.assertTrue(entry[4])
         self.assertFalse(entry[5])
 
@@ -2073,6 +2115,11 @@ class UiTests(GameTestCase):
 
 
     def test_clicking_upgrade_overlay_with_component_does_nothing(self):
+        # The shelf's kinds are drawn by weight (see shelf_offer_weights), so a
+        # test that needs one particular kind pins it rather than waiting for
+        # the roll to deal one.
+        with mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.SHAPE,)):
+            self.game.shop.refresh()
         comp = next(i for i in self.game.shop.items if i.kind == main.Component.SHAPE)
         self.game.selected_toolbox_item = comp
         self.game.cash = 1000

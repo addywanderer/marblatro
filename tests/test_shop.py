@@ -212,19 +212,43 @@ class ShopTests(GameTestCase):
             self.assertIn(getattr(item, "kind", "block"), allowed)
 
 
-    def test_bonus_shop_offer_kinds_are_equally_likely(self):
-        # Over many rolls, each of the six offer kinds appears a comparable
-        # share of the time (each should be near 1/6 of the rolls).
+    def test_scorer_offers_are_two_and_a_half_times_as_likely(self):
+        # The user's rule: "make scorers 2.5x more likely to appear in the
+        # shop". Every kind of shelf offer draws by one weight (see
+        # shelf_offer_weights) and the scorer's is SHELF_SCORER_WEIGHT times
+        # everyone else's, so a scorer turns up 2.5x as often as any ONE of the
+        # other five kinds — a third of the shelf, not a sixth.
+        weights = dict(zip(main.SHELF_OFFER_TYPES, main.shelf_offer_weights()))
+        self.assertEqual(main.SHELF_SCORER_WEIGHT, 2.5)
+        self.assertEqual(weights[main.Pack.SCORER], 2.5)
+        for kind in main.SHELF_OFFER_TYPES:
+            if kind != main.Pack.SCORER:
+                self.assertEqual(weights[kind], 1.0)
+        # ...and the draw really uses them, measured over many offers. The KIND
+        # is recorded as the slot asks for it, not read off the offer: a drawn
+        # scorer that turns out to be a run role is sold as a ready-made block
+        # (see _scorer_offer), which would make a scorer look like a block.
+        drawn = []
+        real = main.Shop._offer_of
+
+        def record(shop, kind, col, row, parts_only=False):
+            drawn.append(kind)
+            return real(shop, kind, col, row, parts_only=parts_only)
+
+        random.seed(7)
+        with mock.patch.object(main.Shop, "_offer_of", record):
+            for _ in range(2400):
+                self.game.shop._random_offer(col=1, row=5)
         counts = {}
-        for _ in range(1200):
-            item = self.game.shop._random_offer(col=1, row=5)
-            kind = getattr(item, "kind", "block")
+        for kind in drawn:
             counts[kind] = counts.get(kind, 0) + 1
-        self.assertEqual(sorted(counts), ["action", "block", "card", "effect",
-                                          "scorer", "shape"])
+        self.assertEqual(len(drawn), 2400)
+        self.assertEqual(sorted(counts), sorted(main.SHELF_OFFER_TYPES))
         for kind, count in counts.items():
-            self.assertGreater(count, 100)
-            self.assertLess(count, 340)
+            if kind == main.Pack.SCORER:
+                continue
+            self.assertAlmostEqual(counts[main.Pack.SCORER] / count, 2.5,
+                                   delta=0.45, msg=main.Pack.name(kind))
 
 
     def test_retrying_a_run_takes_back_only_the_rerolls_that_run_granted(self):
@@ -497,7 +521,8 @@ class ShopTests(GameTestCase):
         # halves share a fresh key number and the pair costs one price.
         self.game.toolbox.items.clear()
         lock = main.BlockItem(0, 0, main.Shape.LOCK, main.Effect.NONE,
-                              main.Scorer.NONE, 0, 30, "Lock Block")
+                              main.Scorer.NONE, 0, 30, "Lock Block",
+                              trigger_limit=2, trigger_paid=99)
         self.game.cash = 1000
 
         self.game._buy_shop_item(lock)
@@ -509,6 +534,10 @@ class ShopTests(GameTestCase):
                          {main.Shape.KEY, main.Shape.LOCK})
         self.assertEqual(halves[0].key_number, halves[1].key_number)
         self.assertGreater(halves[0].key_number, 0)
+        # Both halves keep the offer's max triggers and the cash that paid for
+        # them (refunded on sale): a rebuilt pair never arrives as v1 blocks.
+        self.assertEqual({i.trigger_limit for i in halves}, {2})
+        self.assertEqual({i.trigger_paid for i in halves}, {99})
         self.assertEqual(self.game.cash, 1000 - lock.price)  # charged once
         self.assertNotIn(lock, self.game.toolbox.items)
 
@@ -532,7 +561,9 @@ class ShopTests(GameTestCase):
         self.assertGreater(halves[0].key_number, 0)
 
 
-    def test_buying_a_key_lock_pair_requires_two_free_slots(self):
+    def test_buying_a_key_lock_pair_needs_no_free_slots(self):
+        # The inventory is UNBOUNDED, so a pair is never refused for room: both
+        # halves arrive and the pair is charged for.
         self.game.toolbox.items.clear()
         filler = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                 main.Scorer.NONE, 0, 5, "filler")
@@ -544,11 +575,10 @@ class ShopTests(GameTestCase):
 
         self.game._buy_shop_item(lock)
 
-        # Nothing is added and nothing is charged: a lone half is useless.
-        self.assertEqual(len(self.game.toolbox.items),
-                         self.game.toolbox.cols * self.game.toolbox.rows - 1)
-        self.assertEqual(self.game.cash, 1000)
-        self.assertTrue(self.game.shop_message)
+        halves = [i for i in self.game.toolbox.items
+                  if main.paired_shape(i.shape) is not None]
+        self.assertEqual(len(halves), 2)          # the lock AND its key
+        self.assertLess(self.game.cash, 1000)     # and the pair was paid for
 
 
     def test_assembling_a_lock_shape_adds_its_key_half(self):
@@ -685,17 +715,24 @@ class ShopTests(GameTestCase):
 
 
     def test_coupon_discounts_shop_options_but_not_board_units(self):
+        # A block is priced from the parts it is made of (see _buy_price), so
+        # this one costs 75% of a Rect, a no-effect and a no-scorer.
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
-                               main.Scorer.NONE, 0, 40, "B")
+                               main.Scorer.NONE, 0, 0, "B")
+        parts = (main.COMPONENT_PRICES[(main.Component.SHAPE, main.Shape.RECT)]
+                 + main.COMPONENT_PRICES[(main.Component.EFFECT, main.Effect.NONE)]
+                 + main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.NONE)])
+        block_price = int(parts * 0.75)
         card = main.CardItem(main.Card.GARDEN, 40)
         component = main.Component.shape_component(main.Shape.RECT)
-        self.assertEqual(self.game._buy_price(block), 40)
+        self.assertEqual(self.game._buy_price(block), block_price)
         self.assertEqual(self.game._buy_price(card), 40)
         self.assertEqual(self.game._buy_price(component), component.price)
 
         self.game.cards.append(main.CardItem(main.Card.COUPON, 46))
 
-        self.assertEqual(self.game._buy_price(block), 30)     # 40 x 0.75
+        self.assertEqual(self.game._buy_price(block),
+                         int(block_price * 0.75))              # the block x 0.75
         self.assertEqual(self.game._buy_price(card), 30)
         self.assertEqual(self.game._buy_price(component),
                          int(component.price * 0.75))
@@ -1652,8 +1689,8 @@ class ShopTests(GameTestCase):
 
 
     def test_shop_sells_individual_components_and_blocks(self):
-        # The shelf's five slots each deal ONE offer of a uniformly chosen kind,
-        # so a single refresh may hold no block (or no component) at all: over
+        # The shelf's five slots each deal ONE offer of a weighted kind, so a
+        # single refresh may hold no block (or no component) at all: over
         # a run of refreshes every kind turns up, and a block offer is a whole
         # block — shape, effect and scorer all set.
         kinds = set()
@@ -1675,8 +1712,8 @@ class ShopTests(GameTestCase):
         packs = [i for i in self.game.shop.items if i.row == main.SHOP_PACK_ROW]
         self.assertEqual(len(self.game.shop.items),
                          main.SHOP_ITEM_SLOTS + main.SHOP_PACK_SLOTS)
-        # Five "any item" slots along the top row, one offer each of a
-        # uniformly chosen kind.
+        # Five "any item" slots along the top row, one offer each of a kind
+        # drawn by weight (see shelf_offer_weights).
         self.assertEqual(len(items), main.SHOP_ITEM_SLOTS)
         self.assertEqual([i.col for i in items], [1, 2, 3, 4, 5])
         allowed = {main.Component.SHAPE, main.Component.EFFECT,
@@ -1765,9 +1802,13 @@ class ShopTests(GameTestCase):
             self.assertTrue(main.effect_description(effect))
             self.assertGreater(
                 main.COMPONENT_PRICES[(main.Component.EFFECT, effect)], 0)
-        # The splitter is the expensive one, priced at $124.
+        # The splitter is the expensive one, priced at $62 (the whole effect
+        # row is halved from its original prices).
+        effect_prices = [main.COMPONENT_PRICES[(main.Component.EFFECT, effect)]
+                         for effect in main.Effect.REAL_ORDER]
+        self.assertEqual(max(effect_prices), 62)
         self.assertEqual(
-            main.COMPONENT_PRICES[(main.Component.EFFECT, main.Effect.SPLITTER)], 124)
+            main.COMPONENT_PRICES[(main.Component.EFFECT, main.Effect.SPLITTER)], 62)
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -1929,11 +1970,13 @@ class ShopTests(GameTestCase):
         pipe_xmult = main.Card.PRICES[_shape_card_value(pipe, main.Scorer.MULT_MUL)]
         self.assertLess(pipe_chips, pipe_mult)
         self.assertLess(pipe_mult, pipe_xmult)
-        # A pricey effect (Portal, $31 > Bouncy, $28) has the CHEAPER condition,
-        # so its magnitude card is cheaper than the cheaper effect's card.
+        # A pricey effect (Splitter, $62 > Bouncy, $14) has the CHEAPER
+        # condition, so its magnitude card is cheaper than the cheaper effect's
+        # card.
         bouncy = main.Card.PRICES[_effect_card_value(main.Effect.BOUNCY, main.Scorer.MULT_ADD)]
-        portal = main.Card.PRICES[_effect_card_value(main.Effect.PORTAL, main.Scorer.MULT_ADD)]
-        self.assertGreater(bouncy, portal)
+        splitter = main.Card.PRICES[_effect_card_value(main.Effect.SPLITTER,
+                                                       main.Scorer.MULT_ADD)]
+        self.assertGreater(bouncy, splitter)
         # The same inversion holds for shapes: Circle ($8) is cheaper than Pipe
         # Bend ($12), so its condition - and its card - costs more.
         circle = main.Card.PRICES[_shape_card_value(main.Shape.CIRCLE, main.Scorer.MULT_MUL)]
@@ -2042,8 +2085,12 @@ class ShopTests(GameTestCase):
         self.game.cards.append(main.CardItem(main.Card.GARDEN, 36))
         self.game.cards.append(main.CardItem(main.Card.SHOWMAN, 48))
         self.assertEqual(self.game.shop.owned_cards(), set())
+        # The shelf is pinned to a card for this one roll: what the test is
+        # about is which CARD a slot may offer, and a single mixed refresh is
+        # not guaranteed to deal a card slot at all (see shelf_offer_weights).
         with mock.patch("main.random_card_option_value",
-                        return_value=main.Card.GARDEN):
+                        return_value=main.Card.GARDEN), \
+                mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.CARD,)):
             self.game.shop.refresh()
         self.assertIn(main.Card.GARDEN,
                       {item.value for item in self.game.shop.items
@@ -2076,30 +2123,94 @@ class ShopTests(GameTestCase):
         self.game.cards.append(main.CardItem(main.Card.SHOWMAN, 48))
         self.assertEqual(self.game.shop.owned_actions(), set())
 
-    def test_a_bought_card_or_action_leaves_the_shelf(self):
-        # A bought card moves into the card area and a bought action into the
-        # action area, so the offer itself comes off the shelf for the rest of
-        # the refresh (like a Slim pickings removal) instead of showing the
-        # same purchase twice.
+    def test_a_bought_offer_leaves_the_shelf(self):
+        # Buying ANYTHING clears the offer's own cell for the rest of the
+        # refresh (like a Slim pickings removal): the card moves into the card
+        # area, the action into the action area, the component and the block
+        # into the toolbox — so leaving the offer on the shelf would show the
+        # player a second copy of what they just paid for, one click away from
+        # being bought again. The cell stands empty only until the next reroll.
         self.game.cash = 1000
         card = main.CardItem(main.Card.GARDEN, 36, col=1, row=main.SHOP_ITEM_ROW)
         action = main.ActionItem(main.Action.DEATH, 24, col=2,
                                  row=main.SHOP_ITEM_ROW)
         component = main.Component.shape_component(main.Shape.PIPE, col=3,
                                                    row=main.SHOP_ITEM_ROW)
-        self.game.shop.items = [card, action, component]
-        before = len(self.game.shop.items)
+        block = main.BlockItem(4, main.SHOP_ITEM_ROW, main.Shape.RECT,
+                               main.Effect.NONE, main.Scorer.CHIPS_ADD, 10, 30,
+                               "chips")
+        self.game.shop.items = [card, action, component, block]
+
         self.game._buy_shop_item(card)
-        self.assertNotIn(card, self.game.shop.items)
-        self.assertIn(card, self.game.cards)
         self.game._buy_shop_item(action)
-        self.assertNotIn(action, self.game.shop.items)
-        self.assertIn(action, self.game.actions)
-        self.assertEqual(len(self.game.shop.items), before - 2)
-        # A component stays on the shelf on purpose: it is a repeatable buy
-        # whose price rises with every purchase (see _buy_price).
         self.game._buy_shop_item(component)
+        self.game._buy_shop_item(block)
+
+        self.assertEqual(self.game.shop.items, [])
+        self.assertIn(card, self.game.cards)
+        self.assertIn(action, self.game.actions)
+        self.assertIn(component, self.game.toolbox.items)
+        self.assertIn(block, self.game.toolbox.items)
+        # A block and a component stay REPEATABLE buys — that is what their
+        # rising price is for — but it is the next reroll that deals the cell
+        # again, not the same offer left sitting there.
+        self.game.shop.refresh()
+        self.assertEqual(len(self.game.shop.items),
+                         main.SHOP_ITEM_SLOTS + main.SHOP_PACK_SLOTS)
+
+
+    def test_a_bought_pair_block_leaves_the_shelf(self):
+        # A Key/Lock offer and a portal offer each buy as TWO blocks (see the
+        # pair branches of _buy_shop_item), and both of those branches return
+        # early — so each has to clear its own offer itself.
+        self.game.toolbox.items.clear()
+        self.game.cash = 1000
+        key = main.BlockItem(1, main.SHOP_ITEM_ROW, main.Shape.KEY,
+                             main.Effect.NONE, main.Scorer.CHIPS_ADD, 10, 30,
+                             "key chips")
+        portal = main.BlockItem(2, main.SHOP_ITEM_ROW, main.Shape.RECT,
+                                main.Effect.PORTAL, main.Scorer.NONE, 0, 20,
+                                "portal")
+        self.game.shop.items = [key, portal]
+
+        self.game._buy_shop_item(key)
+
+        self.assertNotIn(key, self.game.shop.items)
+        self.assertEqual(len(self.game.toolbox.items), 2)  # the key AND its lock
+
+        self.game._buy_shop_item(portal)
+
+        self.assertNotIn(portal, self.game.shop.items)
+        self.assertEqual(len(self.game.toolbox.items), 4)  # + the portal pair
+        self.assertEqual(self.game.shop.items, [])
+
+
+    def test_a_refused_purchase_leaves_the_offer_on_the_shelf(self):
+        # Nothing was bought, so nothing leaves the shelf. The inventory is
+        # unbounded, so the only refusal left is the cash one.
+        component = main.Component.shape_component(main.Shape.PIPE, col=1,
+                                                   row=main.SHOP_ITEM_ROW)
+        self.game.shop.items = [component]
+        self.game.cash = 0
+
+        self.game._buy_shop_item(component)
+
         self.assertIn(component, self.game.shop.items)
+
+        # A huge inventory is NOT a refusal: the purchase goes through, and the
+        # bought offer still leaves the shelf.
+        self.game.cash = 1000
+        self.game.toolbox.items.clear()
+        filler = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                                main.Scorer.NONE, 0, 5, "filler")
+        while len(self.game.toolbox.items) < (self.game.toolbox.cols
+                                              * self.game.toolbox.rows):
+            self.game.toolbox.add(filler)
+
+        self.game._buy_shop_item(component)
+
+        self.assertNotIn(component, self.game.shop.items)
+        self.assertIn(component, self.game.toolbox.items)
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
     def test_shop_card_slots_combine_conditions_and_unsplittables_equally(self):
@@ -2685,7 +2796,7 @@ class ShopTests(GameTestCase):
         self.assertEqual(len([i for i in self.game.toolbox.items if i.kind == "block"]), 1)
 
 
-    def test_buying_same_shop_item_twice_is_allowed(self):
+    def test_buying_the_same_offer_again_after_a_reroll_costs_more(self):
         self.game.toolbox.items.clear()
         self.game.cash = 1000
         item = self.game.shop._offer_of(main.Pack.EFFECT, 1, main.SHOP_ITEM_ROW)
@@ -2694,7 +2805,11 @@ class ShopTests(GameTestCase):
 
         first = self.game._buy_price(item)
         self.game._buy_shop_item(item)
+        self.assertNotIn(item, self.game.shop.items)  # the bought offer is gone
         second = self.game._buy_price(item)  # duplicates now cost more
+        # It is the NEXT REROLL that deals that cell again (the shelf stands it
+        # empty until then), so buying the same kind twice takes two rerolls.
+        self.game.shop.items = [item]
         self.game._buy_shop_item(item)
 
         # Duplicate buys are allowed (the player may own several copies), but
@@ -2728,7 +2843,13 @@ class ShopTests(GameTestCase):
         # not tied to how many copies are currently owned.
         self.game.toolbox.items.clear()
         self.game.cash = 1000
-        item = next(i for i in self.game.shop.items if i.kind == main.Component.EFFECT)
+        # An effect offer put on the shelf by hand: which kinds a refresh rolls
+        # is random (see shelf_offer_weights), so a test that needs one
+        # particular kind builds it rather than waiting for the roll.
+        item = main.Component.effect_component(
+            main.Effect.PISTON, magnitude=main.Effect.MAGNITUDE[main.Effect.PISTON],
+            col=1, row=main.SHOP_ITEM_ROW)
+        self.game.shop.items = [item]
         base = item.price
         first = self.game._buy_price(item)
         self.game._buy_shop_item(item)
@@ -2784,6 +2905,7 @@ class ShopTests(GameTestCase):
         before = main.component_weight(item.kind, item.value)
         self.game.cash = 1000
         self.game._buy_shop_item(item)
+        self.game.shop.items = [item]  # as the next reroll would deal it
         self.game._buy_shop_item(item)
         # Rarity is based only on the base price, never on how many you own.
         self.assertEqual(main.component_weight(item.kind, item.value), before)
@@ -3190,7 +3312,8 @@ class ShopTests(GameTestCase):
     def test_buying_portal_block_adds_two_copies_with_same_number(self):
         self.game.toolbox.items.clear()
         portal = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.PORTAL,
-                                main.Scorer.NONE, 0, 50, "Portal Block")
+                                main.Scorer.NONE, 0, 50, "Portal Block",
+                                trigger_limit=2, trigger_paid=99)
         self.game.cash = 1000
 
         self.game._buy_shop_item(portal)
@@ -3200,6 +3323,9 @@ class ShopTests(GameTestCase):
         self.assertEqual(len(portals), 2)
         self.assertEqual(portals[0].portal_number, portals[1].portal_number)
         self.assertGreater(portals[0].portal_number, 0)
+        # Both copies keep the offer's max triggers and the cash paid for them.
+        self.assertEqual({i.trigger_limit for i in portals}, {2})
+        self.assertEqual({i.trigger_paid for i in portals}, {99})
         self.assertNotIn(portal, self.game.toolbox.items)  # the copies, not the shop item
         self.assertEqual(self.game.cash, 1000 - portal.price)  # charged once
         self.assertEqual(len(self.game.toolbox.items), 2)
@@ -3217,7 +3343,8 @@ class ShopTests(GameTestCase):
         self.assertIn(block, self.game.toolbox.items)
 
 
-    def test_buying_portal_block_requires_two_free_slots(self):
+    def test_buying_a_portal_pair_needs_no_free_slots(self):
+        # The inventory is UNBOUNDED, so the pair always fits.
         self.game.toolbox.items.clear()
         filler = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE, main.Scorer.NONE, 0, 5, "filler")
         while len(self.game.toolbox.items) < self.game.toolbox.cols * self.game.toolbox.rows - 1:
@@ -3228,9 +3355,11 @@ class ShopTests(GameTestCase):
 
         self.game._buy_shop_item(portal)
 
-        self.assertEqual(len(self.game.toolbox.items), self.game.toolbox.cols * self.game.toolbox.rows - 1)
-        self.assertTrue(self.game.shop_message)
-        self.assertEqual(self.game.cash, 1000)  # not charged when there's no room
+        portals = [i for i in self.game.toolbox.items
+                   if i.effect == main.Effect.PORTAL]
+        self.assertEqual(len(portals), 2)
+        self.assertEqual(portals[0].portal_number, portals[1].portal_number)
+        self.assertLess(self.game.cash, 1000)
 
 
     def test_assembling_portal_block_adds_two_copies_with_same_number(self):
@@ -3428,6 +3557,290 @@ class ShopTests(GameTestCase):
         self.assertFalse(self.game.has_selected)  # one block per assembly
         # The assembled block was consumed from the toolbox when placed.
         self.assertEqual(len([i for i in self.game.toolbox.items if i.kind == "block"]), 0)
+
+
+class EffectRarityTests(GameTestCase):
+    """The Splitter's own rarity dial, on top of the price every effect has."""
+
+    @staticmethod
+    def _dial(value):
+        """The rarity dial pushed to one end: nothing, or everything."""
+        return {main.Effect.SPLITTER: value}
+
+    def test_the_factor_is_half_on_top_of_the_price_weight(self):
+        self.assertEqual(main.Effect.RARITY_FACTORS, {main.Effect.SPLITTER: 0.5})
+        # Every effect is drawn by price; the dial scales the Splitter's.
+        for effect in main.Effect.REAL_ORDER:
+            price = main.COMPONENT_PRICES[(main.Component.EFFECT, effect)]
+            factor = 0.5 if effect == main.Effect.SPLITTER else 1.0
+            with self.subTest(effect=main.Effect.name(effect)):
+                self.assertEqual(main.effect_draw_weight(effect),
+                                 factor * main.price_weight(price))
+        bouncy = main.COMPONENT_PRICES[(main.Component.EFFECT, main.Effect.BOUNCY)]
+        splitter = main.COMPONENT_PRICES[(main.Component.EFFECT, main.Effect.SPLITTER)]
+        self.assertEqual(main.effect_draw_weights([main.Effect.BOUNCY,
+                                                   main.Effect.SPLITTER]),
+                         [main.price_weight(bouncy),
+                          0.5 * main.price_weight(splitter)])
+        # A rarity dial, not a price one: the Splitter still costs $62 and its
+        # price-based weight is untouched by the dial.
+        self.assertEqual(splitter, 62)
+        self.assertEqual(main.component_weight(main.Component.EFFECT,
+                                               main.Effect.SPLITTER),
+                         1 / 62)
+
+
+    def test_the_draw_is_the_price_weight_times_the_dial(self):
+        # A tiny pool with known prices makes the shares arithmetic: $1 beats $4
+        # four to one, and two effects at the SAME price differ by the dial —
+        # the Splitter exactly half the Black Hole beside it.
+        pool = [main.Effect.BOUNCY, main.Effect.BLACK_HOLE, main.Effect.SPLITTER]
+        prices = dict(main.COMPONENT_PRICES)
+        prices[(main.Component.EFFECT, main.Effect.BOUNCY)] = 1
+        prices[(main.Component.EFFECT, main.Effect.BLACK_HOLE)] = 4
+        prices[(main.Component.EFFECT, main.Effect.SPLITTER)] = 4
+        random.seed(24680)
+        with mock.patch.object(main, "COMPONENT_PRICES", prices):
+            draws = [main.draw_random_effect(pool) for _ in range(20000)]
+        total = main.price_weight(1) + main.price_weight(4) + 0.5 * main.price_weight(4)
+        for effect, weight in ((main.Effect.BOUNCY, main.price_weight(1)),
+                               (main.Effect.BLACK_HOLE, main.price_weight(4)),
+                               (main.Effect.SPLITTER,
+                                0.5 * main.price_weight(4))):
+            with self.subTest(effect=main.Effect.name(effect)):
+                self.assertAlmostEqual(draws.count(effect) / len(draws),
+                                       weight / total, delta=0.012)
+
+
+    def test_every_door_into_an_effect_reads_the_dial(self):
+        # With the Splitter switched off it can never be dealt, and with it
+        # switched to everything it is the only effect that ever comes up —
+        # through the shelf's effect offers, a random block's own effect list,
+        # and the two draw helpers every other door goes through.
+        with mock.patch.object(main.Effect, "RARITY_FACTORS", self._dial(0.0)):
+            for _ in range(200):
+                self.assertNotEqual(
+                    self.game.shop._offer_of(main.Pack.EFFECT, 0, 0).value,
+                    main.Effect.SPLITTER)
+                self.assertNotIn(
+                    main.Effect.SPLITTER,
+                    self.game.shop._random_block_offer(0, 0).effects)
+            self.assertEqual(main.draw_random_effect([main.Effect.SPLITTER,
+                                                      main.Effect.GONDOLA]),
+                             main.Effect.GONDOLA)
+        with mock.patch.object(main.Effect, "RARITY_FACTORS", self._dial(1e9)):
+            self.assertEqual(
+                self.game.shop._offer_of(main.Pack.EFFECT, 0, 0).value,
+                main.Effect.SPLITTER)
+            self.assertEqual(main.draw_random_effect([main.Effect.SPLITTER,
+                                                      main.Effect.GONDOLA]),
+                             main.Effect.SPLITTER)
+            # Distinct effects: the Splitter takes the first pick, and the rest
+            # of that block's effects are drawn from what is left.
+            drawn = main.draw_random_effects(3)
+            self.assertEqual(len(drawn), 3)
+            self.assertEqual(drawn[0], main.Effect.SPLITTER)
+
+
+    def test_the_grants_deal_the_well_short_of_splitters(self):
+        # The rewards that hand over a random block or component are the same
+        # door (see _grant_random_block / _grant_random_component): with the
+        # Splitter switched off, neither can produce one.
+        with mock.patch.object(main.Effect, "RARITY_FACTORS", self._dial(0.0)):
+            self.game.toolbox.items.clear()
+            for _ in range(300):
+                self.game.toolbox.items.clear()
+                self.game._grant_random_block()
+                for item in self.game.toolbox.items:
+                    self.assertNotIn(main.Effect.SPLITTER, item.effects)
+            for _ in range(300):
+                self.game.toolbox.items.clear()
+                self.game._grant_random_component()
+                for item in self.game.toolbox.items:
+                    if getattr(item, "kind", None) == main.Component.EFFECT:
+                        self.assertNotEqual(item.value, main.Effect.SPLITTER)
+
+
+class BlockPartPriceTests(GameTestCase):
+    """A block is priced from its parts, so a purchase moves prices both ways."""
+
+    def setUp(self):
+        super().setUp()
+        self.game.toolbox.items.clear()
+        self.game.cash = 10 ** 6
+
+    @staticmethod
+    def _parts(block):
+        """The parts a block is made of, as (kind, value) keys."""
+        return ([(main.Component.SHAPE, block.shape)]
+                + [(main.Component.EFFECT, effect) for effect in block.effects]
+                + [(main.Component.SCORER, block.scorer)])
+
+    @staticmethod
+    def _component_for(kind, value):
+        """A fresh shop piece of one part (so its price can be asked for)."""
+        if kind == main.Component.SHAPE:
+            return main.Component.shape_component(value)
+        if kind == main.Component.EFFECT:
+            return main.Component.effect_component(value)
+        return main.Component.scorer_component(value)
+
+    def _on_the_shelf(self, shape, effect, scorer, name="offer"):
+        """A block offer on the shelf, stamped the way the shop stamps one."""
+        block = main.BlockItem(0, 0, shape, effect, scorer, 0,
+                               main.block_price_for(shape, [effect], scorer), name)
+        self.game.shop.items = [block]
+        return block
+
+    def test_a_block_costs_75_percent_of_its_parts_current_prices(self):
+        block = self._on_the_shelf(main.Shape.PIPE, main.Effect.BLACK_HOLE,
+                                   main.Scorer.MULT_ADD)
+        parts = sum(self.game._part_price_now(kind, value)
+                    for kind, value in self._parts(block))
+        self.assertEqual(self.game._buy_price(block), int(parts * 0.75))
+
+    def test_buying_a_block_raises_the_price_of_every_part(self):
+        # The user's example: buying a Black Hole +Mult Pipe raises the price of
+        # buying any Black Hole, +Mult or Pipe.
+        block = self._on_the_shelf(main.Shape.PIPE, main.Effect.BLACK_HOLE,
+                                   main.Scorer.MULT_ADD)
+        keys = self._parts(block)
+        before = [self.game._buy_price(self._component_for(*key)) for key in keys]
+
+        self.game._buy_shop_item(block)
+
+        after = [self.game._buy_price(self._component_for(*key)) for key in keys]
+        for (kind, value), was, now in zip(keys, before, after):
+            with self.subTest(part=(kind, value)):
+                self.assertGreater(now, was)
+
+    def test_buying_a_block_raises_the_price_of_blocks_sharing_a_part(self):
+        # "or any block that contains that part": a Black Hole Undertaker
+        # Sawtooth shares the Black Hole, so it costs more too — while a block
+        # sharing nothing is left exactly where it was.
+        pipe = self._on_the_shelf(main.Shape.PIPE, main.Effect.BLACK_HOLE,
+                                  main.Scorer.MULT_ADD)
+        sawtooth = main.BlockItem(0, 0, main.Shape.SAWTOOTH,
+                                  main.Effect.BLACK_HOLE, main.Scorer.UNDERTAKER,
+                                  0, 0, "Sawtooth")
+        unrelated = main.BlockItem(0, 0, main.Shape.CIRCLE, main.Effect.BOUNCY,
+                                   main.Scorer.CASH, 0, 0, "Circle")
+        before = self.game._buy_price(sawtooth)
+        untouched = self.game._buy_price(unrelated)
+
+        self.game._buy_shop_item(pipe)
+
+        self.assertGreater(self.game._buy_price(sawtooth), before)
+        self.assertEqual(self.game._buy_price(unrelated), untouched)
+
+    def test_buying_a_part_raises_the_price_of_every_block_containing_it(self):
+        # The other direction, the user's second example: buying an individual
+        # Black Hole effect raises the Black Hole Undertaker Sawtooth — and the
+        # +Mult Pipe that carries the same effect.
+        sawtooth = main.BlockItem(0, 0, main.Shape.SAWTOOTH,
+                                  main.Effect.BLACK_HOLE, main.Scorer.UNDERTAKER,
+                                  0, 0, "Sawtooth")
+        pipe = main.BlockItem(0, 0, main.Shape.PIPE, main.Effect.BLACK_HOLE,
+                              main.Scorer.MULT_ADD, 0, 0, "Pipe")
+        before = [self.game._buy_price(block) for block in (sawtooth, pipe)]
+
+        effect = main.Component.effect_component(main.Effect.BLACK_HOLE)
+        self.game.shop.items = [effect]
+        self.game._buy_shop_item(effect)
+
+        self.assertGreater(self.game._buy_price(sawtooth), before[0])
+        self.assertGreater(self.game._buy_price(pipe), before[1])
+
+    def test_a_block_is_worth_what_it_cost_when_it_is_bought(self):
+        # The stamp the resale and refund paths read (see block_resale_price) is
+        # refreshed to what the block costs at the till, so a block bought
+        # dearer is worth dearer back and a round trip is never a loss.
+        block = self._on_the_shelf(main.Shape.PIPE, main.Effect.BLACK_HOLE,
+                                   main.Scorer.MULT_ADD)
+        catalog = block.price
+        self.game._buy_shop_item(main.Component.effect_component(
+            main.Effect.BLACK_HOLE))          # the Black Hole part is dearer now
+        expected = self.game._block_price_now(block)
+        self.assertGreater(expected, catalog)  # dearer than the stamp it was rolled with
+
+        self.game._buy_shop_item(block)
+
+        self.assertEqual(block.price, expected)
+        self.game._equip_block(block)
+        self.assertTrue(self.game._place_block_at(2, 2))
+        self.assertEqual(self.game.grid[(2, 2)].resale_price, expected)
+
+
+class BlockTriggerRollTests(GameTestCase):
+    """A shop or pack block can arrive already upgraded (random_trigger_limit)."""
+
+    # A block that has a scorer to repeat: the only kind the roll upgrades.
+    REPEATING = (main.Scorer.NONE, main.Scorer.START, main.Scorer.FINISH)
+
+    @classmethod
+    def _repeats(cls, offer):
+        return offer.scorer not in cls.REPEATING
+
+    def test_the_roll_is_the_documented_chance(self):
+        # The dials behind every block the shelf, a bonus slot and a pack deal,
+        # and the share they actually produce.
+        self.assertEqual(main.TRIGGER_V2_CHANCE, 0.1)
+        self.assertEqual(main.TRIGGER_EXTRA_CHANCE, 0.25)
+        self.assertEqual(main.TRIGGER_LIMIT_MAX, 6)
+        random.seed(90210)
+        rolls = [main.random_trigger_limit(main.Scorer.CHIPS_ADD)
+                 for _ in range(20000)]
+        self.assertIn(1, rolls)
+        self.assertIn(2, rolls)
+        upgraded = [limit for limit in rolls if limit >= 2]
+        self.assertAlmostEqual(len(upgraded) / len(rolls),
+                               main.TRIGGER_V2_CHANCE, delta=0.008)
+        # The tail above v2 is geometric: a v3 is TRIGGER_EXTRA_CHANCE of the
+        # upgrades, a v4 that again, and a run of them is the genuine windfall.
+        self.assertAlmostEqual(
+            sum(1 for limit in rolls if limit >= 3) / len(upgraded),
+            main.TRIGGER_EXTRA_CHANCE, delta=0.03)
+        self.assertGreaterEqual(max(rolls), 3)
+
+    def test_a_lucky_roll_carries_to_the_shop_offer(self):
+        # With the chance pinned to certain, every block the shop deals that has
+        # a scorer to repeat arrives upgraded, and every block without one (a
+        # plain wall, a run role) stays v1: its trigger is never spent, so an
+        # upgraded one would only print a version on its name.
+        with mock.patch.object(main, "TRIGGER_V2_CHANCE", 1.0), \
+                mock.patch.object(main, "TRIGGER_EXTRA_CHANCE", 0.0):
+            offers = [self.game.shop._random_block_offer(0, 0)
+                      for _ in range(300)]
+        scoring = [o for o in offers if self._repeats(o)]
+        plain = [o for o in offers if not self._repeats(o)]
+        self.assertTrue(scoring)
+        self.assertTrue(plain)
+        self.assertTrue(all(o.trigger_limit == 2 for o in scoring))
+        self.assertTrue(all(o.trigger_limit == 1 for o in plain))
+        # The offer still costs what its parts cost: like every other roll the
+        # shelf makes, the upgrade is free upside (see block_price_for).
+        for offer in scoring:
+            total = (main.COMPONENT_PRICES[(main.Component.SHAPE, offer.shape)]
+                     + sum(main.effect_component_price(e) for e in offer.effects)
+                     + main.scorer_component_price(offer.scorer))
+            self.assertEqual(offer.price, int(total * 0.75))
+
+    def test_a_plain_block_never_rolls_a_limit(self):
+        # The scorer is the whole test, whatever else the block rolled.
+        for scorer in (main.Scorer.NONE, main.Scorer.START, main.Scorer.FINISH):
+            with self.subTest(scorer=main.Scorer.name(scorer)), \
+                    mock.patch.object(main, "TRIGGER_V2_CHANCE", 1.0):
+                self.assertEqual(main.random_trigger_limit(scorer), 1)
+
+    def test_the_tail_is_capped_however_the_rng_is_driven(self):
+        # A draw past the ceiling is truncated rather than rolled on, so the
+        # roll always terminates — a test that pins random.random (several do,
+        # to 0.0 or 0.9) can never spin it.
+        with mock.patch("main.random.random", return_value=0.0):
+            self.assertEqual(main.random_trigger_limit(main.Scorer.CHIPS_ADD),
+                             main.TRIGGER_LIMIT_MAX)
+        with mock.patch("main.random.random", return_value=0.9):
+            self.assertEqual(main.random_trigger_limit(main.Scorer.CHIPS_ADD), 1)
 
 
 class EarthquakeTests(GameTestCase):

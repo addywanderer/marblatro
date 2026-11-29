@@ -1,29 +1,41 @@
 {
   "version": 1,
-  "cash": 7,
-  "run_number": 0,
-  "round_index": 0,
-  "run_in_round": 0,
-  "required_score": 100,
+  "cash": 117,
+  "run_number": 4,
+  "round_index": 1,
+  "run_in_round": 1,
+  "required_score": 1600,
   "target_forced": false,
   "required_scores": [
-    100
+    100,
+    200,
+    400,
+    800,
+    1600
   ],
-  "run_results": [],
-  "runs_cleared": 0,
+  "run_results": [
+    true,
+    true,
+    true,
+    true
+  ],
+  "runs_cleared": 4,
   "failed_runs": 0,
-  "current_trial": 18,
-  "trial_decision": null,
+  "current_trial": 9,
+  "trial_decision": {
+    "trial": 9,
+    "weight": 0.9
+  },
   "difficulty": 4,
   "cards": [
     {
       "kind": "card",
-      "value": 14,
-      "price": 36,
+      "value": 98,
+      "price": 44,
       "amount": 0,
-      "col": 0,
-      "row": 0,
-      "name": "Hoard",
+      "col": 5,
+      "row": 1,
+      "name": "Concert",
       "random_rolls": null
     }
   ],
@@ -35,17 +47,21 @@
       "col": 0,
       "row": 0,
       "shape": 0,
-      "effects": [],
+      "effects": [
+        6,
+        11,
+        17
+      ],
       "effect_amounts": {},
-      "scorer": 4,
-      "scorer_amount": 0.0,
-      "price": 109,
-      "name": "Start Block",
-      "portal_number": 0,
+      "scorer": 11,
+      "scorer_amount": 0.998,
+      "price": 147,
+      "name": "Rect Rubble",
+      "portal_number": 1,
       "key_number": 0,
       "trigger_limit": 1,
       "trigger_paid": 0,
-      "angle": null,
+      "angle": 0,
       "triggers_left": null,
       "random_rolls": null
     },
@@ -53,154 +69,311 @@
       "kind": "block",
       "placed": false,
       "col": 0,
-      "row": 1,
+      "row": 0,
       "shape": 0,
-      "effects": [],
+      "effects": [
+        6,
+        11,
+        17
+      ],
       "effect_amounts": {},
-      "scorer": 5,
-      "scorer_amount": 0.0,
-      "price": 53,
-      "name": "Finish Block",
-      "portal_number": 0,
+      "scorer": 11,
+      "scorer_amount": 0.998,
+      "price": 147,
+      "name": "Rect Rubble",
+      "portal_number": 1,
       "key_number": 0,
       "trigger_limit": 1,
       "trigger_paid": 0,
-      "angle": null,
+      "angle": 0,
       "triggers_left": null,
       "random_rolls": null
     }
   ],
-  "grid": [],
+  "grid": [
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 5,
+      "y": 9,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 5,
+      "scorer_amount": 0.0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 53,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 6,
+      "y": 7,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 28,
+      "scorer_amount": 1.17,
+      "angle": 90,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 16,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 4,
+      "y": 6,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 4,
+      "scorer_amount": 0.0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 109,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 5,
+      "y": 7,
+      "shape": 16,
+      "effects": [
+        2
+      ],
+      "effect_amounts": {
+        "2": 23051.0
+      },
+      "scorer": 27,
+      "scorer_amount": 25.19,
+      "angle": 90,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 2,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 40,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 4,
+      "y": 8,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 2,
+      "scorer_amount": 4.644,
+      "angle": 90,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 12,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 4,
+      "y": 7,
+      "shape": 0,
+      "effects": [
+        6,
+        11,
+        17
+      ],
+      "effect_amounts": {},
+      "scorer": 11,
+      "scorer_amount": 0.998,
+      "angle": 0,
+      "portal_number": 1,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 100,
+      "fragile_shape": null,
+      "resale_price": 147,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 5,
+      "y": 6,
+      "shape": 0,
+      "effects": [
+        6,
+        11,
+        17
+      ],
+      "effect_amounts": {},
+      "scorer": 11,
+      "scorer_amount": 0.998,
+      "angle": 0,
+      "portal_number": 1,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 100,
+      "fragile_shape": null,
+      "resale_price": 147,
+      "random_rolls": null
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 5,
+      "y": 8,
+      "shape": 0,
+      "effects": [
+        6,
+        11,
+        17
+      ],
+      "effect_amounts": {},
+      "scorer": 11,
+      "scorer_amount": 0.998,
+      "angle": 0,
+      "portal_number": 1,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 100,
+      "fragile_shape": null,
+      "resale_price": 147,
+      "random_rolls": null
+    }
+  ],
   "shop": [
     {
       "kind": "shape",
-      "value": 1,
+      "value": 20,
       "amount": 0,
-      "price": 11,
-      "name": "Slope",
+      "price": 8,
+      "name": "Key",
       "col": 1,
       "row": 1
     },
     {
       "kind": "shape",
-      "value": 11,
+      "value": 17,
       "amount": 0,
-      "price": 12,
-      "name": "Curved Slope Line",
+      "price": 11,
+      "name": "Sawtooth",
       "col": 2,
       "row": 1
     },
     {
-      "kind": "block",
-      "placed": false,
+      "kind": "effect",
+      "value": 16,
+      "amount": 1.029,
+      "price": 26,
+      "name": "Phase",
       "col": 3,
-      "row": 1,
-      "shape": 16,
-      "effects": [
-        5
-      ],
-      "effect_amounts": {
-        "5": 679.0
-      },
-      "scorer": 9,
-      "scorer_amount": 0.461,
-      "price": 30,
-      "name": "Peg Parts",
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "angle": null,
-      "triggers_left": null,
-      "random_rolls": null
+      "row": 1
     },
     {
-      "kind": "effect",
-      "value": 5,
-      "amount": 2774.0,
-      "price": 23,
-      "name": "Black Hole",
+      "kind": "scorer",
+      "value": 14,
+      "amount": 2.315,
+      "price": 27,
+      "name": "Effective",
       "col": 4,
       "row": 1
     },
     {
       "kind": "effect",
-      "value": 11,
+      "value": 8,
       "amount": 0,
-      "price": 24,
-      "name": "Shrinking",
+      "price": 12,
+      "name": "Slippery",
       "col": 5,
       "row": 1
     },
     {
       "kind": "pack",
-      "pack_type": 1,
-      "size": 3,
-      "keep": 2,
+      "pack_type": 8,
+      "size": 1,
+      "keep": 1,
       "kept": 0,
-      "price": 59,
-      "col": 2,
+      "price": 20,
+      "col": 1,
       "row": 3,
-      "name": "Mega Effect Pack",
+      "name": "Big Random Pack",
       "options": [
         {
           "kind": "effect",
-          "value": 18,
-          "amount": 61.09,
-          "price": 46,
-          "name": "Gondola",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "effect",
-          "value": 3,
-          "amount": 1365.0,
-          "price": 36,
-          "name": "Piston",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "effect",
-          "value": 17,
-          "amount": 0,
-          "price": 124,
-          "name": "Splitter",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "effect",
-          "value": 6,
-          "amount": 0,
-          "price": 31,
-          "name": "Portal",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "effect",
           "value": 16,
-          "amount": 1.359,
+          "amount": 1.264,
           "price": 26,
           "name": "Phase",
           "col": 0,
           "row": 0
-        }
-      ]
-    },
-    {
-      "kind": "pack",
-      "pack_type": 6,
-      "size": 0,
-      "keep": 1,
-      "kept": 0,
-      "price": 35,
-      "col": 3,
-      "row": 3,
-      "name": "Normal Action Pack",
-      "options": [
+        },
+        {
+          "kind": "resource",
+          "scorer": 11,
+          "amount": 1.148,
+          "points": 1.148,
+          "name": "1.148 rubble points"
+        },
+        {
+          "kind": "scorer",
+          "value": 26,
+          "amount": 0,
+          "price": 34,
+          "name": "Echo",
+          "col": 0,
+          "row": 0
+        },
         {
           "kind": "action",
           "value": 5,
@@ -209,37 +382,129 @@
           "col": 0,
           "row": 0,
           "name": "Spirit"
+        }
+      ]
+    },
+    {
+      "kind": "pack",
+      "pack_type": 1,
+      "size": 0,
+      "keep": 1,
+      "kept": 0,
+      "price": 11,
+      "col": 2,
+      "row": 3,
+      "name": "Normal Effect Pack",
+      "options": [
+        {
+          "kind": "effect",
+          "value": 4,
+          "amount": 0,
+          "price": 20,
+          "name": "Gravity",
+          "col": 0,
+          "row": 0
         },
         {
-          "kind": "action",
+          "kind": "effect",
           "value": 11,
+          "amount": 0,
           "price": 24,
-          "version": 1,
+          "name": "Shrinking",
           "col": 0,
-          "row": 0,
-          "name": "Inaction"
+          "row": 0
         },
         {
-          "kind": "action",
-          "value": 0,
-          "price": 24,
-          "version": 1,
+          "kind": "effect",
+          "value": 15,
+          "amount": 0,
+          "price": 22,
+          "name": "Zipper",
           "col": 0,
-          "row": 0,
-          "name": "Death"
+          "row": 0
+        }
+      ]
+    },
+    {
+      "kind": "pack",
+      "pack_type": 2,
+      "size": 1,
+      "keep": 1,
+      "kept": 0,
+      "price": 14,
+      "col": 3,
+      "row": 3,
+      "name": "Big Scorer Pack",
+      "options": [
+        {
+          "kind": "scorer",
+          "value": 28,
+          "amount": 1.94,
+          "price": 22,
+          "name": "Frontier",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "scorer",
+          "value": 10,
+          "amount": 1.27,
+          "price": 16,
+          "name": "Shreds",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "scorer",
+          "value": 25,
+          "amount": 1.114,
+          "price": 24,
+          "name": "Rally",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "scorer",
+          "value": 15,
+          "amount": 1.095,
+          "price": 14,
+          "name": "Fresh",
+          "col": 0,
+          "row": 0
         }
       ]
     }
   ],
   "open_pack": null,
   "pending_pack_action": null,
-  "shop_locked": [
+  "shop_locked": [],
+  "component_purchases": [
     [
-      1,
+      "scorer",
+      28,
+      1
+    ],
+    [
+      "shape",
+      16,
+      1
+    ],
+    [
+      "effect",
+      2,
+      1
+    ],
+    [
+      "scorer",
+      27,
+      1
+    ],
+    [
+      "scorer",
+      2,
       1
     ]
   ],
-  "component_purchases": [],
   "wrecking_bonus": [
     [
       1,
@@ -295,12 +560,20 @@
       7
     ],
     [
+      6,
+      7
+    ],
+    [
       5,
       6
     ],
     [
       4,
       8
+    ],
+    [
+      5,
+      9
     ],
     [
       4,

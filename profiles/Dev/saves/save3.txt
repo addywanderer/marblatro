@@ -5,6 +5,7 @@
   "round_index": 12,
   "run_in_round": 0,
   "required_score": 6871947673600,
+  "target_forced": false,
   "required_scores": [
     100,
     200,
@@ -89,7 +90,6 @@
     "trial": 16
   },
   "difficulty": 4,
-  "final_boss": null,
   "cards": [
     {
       "kind": "card",
@@ -131,7 +131,7 @@
       "trigger_limit": 1,
       "trigger_paid": 0,
       "angle": 90,
-      "triggers_left": 0,
+      "triggers_left": null,
       "random_rolls": null
     }
   ],
@@ -418,6 +418,9 @@
       "random_rolls": null
     }
   ],
+  "open_pack": null,
+  "pending_pack_action": null,
+  "shop_locked": [],
   "component_purchases": [
     [
       "shape",
@@ -492,6 +495,11 @@
   "free_rerolls": 0,
   "option_points": 0,
   "bonus_slots": 0,
+  "inaction_used": 0,
+  "card_slots_won": 0,
+  "action_slots_won": 0,
+  "action_slots_unlimited": false,
+  "inaccessible": [],
   "resource_gain_mult": 1.0,
   "resource_gain_bonus": 1.0,
   "reroll_discount": 1.0,
@@ -512,12 +520,12 @@
       13
     ],
     [
-      5,
-      8
-    ],
-    [
       6,
       11
+    ],
+    [
+      5,
+      8
     ],
     [
       4,

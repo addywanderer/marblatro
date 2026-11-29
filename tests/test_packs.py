@@ -77,7 +77,8 @@ class PackDataTests(GameTestCase):
 
 
 class PackPriceTests(GameTestCase):
-    """The price: one option's average value, times the size's multiplier."""
+    """The price: one option's average value, times the size's multiplier,
+    and halved for every type but the shape pack."""
 
     def test_a_pack_price_is_its_base_times_the_size_factor(self):
         for pack_type in main.Pack.ORDER:
@@ -88,7 +89,62 @@ class PackPriceTests(GameTestCase):
                     self.assertGreater(base, 0)
                     self.assertEqual(
                         components.pack_price(pack_type, size),
-                        max(1, int(base * main.Pack.SIZE_PRICE_FACTORS[size])))
+                        max(1, int(base * main.Pack.SIZE_PRICE_FACTORS[size]
+                                   * self._discount(pack_type))))
+
+    @staticmethod
+    def _discount(pack_type):
+        """What one type's price is multiplied by: 1.0 for the shape pack,
+        the discount factor for every other type."""
+        if pack_type == main.Pack.SHAPE:
+            return 1.0
+        return components.NON_SHAPE_PACK_PRICE_FACTOR
+
+    def test_every_pack_but_the_shape_pack_is_half_price(self):
+        # "Make all packs other than shape packs 50% cheaper": the shape pack
+        # is the control — it is left exactly where it was — and every other
+        # type lands on half of what its base and size factor alone would ask
+        # (before the rounding to whole dollars and the never-free floor).
+        self.assertEqual(components.NON_SHAPE_PACK_PRICE_FACTOR, 0.5)
+        for pack_type in main.Pack.ORDER:
+            base = components.pack_base_price(pack_type)
+            for size in main.Pack.SIZE_ORDER:
+                with self.subTest(pack=main.Pack.name(pack_type),
+                                  size=main.Pack.size_name(size)):
+                    full = max(1, int(base * main.Pack.SIZE_PRICE_FACTORS[size]))
+                    price = components.pack_price(pack_type, size)
+                    self.assertEqual(
+                        price,
+                        max(1, int(base * main.Pack.SIZE_PRICE_FACTORS[size]
+                                   * self._discount(pack_type))))
+                    if pack_type == main.Pack.SHAPE:
+                        self.assertEqual(price, full)
+                    else:
+                        self.assertLessEqual(price, full)
+
+    def test_the_discount_lands_once_on_the_price_not_on_the_values(self):
+        # The bases are the catalogue's own values and stay undiscounted: an
+        # effect pack's base is the shop-weighted (harmonic) mean of the effect
+        # prices, and its price is then exactly half of it. The factor is
+        # applied at the END of pack_price, never inside pack_base_price — the
+        # bases compose each other (a part pack is the mean of the shape, effect
+        # and scorer bases), so discounting a base would halve everything built
+        # on it a second time.
+        prices = [price for price in components.effect_pool_prices() if price > 0]
+        harmonic = len(prices) / sum(1.0 / price for price in prices)
+        self.assertAlmostEqual(components.pack_base_price(main.Pack.EFFECT),
+                               harmonic)
+        self.assertEqual(
+            components.pack_price(main.Pack.EFFECT, main.Pack.NORMAL),
+            max(1, int(harmonic * 0.5)))
+        # A part pack draws the three part kinds evenly, so its base really is
+        # the mean of their (undiscounted) bases — i.e. it is the SHAPE, EFFECT
+        # and SCORER bases that are averaged, not their halved prices.
+        self.assertAlmostEqual(
+            components.pack_base_price(main.Pack.PART),
+            (components.pack_base_price(main.Pack.SHAPE)
+             + components.pack_base_price(main.Pack.EFFECT)
+             + components.pack_base_price(main.Pack.SCORER)) / 3)
 
     def test_a_bigger_pack_costs_more_and_none_is_free(self):
         for pack_type in main.Pack.ORDER:
@@ -296,6 +352,99 @@ class PackRollTests(GameTestCase):
                 self.assertEqual(len(set(keys)), len(keys), pack_type)
 
 
+    def test_a_block_pack_option_can_arrive_upgraded(self):
+        # A block pack's blocks are the shelf's own blocks (see _roll_pack_option
+        # -> _offer_of -> _random_block_offer), so the free v2 roll reaches them
+        # too — and keeping one hands it over with the limit it was dealt with.
+        with mock.patch.object(main, "TRIGGER_V2_CHANCE", 1.0), \
+                mock.patch.object(main, "TRIGGER_EXTRA_CHANCE", 0.25):
+            dealt = []
+            for _ in range(60):
+                pack = self.game.shop._roll_pack(main.Pack.BLOCK, main.Pack.NORMAL)
+                dealt += [o for o in pack.options
+                          if getattr(o, "kind", None) == "block"]
+        scoring = [b for b in dealt
+                   if b.scorer not in (main.Scorer.NONE, main.Scorer.START,
+                                       main.Scorer.FINISH)]
+        self.assertTrue(scoring)
+        self.assertTrue(all(b.trigger_limit >= 2 for b in scoring))
+
+        option = scoring[0]
+        self.game.toolbox.items.clear()
+        pack = _pack(main.Pack.BLOCK, main.Pack.NORMAL, [option])
+        self.game.shop.items = [pack]
+        self.game.cash = 100000
+        self.game._buy_shop_item(pack)
+        self.game._keep_pack_option(0)
+        kept = self.game.toolbox.items[-1]
+        self.assertEqual(kept.trigger_limit, option.trigger_limit)
+        self.assertGreaterEqual(kept.trigger_limit, 2)
+        self.assertEqual(self.game._trigger_limit(kept), option.trigger_limit)
+
+
+class PackRarityTests(GameTestCase):
+    """A pack's pool is drawn by price, exactly as the shop draws its own."""
+
+    def test_a_pack_deals_its_pool_by_price(self):
+        # The dear end of a pool is rarer inside a pack, just as on the shelf:
+        # the packs deal through the shop's own roller (see _offer_of), so this
+        # rule is the shelf's too. Bouncy is $14 and the Splitter $62 — with
+        # its rarity dial halving that again — so the cheap end is dealt many
+        # times as often, and every effect still turns up.
+        random.seed(8642)
+        draws = [self.game.shop._offer_of(main.Pack.EFFECT, 0, 0).value
+                 for _ in range(20000)]
+        self.assertGreater(draws.count(main.Effect.BOUNCY),
+                           5 * draws.count(main.Effect.SPLITTER))
+        self.assertEqual(set(draws), set(main.Effect.REAL_ORDER))
+
+    def test_an_options_share_is_its_weight_over_the_pool(self):
+        # The model the whole shop runs on, measured inside a pack: the expected
+        # price of an option is the price-weighted (harmonic) mean of the pool,
+        # which is what a pack's base price is built from (see
+        # components.pack_base_price) and what makes a dear part as rare in a
+        # pack as it is on the shelf.
+        random.seed(1357)
+        pool = [effect for effect in main.Effect.ORDER if effect != main.Effect.NONE]
+        weights = main.effect_draw_weights(pool)
+        total = sum(weights)
+        draws = [self.game.shop._offer_of(main.Pack.EFFECT, 0, 0).value
+                 for _ in range(60000)]
+        for effect, weight in zip(pool, weights):
+            share = weight / total
+            if share < 0.02:
+                continue          # too rare to pin at this sample size
+            with self.subTest(effect=main.Effect.name(effect)):
+                self.assertAlmostEqual(draws.count(effect) / len(draws), share,
+                                       delta=0.006)
+
+    def test_every_packs_options_average_its_base_price(self):
+        # The base price of a pack IS the expected value of one option drawn
+        # this way, so a pack's dealt options average it — one option per size,
+        # over enough packs for the pools' spread to even out.
+        #
+        # Four types are left out, each for its own reason: a RESOURCE pack
+        # deals points (no item price at all), a RANDOM pack can deal those
+        # points among its items, and the BLOCK and CARD bases are modelled from
+        # component averages rather than from their own draw (a block's 1.5
+        # effects are an average count, and a card's base is tier-weighted), so
+        # those two sit a little off their own deals.
+        skipped = (main.Pack.RESOURCE, main.Pack.RANDOM,
+                   main.Pack.BLOCK, main.Pack.CARD)
+        random.seed(97531)
+        for pack_type in main.Pack.ORDER:
+            if pack_type in skipped:
+                continue
+            with self.subTest(pack=main.Pack.name(pack_type)):
+                prices = []
+                for _ in range(400):
+                    pack = self.game.shop._roll_pack(pack_type, main.Pack.GIGA)
+                    prices += [option.price for option in pack.options]
+                base = components.pack_base_price(pack_type)
+                self.assertAlmostEqual(sum(prices) / len(prices), base,
+                                       delta=base * 0.06)
+
+
 class PackShopTests(GameTestCase):
     """Buying a pack from the shelf, and opening it."""
 
@@ -407,6 +556,75 @@ class PackShopTests(GameTestCase):
         self.assertIn("shape", self.game._action_hint(option, "pack").lower())
 
 
+class PackCollectionTests(GameTestCase):
+    """The codex: one pack entry per TYPE, revealed by buying one of it."""
+
+    def _buy(self, pack_type, size=main.Pack.NORMAL):
+        """Roll a pack of this type and size on the shelf, buy it, return it."""
+        pack = self.game.shop._roll_pack(pack_type, size, 1,
+                                         main.SHOP_PACK_ROW)
+        self.game.shop.items = [pack]
+        self.game.cash = 100000
+        self.game._buy_shop_item(pack)
+        return pack
+
+    def _entry(self, pack_type):
+        """The codex entry for one pack type."""
+        return next(entry for entry in self.game._collection_entries()
+                    if entry[0] == "pack" and entry[1] == pack_type)
+
+    def test_every_pack_type_has_a_collection_entry(self):
+        # One entry per type, in the pack table's own order, each with its icon
+        # slot and nothing revealed on a fresh profile.
+        entries = [entry for entry in self.game._collection_entries()
+                   if entry[0] == "pack"]
+        self.assertEqual([entry[1] for entry in entries], list(main.Pack.ORDER))
+        for _kind, _value, name, desc, has_icon, discovered in entries:
+            self.assertEqual(name, "???")
+            self.assertEqual(desc, "???")
+            self.assertTrue(has_icon)
+            self.assertFalse(discovered)
+
+    def test_buying_a_pack_reveals_its_type(self):
+        self.assertFalse(collection.is_pack_discovered(main.Pack.BLOCK))
+        self._buy(main.Pack.BLOCK, main.Pack.JUMBO)
+        self.assertTrue(collection.is_pack_discovered(main.Pack.BLOCK))
+        entry = self._entry(main.Pack.BLOCK)
+        self.assertEqual(entry[2], main.Pack.name(main.Pack.BLOCK))
+        self.assertEqual(entry[3], main.Pack.description(main.Pack.BLOCK))
+        self.assertTrue(entry[5])
+        # The player is told, like every other first-time purchase.
+        self.assertTrue(any(
+            popup.title == "New pack"
+            and popup.description == main.Pack.name(main.Pack.BLOCK)
+            for popup in self.game.popups))
+        # Only that type is revealed; the other eight are still "???".
+        self.assertFalse(self._entry(main.Pack.CARD)[5])
+
+    def test_a_pack_is_revealed_by_its_type_whatever_its_size(self):
+        # A giga pack of cards reveals the same entry a normal one does: the
+        # codex lists the nine TYPES, not one entry per type and size.
+        self._buy(main.Pack.CARD, main.Pack.GIGA)
+        cards = [entry for entry in self.game._collection_entries()
+                 if entry[0] == "pack" and entry[1] == main.Pack.CARD]
+        self.assertEqual(len(cards), 1)
+        self.assertTrue(cards[0][5])
+        # A second pack of the same type is not news any more.
+        self.game.popups = []
+        self._buy(main.Pack.CARD, main.Pack.NORMAL)
+        self.assertEqual([popup.title for popup in self.game.popups], [])
+
+    def test_unlocking_the_collection_reveals_every_pack(self):
+        self.game._unlock_entire_collection()
+        for pack_type in main.Pack.ORDER:
+            with self.subTest(pack=main.Pack.name(pack_type)):
+                entry = self._entry(pack_type)
+                self.assertEqual(entry[2], main.Pack.name(pack_type))
+                self.assertEqual(entry[3], main.Pack.description(pack_type))
+                self.assertTrue(entry[5])
+                self.assertTrue(collection.is_pack_discovered(pack_type))
+
+
 class PackKeepTests(GameTestCase):
     """What keeping an option does, for every kind of option."""
 
@@ -478,7 +696,10 @@ class PackKeepTests(GameTestCase):
         self.assertIs(self.game.open_pack, pack)
         self.assertIn("Already own", self.game.shop_message)
 
-    def test_a_full_inventory_refuses_a_part_and_keeps_the_pack_open(self):
+    def test_an_option_is_never_refused_for_room(self):
+        # The inventory is unbounded, so a kept part always fits however many
+        # items the player already has (the CARD area is the only area that
+        # still refuses — see the test below).
         part = main.Component.shape_component(main.Shape.PIPE)
         pack = self._open([part], main.Pack.SHAPE)
         self.game.toolbox.items = [main.BlockItem(0, 0, main.Shape.RECT,
@@ -486,9 +707,9 @@ class PackKeepTests(GameTestCase):
                                                  0, 0, "wall")] * (
             self.game.toolbox.cols * self.game.toolbox.rows)
         self.game._keep_pack_option(0)
-        self.assertEqual(pack.options, [part])
-        self.assertIs(self.game.open_pack, pack)
-        self.assertIn("full", self.game.shop_message)
+        self.assertEqual(pack.options, [])
+        self.assertIsNone(self.game.open_pack)      # everything kept
+        self.assertIn(part, self.game.toolbox.items)
 
     def test_a_full_card_area_refuses_a_card(self):
         card = main.CardItem(main.Card.GARDEN, 36)
@@ -498,6 +719,30 @@ class PackKeepTests(GameTestCase):
         self.game._keep_pack_option(0)
         self.assertEqual(pack.options, [card])
         self.assertIn("full", self.game.shop_message)
+
+
+    def test_a_pair_kept_from_a_pack_keeps_its_trigger_limit(self):
+        # A portal or Key/Lock option arrives as a matched PAIR, and both halves
+        # are built fresh (see _receive_pack_item): the rebuild has to carry the
+        # block's max triggers and the cash that bought them, or an upgraded v2
+        # block is handed over as two v1 blocks and the money paid for the
+        # upgrade is lost with it (it is refunded on sale — see _sell_price).
+        for shape, effects in ((main.Shape.KEY, []),
+                               (main.Shape.RECT, [main.Effect.PORTAL])):
+            with self.subTest(shape=main.Shape.name(shape)):
+                self.game.toolbox.items.clear()
+                option = main.BlockItem(0, 0, shape, main.Effect.NONE,
+                                        main.Scorer.CHIPS_ADD, 10, 50,
+                                        "Upgraded +Chips", trigger_limit=2,
+                                        trigger_paid=99, effects=effects)
+                self._open([option], main.Pack.BLOCK)
+                self.game._keep_pack_option(0)
+                halves = self.game.toolbox.items
+                self.assertEqual(len(halves), 2)      # the pair, both halves
+                for half in halves:
+                    self.assertEqual(half.trigger_limit, 2)
+                    self.assertEqual(half.trigger_paid, 99)
+                    self.assertEqual(self.game._trigger_limit(half), 2)
 
 
 class PackActionRuleTests(GameTestCase):

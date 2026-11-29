@@ -186,9 +186,64 @@ class NewTrialTests(GameTestCase):
         marble.collisions_this_tick = [paid]
         self.game._handle_block_contacts([paid])
         self.assertEqual(self.game.score_chips, 10)
-        # A new run (a restart, a retry, or the next run's start) applies the
-        # trial again, so the board is gagged once more.
+        # Re-applying the SAME trial arms nothing: a run start, a restart or a
+        # retry must not charge the player a second card for a gag they already
+        # paid off (see _apply_trial).
         self.game._apply_trial()
+        self.assertTrue(self.game.deal_breaker_released)
+        self.assertFalse(self.game._deal_breaker_gags())
+        # A NEW run draws its own trial, and the gag arrives armed with it (see
+        # _choose_trial).
+        with mock.patch("main.random.choice",
+                        return_value=main.Trial.DEAL_BREAKER):
+            self.game._choose_trial(self.game.run_number + 1)
+        self.assertFalse(self.game.deal_breaker_released)
+        self.assertTrue(self.game._deal_breaker_gags())
+
+    def test_deal_breaker_is_paid_off_while_building(self):
+        # The trial is announced BEFORE the run, so the natural way to pay it
+        # off is while building — and when the card area is empty that means
+        # BUYING a card to sell it. The sale has to hold for the run that
+        # follows: re-arming the gag at the run's start charged the player that
+        # card and disabled the board anyway (the reported bug).
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        self.game.trials_enabled = True
+        self.game.current_trial = main.Trial.DEAL_BREAKER
+        self.game.cash = 1000
+        card = main.CardItem(main.Card.COUPON, 40, col=1,
+                             row=main.SHOP_ITEM_ROW)
+        self.game.shop.items = [card]
+
+        self.game._buy_shop_item(card)
+        self.game.selected_toolbox_item = card
+        self.game._sell_selected_item()
+
+        self.assertNotIn(card, self.game.cards)          # bought, then sold
+        self.assertTrue(self.game.deal_breaker_released)
+
+        self.game.reset_run(True)                        # the run starts
+
+        self.assertFalse(self.game._deal_breaker_gags())
+        self.game.score_chips = 0
+        paid = main.Block(5, 5, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
+        self.game.marbles[0].collisions_this_tick = [paid]
+        self.game._handle_block_contacts([paid])
+        self.assertEqual(self.game.score_chips, 10)
+
+    def test_a_bought_trial_arms_deal_breakers_gag(self):
+        # A trial bought onto the run is one the player has not paid for, so its
+        # gag arrives armed (see _click_trial_display) even though an earlier
+        # trial's gag was paid off.
+        self.game.trials_enabled = True
+        self.game.current_trial = main.Trial.CRUMBLING
+        self.game.cash = 1000
+        self.game.deal_breaker_released = True
+        with mock.patch.object(self.game, "_trial_half_at", return_value="left"), \
+                mock.patch.object(self.game, "_random_other_trial",
+                                  return_value=main.Trial.DEAL_BREAKER):
+            self.assertTrue(self.game._click_trial_display((0, 0)))
+
+        self.assertEqual(self.game.current_trial, main.Trial.DEAL_BREAKER)
         self.assertFalse(self.game.deal_breaker_released)
         self.assertTrue(self.game._deal_breaker_gags())
 

@@ -51,6 +51,7 @@ ROUND_COUNT = _save_source.ROUND_COUNT
 RUNS_PER_ROUND = _save_source.RUNS_PER_ROUND
 SCREEN_HEIGHT = _save_source.SCREEN_HEIGHT
 SCREEN_WIDTH = _save_source.SCREEN_WIDTH
+STARTING_DISCARDS = _save_source.STARTING_DISCARDS
 ScorerToken = _save_source.ScorerToken
 Scorer = _save_source.Scorer
 Shape = _save_source.Shape
@@ -458,6 +459,9 @@ def _save_data(game):
         "rubble_points": game.rubble_points,
         "idea_points": game.idea_points,
         "free_rerolls": game.free_rerolls,
+        # How many inventory DISCARDs are left this game (see
+        # Game._discard_selected).
+        "discards": game.discards,
         "option_points": game.option_points,
         "bonus_slots": game.bonus_slots,
         # The slots cards and actions have won: Inaction's banked uses (every
@@ -596,6 +600,11 @@ def _load_save_data(game, data, slot):
     game.rubble_points = data.get("rubble_points", 0)
     game.idea_points = data.get("idea_points", 0)
     game.free_rerolls = data.get("free_rerolls", 0)
+    # The inventory's discards are a per-game resource (see
+    # Game._discard_selected); a save written before they existed reads as a
+    # game that never spent one.
+    game.discards = data.get("discards", STARTING_DISCARDS)
+    game.discard_selection = []
     game.option_points = data.get("option_points", 0)
     game.bonus_slots = data.get("bonus_slots", 0)
     game.shop.bonus_slots = game.bonus_slots
@@ -651,6 +660,9 @@ def _load_save_data(game, data, slot):
     game.touch_scorer_counts = {}
     # Rebuild the owned/shop collections from the save.
     game.toolbox.items = [_deserialize_item(d) for d in data.get("toolbox", [])]
+    # The panel shows a random SELECTION of the (unbounded) inventory, so the
+    # view is drawn afresh for this session (see Toolbox.resample).
+    game.toolbox.resample()
     # Odyssey's banked items come back before anything asks the toolbox for
     # room (see Game._return_inaccessible), and a save written before the card
     # existed banks nothing.
