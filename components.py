@@ -7,19 +7,21 @@ is described and priced:
   identified by an integer ID — the class constant itself (e.g.
   ``Shape.PIPE == 6``, ``Effect.ROTATE == 7``, ``Scorer.CHIPS_ADD == 1``).
 - Each component's display name (``*.NAMES``).
-- Each scorer's color (``Scorer.COLORS``) and default amount
-  (``Scorer.DEFAULT_AMOUNT``).
+- Each scorer's color (``Scorer.COLORS``).
+- Every effect, scorer and card magnitude, in one place: the ``MAGNITUDES``
+  section (which binds ``Effect.MAGNITUDE`` and ``Scorer.DEFAULT_AMOUNT``).
 - The one-line descriptions (``shape_description`` / ``effect_description`` /
   ``scorer_description``).
 - The ``Component`` purchase piece (kind, value/id, amount, price, name).
 - The fixed price table (``COMPONENT_PRICES``) and block pricing
   (``block_price_for``).
 
-Game logic (``Block``, ``Marble``, the shop, the toolbox, the assembler, etc.)
-lives in ``main.py`` and imports these names from here.
+Game logic (``Block``, ``Marble``, the shop, the toolbox, etc.) lives in
+``main.py`` and imports these names from here.
 """
 
 import math
+import re
 from typing import ClassVar
 
 # --- Colors used by the component metadata (scorer colors) ---
@@ -155,6 +157,12 @@ class Effect:
     PHASE = 16  # touching it makes the marble pass through everything for 1 second
     SPLITTER = 17  # splits the marble in two; the copy leaves the opposite way
     GONDOLA = 18  # slides up/down or left/right along its arrow, turning back at walls
+    WASTEFUL = 19  # usable in the build phase: throw this block and one other item away, draw one
+    # Mime copies the two families it sits between (user request: "add an item,
+    # 'Mime': on collision, draw a block. on use, draw a tool (0 targets, 1
+    # energy)"): the marble hitting it draws a BLOCK, and using it with S draws a
+    # TOOL for one energy (see Game._mime_draw_block / _use_mime).
+    MIME = 20
 
     NAMES: ClassVar[dict[int, str]] = {NONE: "None", BOUNCY: "Bouncy", ACCELERATOR: "Accelerator", \
                                        PISTON: "Piston", GRAVITY: "Gravity", BLACK_HOLE: "Black Hole", \
@@ -162,52 +170,31 @@ class Effect:
                                        FRAGILE: "Fragile", GROWING: "Growing", SHRINKING: "Shrinking", \
                                        STICKY: "Sticky", REPULSOR: "Repulsor", CONVEYOR: "Conveyor", \
                                        ZIPPER: "Zipper", PHASE: "Phase", SPLITTER: "Splitter", \
-                                       GONDOLA: "Gondola"}
+                                       GONDOLA: "Gondola", WASTEFUL: "Wasteful", MIME: "Mime"}
     ORDER: ClassVar[list[int]] = [NONE, BOUNCY, ACCELERATOR, PISTON, GRAVITY, BLACK_HOLE, PORTAL, ROTATE,
                                   SLIPPERY, FRAGILE, GROWING, SHRINKING, STICKY, REPULSOR, CONVEYOR,
-                                  ZIPPER, PHASE, SPLITTER, GONDOLA]
+                                  ZIPPER, PHASE, SPLITTER, GONDOLA, WASTEFUL, MIME]
     # The real, non-NONE effects a block can actually have.
     REAL_ORDER: ClassVar[list[int]] = [BOUNCY, ACCELERATOR, PISTON, GRAVITY, BLACK_HOLE, PORTAL, ROTATE,
                                        SLIPPERY, FRAGILE, GROWING, SHRINKING, STICKY, REPULSOR,
-                                       CONVEYOR, ZIPPER, PHASE, SPLITTER, GONDOLA]
+                                       CONVEYOR, ZIPPER, PHASE, SPLITTER, GONDOLA,
+                                       WASTEFUL, MIME]
     # The effects whose strength is a NUMBER: each block rolls its own value
-    # around the average below (see main.roll_magnitude). Magnitudes roll with
-    # the same 1/(x^2+1) distribution scorers use, one step at a time, where a
-    # step is 10% of the average — so a piston is usually 1500 px/s of launch,
-    # often 1350 or 1650, and once in a while a wild 900 or 2100.
+    # around the average in MAGNITUDES.EFFECTS (see the MAGNITUDES section
+    # below; that table is bound back onto this class as MAGNITUDE, so every
+    # Effect.MAGNITUDE read keeps working). Magnitudes roll with the same
+    # 1/(x^2+1) distribution scorers use, one step at a time, where a step is
+    # 10% of the average — so a piston is usually 1500 px/s of launch, often
+    # 1350 or 1650, and once in a while a wild 900 or 2100.
     #
     # On/off effects have no magnitude: Fragile, Portal, Slippery, Zipper,
     # Growing, Shrinking and Splitter either do their thing or don't, and
     # Gravity's strength is the world's gravity, not its own.
-    MAGNITUDE: ClassVar[dict[int, float]] = {
-        PISTON: 1500,       # px/s launch speed
-        ACCELERATOR: 20000,  # px/s^2 of push along its arrow
-        BLACK_HOLE: 3000,    # px/s^2 of pull at the edge of its range
-        REPULSOR: 3000,      # px/s^2 of push at the edge of its range
-        CONVEYOR: 300,       # px/s the belt carries a marble along at
-        ROTATE: 900,         # deg/s the shape spins at
-        BOUNCY: 100,         # % of the impact speed kept when bouncing
-        STICKY: 0.4,         # seconds the marble is held against it
-        PHASE: 1.0,          # seconds of phasing a touch grants
-        GONDOLA: 60,         # px/s the cable car slides along its lane
-    }
     # The unit each magnitude is spoken in (used by the descriptions).
     MAGNITUDE_UNIT: ClassVar[dict[int, str]] = {
         PISTON: "px/s", ACCELERATOR: "px/s^2", BLACK_HOLE: "px/s^2",
         REPULSOR: "px/s^2", CONVEYOR: "px/s", ROTATE: "deg/s",
         BOUNCY: "%", STICKY: "s", PHASE: "s", GONDOLA: "px/s",
-    }
-    # How rare each effect is, as a MULTIPLIER on the price-derived weight its
-    # draws use (see main.effect_draw_weight): an effect not named here is as
-    # likely as its own price makes it, and a named one is dealt `factor` times
-    # as often as that (so 0.5 is half). This is a RARITY dial, not a price one:
-    # an effect's price is what it costs and what everything built from it
-    # costs, which the Splitter's entry deliberately leaves alone (user request:
-    # "make the splitter effect 2x rarer"). Every draw of an effect reads it,
-    # so the shelf's effect slots, effect packs, random blocks and the
-    # component/block/token grants cannot drift apart.
-    RARITY_FACTORS: ClassVar[dict[int, float]] = {
-        SPLITTER: 0.5,   # half as likely as its $124 already makes it
     }
 
     @classmethod
@@ -245,14 +232,14 @@ class Scorer:
     IDEAS = 12
     RANDOM = 13  # random payoff: +35 chips, +5 mult, or +0.3 xMult
     EFFECTIVE = 14  # +1 xMult when the block has 2+ effects
-    FRESH = 15  # 1 free shop reroll when touched
-    PICKY = 16  # 1 option point; every 2 add a random shop slot
+    FRESH = 15  # 1 Reroll card on the board when touched
+    PICKY = 16  # 1 unit: banks half a structure point a trigger; 1 point = a structure every run
     VOYAGER = 17  # +0.01 mult per px the marble traveled before the touch (rolled)
     SATANIC = 18  # x6.66 mult; a block dies once a marble leaves, a card after a run
     SUMMIT = 19  # +0.75 mult per unit (row) above the bottom row it sits on
     AIRBALL = 20  # +8 mult per second the marble was airborne before the touch
     SEED = 21  # +3 mult (scorer_amount) per Seed block on the board when touched
-    DRILL = 22  # when touched, unlock two locked board squares after the run
+    DRILL = 22  # when touched, gives two Board Units after the run
     LUCKY = 23  # per trigger, independent rolls: 1/3 chance +130 chips, 1/9 chance +$40
     ROOMY = 24  # +2 chips (scorer_amount) per unlocked board unit when touched
     RALLY = 25  # +1 mult per fresh block touch this run before it (re-touches count)
@@ -261,48 +248,29 @@ class Scorer:
     FRONTIER = 28  # +3 mult per locked unit / board border orthogonally adjacent
     GILDED = 29  # +1/6 of current chips as mult
     BOMB = 30  # touched: unlock units within 1 cell after the run, then destroyed
-    CLUSTER = 31  # +4 mult per block orthogonally adjacent to it (no diagonals)
-    COLOSSUS = 32  # +0.1 xMult per px of marble radius above the base size
-    UNDERTAKER = 33  # +15 mult per block destroyed this run
+    CLUSTER = 31  # +3 mult per block orthogonally adjacent to it (no diagonals)
+    COLOSSUS = 32  # +0.04 xMult per px of marble radius above the base size
+    UNDERTAKER = 33  # +30 mult per block destroyed this run
     DEBT = 34  # +60 chips, but the run pays no interest afterwards
+    PACKED = 35  # when touched, +1 inventory slot (permanent, saved)
+    # --- The ENEMY scorers (see ENEMY_SCORERS below) ---------------------
+    # An enemy IS a scorer: a block whose scorer is one of these is a thing the
+    # level asks the player to DESTROY (user request: "make enemies a scorer"),
+    # it never scores for the player, and nothing that destroys the player's own
+    # items may touch it. What KIND of enemy it is comes from the parts it is
+    # built with (see EnemyType): a plain foe is a sitting target, a foe wearing
+    # a gondola slides along its lane, and the three scorers below carry the
+    # behaviours a player must not be able to strip off by taking the block
+    # apart.
+    ENEMY = 36  # the plain foe: it just has to be destroyed
+    COWARD = 37  # keeps its distance: it backs away from the nearest marble
+    ARMOURED = 38  # only ARMOURED_HITS hits land on it, whatever they deal
+    MUNCHER = 39  # eats the marble that touches it
 
-    DEFAULT_AMOUNT: ClassVar[dict[int, float]] = {
-        NONE: 0,
-        CHIPS_ADD: 30,
-        MULT_ADD: 4,
-        MULT_MUL: 1.5,  # xMult now multiplies the multiplier by 1.5
-        START: 0,
-        FINISH: 0,
-        QUICK: 0,  # speed-based: chips scale with the marble's speed (QUICK_SCALE)
-        CASH: 15,  # $15 per trigger
-        SHARP: 3,  # 3x mult per trigger
-        PARTS: 1,  # 1 component per trigger
-        SHREDS: 1,  # banks a third of a shred point a trigger (RESOURCE_RATE)
-        RUBBLE: 1,  # banks half a rubble point a trigger
-        IDEAS: 1,  # banks half an idea point a trigger
-        RANDOM: 0,  # picks among fixed rewards; no single amount
-        EFFECTIVE: 2.0,  # multiplies the multiplier by 2 when it fires (+1 xMult)
-        FRESH: 1,  # 1 free reroll per trigger
-        PICKY: 1,  # banks half an option point a trigger
-        VOYAGER: 0.01,  # mult per PIXEL the marble traveled before the touch
-        SATANIC: 6.66,  # multiplies the multiplier by 6.66 when touched
-        SUMMIT: 0.75,  # +0.75 mult per row above the bottom row
-        AIRBALL: 8,  # +8 mult per second of air time before the touch
-        SEED: 3,  # +3 mult per Seed block on the board
-        DRILL: 2,  # two locked board squares unlocked after the run
-        LUCKY: 0,  # rolls fixed rewards (130 chips / $40); no single amount
-        ROOMY: 2,  # +2 chips per unlocked board unit
-        RALLY: 1,  # +1 mult per fresh touch before it
-        ECHO: 0,  # copies the previous block's scorer
-        POWERLINE: 25,  # +25 chips per block in its row
-        FRONTIER: 3,  # +3 mult per locked unit / board border orthogonally adjacent
-        GILDED: 0,  # 1/6 of current chips as mult
-        BOMB: 0,  # detonates after the run (unlock radius, then destroyed)
-        CLUSTER: 4,  # +4 mult per block orthogonally adjacent to it
-        COLOSSUS: 0.1,  # +0.1 xMult per px of radius above the base radius
-        UNDERTAKER: 15,  # +15 mult per block destroyed this run
-        DEBT: 60,  # 60 chips per trigger
-    }
+    # Each scorer's AVERAGE magnitude lives in MAGNITUDES.SCORERS (see the
+    # MAGNITUDES section below), which is bound back onto this class as
+    # DEFAULT_AMOUNT, so every Scorer.DEFAULT_AMOUNT read keeps working. An item
+    # rolls its own amount around that average (see main.roll_scorer_amount).
     NAMES: ClassVar[dict[int, str]] = {
         NONE: "None",
         CHIPS_ADD: "+Chips",
@@ -339,6 +307,11 @@ class Scorer:
         COLOSSUS: "Colossus",
         UNDERTAKER: "Undertaker",
         DEBT: "Debt",
+        PACKED: "Packed",
+        ENEMY: "Foe",
+        COWARD: "Coward",
+        ARMOURED: "Armoured",
+        MUNCHER: "Muncher",
     }
     COLORS: ClassVar[dict[int, tuple]] = {
         # Every scorer's color is chosen to be clearly different from every
@@ -382,13 +355,24 @@ class Scorer:
         COLOSSUS: (75, 95, 60),  # moss stone (a growing mass)
         UNDERTAKER: (105, 90, 115),  # dusty violet grey (a grave)
         DEBT: (200, 30, 90),  # deep crimson (owed money)
+        PACKED: (30, 60, 140),  # navy (a strapped crate)
+        # The enemy scorers wear the level's warning reds: they never score for
+        # the player, and their tile says so. Each is kept apart from every
+        # other scorer's colour, like the rest (see tests/test_ui).
+        ENEMY: (240, 80, 60),  # a flat foe red
+        COWARD: (0, 60, 190),  # a cowardly deep blue
+        ARMOURED: (70, 170, 80),  # plate green
+        MUNCHER: (190, 60, 230),  # a hungry purple
     }
+    # The player's own catalogue of scorers, in the order the game cycles and
+    # lists them. The ENEMY scorers are deliberately NOT here: they are the
+    # level's, never bought, rolled, assembled or collected (see ENEMY_SCORERS).
     ORDER: ClassVar[list[int]] = [NONE, CHIPS_ADD, MULT_ADD, MULT_MUL, START, FINISH,
                                   QUICK, CASH, SHARP, PARTS, SHREDS, RUBBLE, IDEAS,
                                   RANDOM, EFFECTIVE, FRESH, PICKY, VOYAGER, SATANIC,
                                   SUMMIT, AIRBALL, SEED, DRILL, LUCKY, ROOMY,
                                   RALLY, ECHO, POWERLINE, FRONTIER, GILDED, BOMB,
-                                  CLUSTER, COLOSSUS, UNDERTAKER, DEBT]
+                                  CLUSTER, COLOSSUS, UNDERTAKER, DEBT, PACKED]
     # Scorers the shop can offer. START and FINISH are run roles, but they are
     # sold like anything else: the shop offers them as plain Rect blocks (see
     # main.role_block_parts / Shop._scorer_offer) rather than as scorer
@@ -400,26 +384,51 @@ class Scorer:
                                        RANDOM, EFFECTIVE, FRESH, PICKY, VOYAGER,
                                        SATANIC, SUMMIT, AIRBALL, SEED, DRILL, LUCKY, ROOMY,
                                        RALLY, ECHO, POWERLINE, FRONTIER, GILDED, BOMB, CLUSTER,
-                                       COLOSSUS, UNDERTAKER, DEBT]
+                                       COLOSSUS, UNDERTAKER, DEBT, PACKED]
     # The scorers whose magnitude is a MULTIPLIER of the score (xMult, Sharp,
     # Satanic, Effective). Their magnitude is never rolled below 1: a factor
     # under 1 would turn the block into a penalty instead of a weak payoff.
     MULTIPLIER_SCORERS: ClassVar[tuple] = (MULT_MUL, SHARP, SATANIC, EFFECTIVE)
-    # The scorers that bank RESOURCE POINTS instead of a payoff. A single
-    # trigger banks a FRACTION of a point, and one whole point converts into
-    # that scorer's reward (see RESOURCE_THRESHOLD): a Shreds trigger banks a
-    # third, the others a half, so the reward RATE is exactly what it always
-    # was (3 Shreds triggers a card, 2 Rubble triggers a block) while the bank
-    # reads as one point a reward. The fraction scales with the scorer's own
-    # magnitude, so a 3-magnitude Rubble banks 1.5 points a trigger. Parts
-    # banks whole components rather than points and Fresh grants its reroll
+    # The scorers that bank RESOURCE POINTS instead of a payoff. One whole
+    # point converts into that scorer's reward (see RESOURCE_THRESHOLD), and the
+    # rate says how many points a trigger banks per unit of its magnitude:
+    # Shreds, Rubble and Ideas bank a point a unit, Picky half a point. Parts
+    # banks whole components rather than points and Fresh deals its Reroll card
     # immediately; neither appears here.
     RESOURCE_RATE: ClassVar[dict[int, float]] = {
-        SHREDS: 1.0 / 3.0,
-        RUBBLE: 0.5,
-        IDEAS: 0.5,
+        SHREDS: 1,
+        RUBBLE: 1,
+        IDEAS: 1,
         PICKY: 0.5,
     }
+
+    # The scorers that make a block an ENEMY (user request: "make enemies a
+    # scorer"): the level owns the block, it must be destroyed for the level to
+    # pass, it never pays the player anything, and nothing that destroys the
+    # player's own items may remove it. A scorer is the enemy's IDENTITY; what a
+    # particular enemy is made of (its shape and effects on top) lives in
+    # ENEMY_PARTS.
+    ENEMY_SCORERS: ClassVar[tuple] = (ENEMY, COWARD, ARMOURED, MUNCHER)
+
+    @classmethod
+    def is_enemy(cls, scorer):
+        """True when this scorer makes a block the level's enemy."""
+        return scorer in cls.ENEMY_SCORERS
+
+    @classmethod
+    def is_armoured(cls, scorer):
+        """True when only ARMOURED_HITS hits land on the enemy at all."""
+        return scorer == cls.ARMOURED
+
+    @classmethod
+    def is_muncher(cls, scorer):
+        """True when the enemy eats the marble that touches it."""
+        return scorer == cls.MUNCHER
+
+    @classmethod
+    def is_coward(cls, scorer):
+        """True when the enemy backs away from the nearest marble."""
+        return scorer == cls.COWARD
 
     @classmethod
     def name(cls, scorer):
@@ -440,13 +449,6 @@ class Scorer:
 # Scorer.RESOURCE_RATE). The Factory whole card halves the points a conversion
 # needs, which is now a real half point rather than a rounding-up fudge.
 RESOURCE_THRESHOLD = 1.0
-# Decimal places the banked resource points are snapped to before a conversion
-# (see main.Game._convert_banked_points). The fractions a trigger banks (1/3,
-# 1/2, scaled by a rolled magnitude) accumulate float dust, so a bank that
-# should sit exactly on a point can read 0.9999999999999999 and lose the reward
-# it earned. This is orders of magnitude finer than any fraction a trigger can
-# bank, so no real point is ever rounded away.
-RESOURCE_POINT_PRECISION = 9
 
 
 class TileArt:
@@ -610,21 +612,21 @@ class Trial(TileArt):
         DEAD_ZONE: "Gravity is tripled in the board's bottom third.",
         ALL_FINISHES: "The board borders count as finish blocks.",
         SLIM_PICKINGS: "Removes two random shop options.",
-        LONG_RUN: "Doubles the ideal time for a run.",
+        LONG_RUN: "Time exponent is penalized after double the normal time.",
         SHUFFLED: "Flips and shuffles your cards.",
         BOUNCY_CASTLE: "Every solid block bounces like a bouncy block.",
         CRUMBLING: "A random 1/4 of your blocks are fragile: they shatter "
                    "when touched.",
         MARBLE_WEIGHT: "Randomly heavier or lighter: effect pushes are weaker "
                        "or stronger, but it falls at the same speed.",
-        SPEEDRUN: "Halves the ideal time for a run.",
+        SPEEDRUN: "Time exponent is penalized after half the normal time.",
         REPEATS_ONLY: "Only block types touched twice count toward the "
                       "uniqueness score.",
-        INFLATION: "Everything costs 50% more: shop prices, rerolls, "
-                   "upgrades, and disassembly.",
+        INFLATION: "Everything costs 50% more: upgrades and disassembly.",
         EMPTY_POCKETS: "The end-of-run cash award skips its score-based bonus "
                        "(the flat $20, interest, and Cash-card payouts stay).",
-        DEAL_BREAKER: "Blocks never score until you sell a card.",
+        DEAL_BREAKER: "Blocks never score until you sell a card — one sale is "
+                      "enough.",
         X_RAY: "You can't see the marble or its trail.",
         PHANTOM: "The marble starts phasing: it passes through every block for "
                  "the first second of the run.",
@@ -705,6 +707,16 @@ class Trial(TileArt):
     @classmethod
     def description(cls, trial):
         return cls.DESCRIPTIONS.get(trial, "Unknown trial.")
+
+    @classmethod
+    def rarity(cls, trial):
+        """How rare this trial is (see TRIAL_RARITIES); Common if it has no row.
+
+        A trial is not bought and has no price, so its tier cannot be its
+        price's the way an item's is: it follows how much it costs the player
+        instead (the table lives after Rarity, which it is keyed by).
+        """
+        return TRIAL_RARITIES.get(trial, Rarity.COMMON)
 
     @classmethod
     def cycle(cls, trial):
@@ -795,33 +807,153 @@ class Difficulty:
 DEFAULT_DIFFICULTY = Difficulty.LEVEL_4
 
 
+class Mode:
+    """What a save PLAYS: the authored ADVENTURE, or the level-less ENDLESS.
+
+    User request: "make saves have 2 different modes: endless and adventure.
+    adventure mode is the current game. Endless mode has no levels: unlocked
+    board squares are the same and conserved across runs. all structures are
+    random, and all enemies are random."
+
+    Adventure walks the authored LEVELS (see components.LEVELS): every run is a
+    level with its own shape of opened squares, its own furniture and its own
+    cast, so the board is rebuilt for each run. Endless has no level at all: the
+    squares the player has unlocked are the board, unchanged from run to run,
+    and each run's wave — its STRUCTURES and its ENEMIES — is rolled at random
+    (see components.EndlessLevel). Everything else plays the same: runs advance,
+    trials are drawn, the same three losses end the game and the same runs win it.
+    """
+
+    ADVENTURE = 0
+    ENDLESS = 1
+
+    ORDER: ClassVar[list[int]] = [ADVENTURE, ENDLESS]
+
+    NAMES: ClassVar[dict[int, str]] = {
+        ADVENTURE: "Adventure",
+        ENDLESS: "Endless",
+    }
+    DESCRIPTIONS: ClassVar[dict[int, str]] = {
+        ADVENTURE: ("Every run is a LEVEL: its own shape of board, its own "
+                    "furniture, its own structures and its own enemies."),
+        ENDLESS: ("No levels: your unlocked squares stay exactly as they are, "
+                  "and every run deals random structures and random enemies."),
+    }
+
+    @classmethod
+    def name(cls, mode):
+        return cls.NAMES.get(mode, "Adventure")
+
+    @classmethod
+    def description(cls, mode):
+        return cls.DESCRIPTIONS.get(mode, cls.DESCRIPTIONS[cls.ADVENTURE])
+
+
+# The mode a save plays when it does not name one: every save written before the
+# mode picker existed is an adventure.
+DEFAULT_MODE = Mode.ADVENTURE
+
+
 class MarbleType:
-    """The marble the player picks when starting a new save (one per save).
+    """The kind of marble a roll is made with.
 
     Each class constant is a marble type's ID number (e.g.
-    ``MarbleType.EIGHT_BALL == 1``). The chosen type is persisted with the save
-    and drives how the marble looks and behaves.
+    ``MarbleType.EIGHT_BALL == 1``). A save stores the types it owns in its
+    marbles, so these numbers are the save format: a new type takes the next free
+    one and never renumbers an old one.
     """
+
     VANILLA = 0
     EIGHT_BALL = 1
     RUBBER_BALL = 2
     PING_PONG = 3
+    # The marbles the ball packs grew into (user request: "add splitter ball
+    # (epic), gumball (rare), ghost ball (uncommon), steel ball (common), feather
+    # ball (epic), glass ball (rare), blunt ball (epic), loaded ball (rare), super
+    # ball (legendary), and boulder (common) ... antigravity ball: gravity does
+    # not affect this ball (common)").
+    SPLITTER_BALL = 4
+    GUM_BALL = 5
+    GHOST_BALL = 6
+    STEEL_BALL = 7
+    FEATHER_BALL = 8
+    GLASS_BALL = 9
+    BLUNT_BALL = 10
+    LOADED_BALL = 11
+    SUPER_BALL = 12
+    BOULDER = 13
+    ANTIGRAVITY_BALL = 14
 
     NAMES: ClassVar[dict[int, str]] = {
         VANILLA: "Vanilla",
         EIGHT_BALL: "8 Ball",
         RUBBER_BALL: "Rubber Ball",
         PING_PONG: "Ping-Pong Ball",
+        SPLITTER_BALL: "Splitter Ball",
+        GUM_BALL: "Gum Ball",
+        GHOST_BALL: "Ghost Ball",
+        STEEL_BALL: "Steel Ball",
+        FEATHER_BALL: "Feather Ball",
+        GLASS_BALL: "Glass Ball",
+        BLUNT_BALL: "Blunt Ball",
+        LOADED_BALL: "Loaded Ball",
+        SUPER_BALL: "Super Ball",
+        BOULDER: "Boulder",
+        ANTIGRAVITY_BALL: "Antigravity Ball",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         VANILLA: "A plain marble with no special effects.",
         EIGHT_BALL: "1/4 chance to retrigger a block's scoring effect on collision.",
         RUBBER_BALL: "Bounces off blocks and borders.",
-        PING_PONG: ("Very light: falls like a normal marble, bounces a little, and "
-                    "effect pushes (pistons, bouncy blocks, rotating blocks, "
-                    "accelerators, black holes) move it much more."),
+        PING_PONG: ("Very light: it falls like any marble, but bounces a little and "
+                    "the board's push effects move it much more."),
+        SPLITTER_BALL: ("Splits in two the first time it hits a block it scores off; "
+                        "both halves score."),
+        GUM_BALL: ("Sticks to the first block it scores off, then springs off "
+                   "slower."),
+        GHOST_BALL: ("Passes through blocks for its first second and briefly after "
+                    "each blow — the Finish and its enemies stay solid."),
+        STEEL_BALL: ("Heavy: falls fast, lands dead (no bounce) and shrugs off "
+                     "pistons, accelerators and black holes."),
+        FEATHER_BALL: ("Very light and floaty: hangs in the air, bounces a little, "
+                       "and effect pushes blow it about."),
+        GLASS_BALL: "Pays triple on its first blow on an enemy, then shatters.",
+        BLUNT_BALL: "Its blows never halve its own chips and mult.",
+        LOADED_BALL: "Every third block it scores off pays twice.",
+        SUPER_BALL: "Gains speed on every bounce instead of losing it.",
+        BOULDER: ("Big and heavy: half again a marble's size, so it covers more "
+                  "board and cannot fit a one-cell gap."),
+        ANTIGRAVITY_BALL: ("Gravity does not affect it: it is thrown from the Start "
+                           "block and flies until the field wears off."),
     }
-    ORDER: ClassVar[list[int]] = [VANILLA, EIGHT_BALL, RUBBER_BALL, PING_PONG]
+    # The ONE-LINE rule each type plays by, for the (trigger -> effect) line the
+    # info box leads with (see Trigger): a marble's behaviour happens on
+    # COLLISION, so this is the second half of that pair and nothing else. The
+    # long DESCRIPTIONS above stay the item's own text; these are what the pair
+    # says, one clause each.
+    EFFECTS: ClassVar[dict[int, str]] = {
+        VANILLA: "no special effect",
+        EIGHT_BALL: "1/4 chance to retrigger the block",
+        RUBBER_BALL: "bounces off blocks and borders",
+        PING_PONG: "very light, bounces a little",
+        SPLITTER_BALL: "splits in two once",
+        GUM_BALL: "sticks, then springs off slower",
+        GHOST_BALL: "phases through blocks",
+        STEEL_BALL: "heavy, lands dead",
+        FEATHER_BALL: "very light and floaty",
+        GLASS_BALL: "triple pay, then it shatters",
+        BLUNT_BALL: "its blows never halve",
+        LOADED_BALL: "every third block pays twice",
+        SUPER_BALL: "gains speed on every bounce",
+        BOULDER: "big and heavy",
+        ANTIGRAVITY_BALL: "gravity does not affect it",
+    }
+    ORDER: ClassVar[list[int]] = [
+        VANILLA, EIGHT_BALL, RUBBER_BALL, PING_PONG,
+        STEEL_BALL, BOULDER, ANTIGRAVITY_BALL,
+        GHOST_BALL, GUM_BALL, GLASS_BALL, LOADED_BALL,
+        SPLITTER_BALL, FEATHER_BALL, BLUNT_BALL, SUPER_BALL,
+    ]
 
     @classmethod
     def name(cls, marble_type):
@@ -831,24 +963,140 @@ class MarbleType:
     def description(cls, marble_type):
         return cls.DESCRIPTIONS.get(marble_type, "Unknown marble.")
 
+    @classmethod
+    def effect(cls, marble_type):
+        """The one clause its (trigger -> effect) line says (see EFFECTS)."""
+        return cls.EFFECTS.get(marble_type, "no special effect")
+
+
+# --- What each marble DOES ---------------------------------------------------
+#
+# ONE table of the rules a marble type plays by, read by marble.py's
+# _configure_marble_type (which puts the numbers on the marble) and by the hooks
+# that act on them (see Game._apply_marble_touch and _damage_enemy). A new marble
+# is a ROW here plus its art, not another branch somewhere else — the same rule
+# the magnitudes follow.
+#
+#   mass        x MARBLE_MASS. Above 1 it falls faster; below 1 the driving
+#               effects (pistons, accelerators, black holes) throw it further.
+#   restitution What a bounce off a block or a border keeps (0 = a dead thud;
+#               above 1 it gains speed, up to MAX_MARBLE_SPEED).
+#   bounce      Lose nothing off ANY solid (what the Rubber Ball does).
+#   scale       x MARBLE_RADIUS: half again as wide is the Boulder.
+#   push        x how hard the board's driving effects move it (above 1 shrugs
+#               them off, below 1 is blown about) — on top of what mass does.
+#   retrigger   The 8 Ball's chance, per contact, of a free second score.
+#   period      A free second score every N scoring contacts (the Loaded Ball).
+#   phase       Seconds of passing through every block when the roll starts.
+#   splits      True: half of itself comes off the first block it hits.
+#   keeps       True: an enemy blow never halves its chips and mult.
+#   shatters    True: it breaks on its one big blow (the Glass Ball).
+#   gravity     False: nothing pulls it while its float timer runs (the
+#               Antigravity Ball).
+#   float       Seconds the field lasts: after it, gravity has it like any other
+#               marble, so an antigravity roll always comes back down.
+#   launch      px/s it is THROWN out of the Start block at (nothing else will
+#               start it moving if nothing pulls it).
+#   gum         True: it sticks to the first block it touches, then springs off.
+#   ghost       True: it re-phases for a moment after every blow it lands.
+MARBLE_STATS: dict[int, dict] = {
+    MarbleType.VANILLA: {},
+    MarbleType.EIGHT_BALL: {"retrigger": 0.25},
+    MarbleType.RUBBER_BALL: {"bounce": True},
+    MarbleType.PING_PONG: {"mass": 0.35, "restitution": 0.35},
+    MarbleType.SPLITTER_BALL: {"splits": True, "restitution": 0.2},
+    MarbleType.GUM_BALL: {"gum": True},
+    MarbleType.GHOST_BALL: {"phase": 1.0, "ghost": True, "mass": 0.8},
+    MarbleType.STEEL_BALL: {"mass": 2.4, "push": 1.8},
+    MarbleType.FEATHER_BALL: {"mass": 0.5, "restitution": 0.15, "push": 0.5},
+    MarbleType.GLASS_BALL: {"shatters": True, "mass": 0.7},
+    MarbleType.BLUNT_BALL: {"keeps": True, "mass": 1.2},
+    MarbleType.LOADED_BALL: {"period": 3},
+    MarbleType.SUPER_BALL: {"restitution": 1.15, "mass": 0.9},
+    MarbleType.BOULDER: {"mass": 1.8, "scale": 1.5, "push": 1.6},
+    MarbleType.ANTIGRAVITY_BALL: {"gravity": False, "float": 6.0,
+                                  "launch": 620.0, "restitution": 1.0},
+}
+# What a marble's row says when it says nothing: a plain, dead, normal marble.
+MARBLE_STAT_DEFAULTS: dict = {
+    "mass": 1.0, "restitution": 0.0, "bounce": False, "scale": 1.0,
+    "push": 1.0, "retrigger": 0.0, "period": 0, "phase": 0.0,
+    "splits": False, "keeps": False, "shatters": False, "gravity": True,
+    "float": 0.0, "launch": 0.0, "gum": False, "ghost": False,
+}
+
+
+def marble_stats(marble_type):
+    """The numbers a marble TYPE is played with (see MARBLE_STATS).
+
+    The defaults are filled in first, so a row only spells out where it differs
+    from a plain vanilla marble — which is what keeps a new marble to one line.
+    """
+    stats = dict(MARBLE_STAT_DEFAULTS)
+    stats.update(MARBLE_STATS.get(marble_type, {}))
+    return stats
+
+
+# --- Ball packs: the marbles a run deals ------------------------------------
+#
+# User request: "instead of the player choosing one marble and sticking with it
+# for the entire game, replace it with a new system. give each marble a rarity.
+# each run, a 'ball pack' appears on the board ... ball packs give 1 of 5
+# options, where each option is a pack that contains marbles of a different
+# rarity ... choosing one option in a marble pack creates a new pack on the
+# board. each option in that pack is a marble type that matches the rarity of
+# the pack's label. the number of options is based on the rarity of the ball
+# pack: it ranges from 3-6. legendary marble packs give 1 copy of the selected
+# marble, epic marble packs give 2 copies, rare packs give 3 copies, and so on."
+#
+# The tables themselves live just after Rarity, which they are keyed by (see
+# MARBLE_POOLS / MARBLE_PACK_OPTIONS / MARBLE_PACK_COPIES).
+#
+# The marbles a brand-new save is dealt, all of them plain Vanilla: enough for a
+# first roll or two before the run's own ball pack is opened.
+MARBLE_START_COUNT = 3
+
+
 
 class Rarity:
-    """How rare a card is: its tier, from Common up to Legendary.
+    """How rare an ITEM is: its tier, from Common up to Legendary.
 
-    Every card has one (see Card.RARITIES). The tiers are ORDERED — Common is
-    the most ordinary and Legendary the rarest — and the ORDER is also the
-    display order, so a list of the tiers reads cheapest first.
+    User request: "give all items a rarity." Every item has one — a card, an
+    action, a tool, a passive, a part (a shape, an effect, a scorer), a pack and
+    a structure (see Rarity.of, which answers for any of them). A block reads the
+    tier of its parts and a Spirit token the tier of the block it keeps. A TRIAL
+    has one of its own as well (user request: "give each trial a rarity"): it is
+    a way to play a run rather than an item, so its tier is written down (see
+    Trial.RARITIES) instead of following a price. The level's own things (a foe,
+    its furniture) and the bar's readouts are not items and have no tier. The
+    tiers are ORDERED — Common is the most ordinary and Legendary the rarest —
+    and the ORDER is also the display order, so a list of the tiers reads
+    cheapest first.
 
-    The tier sets how often the shop OFFERS it: WEIGHTS is the relative
-    frequency of the TIERS — 1 : 0.7 : 0.5 : 0.3 : 0.2 from Common up to
-    Legendary — and the shop's card offers draw the tier first and the card
-    inside it second (see main.random_card_option_value). An offer is therefore
-    Rare 0.5 times as often as it is Common however many cards carry each tier:
-    the CARD COUNT of a tier must not change the tier's own odds, which is
-    exactly why the tier is drawn first. Every match-group card — the 832
-    shape-group and effect cards — is COMMON, which is what the design asks
-    for; the whole cards are tiered by price, the codebase's usual rarity rule
-    (a dearer card does more, so it is rarer).
+    ONE RULE: an item's tier is its PRICE's tier (see BANDS and from_price), so
+    a $28 part and a $28 card and a $28 action are all Common. That is the
+    codebase's usual rarity rule, and it is the same number a draw uses — a part
+    is offered at its tier's weight (see component_weight) — so an
+    item's stripe and its odds can never disagree. Card.RARITIES was authored on
+    exactly these bands. The kinds not priced one item at a time say so
+    themselves: a STRUCTURE is free (Structure.RARITIES), a PACK is priced by its
+    size (Pack.RARITIES) and a TRIAL has no price at all (TRIAL_RARITIES).
+
+    The tier sets how often an item comes up, EVERYWHERE one is drawn at
+    random: WEIGHTS is a tier's frequency — 1 : 0.7 : 0.5 : 0.3 : 0.2 from Common
+    up to Legendary — and every entry of a pool carries its own tier's weight
+    (see main.rarity_weighted_choice), so a Legendary item is 0.2 times as likely
+    as a Common one, item for item. That began with packs (user request: "make
+    the frequency of finding an item in a pack higher if it has a lower rarity")
+    and is now every pool in the game (user request: "make the frequency of
+    everything in the collection change based on its rarity, including in the
+    shop, in the same way that rarity affects frequency in packs today"): a
+    marble pack's tier is its own subject, and the shop's kinds, the packs it
+    deals, the structures a level lays out, the parts inside a random block, the
+    grants a conversion hands over and the TRIAL a run is given all follow their
+    tier. Every match-group card — the 832 shape-group and effect cards — is
+    COMMON, which is what the design asks for (a group card is priced by its
+    group, not by its tier: see match_group_price).
     """
     COMMON = 0
     UNUSUAL = 1
@@ -874,17 +1122,19 @@ class Rarity:
         EPIC: (165, 85, 225),       # purple
         LEGENDARY: (240, 180, 50),  # gold
     }
-    # How often each TIER is offered in the shop (user request: "make each card
-    # rarity have a relative ratio for shop frequency: for the ratio
+    # How often each TIER comes up when something is drawn (user request: "make
+    # each card rarity have a relative ratio for shop frequency: for the ratio
     # common:unusual:rare:epic:legendary, the ratios to their frequencies in the
-    # shop should be 1:0.7:0.5:0.3:0.2"). The numbers are RELATIVE, so what
-    # matters is the ratio between them: the shop draws the tier by these
-    # weights FIRST, then a card flat inside the drawn tier, which is what keeps
-    # a tier's card count out of its odds. A tier's share of the offers is its
-    # weight over the sum of the weights — Common 1/2.7 = 37%, Unusual 26%,
-    # Rare 18.5%, Epic 11.1%, Legendary 0.2/2.7 = 7.4% — so all 26 match groups
-    # PLUS the 3 cheap whole cards share the Common tier rather than each of
-    # them adding a Common-sized chunk of offers.
+    # shop should be 1:0.7:0.5:0.3:0.2"). The numbers are RELATIVE, and they are
+    # each ENTRY's weight: an entry is drawn by its own tier's row (see
+    # main.rarity_weighted_choice), so a Common item comes up five times as often
+    # as a Legendary one, item for item (user request: "make the frequency of
+    # finding an item in a pack higher if it has a lower rarity"). A tier's share
+    # of a pool follows how many entries carry it — all 26 match groups PLUS the
+    # cheap whole cards are Common, so Common dominates — but no single item ever
+    # overtakes a commoner one. Every random pool reads this same table: a pack's
+    # options, the shop counter's kinds, the packs and structures it deals, the
+    # parts inside a random block, a conversion's grant and a run's TRIAL.
     WEIGHTS: ClassVar[dict[int, float]] = {
         COMMON: 1.0,
         UNUSUAL: 0.7,
@@ -893,6 +1143,13 @@ class Rarity:
         LEGENDARY: 0.2,
     }
     ORDER: ClassVar[list[int]] = [COMMON, UNUSUAL, RARE, EPIC, LEGENDARY]
+    # The price bands every item's tier follows, cheapest first: an item worth
+    # up to the ceiling is that tier, and anything dearer is Legendary. Card's
+    # whole cards were tiered on exactly these bands (the $28 Gate and Challenger
+    # are Common, the $29-$38 helpers Unusual, the $48 Showman Legendary), which
+    # is what makes one rule cover every kind of item.
+    BANDS: ClassVar[tuple] = ((28, COMMON), (38, UNUSUAL), (44, RARE),
+                              (47, EPIC))
 
     @classmethod
     def name(cls, rarity):
@@ -906,6 +1163,201 @@ class Rarity:
     def weight(cls, rarity):
         """The tier's shop frequency weight (see WEIGHTS); Common if unknown."""
         return cls.WEIGHTS.get(rarity, cls.WEIGHTS[cls.COMMON])
+
+    @classmethod
+    def from_price(cls, price):
+        """The tier an item of this price sits in (see BANDS).
+
+        The one rarity rule: the dearer an item is, the rarer it is. A free item
+        (a starter tool, a lump of dirt) is Common.
+        """
+        for ceiling, tier in cls.BANDS:
+            if price <= ceiling:
+                return tier
+        return cls.LEGENDARY
+
+    @classmethod
+    def of_kind(cls, kind, value):
+        """The tier of an item of this KIND and value, or None (see Rarity.of).
+
+        A card and a match-group card read Card.RARITIES (every card built on a
+        group is Common); a structure and a pack read their own table, because
+        one is free and the other is priced by its size; everything else is
+        priced one item at a time, so its tier is that price's tier.
+        """
+        if kind == "card":
+            return Card.rarity(value)
+        if kind == "match_group":
+            # The codex's entry for a match group stands for every card built on
+            # it, and every one of those is Common (see Card.RARITIES).
+            return cls.COMMON
+        if kind == "structure":
+            return Structure.rarity(value)
+        if kind == "pack":
+            return Pack.rarity(value)
+        if kind == "marble":
+            return marble_rarity(value)
+        if kind == "trial":
+            # A trial is a way to play a run rather than an item the player
+            # owns, so it has no price for a tier to follow: it writes its own
+            # down (see Trial.RARITIES, which follows how much the trial costs
+            # the player).
+            return Trial.rarity(value)
+        if kind in (Component.SHAPE, Component.EFFECT, Component.SCORER):
+            return cls.from_price(COMPONENT_PRICES.get((kind, value), 0))
+        if kind == "action":
+            return cls.from_price(Action.PRICES.get(value, 0))
+        if kind == "tool":
+            return cls.from_price(Tool.PRICES.get(value, 0))
+        if kind == "passive":
+            return cls.from_price(Passive.PRICES.get(value, 0))
+        return None
+
+    @classmethod
+    def of(cls, item):
+        """The tier of an ITEM, or None for something that is not an item.
+
+        The kinds without a price table are read from what they are MADE of: a
+        block — built, offered or standing on the board — is worth the parts it
+        is built from (see block_price_for), and a Spirit token keeps a whole
+        block, so it wears that block's tier. The level's own things (an enemy,
+        its furniture) are not the player's items and have no tier, exactly as
+        they have no price.
+        """
+        if item is None:
+            return None
+        if (getattr(item, "is_enemy", False)
+                or getattr(item, "is_level_prop", False)):
+            return None
+        kind = getattr(item, "kind", None)
+        if kind == "token":
+            return cls.of(getattr(item, "block", None))
+        if kind == "pack":
+            # A pack names what it holds by its TYPE, not by a `value` (see
+            # items.offer_key, which resolves the same difference). A BALL or
+            # MARBLE pack is not a shelf pack: a marble pack wears the tier whose
+            # marbles it holds, and a ball pack — a choice of every tier — wears
+            # none.
+            pack_type = getattr(item, "pack_type", None)
+            if isinstance(pack_type, str):
+                return getattr(item, "rarity", None)
+            return cls.of_kind("pack", pack_type)
+        if kind is None and hasattr(item, "rect") and hasattr(item, "shape"):
+            kind = "block"  # a block standing on the board carries no kind
+        if kind == "block":
+            effects = getattr(item, "effects", None) or ()
+            return cls.from_price(block_price_for(item.shape, effects,
+                                                  item.scorer))
+        return cls.of_kind(kind, getattr(item, "value", None))
+
+
+# --- Trial rarity -----------------------------------------------------------
+#
+# User request: "give each trial a rarity." A trial is not bought and has no
+# price, so its tier cannot be its price's the way an item's is (see Rarity): it
+# follows how much the run it spoils COSTS the player instead. A mild nuisance —
+# a longer run, a smaller shelf, a marble with a little less push — is Common;
+# one that takes a tool away (a disabled card, triple gravity, a dearer shop) is
+# Unusual; one that changes how the run must be PLAYED (a shuffled deck, a
+# crumbling board, half the time, no repeat credit) is Rare; one that takes money
+# or scoring away is Epic; and the two that double the target or set the marble
+# growing are Legendary. The table lives here, after Rarity, because it is keyed
+# by it — exactly as the marble tables below are (see Trial.rarity).
+TRIAL_RARITIES: dict[int, int] = {
+    Trial.HANDS_TIED: Rarity.COMMON, Trial.LONG_RUN: Rarity.COMMON,
+    Trial.MARBLE_WEIGHT: Rarity.COMMON, Trial.SLIM_PICKINGS: Rarity.COMMON,
+    Trial.X_RAY: Rarity.COMMON, Trial.PHANTOM: Rarity.COMMON,
+    # ALL_FINISHES is a BENEFIT rather than a burden (every border finishes the
+    # run), so it sits at the bottom of the ladder too.
+    Trial.ALL_FINISHES: Rarity.COMMON,
+    Trial.CARD_CUTTER: Rarity.UNUSUAL, Trial.DEAD_ZONE: Rarity.UNUSUAL,
+    Trial.INFLATION: Rarity.UNUSUAL, Trial.ELEPHANT: Rarity.UNUSUAL,
+    Trial.SHUFFLED: Rarity.RARE, Trial.BOUNCY_CASTLE: Rarity.RARE,
+    Trial.CRUMBLING: Rarity.RARE, Trial.SPEEDRUN: Rarity.RARE,
+    Trial.REPEATS_ONLY: Rarity.RARE,
+    Trial.VERTIGO: Rarity.EPIC, Trial.EMPTY_POCKETS: Rarity.EPIC,
+    Trial.DEAL_BREAKER: Rarity.EPIC,
+    Trial.SKY_HIGH: Rarity.LEGENDARY, Trial.SINGULARITY: Rarity.LEGENDARY,
+}
+
+
+# --- Ball packs -------------------------------------------------------------
+#
+# A marble's RARITY is the tier its TYPE belongs to (see MarbleType), and each
+# tier's pool is the marbles dealt at that tier. The four original types keep the
+# tier they entered at, and the new ones joined them (user request: "add splitter
+# ball (epic), gumball (rare), ghost ball (uncommon), steel ball (common), feather
+# ball (epic), glass ball (rare), blunt ball (epic), loaded ball (rare), super ball
+# (legendary), and boulder (common) ... antigravity ball (common)"); the Legendary
+# table also keeps the Ping-Pong Ball, so the rarest pack still offers a choice of
+# two kinds rather than six copies of one.
+#
+# The numbers go one way as the tier goes up: a rarer pack offers MORE choice
+# (6 options at Legendary, 3 at Common) and FEWER marbles (1 copy at Legendary,
+# 5 at Common), so the tiers trade quantity for quality.
+MARBLE_POOLS: dict[int, tuple[int, ...]] = {
+    Rarity.COMMON: (MarbleType.VANILLA, MarbleType.STEEL_BALL,
+                    MarbleType.BOULDER, MarbleType.ANTIGRAVITY_BALL),
+    Rarity.UNUSUAL: (MarbleType.EIGHT_BALL, MarbleType.GHOST_BALL),
+    Rarity.RARE: (MarbleType.RUBBER_BALL, MarbleType.GUM_BALL,
+                  MarbleType.GLASS_BALL, MarbleType.LOADED_BALL),
+    Rarity.EPIC: (MarbleType.PING_PONG, MarbleType.SPLITTER_BALL,
+                  MarbleType.FEATHER_BALL, MarbleType.BLUNT_BALL),
+    Rarity.LEGENDARY: (MarbleType.SUPER_BALL, MarbleType.PING_PONG),
+}
+# How many options a marble pack of each tier deals (3..6).
+MARBLE_PACK_OPTIONS: dict[int, int] = {
+    Rarity.COMMON: 3,
+    Rarity.UNUSUAL: 3,
+    Rarity.RARE: 4,
+    Rarity.EPIC: 5,
+    Rarity.LEGENDARY: 6,
+}
+# How many copies of the chosen marble each tier hands over (5..1).
+MARBLE_PACK_COPIES: dict[int, int] = {
+    Rarity.COMMON: 5,
+    Rarity.UNUSUAL: 4,
+    Rarity.RARE: 3,
+    Rarity.EPIC: 2,
+    Rarity.LEGENDARY: 1,
+}
+
+
+def marble_pool(rarity):
+    """The marble types a pack of this tier deals (see MARBLE_POOLS)."""
+    return MARBLE_POOLS.get(rarity, MARBLE_POOLS[Rarity.COMMON])
+
+
+def marble_rarity(marble_type):
+    """The tier a marble TYPE belongs to: the lowest one it appears in.
+
+    A marble listed in two tiers (the ladder) is named after the tier it enters
+    at — the Vanilla is Common even though a Rare table also offers it.
+    """
+    for rarity in Rarity.ORDER:
+        if marble_type in MARBLE_POOLS.get(rarity, ()):
+            return rarity
+    return Rarity.COMMON
+
+
+def marble_pack_option_count(rarity):
+    """How many options a marble pack of this tier deals."""
+    return MARBLE_PACK_OPTIONS.get(rarity, 3)
+
+
+def marble_pack_copies(rarity):
+    """How many marbles one pick from a pack of this tier hands over."""
+    return MARBLE_PACK_COPIES.get(rarity, 1)
+
+
+def marble_pack_name(rarity):
+    """The label a marble pack wears: "Rare marble pack"."""
+    return f"{Rarity.name(rarity)} marble pack"
+
+
+def marble_name(marble_type):
+    """A marble's name with its tier: "Rare Rubber Ball"."""
+    return f"{Rarity.name(marble_rarity(marble_type))} {MarbleType.name(marble_type)}"
 
 
 class Card:
@@ -967,8 +1419,8 @@ class Card:
     # The second measured card that never was a named condition: it pays mult
     # for the TIME a marble spends inside things (see Card.NAMED).
     INTANGIBLE = 13    # +0.5 mult a second inside a block, +15 inside a locked unit
-    # Owning the Showman card lets the player buy more than one copy of any
-    # other card (duplicates are otherwise blocked).
+    # Owning the Showman card lets the player own more than one copy of any
+    # other card (duplicates are otherwise blocked when one is granted).
     SHOWMAN = 78
     # Garden doubles the per-seed payoff of Seed-scorer blocks (+3 -> +6 mult).
     # New whole-card ids stay in the free 12..77 band, or in the 79..99 one the
@@ -976,7 +1428,8 @@ class Card:
     GARDEN = 80
     # Rigged Casino re-weights Random blocks toward +xMult and away from +chips.
     RIGGED_CASINO = 81
-    # Conquistador unlocks board squares after every run.
+    # Conquistador hands over board units after every run (user request: board
+    # squares its owner picks, instead of squares it picked for them).
     CONQUISTADOR = 82
     # The nine utility whole cards: run-shape and economy modifiers that no
     # condition + scorer pair can express. Their ids continue the free 83..91
@@ -988,7 +1441,7 @@ class Card:
     INFERNO = 84  # +0.07 to the total-score exponent
     DOPPELGANGER = 85  # each Start block releases a second marble
     COMPOUND_INTEREST = 86  # doubles the run's interest
-    COUPON = 87  # every shop option (except board units) is 25% cheaper
+    COUPON = 87  # raising a block's trigger limit costs 25% less
     FACTORY = 88  # resource conversions need half as many points
     MINESHAFT = 89  # board units cost $5
     MARKET = 90  # selling refunds 75% of the price instead of 50%
@@ -996,14 +1449,14 @@ class Card:
     # The newest whole cards. Their ids continue the shared band upward;
     # Painting (92), Synthesizer (93) and Island (99) belong to the named cards,
     # so the free ids left in the band are 12..77.
-    TESSERACT = 94  # permanently +0.1 xMult for every shop reroll
+    TESSERACT = 94  # permanently +0.1 xMult for every Reroll card used
     THOUSAND_HANDED = 95  # creates a random action after every run
-    PROCRASTINATION = 96  # ends the run a second late: rewinds it once and refills triggers
-    ESSENCE = 97  # $10 a run, one card slot fewer, 2 permanent tokens when sold
+    PROCRASTINATION = 96  # ends the run a second late: rewinds it once per copy and refills triggers
+    ESSENCE = 97  # $10 a run, 2 permanent tokens when sold
     CONCERT = 98  # +1 trigger per run for every block that is not a plain rect
     # The two newest whole cards. Hoard takes the first free id of the 12..77
     # band (nothing has claimed 14 yet); Infinity takes the next one.
-    HOARD = 14  # right-click a shop option to hold it across rerolls
+    HOARD = 14  # middle-click a structure to hoard it: no card pulls it down at random
     INFINITY = 15  # the distance and uniqueness score factors never level off
     # The two measured cards added after them. Both read a BUILD-state number
     # — the cards' own sell value, and the slots no OTHER card is filling — so
@@ -1022,7 +1475,7 @@ class Card:
     # and the inventory's own G key (Odyssey, the second card with a VERB, after
     # Hoard). All four take the next free ids in the 12..77 band.
     CLAUSTROPHOBIA = 19  # +3 mult at the start of a run for each plain wall
-    EARTHQUAKE = 20      # shop effects and scorers roll 10% higher
+    EARTHQUAKE = 20      # everything a pack deals rolls 10% higher
     CHALLENGER = 21      # changing or disabling a trial costs half as much
     ODYSSEY = 22         # press G to bank an item for a run, for half its value
     # The two newest whole cards, taking the next free ids in the 12..77 band.
@@ -1032,6 +1485,58 @@ class Card:
     # mechanic happens (Game._gate_key_and_lock).
     MATRIX = 23  # +45 chips an unphased second inside a locked board unit
     GATE = 24    # +30 chips each time a marble carries its key through the lock
+    # Trash Can is the newest measured card, and an end-phase one: it counts the
+    # items the run threw away (Wasteful throwing a pair, a Lantern spending
+    # itself — see Game._discard_item) and pays MAGNITUDES.TRASH_CAN_CHIPS a
+    # unit for them. It takes the next free id in the 12..77 band.
+    TRASH_CAN = 25  # +20 chips per item discarded this run
+    # Smelly Socks pays in TWO currencies at once (+15 chips and +2 mult at the
+    # start of a run), which no measured row can express — Card.NAMED pays one
+    # scorer — so it is a FIXED-payoff card read where its mechanic lives, like
+    # Gate's chips and Essence's cash (see cards._apply_smelly_socks). Its other
+    # half is a cost: a card drawn with it goes back into the deck. It takes the
+    # next free id in the 12..77 band.
+    SMELLY_SOCKS = 26
+    # The four newest whole cards, taking the next free ids in the 12..77 band.
+    # Each one reaches a system the catalogue had nothing for:
+    #
+    # * BOUNTY is the first card that pays for the FIGHT: every foe the marble
+    #   destroys is worth MAGNITUDES.BOUNTY_CASH per copy (see
+    #   Game._defeat_enemy), which is the only card-side word on enemies.
+    # * BLUNT_INSTRUMENT changes how a blow on a foe is PAID: the marble keeps
+    #   the chips and mult it hit with instead of having both halved (see
+    #   Game._damage_enemy) — one big hit rather than a grinding fight.
+    # * BATTERY is a card that raises the run's ENERGY budget (Game.max_energy
+    #   reads it, one point per copy), which two Inaction uses also do.
+    # * BULK_ORDER widens what a PACK gives: every pack keeps one more option
+    #   (see Game.pack_keep), which nothing else in the game moves.
+    BOUNTY = 27           # cash for every foe the marble destroys
+    BLUNT_INSTRUMENT = 28  # a blow on a foe is not halved
+    BATTERY = 29          # +1 max energy
+    BULK_ORDER = 30       # packs keep one more option
+    # The ten cards that reach the systems the catalogue had nothing for. Each
+    # takes the next free id in the 12..77 band, and each one's number is in
+    # MAGNITUDES so it is typed once:
+    #
+    # * PROSPECTOR, MARBLE_BAG, ATTRITION and CONNOISSEUR are the first cards
+    #   that touch the MARBLES: the ball pack a run deals, the tray a run starts
+    #   with, the marbles a run burns and the rarities the player has collected.
+    # * CONTRACTOR reaches the level's STRUCTURES (nothing but Hoard touched
+    #   them) and TINKERER reaches the TOOL ENERGY a run spends.
+    # * WHOLESALER and SHOPKEEPER are the first cards that touch the pack SIZE
+    #   ladder and the Shop structure's counter.
+    # * DEALER widens the hand a run draws (Foresight was the only thing that
+    #   ever did, and it is an action), and ANCHOR stops the enemies moving.
+    PROSPECTOR = 31    # the run's ball pack is dealt one size bigger
+    DEALER = 32        # one more item drawn each run
+    CONTRACTOR = 33    # one more structure laid out each run
+    MARBLE_BAG = 34    # extra marbles of your rarest type at the start of a run
+    ATTRITION = 35     # mult at the end for each marble the run spent
+    TINKERER = 36      # the first tool use of a run costs no energy
+    WHOLESALER = 37    # pack size upgrades cost less
+    SHOPKEEPER = 38    # the Shop counter deals more, and rerolls once for free
+    CONNOISSEUR = 39   # xMult at the start for each marble rarity owned
+    ANCHOR = 40        # enemies cannot move at all
 
     NAMES: ClassVar[dict[int, str]] = {
         # The named cards (the classic cards).
@@ -1082,6 +1587,22 @@ class Card:
         ODYSSEY: "Odyssey",
         MATRIX: "Matrix",
         GATE: "Gate",
+        TRASH_CAN: "Trash Can",
+        BOUNTY: "Bounty",
+        BLUNT_INSTRUMENT: "Blunt Instrument",
+        BATTERY: "Battery",
+        BULK_ORDER: "Bulk Order",
+        SMELLY_SOCKS: "Smelly Socks",
+        PROSPECTOR: "Prospector",
+        DEALER: "Dealer",
+        CONTRACTOR: "Contractor",
+        MARBLE_BAG: "Marble Bag",
+        ATTRITION: "Attrition",
+        TINKERER: "Tinkerer",
+        WHOLESALER: "Wholesaler",
+        SHOPKEEPER: "Shopkeeper",
+        CONNOISSEUR: "Connoisseur",
+        ANCHOR: "Anchor",
     }
     # Short flavor lines, one per whole card. The named cards' lines are the
     # ones their named conditions carried, which are in turn the comments the
@@ -1134,6 +1655,22 @@ class Card:
         ODYSSEY: "A long way from home.",
         MATRIX: "Inside the grid.",
         GATE: "The way is open.",
+        TRASH_CAN: "One man's junk.",
+        SMELLY_SOCKS: "Something died in here.",
+        BOUNTY: "Paid in full.",
+        BLUNT_INSTRUMENT: "One good swing.",
+        BATTERY: "Spare charge.",
+        BULK_ORDER: "Buy in bulk.",
+        PROSPECTOR: "There's gold in them thar packs.",
+        DEALER: "I'll show you mine.",
+        CONTRACTOR: "We'll take the job.",
+        MARBLE_BAG: "A few spares.",
+        ATTRITION: "By degrees.",
+        TINKERER: "Just a quick fix.",
+        WHOLESALER: "Buy the whole palette.",
+        SHOPKEEPER: "Everything must go.",
+        CONNOISSEUR: "Only the best.",
+        ANCHOR: "Holding fast.",
     }
     # What each whole card does. A named card's line states the payoff it pays
     # at its own magnitude (the card has no scorer half to roll, so the number
@@ -1157,35 +1694,39 @@ class Card:
         INTANGIBLE: "Adds, at the end of the run, 0.5 mult a second inside a block and 15 a second inside a locked board unit",
         ERR_404: r"\marblatro\main.py, line 2339: 'self._return_card()' CardNotFoundError: Card was not found [FATAL]",
         BLUEPRINT: "Copies the function of the card to its immediate left in the card area",
-        SHOWMAN: "Lets cards you already own show up in the shop again, so you can own more than one of the same card",
+        SHOWMAN: "Cards you already own can turn up as pack options again, so you can own more than one of the same card",
         GARDEN: "Seed blocks give +6 mult per seed on the board instead of +3",
         RIGGED_CASINO: "Random blocks give +xMult 3x more often and +chips 3x less often",
-        CONQUISTADOR: "After each run, unlocks 4 random locked board squares adjacent to unlocked ones",
+        CONQUISTADOR: "After each run, gives 4 Board Units — each one opens a locked board square you pick",
         PEDESTAL: "Retriggers the scorer of the first 3 blocks the marble touches in a run",
         INFERNO: "Adds 0.07 to the exponent the total score is raised to",
         DOPPELGANGER: "Each Start block releases a second marble, which starts with an x-velocity of 1",
         COMPOUND_INTEREST: "Doubles the interest on your cash: $2 for every $10 you hold at the end of a run",
-        COUPON: "Every shop option costs 25% less (board units excluded)",
+        COUPON: "Raising a block's trigger limit costs 25% less",
         FACTORY: "Resource conversions need half as many points (rounded up)",
         MINESHAFT: "Board units cost $5 instead of $8",
         MARKET: "Selling a card, block, or action refunds 75% of its price instead of 50%",
         WATCH: "The run's time score factor is always at its maximum, however long the run takes",
-        TESSERACT: "Every shop reroll permanently adds +0.1 xMult, applied at the start of each run",
+        TESSERACT: "Every Reroll card you use permanently adds +0.1 xMult, applied at the start of each run",
         THOUSAND_HANDED: "Creates a random action after every run",
-        PROCRASTINATION: "Rewinds the run 1 second the first time a marble finishes, refilling every block's triggers",
-        ESSENCE: "Gives $10 at the end of every run, but takes a card slot away — selling it leaves 2 random permanent Spirit tokens",
+        PROCRASTINATION: "Rewinds the run 1 second each time it finishes, refilling every trigger — one rewind per copy",
+        ESSENCE: "Gives $10 at the end of every run, and selling it leaves 2 random permanent Spirit tokens",
         CONCERT: "Every block that is not a plain rect and has both an effect and a scorer can score 1 more time per run",
-        HOARD: "Right-click a shop option to hold it through rerolls; one held offer per copy of this card",
+        HOARD: "Middle-click a structure to hoard it: no card pulls it down at random (one per copy)",
         INFINITY: "Distance and uniqueness rise in straight lines instead of levelling off, meeting the usual curve at 0.75",
         SWASHBUCKLER: "Adds mult at the start of the run equal to 1/5 of the total sell price of your cards",
         STENCIL: "Gives +1 xMult at the start of the run for each empty card slot, counting its own",
         BRAIN_LOOP: "Gives a 1/3 chance of a random action each time a marble collides with a sticky block",
         CLAUSTROPHOBIA: "Adds 3 mult at the start of the run for each plain Rect block on your board",
-        EARTHQUAKE: "Effects and scorers offered in the shop roll 10% higher",
+        EARTHQUAKE: "Everything a pack deals rolls 10% higher: effect strengths, scorer amounts and resource points",
         CHALLENGER: "Changing or disabling this run's trial costs half as much",
         ODYSSEY: "Press G to put a selected item away for a run; it returns with half its sell price in cash (one per copy)",
         MATRIX: "Adds 45 chips at the end of the run for each second a marble is inside a locked board unit, not phasing",
         GATE: "Adds 30 chips each time a marble that collected a key passes through its opened lock",
+        # The ten new cards state their own numbers from MAGNITUDES, where they
+        # live (see the generated lines after this class). Only the one with no
+        # number at all reads here.
+        ANCHOR: "Enemies cannot move at all: no drifting along their lanes and no fleeing from your marble",
     }
     # All whole-card prices are 20% lower (rounded down): 24->19, 42->33,
     # 60->48, 46->36, 48->38, 56->44. The nine utility cards are priced by how
@@ -1227,8 +1768,8 @@ class Card:
                                         THOUSAND_HANDED: 42,
                                         PROCRASTINATION: 46, ESSENCE: 48,
                                         CONCERT: 44,
-                                        # Hoard is priced as a shop utility
-                                        # (cheap next to Coupon's discount) and
+                                        # Hoard is priced as a cheap utility
+                                        # (next to Coupon's discount) and
                                         # Infinity above Inferno: it rewrites
                                         # two of the three factors the total
                                         # score's exponent is made of, and it
@@ -1270,7 +1811,44 @@ class Card:
                                         # event card worth one standard chip
                                         # unit a pass, so it is priced with the
                                         # cheapest utility whole cards.
-                                        MATRIX: 30, GATE: 24}
+                                        MATRIX: 30, GATE: 24,
+                                        # Trash Can pays a measured end payout
+                                        # like Matrix's, but for something the
+                                        # player chooses to do (throw items
+                                        # away), so it sits beside the cheap
+                                        # utility cards.
+                                        TRASH_CAN: 26,
+                                        # Smelly Socks pays half a Joker and
+                                        # half a chips card at once, but hands
+                                        # a drawn card back to the deck to do
+                                        # it, so it costs a plain card.
+                                        SMELLY_SOCKS: 24,
+                                        # Bounty is a cash engine that only pays
+                                        # while a level still owes foes, so it
+                                        # sits with the utility cards rather than
+                                        # the jackpot ones.
+                                        BOUNTY: 40,
+                                        # Blunt Instrument rewrites the fight:
+                                        # one blow that is not halved is worth
+                                        # more than any other fight card.
+                                        BLUNT_INSTRUMENT: 44,
+                                        # Battery is a permanent point of run
+                                        # energy — the dearest thing the game
+                                        # sells that is not a card slot.
+                                        BATTERY: 46,
+                                        # Bulk Order widens every pack the player
+                                        # ever opens, for the rest of the game.
+                                        BULK_ORDER: 36,
+                                        # The ten new cards. Prospector,
+                                        # Contractor and the two Epics rewrite how
+                                        # a run is laid out or scored; the rest are
+                                        # single-mechanic helpers priced off what
+                                        # they give back each run.
+                                        MARBLE_BAG: 26, TINKERER: 28,
+                                        DEALER: 34, ATTRITION: 36,
+                                        WHOLESALER: 32, ANCHOR: 30,
+                                        PROSPECTOR: 40, CONTRACTOR: 42,
+                                        SHOPKEEPER: 46, CONNOISSEUR: 46}
     # Face colors and center glyphs for the mini-card look (one per card).
     COLORS: ClassVar[dict[int, tuple]] = {
         # The named cards: one identity colour each (the jester's violet, the
@@ -1324,6 +1902,22 @@ class Card:
         ODYSSEY: (40, 90, 130),       # open sea
         MATRIX: (60, 160, 95),        # terminal green
         GATE: (105, 115, 140),        # portcullis steel
+        TRASH_CAN: (95, 120, 90),     # bin green
+        SMELLY_SOCKS: (150, 128, 92), # woolly beige
+        BOUNTY: (175, 140, 55),       # a wanted poster's parchment
+        BLUNT_INSTRUMENT: (105, 105, 115),  # a dull iron head
+        BATTERY: (70, 155, 120),      # a cell's acid green
+        BULK_ORDER: (140, 105, 75),   # a crate's cardboard
+        PROSPECTOR: (145, 120, 65),   # a gold pan's gravel
+        DEALER: (90, 115, 145),       # a table's felt-shadow blue
+        CONTRACTOR: (155, 112, 78),   # scaffold timber
+        MARBLE_BAG: (120, 150, 180),  # a pouch's canvas blue
+        ATTRITION: (160, 80, 70),     # worn-away red
+        TINKERER: (130, 122, 92),     # an apron's canvas
+        WHOLESALER: (100, 130, 110),  # a market's awning green
+        SHOPKEEPER: (175, 92, 60),    # an open-sign orange
+        CONNOISSEUR: (140, 80, 160),  # a critic's velvet
+        ANCHOR: (88, 96, 110),        # harbour iron
     }
     # How far a card's face has to sit from its rarity border to be worth the
     # name, and the shades that move a face which is too close (smallest first,
@@ -1355,6 +1949,12 @@ class Card:
         CLAUSTROPHOBIA: "C", EARTHQUAKE: "E",
         CHALLENGER: "K", ODYSSEY: "O",
         MATRIX: "M", GATE: "G",
+        TRASH_CAN: "T",
+        SMELLY_SOCKS: "S",
+        BOUNTY: "$", BLUNT_INSTRUMENT: "H", BATTERY: "+", BULK_ORDER: "K",
+        PROSPECTOR: "P", DEALER: "D", CONTRACTOR: "C", MARBLE_BAG: "B",
+        ATTRITION: "A", TINKERER: "T", WHOLESALER: "W", SHOPKEEPER: "S",
+        CONNOISSEUR: "N", ANCHOR: "V",
     }
     # Every whole card, in id order, so the shop pool and the codex list the
     # named cards first and then the utility cards. The match-group cards are
@@ -1374,14 +1974,23 @@ class Card:
                                   HOARD, INFINITY,
                                   SWASHBUCKLER, STENCIL, BRAIN_LOOP,
                                   CLAUSTROPHOBIA, EARTHQUAKE, CHALLENGER,
-                                  ODYSSEY, MATRIX, GATE]
+                                  ODYSSEY, MATRIX, GATE, TRASH_CAN,
+                                  SMELLY_SOCKS, BOUNTY, BLUNT_INSTRUMENT,
+                                  BATTERY, BULK_ORDER,
+                                  PROSPECTOR, DEALER, CONTRACTOR, MARBLE_BAG,
+                                  ATTRITION, TINKERER, WHOLESALER, SHOPKEEPER,
+                                  CONNOISSEUR, ANCHOR]
     # How rare each whole card is. A whole card's tier follows its price, the
     # codebase's usual rarity rule (see component_weight): up to $28 Common,
-    # $29-$38 Unusual, $39-$44 Rare, $45-$47 Epic, $48 and up Legendary — so the
-    # cheap economy cards are Common and the cards that rewrite how a run is
-    # played (Showman, Essence, Inferno) are Legendary. Every match-group card is
-    # COMMON instead (set in the MATCH GROUPS catalogue below), so every tier
-    # above Common is a whole card.
+    # $29-$38 Unusual, $39-$44 Rare, $45-$47 Epic, $48 and up Legendary — the
+    # very bands Rarity.from_price reads (see Rarity.BANDS), so every card's row
+    # here is the tier its price would give it anyway. They are written out
+    # because a card's tier is also what the shop draws by (see Rarity.WEIGHTS),
+    # so the table is the shop's odds, not just a label. The cheap economy cards
+    # are Common and the cards that rewrite how a run is played (Showman,
+    # Essence, Inferno) are Legendary. Every match-group card is COMMON instead
+    # (set in the MATCH GROUPS catalogue below), so every tier above Common is a
+    # whole card.
     RARITIES: ClassVar[dict[int, int]] = {
         # Common: the joke card and the cheap utility.
         ERR_404: Rarity.COMMON, MARKET: Rarity.COMMON,
@@ -1391,7 +2000,9 @@ class Card:
         # three cheap utility ones below. The two dearest measured cards ($32)
         # are Unusual along with Fountain ($34), while Intangible ($26) is one of
         # the cheap measured cards.
+        # Trash Can ($26) is a cheap measured card, so it joins this band.
         JOKER: Rarity.COMMON, PLANE: Rarity.COMMON, BANKER: Rarity.COMMON,
+        TRASH_CAN: Rarity.COMMON,
         PILLAR: Rarity.COMMON, ASTRONAUT: Rarity.COMMON,
         WRECKING_BALL: Rarity.COMMON, GLITCH: Rarity.COMMON,
         RIPPED_CARD: Rarity.COMMON, COZY: Rarity.COMMON,
@@ -1411,7 +2022,7 @@ class Card:
         # is Brain Loop ($40), an action engine that needs sticky blocks.
         SWASHBUCKLER: Rarity.RARE, BRAIN_LOOP: Rarity.RARE,
         # Claustrophobia ($40) is the second Rare engine: it pays for walls,
-        # and a wall is the one thing the assembler builds for free. Odyssey
+        # and a wall is the one thing an assembled block is free to be. Odyssey
         # ($40) is Rare too: it is an income card that costs a card slot and
         # ties up an item for a run. Earthquake ($38) and Challenger ($28) are
         # utilities, so they sit in the tiers their prices put them in.
@@ -1421,6 +2032,9 @@ class Card:
         # ($24) is a Common, like the cheap utility whole cards it is priced
         # with.
         MATRIX: Rarity.UNUSUAL, GATE: Rarity.COMMON,
+        # Smelly Socks is a cheap card ($24) with a real cost attached, so it
+        # sits in the Common band with the other cheap whole cards.
+        SMELLY_SOCKS: Rarity.COMMON,
         # Epic: the economy cards that compound over a whole game, and Stencil
         # ($46), whose x5 wants a deliberately empty card area.
         COUPON: Rarity.EPIC, DOPPELGANGER: Rarity.EPIC,
@@ -1428,78 +2042,26 @@ class Card:
         # Legendary: the most expensive whole cards.
         SHOWMAN: Rarity.LEGENDARY, ESSENCE: Rarity.LEGENDARY,
         INFERNO: Rarity.LEGENDARY, INFINITY: Rarity.LEGENDARY,
+        # The four newest whole cards, tiered by their own price bands: Bulk
+        # Order ($36) is an Unusual utility, Bounty ($40) and Blunt Instrument
+        # ($44) are Rares that rewrite how a level is played, and Battery ($46)
+        # is an Epic engine ? the only thing in the game that raises the run's
+        # energy budget.
+        BULK_ORDER: Rarity.UNUSUAL, BOUNTY: Rarity.RARE,
+        BLUNT_INSTRUMENT: Rarity.RARE, BATTERY: Rarity.EPIC,
+        # The ten new cards, each in the band its own price puts it in (see
+        # Rarity.BANDS): the cheap helpers are Common and the two systems
+        # rewrites are Epic.
+        MARBLE_BAG: Rarity.COMMON, TINKERER: Rarity.COMMON,
+        DEALER: Rarity.UNUSUAL, ATTRITION: Rarity.UNUSUAL,
+        WHOLESALER: Rarity.UNUSUAL, ANCHOR: Rarity.UNUSUAL,
+        PROSPECTOR: Rarity.RARE, CONTRACTOR: Rarity.RARE,
+        SHOPKEEPER: Rarity.EPIC, CONNOISSEUR: Rarity.EPIC,
     }
-    # --- The measured whole cards' effects: id -> (phase, scorer, ratio, measure) ---
-    # Each card fires ONCE per run (or once per fragile break) and pays a
-    # fixed amount: the canonical pairing it had as a named condition, at the
-    # magnitude model every card in the game used then. ``scorer`` and ``ratio``
-    # together give the payoff through components.magnitude_payoff(scorer, ratio,
-    # units) — the standard bases are +30 chips / +4 mult / +0.25 xMult per unit,
-    # scaled by the ratio — and ``measure`` names the per-run number the card
-    # scales by (see cards._named_card_units). A whole card has no scorer half to
-    # roll, so ``units`` is all that varies: the numbers below are the canonical
-    # ones, e.g. Joker 1 unit x ratio 1.0 = +4 mult, Plane ratio 0.5 = +15 chips
-    # an air second, Pillar ratio 0.25 = +1 mult a column block, Banker ratio
-    # 1/30 = +1 chip per $10, Ripped Card 4.0 = +120 chips, Cozy 3.0 = +90 chips,
-    # Painting 0.1 = +3 chips a dollar, Synthesizer 0.75 = +3 mult a card and
-    # Island 2.0 = +0.5 xMult a group (1 + 0.25 x 2 x groups).
-    #   phase   "start"  -> cards.apply_cards, at the start of every run
-    #           "end"    -> cards.apply_cards_on_finish, once the run is over
-    #           "fragile"-> cards.on_fragile_broken, each fragile break
-    NAMED: ClassVar[dict[int, tuple]] = {
-        JOKER: ("start", Scorer.MULT_ADD, 1.0, "start"),
-        EXPLORER: ("end", Scorer.MULT_MUL, 1.0, "visited_units"),
-        ASTRONAUT: ("end", Scorer.MULT_ADD, 1.0, "black_hole"),
-        PLANE: ("end", Scorer.CHIPS_ADD, 0.5, "air_time"),
-        PILLAR: ("start", Scorer.MULT_ADD, 0.25, "fullest_column"),
-        BANKER: ("start", Scorer.CHIPS_ADD, 1.0 / 30.0, "cash_held"),
-        WRECKING_BALL: ("fragile", Scorer.MULT_ADD, 0.75, "fragile_breaks"),
-        SKATER: ("end", Scorer.MULT_MUL, 0.8, "slippery"),
-        GLITCH: ("start", Scorer.MULT_ADD, 1.0, "random"),
-        RIPPED_CARD: ("start", Scorer.CHIPS_ADD, 4.0, "few_blocks"),
-        COZY: ("start", Scorer.CHIPS_ADD, 3.0, "cozy"),
-        PAINTING: ("start", Scorer.CHIPS_ADD, 0.1, "painting"),
-        SYNTHESIZER: ("start", Scorer.MULT_ADD, 0.75, "synthesizer"),
-        # Island is an xMult card, and xMult is a run-end calculation: it pays
-        # with the other end cards rather than at the start of the run.
-        ISLAND: ("end", Scorer.MULT_MUL, 0.5, "island"),
-        # The first card in this table that was never a named condition: it
-        # measures a run the same way the rest of them do, so it plays through
-        # the same start/end machinery. Its ratio is exactly 1.0, which is what
-        # makes one unit +0.25 xMult (see the standard bases above).
-        FOUNTAIN: ("end", Scorer.MULT_MUL, 1.0, "pipe_streak"),
-        # Intangible pays +0.5 mult an inside second, which is a ratio of 0.125
-        # (4 x 0.125 = 0.5, exactly as Plane's 0.5 is 15 chips and Banker's 1/30
-        # is 1 chip per $10). Its second clause pays 30x that rate, and the
-        # measure it reads is weighted to match: one second inside a locked
-        # board unit counts as 30 ordinary seconds, so the single ratio serves
-        # both (+0.5 mult a block second, +15 a locked-unit second — see
-        # cards._named_card_units). "Inside" is any overlap of the marble with a
-        # block's hitbox, so both clauses are positions only a phasing marble can
-        # be in (see Game._count_inside_time). It fires at the END of the run,
-        # because both measures are only final once the marbles have stopped.
-        INTANGIBLE: ("end", Scorer.MULT_ADD, 0.125, "inside_time"),
-        # Swashbuckler pays 1/5 of the cards' sell value as mult: 4 x (1/20) x
-        # dollars = a fifth of the dollars, and the mult stays fractional (only
-        # the chips base rounds). Stencil is the xMult shape of the same idea:
-        # 1 + 0.25 x 4.0 x slots = 1 + one xMult a slot, so five empty slots
-        # multiply the multiplier by 5.
-        SWASHBUCKLER: ("start", Scorer.MULT_ADD, 1.0 / 20.0, "card_sell_total"),
-        STENCIL: ("start", Scorer.MULT_MUL, 4.0, "stencil_slots"),
-        # Claustrophobia is the first measured card that counts the BOARD's own
-        # furniture rather than something the run did: 4 x 0.75 x walls = +3
-        # mult a plain wall, which is the ratio that makes one unit three
-        # quarters of a wheel instead of a whole one (see "plain_rects" in
-        # cards._named_card_units).
-        CLAUSTROPHOBIA: ("start", Scorer.MULT_ADD, 3.0 / 4.0, "plain_rects"),
-        # Matrix is the locked-unit clause of Intangible's measure on its own,
-        # paying chips instead of mult: the chips base is 30, so ratio 1.5 is
-        # the +45 chips a second the card asks for, and the measure counts only
-        # the seconds the marble was NOT phasing (see
-        # Game._count_locked_no_phase_time), because the phase effect is the
-        # one thing that makes being inside a locked unit trivial.
-        MATRIX: ("end", Scorer.CHIPS_ADD, 1.5, "inside_locked_no_phase"),
-    }
+    # The measured whole cards' effects (id -> phase, scorer, ratio, measure)
+    # live in the MAGNITUDES section below, where the ratio is the card's own
+    # magnitude: see MAGNITUDES.CARD_RATIOS and the Card.NAMED table bound
+    # there. Nothing about a card magnitude is written here.
 
     @classmethod
     def name(cls, card):
@@ -1563,6 +2125,405 @@ class Card:
         card's own odds (compare main.random_card_option_value).
         """
         return Rarity.weight(cls.rarity(card))
+
+
+# =============================================================================
+# MAGNITUDES: the one place every effect, scorer and card magnitude is set
+# =============================================================================
+# Every NUMBER an item rolls, pays or scales by is defined here and nowhere
+# else. A reference anywhere in the codebase reads one of these tables; nothing
+# re-types a magnitude. The price tables deliberately do NOT read them: a roll
+# changes what an item DOES, never what it costs (see scorer_component_price).
+#
+#   Effect.MAGNITUDE      <- MAGNITUDES.EFFECTS     (bound below)
+#   Scorer.DEFAULT_AMOUNT <- MAGNITUDES.SCORERS     (bound below)
+#   Card.NAMED            <- MAGNITUDES.CARD_RATIOS (used by the table below)
+class MAGNITUDES:
+    # --- Effect magnitudes ---------------------------------------------------
+    # The average each block rolls its own strength around (see
+    # main.roll_effect_magnitude). On/off effects have no entry: Fragile,
+    # Portal, Slippery, Zipper, Growing, Shrinking and Splitter either do their
+    # thing or don't, and Gravity's strength is the world's gravity, not its own.
+    EFFECTS: ClassVar[dict[int, float]] = {
+        Effect.PISTON: 1500,        # px/s launch speed
+        Effect.ACCELERATOR: 20000,  # px/s^2 of push along its arrow
+        Effect.BLACK_HOLE: 3000,    # px/s^2 of pull at the edge of its range
+        Effect.REPULSOR: 1500,      # px/s^2 of push at the edge of its range
+        Effect.CONVEYOR: 300,       # px/s the belt carries a marble along at
+        Effect.ROTATE: 900,         # deg/s the shape spins at
+        Effect.BOUNCY: 100,         # % of the impact speed kept when bouncing
+        Effect.STICKY: 0.4,         # seconds the marble is held against it
+        Effect.PHASE: 1.0,          # seconds of phasing a touch grants
+        Effect.GONDOLA: 100,         # px/s the cable car slides along its lane
+    }
+
+    # --- Scorer magnitudes ---------------------------------------------------
+    # The average each item rolls its own amount around (see
+    # main.roll_scorer_amount). A scorer that pays a FIXED reward rather than a
+    # rolled amount (Quick, Random, Lucky, Gilded, Glitch) has 0 here; its
+    # magnitude is the matching constant further down this class.
+    SCORERS: ClassVar[dict[int, float]] = {
+        Scorer.NONE: 0,
+        Scorer.CHIPS_ADD: 30,
+        Scorer.MULT_ADD: 4,
+        Scorer.MULT_MUL: 1.5,  # xMult multiplies the multiplier by this
+        Scorer.START: 0,
+        Scorer.FINISH: 0,
+        Scorer.QUICK: 0,  # speed-based: see QUICK_CHIPS_PER_SPEED
+        Scorer.CASH: 15,  # $15 per trigger
+        Scorer.SHARP: 2,  # 2x mult per trigger
+        Scorer.PARTS: 1,  # 1 component per trigger
+        Scorer.SHREDS: 1,  # 1 unit; banks a shred point a trigger (RESOURCE_RATE)
+        Scorer.RUBBLE: 1,  # 1 unit; banks a rubble point a trigger
+        Scorer.IDEAS: 1,  # 1 unit; banks an idea point a trigger
+        Scorer.RANDOM: 0,  # picks among fixed rewards; no single amount
+        Scorer.EFFECTIVE: 2.5,  # multiplies the multiplier by 2.5 (+1.5 xMult)
+        Scorer.FRESH: 1,  # 1 Reroll card per trigger
+        Scorer.PICKY: 1,  # 1 unit; banks PICKY's half a structure point a trigger
+        Scorer.VOYAGER: 0.01,  # mult per PIXEL the marble traveled before the touch
+        Scorer.SATANIC: 6.66,  # multiplies the multiplier by 6.66 when touched
+        Scorer.SUMMIT: 0.75,  # +0.75 mult per row above the bottom row
+        Scorer.AIRBALL: 8,  # +8 mult per second of air time before the touch
+        Scorer.SEED: 4,  # +4 mult per Seed block on the board
+        Scorer.DRILL: 2,  # two Board Units after the run
+        Scorer.LUCKY: 0,  # rolls fixed rewards; no single amount
+        Scorer.ROOMY: 2,  # +2 chips per unlocked board unit
+        Scorer.RALLY: 1,  # +1 mult per fresh touch before it
+        Scorer.ECHO: 0,  # copies the previous block's scorer
+        Scorer.POWERLINE: 25,  # +25 chips per block in its row
+        Scorer.FRONTIER: 3,  # +3 mult per locked unit / border orthogonally adjacent
+        Scorer.GILDED: 0,  # 1/GILDED_DIVISOR of current chips as mult
+        Scorer.BOMB: 0,  # detonates after the run (unlock radius, then destroyed)
+        Scorer.CLUSTER: 3,  # +3 mult per block orthogonally adjacent to it
+        Scorer.COLOSSUS: 0.04,  # +0.04 xMult per px of radius above the base
+        Scorer.UNDERTAKER: 30,  # +30 mult per block destroyed this run
+        Scorer.DEBT: 60,  # 60 chips per trigger
+        Scorer.PACKED: 1,  # 1 inventory slot per touch
+        # The enemy scorers have no magnitude: an enemy never pays the player
+        # anything, so there is no amount to roll (an enemy's strength is its
+        # HEALTH, split from the level's budget — see ENEMY_HP_SHARE).
+        Scorer.ENEMY: 0,
+        Scorer.COWARD: 0,
+        Scorer.ARMOURED: 0,
+        Scorer.MUNCHER: 0,
+    }
+
+    # --- Card magnitudes -----------------------------------------------------
+    # What one card unit is worth before a card's ratio scales it. Declared
+    # first because the ratios below are measured in these units (a card worth
+    # +20 chips a unit has a ratio of 20/30).
+    CHIPS_PER_UNIT = 30
+    MULT_PER_UNIT = 4
+    XMULT_PER_UNIT = 0.25
+    # The chipper whole cards' own payoff, in chips a unit: the ratio below is
+    # this over CHIPS_PER_UNIT, so the number is typed once.
+    TRASH_CAN_CHIPS = 20  # Trash Can: +20 chips per item discarded this run
+    # The four newest whole cards' numbers, each read where its mechanic lives.
+    BOUNTY_CASH = 12      # Bounty: cash for each foe a marble destroys
+    BATTERY_ENERGY = 1    # Battery: run energy per copy (on top of MAX_ENERGY)
+    BULK_ORDER_KEEP = 1   # Bulk Order: extra pack options each copy keeps
+    # The ten cards that reach the systems the catalogue had nothing for. Every
+    # one is read where its mechanic lives, so the card, its description and the
+    # rule it changes all read one number.
+    PROSPECTOR_SIZE_BONUS = 1   # Prospector: ball pack rungs a run's pack starts up
+    DEALER_DRAWS = 1            # Dealer: extra items drawn each run
+    CONTRACTOR_STRUCTURES = 1   # Contractor: structures a run lays out on top of its own
+    MARBLE_BAG_COPIES = 2       # Marble Bag: marbles handed over at the start of a run
+    ATTRITION_MULT = 2          # Attrition: mult per marble the run has spent
+    TINKERER_FREE_USES = 1      # Tinkerer: tool uses a run that cost no energy
+    WHOLESALER_DISCOUNT = 0.25  # Wholesaler: off the price of a pack size upgrade
+    SHOPKEEPER_OFFERS = 2       # Shopkeeper: extra offers the shop counter deals
+    SHOPKEEPER_REROLLS = 1      # Shopkeeper: free counter rerolls a run
+    CONNOISSEUR_XMULT = 0.5     # Connoisseur: xMult per distinct marble rarity owned
+
+    # The measured whole cards' per-unit ratio. Each card fires once per run (or
+    # once per fragile break) and pays a fixed amount, built by
+    # components.magnitude_payoff(scorer, ratio, units): the standard bases above
+    # (+30 chips / +4 mult / +0.25 xMult per unit) scaled by the ratio, times the
+    # per-run number ``measure`` names (see cards._named_card_units). A whole
+    # card has no scorer half to roll, so ``units`` is all that varies: Joker's
+    # ratio 1.0 is +4 mult, Plane's 0.5 is +15 chips an air second, Pillar's 0.25
+    # is +1 mult a column block, Banker's 1/30 is +1 chip per $10, Ripped Card's
+    # 4.0 is +120 chips, Cozy's 3.0 is +90 chips, Painting's 0.1 is +3 chips a
+    # dollar, Synthesizer's 0.75 is +3 mult a card and Island's 0.5 is +0.125
+    # xMult a group (1 + 0.25 x 0.5 x groups). A match-group card has no ratio
+    # here: it pays one standard unit per matching collision and carries its
+    # scorer's rolled magnitude instead.
+    CARD_RATIOS: ClassVar[dict[int, float]] = {
+        Card.JOKER: 1.0,
+        Card.EXPLORER: 1.0,
+        Card.ASTRONAUT: 1.0,
+        Card.PLANE: 0.5,
+        Card.PILLAR: 0.25,
+        Card.BANKER: 1.0 / 30.0,
+        Card.WRECKING_BALL: 0.75,
+        Card.SKATER: 0.8,
+        Card.GLITCH: 1.0,
+        Card.RIPPED_CARD: 4.0,
+        Card.COZY: 3.0,
+        Card.PAINTING: 0.1,
+        Card.SYNTHESIZER: 0.75,
+        Card.ISLAND: 0.5,
+        Card.FOUNTAIN: 1.0,
+        Card.INTANGIBLE: 0.125,
+        Card.SWASHBUCKLER: 1.0 / 20.0,
+        Card.STENCIL: 4.0,
+        Card.CLAUSTROPHOBIA: 0.75,
+        Card.MATRIX: 1.5,
+        Card.TRASH_CAN: TRASH_CAN_CHIPS / CHIPS_PER_UNIT,
+        # The two measured cards among the ten: Attrition pays ATTRITION_MULT a
+        # marble spent, and Connoisseur CONNOISSEUR_XMULT a rarity owned.
+        Card.ATTRITION: ATTRITION_MULT / MULT_PER_UNIT,
+        Card.CONNOISSEUR: CONNOISSEUR_XMULT / XMULT_PER_UNIT,
+    }
+
+    # --- Passive item magnitudes ---------------------------------------------
+    # An UNPLAYABLE item's payoff, in the currency its scorer names: Concrete
+    # adds this many chips at the start of every run (see Passive.PAYOFFS).
+    CONCRETE_CHIPS = 30
+
+    # --- Tool magnitudes -----------------------------------------------------
+    # The stacks of FORGOTTEN one shot of vodka pours into a card (see
+    # Tool.MODIFIES and components.Modifier).
+    VODKA_FORGOTTEN = 3
+
+    # --- Action magnitudes ---------------------------------------------------
+    # The one number an ACTION can carry is its own strength. The Lantern's is
+    # the items it draws (see Game._action_lantern), so it is what an upgrade
+    # doubles and what a golem doubles again: two Lanterns combined draw twice
+    # as many items as one (see Structure.GOLEM).
+    LANTERN_DRAWS = 2
+    # The three energy-costing actions carry the same kind of number: the cards
+    # Eyeball draws out of the deck (the player picks which), and the packs Deep
+    # Pockets creates — which is also the structures it destroys — so a golem
+    # doubles what one use gives.
+    EYEBALL_DRAWS = 1
+    DEEP_POCKETS_PACKS = 1
+    # The Nasty Cocktail's energy an use, for each modifier on the card (see
+    # Game._action_nasty_cocktail).
+    COCKTAIL_ENERGY_PER_MODIFIER = 1
+    # The Reroll's: the cards it draws out of the deck after it has turned the
+    # selected structure into another one (see Game._action_reroll), so a golem
+    # doubles the draw with the rest of the card.
+    REROLL_DRAWS = 1
+    # The Dynamite's: the locked board squares one blast opens (user request:
+    # "unlock 10 random board squares"). A golem-folded Dynamite opens twice as
+    # many (see Game._action_dynamite).
+    DYNAMITE_SQUARES = 10
+    # The Horseshoe's: the items it draws ON TOP of the hand it threw back (user
+    # request: "draw the same number plus 3 new items"), so a golem-folded one
+    # draws two more than it threw away (see Game._action_horseshoe).
+    HORSESHOE_EXTRA_DRAWS = 3
+    # The two actions that used to widen an AREA (a card slot, an action slot)
+    # now hand over a permanent RUN bonus instead — one because cards are
+    # unlimited (see Game.max_cards) and one because a wider hand is the better
+    # gift. Inaction's is the run energy its every INACTION_USES_PER_ENERGY use
+    # buys (Game.max_energy reads it). Foresight's extra item per run lives in
+    # config.FORESIGHT_EXTRA_DRAWS: it is banked per use rather than rolled.
+    INACTION_ENERGY = 1
+    # The Recycling's: the items it draws out of the deck after it has put the
+    # selected item back (user request: "draw 2 items"), so a golem-folded one
+    # draws two more (see Game._action_recycling).
+    RECYCLING_DRAWS = 2
+    # The Stormcloud's: the random structures it tears down after opening the one
+    # it was aimed at (user request: "destroy 1 random structure"), so a
+    # golem-folded one brings down two (see Game._action_stormcloud).
+    STORMCLOUD_DESTROYS = 1
+    # The Floor plans': the BLOCKS it draws out of the deck (user request: "draw
+    # 5 blocks"), so a golem-folded one draws ten (see Game._action_floor_plans).
+    FLOOR_PLANS_BLOCKS = 5
+
+
+    # --- Fixed scorer rewards ------------------------------------------------
+    # The scorers that pick among fixed payoffs rather than a rolled amount
+    # (their SCORERS entry is 0). Both the block version (main.py) and the card
+    # version (cards.py) of each read these.
+    QUICK_CHIPS_PER_SPEED = 0.05  # Quick: chips per px/s of the marble's speed
+    RANDOM_CHIPS = 35  # Random: one of +chips / +mult / +xMult
+    RANDOM_MULT = 5
+    RANDOM_XMULT = 0.3
+    LUCKY_CHIPS = 130  # Lucky: a 1/3 chance of this many chips ...
+    LUCKY_CASH = 40  # ... and a 1/9 chance of this much cash
+    GILDED_DIVISOR = 6  # Gilded: 1/6 of the current chips as mult
+    GLITCH_MAX_UNITS = 6.0  # Glitch: a random 0..this many units
+
+    # --- Fixed whole-card payoffs --------------------------------------------
+    # Cards whose payoff is one fixed number, read where their mechanic lives.
+    GATE_PASS_CHIPS = 30  # Gate: per pass through a lock whose key was collected
+    ESSENCE_RUN_CASH = 10  # Essence: at the end of every run
+    TESSERACT_REROLL_XMULT = 0.1  # Tesseract: permanent xMult per shop reroll
+    INFERNO_EXPONENT_BONUS = 0.07  # Inferno: added to the total-score exponent
+    ODYSSEY_CASH_FRACTION = 0.5  # Odyssey: fraction of a banked item's sell price
+    # Smelly Socks pays BOTH of these at the start of every run (see
+    # cards._apply_smelly_socks), and charges for it by handing a card drawn
+    # with it back to the deck.
+    SMELLY_SOCKS_CHIPS = 15
+    SMELLY_SOCKS_MULT = 2
+    # The Conquistador whole card hands over this many Board Units after every
+    # run (user request: "make conquistador give 4x board square when used").
+    # The Drill scorer's own magnitude (SCORERS[Scorer.DRILL] = 2) is the number
+    # of units it gives per trigger, so its "2x board square" needs no row here.
+    BOARD_UNITS_PER_CONQUISTADOR = 4
+
+
+# Bind the two average tables back onto the classes they describe, so every
+# existing Effect.MAGNITUDE / Scorer.DEFAULT_AMOUNT read comes from the single
+# section above.
+Effect.MAGNITUDE = MAGNITUDES.EFFECTS
+Scorer.DEFAULT_AMOUNT = MAGNITUDES.SCORERS
+
+
+# The measured whole cards' effects: id -> (phase, scorer, ratio, measure).
+#   phase   "start"  -> cards.apply_cards, at the start of every run
+#           "end"    -> cards.apply_cards_on_finish, once the run is over
+#           "fragile"-> cards.on_fragile_broken, each fragile break
+# The ratio is the card's own magnitude and comes from MAGNITUDES.CARD_RATIOS;
+# nothing here re-types it.
+Card.NAMED = {
+    Card.JOKER: ("start", Scorer.MULT_ADD,
+                 MAGNITUDES.CARD_RATIOS[Card.JOKER], "start"),
+    Card.EXPLORER: ("end", Scorer.MULT_MUL,
+                    MAGNITUDES.CARD_RATIOS[Card.EXPLORER], "visited_units"),
+    Card.ASTRONAUT: ("end", Scorer.MULT_ADD,
+                     MAGNITUDES.CARD_RATIOS[Card.ASTRONAUT], "black_hole"),
+    Card.PLANE: ("end", Scorer.CHIPS_ADD,
+                 MAGNITUDES.CARD_RATIOS[Card.PLANE], "air_time"),
+    Card.PILLAR: ("start", Scorer.MULT_ADD,
+                  MAGNITUDES.CARD_RATIOS[Card.PILLAR], "fullest_column"),
+    Card.BANKER: ("start", Scorer.CHIPS_ADD,
+                  MAGNITUDES.CARD_RATIOS[Card.BANKER], "cash_held"),
+    Card.WRECKING_BALL: ("fragile", Scorer.MULT_ADD,
+                         MAGNITUDES.CARD_RATIOS[Card.WRECKING_BALL],
+                         "fragile_breaks"),
+    Card.SKATER: ("end", Scorer.MULT_MUL,
+                  MAGNITUDES.CARD_RATIOS[Card.SKATER], "slippery"),
+    Card.GLITCH: ("start", Scorer.MULT_ADD,
+                  MAGNITUDES.CARD_RATIOS[Card.GLITCH], "random"),
+    Card.RIPPED_CARD: ("start", Scorer.CHIPS_ADD,
+                       MAGNITUDES.CARD_RATIOS[Card.RIPPED_CARD], "few_blocks"),
+    Card.COZY: ("start", Scorer.CHIPS_ADD,
+                MAGNITUDES.CARD_RATIOS[Card.COZY], "cozy"),
+    Card.PAINTING: ("start", Scorer.CHIPS_ADD,
+                    MAGNITUDES.CARD_RATIOS[Card.PAINTING], "painting"),
+    Card.SYNTHESIZER: ("start", Scorer.MULT_ADD,
+                       MAGNITUDES.CARD_RATIOS[Card.SYNTHESIZER], "synthesizer"),
+    # Island is an xMult card, and xMult is a run-end calculation: it pays with
+    # the other end cards rather than at the start of the run.
+    Card.ISLAND: ("end", Scorer.MULT_MUL,
+                  MAGNITUDES.CARD_RATIOS[Card.ISLAND], "island"),
+    # The first card here that was never a named condition: its ratio is exactly
+    # 1.0, which is what makes one unit +0.25 xMult.
+    Card.FOUNTAIN: ("end", Scorer.MULT_MUL,
+                    MAGNITUDES.CARD_RATIOS[Card.FOUNTAIN], "pipe_streak"),
+    # Intangible pays +0.5 mult an inside second (ratio 0.125 = 4 x 0.125), with
+    # a second clause 30x that rate, and the measure it reads is weighted to
+    # match: one second inside a locked unit counts as 30 ordinary seconds, so
+    # the single ratio serves both (see cards._named_card_units).
+    Card.INTANGIBLE: ("end", Scorer.MULT_ADD,
+                      MAGNITUDES.CARD_RATIOS[Card.INTANGIBLE], "inside_time"),
+    # Swashbuckler pays 1/5 of the cards' sell value as mult (4 x 1/20 x
+    # dollars).
+    Card.SWASHBUCKLER: ("start", Scorer.MULT_ADD,
+                        MAGNITUDES.CARD_RATIOS[Card.SWASHBUCKLER],
+                        "card_sell_total"),
+    Card.STENCIL: ("start", Scorer.MULT_MUL,
+                   MAGNITUDES.CARD_RATIOS[Card.STENCIL], "stencil_slots"),
+    Card.CLAUSTROPHOBIA: ("start", Scorer.MULT_ADD,
+                          MAGNITUDES.CARD_RATIOS[Card.CLAUSTROPHOBIA],
+                          "plain_rects"),
+    # Matrix is Intangible's locked-unit clause on its own, paying chips: ratio
+    # 1.5 x 30 = the +45 chips a second the card asks for, counting only the
+    # seconds the marble was NOT phasing (see Game._count_locked_no_phase_time).
+    Card.MATRIX: ("end", Scorer.CHIPS_ADD,
+                  MAGNITUDES.CARD_RATIOS[Card.MATRIX], "inside_locked_no_phase"),
+    # Trash Can pays its own magnitude a unit for what the run threw away, read
+    # at the end because discards happen all run long (see Game._discard_item).
+    Card.TRASH_CAN: ("end", Scorer.CHIPS_ADD,
+                     MAGNITUDES.CARD_RATIOS[Card.TRASH_CAN], "items_discarded"),
+    # Attrition pays mult for the marbles the run has BURNED (see
+    # Game.roll_marbles_spent), read at the end because a run spends them one at
+    # a time as it rolls.
+    Card.ATTRITION: ("end", Scorer.MULT_ADD,
+                     MAGNITUDES.CARD_RATIOS[Card.ATTRITION], "marbles_spent"),
+    # Connoisseur pays xMult at the START for the rarity tiers the player's
+    # marbles cover (see cards.marble_rarity_count): a build that collects one
+    # marble of every tier multiplies the run the way Stencil's empty card area
+    # does, but out of the marble box instead of a card slot.
+    Card.CONNOISSEUR: ("start", Scorer.MULT_MUL,
+                       MAGNITUDES.CARD_RATIOS[Card.CONNOISSEUR],
+                       "marble_rarities"),
+}
+
+# Trash Can's catalogue line is generated from its magnitude, exactly as the
+# Lantern's is from its own: the per-item chip count is typed once, in
+# MAGNITUDES.TRASH_CAN_CHIPS, and this reads it back (the same arithmetic
+# magnitude_payoff uses for a chips card).
+Card.DESCRIPTIONS[Card.TRASH_CAN] = (
+    f"Adds {int(MAGNITUDES.CHIPS_PER_UNIT * MAGNITUDES.CARD_RATIOS[Card.TRASH_CAN] + 0.5)} "
+    f"chips at the end of the run for each item you discarded this run")
+
+# Smelly Socks states both of its numbers from the one place they live too: the
+# chip bonus, the mult bonus, and what it charges for them.
+Card.DESCRIPTIONS[Card.SMELLY_SOCKS] = (
+    f"Adds {MAGNITUDES.SMELLY_SOCKS_CHIPS:g} chips and "
+    f"{MAGNITUDES.SMELLY_SOCKS_MULT:g} mult at the start of the run, but a "
+    f"random card drawn with it goes back into the deck (unplayable)")
+
+# The four newest whole cards state their own numbers from the one place they
+# live, exactly as Trash Can and Smelly Socks do: how much a foe is worth, how
+# much energy a Battery holds, and how many extra options a pack keeps.
+Card.DESCRIPTIONS[Card.BOUNTY] = (
+    f"Gives ${MAGNITUDES.BOUNTY_CASH:g} for every foe your marble destroys")
+Card.DESCRIPTIONS[Card.BLUNT_INSTRUMENT] = (
+    "A marble's blow on a foe is not halved: it keeps the chips and mult it hit "
+    "with")
+Card.DESCRIPTIONS[Card.BATTERY] = (
+    f"Gives +{MAGNITUDES.BATTERY_ENERGY:g} energy each run "
+    f"({MAGNITUDES.BATTERY_ENERGY:g} per copy)")
+Card.DESCRIPTIONS[Card.BULK_ORDER] = (
+    f"Packs you open keep {MAGNITUDES.BULK_ORDER_KEEP:g} more option "
+    f"({MAGNITUDES.BULK_ORDER_KEEP:g} per copy)")
+
+
+def _plural(amount, word, plural=None):
+    """``amount`` with ``word``, singular when the amount is exactly one."""
+    return f"{amount:g} {word if amount == 1 else (plural or word + 's')}"
+
+
+def _number_word(amount):
+    """``amount`` as a word when it is one, and as digits otherwise."""
+    return "one" if amount == 1 else f"{amount:g}"
+
+
+# The ten new cards state their own numbers from MAGNITUDES too, so a card's
+# line and the rule it changes can never disagree (Anchor, which has no number,
+# is the one written into the table above).
+Card.DESCRIPTIONS[Card.PROSPECTOR] = (
+    f"The ball pack a run deals is "
+    f"{_number_word(MAGNITUDES.PROSPECTOR_SIZE_BONUS)} size bigger")
+Card.DESCRIPTIONS[Card.DEALER] = (
+    f"Draws {_plural(MAGNITUDES.DEALER_DRAWS, 'more item')} each run")
+Card.DESCRIPTIONS[Card.CONTRACTOR] = (
+    f"Every run lays out {_plural(MAGNITUDES.CONTRACTOR_STRUCTURES, 'more structure')}")
+Card.DESCRIPTIONS[Card.MARBLE_BAG] = (
+    f"Start each run with {_plural(MAGNITUDES.MARBLE_BAG_COPIES, 'extra marble')} "
+    f"of the rarest type you own")
+Card.DESCRIPTIONS[Card.ATTRITION] = (
+    f"Adds {int(MAGNITUDES.MULT_PER_UNIT * MAGNITUDES.CARD_RATIOS[Card.ATTRITION] + 0.5)} "
+    f"mult at the end of the run for each marble the run has spent")
+Card.DESCRIPTIONS[Card.TINKERER] = (
+    "The first tool use of each run costs no energy"
+    if MAGNITUDES.TINKERER_FREE_USES == 1 else
+    f"The first {MAGNITUDES.TINKERER_FREE_USES:g} tool uses of each run cost no energy")
+Card.DESCRIPTIONS[Card.WHOLESALER] = (
+    f"Upgrading a pack's size costs {MAGNITUDES.WHOLESALER_DISCOUNT:.0%} less")
+Card.DESCRIPTIONS[Card.SHOPKEEPER] = (
+    f"The shop counter deals {_plural(MAGNITUDES.SHOPKEEPER_OFFERS, 'more offer')}, "
+    f"and its first reroll each run is free")
+Card.DESCRIPTIONS[Card.CONNOISSEUR] = (
+    f"Adds {MAGNITUDES.CONNOISSEUR_XMULT:g} xMult at the start of the run for "
+    f"each different marble rarity you own "
+    f"({MAGNITUDES.CONNOISSEUR_XMULT:g} per copy)")
 
 
 # The named cards, in catalogue order — the list the tests and the collection
@@ -1772,11 +2733,76 @@ class Action:
     BRAINSTORM = 8
     MASS_PRODUCTION = 9
     GRACE = 10
-    # The two newest actions. Inaction is the joke that pays: it does nothing,
-    # but every few of them used wins a card slot (see main.INACTION_USES_PER_SLOT).
-    # Foresight is the dear one: a permanent extra action slot.
+    # The two "do nothing" actions. Inaction is the joke that pays: it does
+    # nothing, but every INACTION_USES_PER_ENERGY of them used buy one more
+    # point of run energy (see Game._action_inaction). Foresight is the dear
+    # one: one more item drawn every run, for good.
     INACTION = 11
     FORESIGHT = 12
+    # Cleansing never reaches the shelf on its own: it comes out of a crystal
+    # pool (see Structure.RESULTS).
+    CLEANSING = 13
+    # The Lantern is the first action whose strength is a NUMBER (see
+    # MAGNITUDES.ACTIONS): it draws its own magnitude in items from the deck and
+    # then discards itself, so a golem combining two of them draws twice as
+    # many (see Structure.GOLEM).
+    LANTERN = 14
+    # The three newest actions. Each costs energy from the run's own budget
+    # (Action.ENERGY), which is what the four tools spend — an action that asks
+    # for energy is a card you pay to play rather than a free one-shot.
+    EYEBALL = 15       # 1 energy: draw the cards YOU pick out of your deck
+    DEEP_POCKETS = 16  # 1 energy: a random pack, for a random structure
+    NASTY_COCKTAIL = 17  # 0 energy: energy for each modifier it carries
+    # The Reroll is what a reroll IS now that the shop has no refresh button
+    # (see Fresh and Brainstorm, which deal this card instead of banking free
+    # rerolls): 0 energy to point at a structure and turn it into another one,
+    # then discard itself and draw a card (see Game._action_reroll).
+    REROLL = 18
+    # The Dynamite is the one card that both opens the BOARD and opens a
+    # structure: used with nothing selected it blasts DYNAMITE_SQUARES random
+    # locked squares open; used on a structure it digs or reveals it (user
+    # request: "add a card, 'dynamite': when used with no items selected, unlock
+    # 10 random board squares adjacent to the unlocked area this card was used
+    # in. or, dig or reveal. costs 2 energy."). It is the one action that takes
+    # a structure (see STRUCTURE_TARGET) without requiring one (OPTIONAL_TARGET).
+    DYNAMITE = 19
+    # The Horseshoe is the deck's own card (user request: "add a card:
+    # 'horseshoe' (discard all items on the board that you own, draw the same
+    # number plus 3 new items. costs 1 energy)"): it throws the hand back into
+    # the deck and draws a bigger one, so it is a draw rather than a target —
+    # no items selected, just S (see Game._action_horseshoe).
+    HORSESHOE = 20
+    # The Recycling takes ONE item (user request: "add a card, 'recycling'
+    # (discard selected item, draw 2 items for 0 energy)"), so unlike the
+    # Horseshoe it is aimed at the item it recycles. What it discards goes back
+    # into the deck — the answer the Horseshoe's discard gave is the rule for
+    # every discard that is not the card being used (see Game._to_deck) — and
+    # the two draws come out of the same deck (see Game._action_recycling).
+    RECYCLING = 21
+    # The Stormcloud is the one action with a TOOL's reach (user request: "add a
+    # card, 'stormcloud' (break, fix, dig, or reveal, and destroy 1 random
+    # structure. costs 1 energy)"): it is aimed at a structure and opens it with
+    # whichever of the four verbs it answers, then tears down one random other
+    # structure on its way (see Game._action_stormcloud).
+    STORMCLOUD = 22
+    # The Floor plans is the deck's block card (user request: "add a new card,
+    # 'floor plans' (draw 5 blocks. costs 1 energy)"): it draws BLOCKS — the
+    # ready-made ones waiting in the deck, not cards or parts — so a run can be
+    # built from what it deals (see Game._action_floor_plans).
+    FLOOR_PLANS = 23
+    # The Toad juice is the removal card (user request: "add a card, 'toad
+    # juice': destroy selected item. costs 1 energy"): it is aimed at ANY of the
+    # player's items and takes it out of the game for good, through the same
+    # discard door Wasteful and a used card go through (see
+    # Game._action_toad_juice / _discard_item).
+    TOAD_JUICE = 24
+    # The Lacquer is the one card that changes another card's KEYWORD (user
+    # request: a card that makes an item "reusable"): it pours
+    # Modifier.REUSABLE onto a chosen action or tool, which is what both the
+    # discard rule (Game._discard_used_card) and a tool's own "used up" rule
+    # (Game._use_up_tool) already read. It has one version, so it wears no
+    # version tag (see Action.can_upgrade).
+    LACQUER = 25
 
     NAMES: ClassVar[dict[int, str]] = {
         DEATH: "Death",
@@ -1792,6 +2818,19 @@ class Action:
         GRACE: "Grace",
         INACTION: "Inaction",
         FORESIGHT: "Foresight",
+        CLEANSING: "Cleansing",
+        LANTERN: "Lantern",
+        EYEBALL: "Eyeball",
+        DEEP_POCKETS: "Deep Pockets",
+        NASTY_COCKTAIL: "Nasty Cocktail",
+        REROLL: "Reroll",
+        DYNAMITE: "Dynamite",
+        HORSESHOE: "Horseshoe",
+        RECYCLING: "Recycling",
+        STORMCLOUD: "Stormcloud",
+        FLOOR_PLANS: "Floor plans",
+        TOAD_JUICE: "Toad juice",
+        LACQUER: "Lacquer",
     }
     # What the v1 action does. The descriptions mention the v2 upgrade so the
     # shop and collection show both versions at a glance.
@@ -1804,13 +2843,16 @@ class Action:
         SPIRIT: "Destroys a chosen block and applies its scorer at the start of the next 2 runs (v2: permanently).",
         CLEANSWEEP: "Spends every dollar you hold (cash goes to $0) to fill each empty card slot with a "
                     "random card (v2: keeps your cash).",
-        EXPANSION: "Unlocks 4 locked board squares next to the playable board (v2: the whole board).",
-        BRAINSTORM: "Gives 2 free shop rerolls (v2: halves the price of every reroll).",
+        EXPANSION: "Gives 4 Board Units — each opens one locked board square you pick (v2: unlocks the whole board instead).",
+        BRAINSTORM: "Creates 2 Reroll cards (v2: creates 4).",
         MASS_PRODUCTION: "Triples the resource points this run earns (v2: doubles them for the "
                          "rest of the game).",
         GRACE: "Adds +1 xMult to this run (v2: this run's required score drops to 0).",
-        INACTION: "...does nothing?",
-        FORESIGHT: "Permanently adds 1 action slot (v2: no limit at all).",
+        INACTION: "...does nothing? Two of them buy a point of run energy.",
+        FORESIGHT: "Draws 1 extra item every run, for good (v2: 2 extra).",
+        CLEANSING: "Multiplies a chosen block, effect or scorer\u2019s magnitude by 1.5.",
+        # The Lantern states its own magnitude, so its line is built from it
+        # (see Action.MAGNITUDE_TEXT and Action.description).
     }
     # What the upgraded (v2) action does.
     V2_DESCRIPTIONS: ClassVar[dict[int, str]] = {
@@ -1822,11 +2864,12 @@ class Action:
         SPIRIT: "Destroys a chosen block and applies its scorer at the start of every run, permanently.",
         CLEANSWEEP: "Fills each empty card slot with a random card, without spending your cash.",
         EXPANSION: "Unlocks every locked board square.",
-        BRAINSTORM: "Halves the price of every shop reroll, for the rest of the game.",
+        BRAINSTORM: "Creates 4 Reroll cards.",
         MASS_PRODUCTION: "Doubles every resource point you earn, for the rest of the game.",
         GRACE: "This run's required score becomes 0: it is cleared whatever it scores.",
-        INACTION: "...does nothing, and hands over a card slot.",
-        FORESIGHT: "Removes the limit on owned actions: hold as many as you like.",
+        INACTION: "...does nothing, and buys the point of energy on the spot.",
+        FORESIGHT: "Draws 2 extra items every run, for good.",
+        CLEANSING: "Multiplies a chosen block, effect or scorer\u2019s magnitude by 2.5.",
     }
     # Short flavor lines, one per action.
     COMMENTS: ClassVar[dict[int, str]] = {
@@ -1843,6 +2886,19 @@ class Action:
         GRACE: "This one's on the house.",
         INACTION: "Doing nothing, deliberately.",
         FORESIGHT: "See what is coming.",
+        CLEANSING: "Washed clean.",
+        LANTERN: "Light the way.",
+        EYEBALL: "I've got my eye on you.",
+        DEEP_POCKETS: "There's more where that came from.",
+        NASTY_COCKTAIL: "Shaken, not stirred.",
+        REROLL: "Roll the bones.",
+        DYNAMITE: "Fire in the hole.",
+        HORSESHOE: "Lucky for some.",
+        RECYCLING: "Reduce, reuse, redraw.",
+        STORMCLOUD: "Thunder and lightning.",
+        FLOOR_PLANS: "Something to build from.",
+        TOAD_JUICE: "Down the hatch.",
+        LACQUER: "One coat lasts.",
     }
     # Actions are cheap one-use power-ups: their prices were halved (48 -> 24,
     # 56 -> 28), so a run can afford one almost any time. Deja Vu costs a little
@@ -1856,13 +2912,77 @@ class Action:
                                         CLEANSWEEP: 70, EXPANSION: 25, BRAINSTORM: 25,
                                         MASS_PRODUCTION: 36, GRACE: 25,
                                         # Inaction is priced like the cheap
-                                        # actions even though five of them buy a
-                                        # card slot (five at $24 is $120 a
-                                        # slot). Foresight is the dearest
-                                        # action in the catalogue by a mile: it
-                                        # is the only one that widens the
-                                        # action area itself, for good.
-                                        INACTION: 24, FORESIGHT: 90}
+                                        # actions even though two of them buy
+                                        # a point of run energy (two at $24 is
+                                        # $48 an energy). Foresight is the
+                                        # dearest action in the catalogue by a
+                                        # mile: it widens every run's hand, for
+                                        # good.
+                                        INACTION: 24, FORESIGHT: 90,
+                                        # Cleansing is not sold: a pool
+                                        # holds it. Its price is only what a
+                                        # structure holding one is worth.
+                                        CLEANSING: 30,
+                                        # The Lantern buys cards off the top of
+                                        # the deck, so it is priced with the
+                                        # cheap actions.
+                                        LANTERN: 26,
+                                        # Eyeball is the Lantern's better half:
+                                        # it lets the player PICK which card
+                                        # comes out of the deck, so it costs a
+                                        # little more. Deep Pockets hands over a
+                                        # whole random pack and charges a
+                                        # structure for it, which is worth more
+                                        # than any other action on the shelf,
+                                        # and the Nasty Cocktail does nothing at
+                                        # all until it has been modified.
+                                        EYEBALL: 28, DEEP_POCKETS: 40,
+                                        NASTY_COCKTAIL: 20,
+                                        # The Reroll is a level's furniture in
+                                        # another shape plus a card, so it sits
+                                        # with the cheap actions.
+                                        REROLL: 26,
+                                        # Dynamite buys ten board squares in one
+                                        # go (or opens a structure), which is
+                                        # worth more than any other action that
+                                        # does one thing.
+                                        DYNAMITE: 38,
+                                        # The Horseshoe is a hand refresh plus
+                                        # three items, so it is priced with the
+                                        # deck's own cards: Eyeball draws one
+                                        # card of the player's choice for $28,
+                                        # and this draws three nobody chose.
+                                        HORSESHOE: 36,
+                                        # Recycling costs nothing to use but
+                                        # the card itself, and it draws two
+                                        # without losing anything (the item it
+                                        # recycles goes back in the deck), so
+                                        # it is priced as a Rare.
+                                        RECYCLING: 42,
+                                        # The Stormcloud opens a structure and
+                                        # then tears another one down without
+                                        # opening it, so it buys a reward with a
+                                        # structure the player loses: priced
+                                        # with the cheap actions.
+                                        STORMCLOUD: 34,
+                                        # The Floor plans deals five blocks, and
+                                        # blocks are what a run is BUILT from,
+                                        # so it is the dearest of the actions
+                                        # that reach into the deck.
+                                        FLOOR_PLANS: 46,
+                                        # The Toad juice takes an item away for
+                                        # good. What the player is buying is the
+                                        # REASON to destroy — clearing a card,
+                                        # feeding a discard — so it is priced
+                                        # with the level's own removals
+                                        # (Stormcloud) rather than with the
+                                        # actions that make something.
+                                        TOAD_JUICE: 34,
+                                        # The Lacquer turns a one-shot into an
+                                        # engine, which is worth more than any
+                                        # single use of a card, so it is priced
+                                        # a tier above the cheap actions.
+                                        LACQUER: 44}
     # Face colors and center glyphs for the mini-action look (one per action).
     COLORS: ClassVar[dict[int, tuple]] = {
         DEATH: (120, 45, 45),        # deathly red
@@ -1878,6 +2998,19 @@ class Action:
         GRACE: (150, 200, 225),      # halo sky
         INACTION: (135, 140, 150),   # empty grey
         FORESIGHT: (85, 75, 165),    # vision indigo
+        CLEANSING: (95, 175, 170),   # clear water
+        LANTERN: (210, 175, 80),     # lamplight
+        EYEBALL: (196, 168, 160),    # an eyeball's white
+        DEEP_POCKETS: (130, 96, 62), # a deep coat's brown
+        NASTY_COCKTAIL: (205, 90, 155),  # a bright, doubtful drink
+        REROLL: (90, 160, 110),      # a fresh green roll
+        DYNAMITE: (196, 72, 58),     # a warning red
+        HORSESHOE: (168, 124, 52),   # lucky brass
+        RECYCLING: (58, 132, 92),    # recycled green
+        STORMCLOUD: (74, 84, 112),   # a storm's slate
+        FLOOR_PLANS: (38, 92, 124), # drafting blue
+        TOAD_JUICE: (94, 122, 62),   # a toad's mossy green
+        LACQUER: (176, 138, 84),     # a varnish's amber
     }
     GLYPHS: ClassVar[dict[int, str]] = {
         DEATH: "D", RECOGNITION: "R", DEJA_VU: "V",
@@ -1885,25 +3018,136 @@ class Action:
         CLEANSWEEP: "C", EXPANSION: "E", BRAINSTORM: "B",
         MASS_PRODUCTION: "M", GRACE: "G",
         INACTION: "?", FORESIGHT: "F",
+        CLEANSING: "L",
+        LANTERN: "N",
+        EYEBALL: "Y", DEEP_POCKETS: "K", NASTY_COCKTAIL: "X",
+        REROLL: "\u21bb", DYNAMITE: "Z",
+        HORSESHOE: "U",
+        RECYCLING: "O",
+        STORMCLOUD: "W",
+        FLOOR_PLANS: "Q",
+        TOAD_JUICE: "J",
+        LACQUER: "V",
     }
     ORDER: ClassVar[list[int]] = [DEATH, RECOGNITION, DEJA_VU, ANOINTMENT,
                                   STRENGTH, SPIRIT, CLEANSWEEP, EXPANSION,
                                   BRAINSTORM, MASS_PRODUCTION, GRACE,
-                                  INACTION, FORESIGHT]
+                                  INACTION, FORESIGHT, CLEANSING, LANTERN,
+                                  EYEBALL, DEEP_POCKETS, NASTY_COCKTAIL,
+                                  REROLL, DYNAMITE, HORSESHOE, RECYCLING,
+                                  STORMCLOUD, FLOOR_PLANS, TOAD_JUICE,
+                                  LACQUER]
     # Actions that act on the game itself rather than on a chosen block or card:
     # they need no subject, so selecting one and pressing S uses it straight
-    # away (see Game._apply_action).
+    # away (see Game._apply_action). Eyeball takes its subject from the DECK
+    # overlay (see Game._pick_deck_card), Deep Pockets and the Nasty Cocktail
+    # act on the game at once.
     NO_TARGET: ClassVar[tuple[int, ...]] = (CLEANSWEEP, EXPANSION, BRAINSTORM,
                                             MASS_PRODUCTION, GRACE, INACTION,
-                                            FORESIGHT)
+                                            FORESIGHT, LANTERN, EYEBALL,
+                                            DEEP_POCKETS, NASTY_COCKTAIL,
+                                            HORSESHOE, FLOOR_PLANS)
+    # The actions aimed at a STRUCTURE instead of at a block or a card (see
+    # Game.is_action_target): a reroll is pointed at the level's own furniture,
+    # and Dynamite into a structure to dig or reveal it. Every other action
+    # still refuses a structure, which is why the target kind is a table rather
+    # than a widening of what an action may be aimed at.
+    STRUCTURE_TARGET: ClassVar[tuple[int, ...]] = (REROLL, DYNAMITE,
+                                                   STORMCLOUD)
+    # The actions that take a structure if there is one, and act on the game
+    # itself if there is not (user request: Dynamite unlocks squares "when used
+    # with no items selected. or, dig or reveal"). Such an action accepts no
+    # target or exactly one; its own handler decides what either means.
+    OPTIONAL_TARGET: ClassVar[tuple[int, ...]] = (DYNAMITE,)
+    # The actions that may be aimed at ANY of the player's items rather than at a
+    # block, a card or a part (see Game.is_action_target): the Recycling takes
+    # whatever the player wants to put back in the deck — a tool, a passive, a
+    # whole card, a component — and the Toad juice whatever they want destroyed.
+    # An action is never a target, here or anywhere.
+    ANY_TARGET: ClassVar[tuple[int, ...]] = (RECYCLING, TOAD_JUICE)
+    # The action aimed at something the player USES UP ? an action or a tool,
+    # never a block or a whole card (a whole card is never played, so there is
+    # nothing to make reusable). It is its own table because every other action
+    # refuses an action as a target outright (see Game.is_action_target).
+    USED_TARGET: ClassVar[tuple[int, ...]] = (LACQUER,)
+    # The actions that OPEN a structure, and the verbs each one brings (see
+    # Game._action_dynamite / _action_stormcloud). A table rather than a tuple
+    # in each handler, so the structure's own "Opened by" row is built from the
+    # same words the handlers use and can never leave a way in out. It is bound
+    # under the class once the Verb table exists (Verb is declared below).
+    OPENS: ClassVar[dict[int, tuple]] = {}
+    # What using an action costs from the run's ENERGY budget (see
+    # Game._apply_action). Actions are one-shot items, so most cost nothing —
+    # an action that is still in the table asks for energy on top of itself,
+    # and that is the only place the number lives.
+    ENERGY: ClassVar[dict[int, int]] = {
+        EYEBALL: 1,
+        DEEP_POCKETS: 1,
+        NASTY_COCKTAIL: 0,   # costs nothing to pour, and gives energy back
+        REROLL: 0,           # user request: "(0 energy)"
+        DYNAMITE: 2,         # user request: "costs 2 energy"
+        HORSESHOE: 1,        # user request: "costs 1 energy"
+        RECYCLING: 0,        # user request: "for 0 energy"
+        STORMCLOUD: 1,       # user request: "costs 1 energy"
+        FLOOR_PLANS: 1,      # user request: "costs 1 energy"
+        TOAD_JUICE: 1,       # user request: "costs 1 energy"
+        LACQUER: 1,
+    }
+    # The actions whose text states their own MAGNITUDE, as a template for
+    # Action.description: the number comes from the item (a merged Lantern
+    # describes itself as drawing four), never from this table.
+    MAGNITUDE_TEXT: ClassVar[dict[int, str]] = {
+        LANTERN: "Draws {amount} item{s} from the deck, then discards this card.",
+        EYEBALL: ("Draws {amount} card{s} of your choice from the deck "
+                  "({energy} energy)."),
+        DEEP_POCKETS: ("Creates {amount} random pack{s} and destroys {amount} "
+                       "random structure{s} ({energy} energy)."),
+        NASTY_COCKTAIL: ("Gains {amount} energy for each modifier on this "
+                         "card ({energy} energy)."),
+        REROLL: ("Turns the selected structure into another random one, "
+                 "discards this card and draws {amount} card{s} "
+                 "({energy} energy)."),
+        DYNAMITE: ("With nothing selected, opens {amount} random board squares. "
+                   "Or digs or reveals a structure ({energy} energy)."),
+        HORSESHOE: ("Discards every item you own on the board back into the "
+                    "deck, then draws that many plus {amount} "
+                    "({energy} energy)."),
+        RECYCLING: ("Puts the selected item back into the deck, then draws "
+                    "{amount} item{s} ({energy} energy)."),
+        STORMCLOUD: ("Breaks, fixes, digs or reveals the selected structure, and "
+                     "destroys {amount} other random structure{s} "
+                     "({energy} energy)."),
+        FLOOR_PLANS: ("Draws {amount} block{s} out of the deck "
+                      "({energy} energy)."),
+        # The Toad juice states no MAGNITUDE, but its line is a template for the
+        # same reason the others are: the energy figure comes from
+        # Action.ENERGY, so the number is typed once (and a v2 Toad juice still
+        # describes itself, since a template answers both versions).
+        TOAD_JUICE: "Destroys a chosen item you own, for good ({energy} energy).",
+        LACQUER: ("Makes a chosen action or tool reusable, for good "
+                  "({energy} energy)."),
+    }
 
     @classmethod
     def name(cls, action):
         return cls.NAMES.get(action, "Unknown")
 
     @classmethod
-    def description(cls, action, version=1):
-        """The action's effect text for the given version (v2 is stronger)."""
+    def description(cls, action, version=1, amount=None):
+        """The action's effect text for the given version (v2 is stronger).
+
+        ``amount`` is the action's own magnitude when it carries one (see
+        MAGNITUDES.ACTIONS): the Lantern reads the number IT will draw, so a
+        Lantern a golem doubled says four rather than the catalogue's two. An
+        action with no magnitude, or none given, describes its catalogue entry.
+        """
+        template = cls.MAGNITUDE_TEXT.get(action)
+        if template is not None:
+            if not amount:
+                amount = cls.MAGNITUDE.get(action, 0)
+            return template.format(amount=f"{amount:g}",
+                                   s="" if amount == 1 else "s",
+                                   energy=cls.energy(action))
         if version >= 2:
             return cls.V2_DESCRIPTIONS.get(action, "Unknown action.")
         return cls.DESCRIPTIONS.get(action, "Unknown action.")
@@ -1922,14 +3166,127 @@ class Action:
         return action not in cls.NO_TARGET
 
     @classmethod
+    def targets_structures(cls, action):
+        """True when the action is aimed at a structure (see STRUCTURE_TARGET).
+
+        Everything else is aimed at a block or a card: the target KIND is what
+        Game.is_action_target asks about, so an action can never be pointed at
+        something its handler would refuse.
+        """
+        return action in cls.STRUCTURE_TARGET
+
+    @classmethod
+    def optional_target(cls, action):
+        """True when the action takes a structure OR nothing (see OPTIONAL_TARGET).
+
+        Such an action is used bare to act on the board and pointed at a
+        structure to act on that instead, so Game._apply_action accepts no
+        target or exactly one — never two.
+        """
+        return action in cls.OPTIONAL_TARGET
+
+    @classmethod
+    def targets_used(cls, action):
+        """True when the action is aimed at one of the player's used-up items.
+
+        That is an ACTION or a TOOL (see USED_TARGET): the two kinds whose use
+        spends them, and therefore the two a keyword like REUSABLE can change.
+        """
+        return action in cls.USED_TARGET
+
+    @classmethod
+    def targets_anything(cls, action):
+        """True when the action takes ANY item as its target (see ANY_TARGET).
+
+        Every other action is aimed at one kind of thing — a structure, a block,
+        a card, a part — so its handler can name what it refuses. An action that
+        acts on an item for its own sake (the Recycling) takes whatever the
+        player points at, and Game.is_action_target asks this instead.
+        """
+        return action in cls.ANY_TARGET
+
+    @classmethod
+    def opens_with(cls, action):
+        """The verbs an action opens a structure with (see OPENS).
+
+        The empty tuple for an action that opens nothing, so a caller can ask
+        without knowing which actions the table covers.
+        """
+        return cls.OPENS.get(action, ())
+
+    @classmethod
+    def energy(cls, action):
+        """What USING this action costs from the run's energy (0 for most).
+
+        Energy is the run's budget (see MAX_ENERGY): the four tools spend it to
+        open structures, and the three newest actions ask for it too (see
+        Game._apply_action). An action missing from the table costs nothing,
+        which is every action before them: once used, an action is gone.
+        """
+        return cls.ENERGY.get(action, 0)
+
+    @classmethod
+    def can_upgrade(cls, action):
+        """True when v2 means something for this action.
+
+        User request: "only show the 'v1' UI on a card if that card can be
+        upgraded." An upgrade either swaps in a stronger v2 (V2_DESCRIPTIONS) or
+        DOUBLES the action's own MAGNITUDE (a Horseshoe drawing six instead of
+        three — see Game._upgrade_action), so an action with neither has nothing
+        to sell the player: it is played at the only version it has, and the card
+        never wears a version tag nor offers the upgrade.
+        """
+        return action in cls.V2_DESCRIPTIONS or bool(cls.MAGNITUDE.get(action))
+
+    @classmethod
     def cycle(cls, action):
         idx = cls.ORDER.index(action) if action in cls.ORDER else 0
         return cls.ORDER[(idx + 1) % len(cls.ORDER)]
 
 
+# Bind the action magnitudes back onto the class, exactly as the effect and
+# scorer tables are bound above: an action's number is the ONE place its
+# strength lives, so an upgrade or a golem changes the number and nothing else
+# has to know what it means. The Lantern's catalogue line is generated from it
+# too, so the number is typed once (MAGNITUDES.LANTERN_DRAWS). The three
+# energy-costing actions' lines are generated the same way, from the number of
+# cards/packs/energy they carry and from Action.ENERGY.
+Action.MAGNITUDE = {
+    Action.LANTERN: MAGNITUDES.LANTERN_DRAWS,
+    Action.EYEBALL: MAGNITUDES.EYEBALL_DRAWS,
+    Action.DEEP_POCKETS: MAGNITUDES.DEEP_POCKETS_PACKS,
+    Action.NASTY_COCKTAIL: MAGNITUDES.COCKTAIL_ENERGY_PER_MODIFIER,
+    Action.REROLL: MAGNITUDES.REROLL_DRAWS,
+    Action.DYNAMITE: MAGNITUDES.DYNAMITE_SQUARES,
+    Action.HORSESHOE: MAGNITUDES.HORSESHOE_EXTRA_DRAWS,
+    Action.RECYCLING: MAGNITUDES.RECYCLING_DRAWS,
+    Action.STORMCLOUD: MAGNITUDES.STORMCLOUD_DESTROYS,
+    Action.FLOOR_PLANS: MAGNITUDES.FLOOR_PLANS_BLOCKS,
+}
+Action.DESCRIPTIONS[Action.LANTERN] = Action.description(Action.LANTERN)
+Action.DESCRIPTIONS[Action.EYEBALL] = Action.description(Action.EYEBALL)
+Action.DESCRIPTIONS[Action.DEEP_POCKETS] = Action.description(Action.DEEP_POCKETS)
+Action.DESCRIPTIONS[Action.NASTY_COCKTAIL] = Action.description(
+    Action.NASTY_COCKTAIL)
+Action.DESCRIPTIONS[Action.REROLL] = Action.description(Action.REROLL)
+Action.DESCRIPTIONS[Action.DYNAMITE] = Action.description(Action.DYNAMITE)
+Action.DESCRIPTIONS[Action.HORSESHOE] = Action.description(Action.HORSESHOE)
+Action.DESCRIPTIONS[Action.RECYCLING] = Action.description(Action.RECYCLING)
+Action.DESCRIPTIONS[Action.STORMCLOUD] = Action.description(Action.STORMCLOUD)
+Action.DESCRIPTIONS[Action.FLOOR_PLANS] = Action.description(Action.FLOOR_PLANS)
+Action.DESCRIPTIONS[Action.TOAD_JUICE] = Action.description(Action.TOAD_JUICE)
+Action.DESCRIPTIONS[Action.LACQUER] = Action.description(Action.LACQUER)
+# Tesseract's line states its own number too, so it is built from MAGNITUDES
+# instead of typing the same figure in two places.
+Card.DESCRIPTIONS[Card.TESSERACT] = (
+    f"Every Reroll card you use permanently adds "
+    f"+{MAGNITUDES.TESSERACT_REROLL_XMULT:g} xMult, applied at the start of "
+    "each run")
+
+
 # The rate a resource pack pays an option at: twice what a trigger of the
 # scorer would bank, so a Picky option at its default magnitude (0.5 of a
-# point) is worth one whole option point.
+# point) is worth one whole structure point.
 RESOURCE_PACK_FACTOR = 2.0
 
 
@@ -1953,7 +3310,7 @@ class Pack:
     * a RESOURCE pack offers resource points rather than items, each worth
       RESOURCE_PACK_FACTOR times what a trigger of that scorer banks, rolled at
       that scorer's own magnitude — so a Picky option at its default magnitude
-      is worth 2 x 0.5 = 1 option point.
+      is worth 2 x 0.5 = 1 structure point.
     """
     SHAPE = 0
     EFFECT = 1
@@ -1964,6 +3321,10 @@ class Pack:
     ACTION = 6
     RESOURCE = 7
     RANDOM = 8
+    # The one-shot tools and the passive items (user request: the brick, the
+    # match and concrete): a pack is where they are found, so a level's
+    # structures can hand over something to use up.
+    TOOL = 9
 
     NAMES: ClassVar[dict[int, str]] = {
         SHAPE: "Shape Pack",
@@ -1975,6 +3336,7 @@ class Pack:
         ACTION: "Action Pack",
         RESOURCE: "Resource Pack",
         RANDOM: "Random Pack",
+        TOOL: "Tool Pack",
     }
     # What a pack of this type offers. Shown in the sidebar and in the codex.
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
@@ -1990,6 +3352,7 @@ class Pack:
                   f"{RESOURCE_PACK_FACTOR:g}x what a trigger of that scorer "
                   f"banks.",
         RANDOM: "A choice of anything another pack might hold, mixed.",
+        TOOL: "A choice of one-shot tools and passive items.",
     }
     # The five sizes, as (options dealt, options kept). A bigger pack deals out
     # more options, and mega and giga let the player keep a second one.
@@ -2029,19 +3392,32 @@ class Pack:
         ACTION: (70, 150, 160),   # action teal
         RESOURCE: (170, 170, 70),  # resource ochre
         RANDOM: (120, 120, 130),  # anything grey
+        TOOL: (140, 156, 172),    # a working tool's steel
     }
     GLYPHS: ClassVar[dict[int, str]] = {
         SHAPE: "S", EFFECT: "E", SCORER: "C", PART: "P", BLOCK: "B",
-        CARD: "D", ACTION: "A", RESOURCE: "R", RANDOM: "?",
+        CARD: "D", ACTION: "A", RESOURCE: "R", RANDOM: "?", TOOL: "T",
     }
     ORDER: ClassVar[list[int]] = [SHAPE, EFFECT, SCORER, PART, BLOCK, CARD,
-                                  ACTION, RESOURCE, RANDOM]
+                                  ACTION, RESOURCE, RANDOM, TOOL]
+    # How rare each pack type is (see Rarity). The tier follows what the type
+    # hands over, not the price (which moves with the pack's SIZE): the packs of
+    # loose PARTS and points are the ordinary goods, the ones that deal finished
+    # items are dearer, and the random pack — which can hold anything any other
+    # pack can — is the one Epic.
+    RARITIES: ClassVar[dict[int, int]] = {
+        SHAPE: Rarity.COMMON, PART: Rarity.COMMON, RESOURCE: Rarity.COMMON,
+        EFFECT: Rarity.UNUSUAL, SCORER: Rarity.UNUSUAL, BLOCK: Rarity.UNUSUAL,
+        TOOL: Rarity.UNUSUAL,
+        CARD: Rarity.RARE, ACTION: Rarity.RARE,
+        RANDOM: Rarity.EPIC,
+    }
     # The types a RANDOM pack draws from, and the ones a PART pack draws from.
     # A random pack offers anything another pack might, so it includes the
     # resource points; the two "meta" types (part and random) are never an
     # option's own type.
     RANDOM_SOURCES: ClassVar[tuple] = (SHAPE, EFFECT, SCORER, BLOCK, CARD,
-                                       ACTION, RESOURCE)
+                                       ACTION, RESOURCE, TOOL)
     PART_SOURCES: ClassVar[tuple] = (SHAPE, EFFECT, SCORER)
 
     @classmethod
@@ -2072,8 +3448,46 @@ class Pack:
         return f"keep {cls.keep(size)} of {cls.options(size)}"
 
     @classmethod
+    def next_size(cls, size):
+        """The size one step up the ladder, or None at the top (see GIGA).
+
+        What a paid size upgrade buys (user request: "the player can upgrade any
+        pack's size for a certain price"): see Game.pack_upgrade_cost /
+        _upgrade_pack_size.
+        """
+        try:
+            index = cls.SIZE_ORDER.index(size)
+        except ValueError:
+            return None
+        if index + 1 >= len(cls.SIZE_ORDER):
+            return None
+        return cls.SIZE_ORDER[index + 1]
+
+    # --- What the SHOP structure's counter deals -----------------------------
+    # The KINDS a loose offer (not a pack) can be, on the shelf the game had
+    # before the level took the structures over (user request: "the original shop
+    # from before the game restructure"). Which kind comes up is decided by its
+    # RARITY, like everything else that is drawn: the kinds are this counter's
+    # pool and each is weighted by its own tier (see Rarity.of_kind -> Pack.rarity
+    # and main.rarity_weighted_choice), so the plain shapes the player can always
+    # use come up most and the rare cards least (user request: "make the
+    # frequency of everything in the collection change based on its rarity,
+    # including in the shop").
+    SHELF_KINDS: ClassVar[tuple] = (CARD, SCORER, BLOCK, ACTION, EFFECT, SHAPE)
+
+    @classmethod
     def color(cls, pack_type):
         return cls.COLORS.get(pack_type, (120, 120, 130))
+
+    @classmethod
+    def rarity(cls, pack_type):
+        """How rare a pack of this type is (see RARITIES); Common if no row.
+
+        A pack is priced by its SIZE (see SIZE_PRICE_FACTORS), so its tier is
+        not its price's: it follows what the type HANDS OVER, the same way a
+        structure's does.
+        """
+        return cls.RARITIES.get(pack_type, Rarity.COMMON)
 
     @classmethod
     def glyph(cls, pack_type):
@@ -2184,14 +3598,13 @@ def points_text(points):
     """A resource-point count as a decimal, rounded to three places.
 
     The count lands on the step of a rolled magnitude, so it is not on any
-    small fraction's grid: a Rubble trigger banks 0.5 points at the average
-    (1 x 1/2), 0.55 one step up, 0.7 four steps up — and a Shreds roll of 1.1
-    banks a third of a point more than its own average. A fraction with a
-    small denominator states those dishonestly (limit_denominator(6) reads 0.7
-    as "2/3" and 1.1/3 as "1 1/6"), and the deviation printed next to the
-    count has to add up with it. Three places is finer than the smallest step
-    (a Shreds trigger's 1/30 of a point) and absorbs float noise from a bank
-    that has been added up over many triggers.
+    small fraction's grid: a Rubble trigger banks 1 point at the average
+    (1 x 1), 1.1 one step up, 1.4 four steps up — and a Picky roll of 1.1
+    banks 0.55, half a step above its own average. A fraction with a small
+    denominator states those dishonestly (limit_denominator(6) reads 1.1/3 as
+    "1 1/6"), and the deviation printed next to the count has to add up with
+    it. Three places is finer than the smallest step (a tenth of a point) and
+    absorbs float noise from a bank that has been added up over many triggers.
     """
     return f"{round(points, 3):g}"
 
@@ -2199,11 +3612,11 @@ def points_text(points):
 def resource_points_for(scorer, amount):
     """The resource points ONE trigger of a scorer banks, at its own magnitude.
 
-    A trigger banks a fraction of a point — 1/3 for Shreds and 1/2 for
-    Rubble/Ideas/Picky at the average magnitude — and one whole point converts
-    into that scorer's reward (see Scorer.RESOURCE_RATE / RESOURCE_THRESHOLD).
-    The reward RATE is therefore what it always was (3 Shreds triggers a card,
-    2 Rubble triggers a block): the bank now just reads as one point a reward.
+    A trigger banks its magnitude times its scorer's rate — a point a unit
+    for Shreds, Rubble and Ideas, half a point a unit for Picky (see
+    Scorer.RESOURCE_RATE) — and one whole point converts into that scorer's
+    reward (see RESOURCE_THRESHOLD). So an average Rubble block banks a point a
+    trigger and a rolled 1.4 banks 1.4.
     """
     return (amount or 0) * Scorer.RESOURCE_RATE.get(scorer, 0.0)
 
@@ -2324,7 +3737,9 @@ def effect_description(effect, magnitude=None):
 
     A scalable effect (Piston, Accelerator, Black Hole, ...) also says its own
     magnitude and how far that sits from the average (see effect_magnitude_note);
-    the average itself is shown when no magnitude is given.
+    the average itself is shown when no magnitude is given. Wasteful and Mime are
+    the effects that never touch the marble: they say what the PLAYER does with
+    the block instead (see Game._use_wasteful and Game._use_mime).
     """
     average = Effect.MAGNITUDE.get(effect, 0)
     if not magnitude:
@@ -2361,6 +3776,15 @@ def effect_description(effect, magnitude=None):
                          "the opposite way (reflected over the block's surface).",
         Effect.GONDOLA: f"Slides at {magnitude:g} px/s along its arrow (up/down or "
                         "left/right), turning back at anything solid.",
+        # Wasteful is the one effect that does nothing to the marble: it is an
+        # ability the PLAYER uses while building (see Game._use_wasteful).
+        Effect.WASTEFUL: "Select it and one other item, then press S to throw both "
+                         "away and draw a new item from the deck",
+        # Mime copies a block on the collision and a tool on the use: the marble
+        # hitting it deals a block, and S deals a tool for one energy (see
+        # Game._mime_draw_block / _use_mime).
+        Effect.MIME: "When the marble hits it, draw a block from the deck; press "
+                     "S to draw a tool from the deck",
     }.get(effect, "Unknown effect.")
     return f"{text}." if text[-1] != "." else text
 
@@ -2405,28 +3829,33 @@ def scorer_description(scorer, amount=None):
         Scorer.IDEAS: f"Gives {points_text(resource_points_for(Scorer.IDEAS, amount))} "
                       f"idea point{_plural_points(resource_points_for(Scorer.IDEAS, amount))}"
                       f"{pdev}. 1 point converts into a random action",
-        Scorer.RANDOM: "When touched, gives +35 chips, +5 mult, or +0.3 xMult at random.",
+        Scorer.RANDOM: f"When touched, gives +{MAGNITUDES.RANDOM_CHIPS} chips, "
+                       f"+{MAGNITUDES.RANDOM_MULT:g} mult, or "
+                       f"+{MAGNITUDES.RANDOM_XMULT:g} xMult at random.",
         Scorer.EFFECTIVE: f"Gives +{amount - 1:g} xMult{dev} when touched if its block "
                           "has 2 or more effects",
-        Scorer.FRESH: f"Gives {amount:g} free reroll{_plural(amount)}{dev} when touched",
+        Scorer.FRESH: f"Gives {amount:g} Reroll card{_plural(amount)}{dev} when touched",
         Scorer.PICKY: f"Gives {points_text(resource_points_for(Scorer.PICKY, amount))} "
-                      f"option point{_plural_points(resource_points_for(Scorer.PICKY, amount))}"
-                      f"{pdev}. 1 point converts into a random shop slot",
+                      f"structure point{_plural_points(resource_points_for(Scorer.PICKY, amount))}"
+                      f"{pdev}. 1 point adds a permanent structure to every run",
         Scorer.VOYAGER: f"Gives +{amount:g} mult{dev} for each pixel the marble traveled before touching it",
         Scorer.SATANIC: f"Multiplies the multiplier by {amount:g}{dev} when touched, then is "
                         "permanently destroyed once a marble leaves it.",
         Scorer.SUMMIT: f"Gives +{amount:g} mult{dev} for each unit above the bottom row it is located on",
         Scorer.AIRBALL: f"Gives +{amount:g} mult{dev} for each second the marble was airborne before touching it",
         Scorer.SEED: f"Gives +{amount:g} mult{dev} for each Seed block on the board when touched",
-        Scorer.DRILL: f"When touched, drills out {amount:g} locked board square{_plural(amount)}"
-                      f"{dev} next to unlocked ones — they unlock after the run",
-        Scorer.LUCKY: "When touched, has a 1/3 chance to give 130 chips and a 1/9 chance to give $40 (both can land).",
+        Scorer.DRILL: f"When touched, gives {amount:g} Board Unit{_plural(amount)}"
+                      f"{dev} after the run — each opens one locked square you pick",
+        Scorer.PACKED: f"When touched, gives {amount:g} inventory slot{_plural(amount)}"
+                       f"{dev} to carry more items, for good",
+        Scorer.LUCKY: f"When touched, has a 1/3 chance to give {MAGNITUDES.LUCKY_CHIPS} chips "
+                      f"and a 1/9 chance to give ${MAGNITUDES.LUCKY_CASH} (both can land).",
         Scorer.ROOMY: f"Gives +{amount:g} chips{dev} for each unlocked board unit when touched",
         Scorer.RALLY: f"Gives +{amount:g} mult{dev} for each fresh block touch this run before it — re-touches count, its own touch doesn't",
         Scorer.ECHO: "Re-fires the scoring effect of the block the marble touched right before it.",
         Scorer.POWERLINE: f"Gives +{amount:g} chips{dev} for each block in its row (including itself)",
         Scorer.FRONTIER: f"Gives +{amount:g} mult{dev} for each locked unit or board border adjacent to it (not diagonal)",
-        Scorer.GILDED: "Gives 1/6 of your current chips as mult when touched.",
+        Scorer.GILDED: f"Gives 1/{MAGNITUDES.GILDED_DIVISOR:g} of your current chips as mult when touched.",
         Scorer.BOMB: "When touched, unlocks every board unit within 1 cell (including diagonally) after a run, then destroys itself.",
         Scorer.CLUSTER: f"Gives +{amount:g} mult{dev} for each block adjacent to it (up/down/left/right, not diagonally)",
         Scorer.COLOSSUS: f"Gives +{amount:g} xMult{dev} for each pixel the marble's radius is above its "
@@ -2454,6 +3883,1467 @@ def card_description(card, amount=None):
     return f"{_match_group_description(group, scorer, amount)}."
 
 
+class Verb:
+    """What a TOOL does to a STRUCTURE (see Structure / Tool).
+
+    A verb is a small, reusable word: a tool CARRIES one (a shovel digs), and a
+    structure answers to the verbs it can be opened with. Nothing else in the
+    game knows the words — the structure table (see Structure.RESULTS) is the
+    one place a verb meets a result.
+    """
+    DIG = 0
+    REVEAL = 1
+    FIX = 2
+    BREAK = 3
+
+    NAMES: ClassVar[dict[int, str]] = {
+        DIG: "dig", REVEAL: "reveal", FIX: "fix", BREAK: "break",
+    }
+    # The past tense a structure's message reads with ("the pit is dug").
+    DONE: ClassVar[dict[int, str]] = {
+        DIG: "dug", REVEAL: "revealed", FIX: "fixed", BREAK: "broken",
+    }
+    ORDER: ClassVar[list[int]] = [DIG, REVEAL, FIX, BREAK]
+
+    @classmethod
+    def name(cls, verb):
+        return cls.NAMES.get(verb, "use")
+
+    @classmethod
+    def done(cls, verb):
+        return cls.DONE.get(verb, "opened")
+
+
+# The actions that open a structure, bound here because the verbs they bring are
+# the Verb table's (declared just above: the Action class is written before it).
+# Both handlers read it (see Game._action_dynamite / _action_stormcloud) and so
+# does a structure's "Opened by" row, so no card that can open a door is left
+# out of the list a player reads.
+Action.OPENS = {
+    Action.DYNAMITE: (Verb.DIG, Verb.REVEAL),
+    Action.STORMCLOUD: (Verb.BREAK, Verb.FIX, Verb.DIG, Verb.REVEAL),
+}
+
+
+class Modifier:
+    """A MODIFIER: something that has been DONE to an item, and its stacks.
+
+    User request: "create a system of modifiers for items: 'golden', 'diamond'
+    and 'forgotten' are all modifiers. tokens are just blocks with the 'token'
+    modifier, where the number of stacks a block has is equal to the number of
+    runs more that a block acts as a token. blocks with extra triggers have a
+    certain number of the 'retriggerable' modifier equal to the number of times
+    they can be retriggered. v2 actions have the 'v2' modifier."
+
+    A modifier is not what an item DOES (that is Keyword) and not what it is made
+    of (that is the tables above): it is the state riding ON TOP of the item, and
+    every one of them is the same shape -- a kind and a number of stacks -- so one
+    table, one drawer, one sidebar row and one save field serve them all. The
+    state the game already kept in fields of its own lives here now (see
+    Modifiable): `quality` is the golden/diamond pair, an action's `version` is
+    V2, a block's `trigger_limit` is RETRIGGERABLE stacks + 1, a Spirit token's
+    `runs_left` is its TOKEN stacks, and the Shuffled trial's face-down card is
+    FLIPPED -- the "similar parts of the game" the request asked to fold in.
+    """
+    GOLDEN = 0        # a golem folded two items into it (see Quality)
+    DIAMOND = 1       # two goldens folded together
+    FORGOTTEN = 2     # cannot be drawn; loses a stack every run (vodka)
+    TEMPORARY = 3     # destroyed at the end of the run it was made for (a spark)
+    TOKEN = 4         # a kept block that fires every run, for its stacks
+    RETRIGGERABLE = 5  # extra triggers per run, one per stack
+    V2 = 6            # the upgraded version of an action
+    FLIPPED = 7       # face down for the run (the Shuffled trial)
+    DISABLED = 8      # silenced for the run (the Card cutter trial)
+    # Using the item does not throw it away: it stays in hand, ready to use
+    # again (user request: "when a card is used, discard it unless it has the
+    # keyword reusable"). The keyword of the same name is derived from this, so
+    # anything that can carry a modifier can be made reusable (see
+    # Game._discard_used_card).
+    REUSABLE = 9
+
+    NAMES: ClassVar[dict[int, str]] = {
+        GOLDEN: "golden", DIAMOND: "diamond", FORGOTTEN: "forgotten",
+        TEMPORARY: "temporary", TOKEN: "token",
+        RETRIGGERABLE: "retriggerable", V2: "v2", FLIPPED: "flipped",
+        DISABLED: "disabled", REUSABLE: "reusable",
+    }
+    DESCRIPTIONS: ClassVar[dict[int, str]] = {
+        FORGOTTEN: "Cannot be drawn. It loses 1 stack every run, and can be "
+                   "drawn again once they are gone.",
+        TEMPORARY: "Destroyed at the end of the run it was made for.",
+        TOKEN: "It fires every run, for as many runs as it has stacks left.",
+        RETRIGGERABLE: "It can be triggered once more per stack, every run.",
+        V2: "The upgraded version of an action.",
+        FLIPPED: "Face down: its text and its payoffs are turned over for the run.",
+        DISABLED: "Silenced for the run: its score effect does nothing.",
+        REUSABLE: "Using it does not discard it: it stays in your hand, ready "
+                  "to be used again.",
+    }
+    # The colour a mark on the tile wears (see ui._draw_modifier_marks). A
+    # modifier that already has its own face in the UI (v2's gold frame, a
+    # token's chip) carries none.
+    COLORS: ClassVar[dict[int, tuple | None]] = {
+        GOLDEN: (232, 190, 74),
+        DIAMOND: (140, 222, 236),
+        FORGOTTEN: (158, 140, 196),
+        TEMPORARY: (206, 150, 112),
+        TOKEN: (186, 158, 238),
+        RETRIGGERABLE: (126, 200, 142),
+        V2: None,
+        FLIPPED: None,
+        DISABLED: (120, 120, 120),
+        # Reusable has no mark of its own: its whole point is that the item
+        # stays, so a badge would only decorate a tile that never moves.
+        REUSABLE: None,
+    }
+    # A modifier whose stacks are a COUNTDOWN: one is spent at the end of every
+    # run (see Game._age_modifiers).
+    AGES_PER_RUN: ClassVar[tuple] = (FORGOTTEN,)
+    # The stacks a TOKEN carries when it never expires (a v2 token).
+    PERMANENT: ClassVar[int] = -1
+    ORDER: ClassVar[list[int]] = [GOLDEN, DIAMOND, FORGOTTEN, TEMPORARY,
+                                  TOKEN, RETRIGGERABLE, V2, FLIPPED, DISABLED,
+                                  REUSABLE]
+
+    @classmethod
+    def name(cls, modifier):
+        return cls.NAMES.get(modifier, "")
+
+    @classmethod
+    def color(cls, modifier):
+        return cls.COLORS.get(modifier)
+
+    @classmethod
+    def description(cls, modifier):
+        """One line: what this modifier does to the item carrying it.
+
+        The two TIERS answer with the Quality text, because that is where the
+        ladder (and what it is worth) is explained; every other modifier answers
+        with its own row.
+        """
+        if modifier == cls.GOLDEN:
+            return Quality.description(Quality.GOLDEN)
+        if modifier == cls.DIAMOND:
+            return Quality.description(Quality.DIAMOND)
+        return cls.DESCRIPTIONS.get(modifier, "")
+
+    @classmethod
+    def stacks(cls, item, modifier):
+        """How many stacks of ``modifier`` the item carries (0 for none)."""
+        getter = getattr(item, "modifier_stacks", None)
+        if getter is None:
+            return 0
+        return getter(modifier)
+
+    @classmethod
+    def has(cls, item, modifier):
+        return cls.stacks(item, modifier) != 0
+
+    @classmethod
+    def set_stacks(cls, item, modifier, stacks):
+        """Give the item exactly this many stacks (0 removes the modifier)."""
+        setter = getattr(item, "set_modifier_stacks", None)
+        if setter is not None:
+            setter(modifier, stacks)
+        return item
+
+    @classmethod
+    def add(cls, item, modifier, stacks=1):
+        return cls.set_stacks(item, modifier, cls.stacks(item, modifier) + stacks)
+
+    @classmethod
+    def of(cls, item):
+        """Every modifier on the item, as (modifier, stacks) in table order."""
+        return [(modifier, cls.stacks(item, modifier)) for modifier in cls.ORDER
+                if cls.stacks(item, modifier)]
+
+    @classmethod
+    def line(cls, item):
+        """What the sidebar prints: "golden, forgotten x3" ("" for none)."""
+        words = []
+        for modifier, stacks in cls.of(item):
+            name = cls.name(modifier)
+            if modifier == cls.TOKEN:
+                words.append(f"{name} ({stacks if stacks >= 0 else 'permanent'})")
+            elif stacks != 1:
+                words.append(f"{name} x{stacks}")
+            else:
+                words.append(name)
+        return ", ".join(words)
+
+
+class Modifiable:
+    """The ITEM side of the modifier system: a {modifier: stacks} bag.
+
+    Mixed into every item class (and into a Block), so the state a modifier
+    describes is one dictionary on the item rather than a field per feature. The
+    properties the rest of the game already reads and writes -- an item's
+    ``quality``, an action's ``version``, a block's ``trigger_limit``, a card's
+    ``flipped`` -- are views over it, which is why the golem, the sidebar, the
+    save file and the trials all work unchanged while the truth lives here.
+    """
+    # Created on first use, so an item class needs no constructor changes and a
+    # hand-built item (a test's, a save's) still has a home for its modifiers.
+    _modifiers = None
+
+    def modifier_stacks(self, modifier):
+        """How many stacks of ``modifier`` this item carries (0 for none)."""
+        return (self._modifiers or {}).get(modifier, 0)
+
+    def set_modifier_stacks(self, modifier, stacks):
+        """Give this item exactly this many stacks (0 removes the modifier)."""
+        if self._modifiers is None:
+            self._modifiers = {}
+        stacks = int(stacks)
+        if stacks:
+            self._modifiers[modifier] = stacks
+        else:
+            self._modifiers.pop(modifier, None)
+        return self
+
+    def add_modifier(self, modifier, stacks=1):
+        """Add stacks to this item's modifier (see Modifier.add)."""
+        return self.set_modifier_stacks(
+            modifier, self.modifier_stacks(modifier) + stacks)
+
+    def modifiers(self):
+        """Every modifier on this item, as (modifier, stacks) in table order."""
+        return Modifier.of(self)
+
+    @property
+    def quality(self):
+        """The golem TIER of this item, read from its golden/diamond stacks."""
+        if self.modifier_stacks(Modifier.DIAMOND):
+            return Quality.DIAMOND
+        if self.modifier_stacks(Modifier.GOLDEN):
+            return Quality.GOLDEN
+        return Quality.NORMAL
+
+    @quality.setter
+    def quality(self, quality):
+        self.set_modifier_stacks(Modifier.GOLDEN,
+                                 1 if quality == Quality.GOLDEN else 0)
+        self.set_modifier_stacks(Modifier.DIAMOND,
+                                 1 if quality == Quality.DIAMOND else 0)
+
+    @property
+    def trigger_limit(self):
+        """Triggered times per run: 1 plus its RETRIGGERABLE stacks."""
+        return 1 + self.modifier_stacks(Modifier.RETRIGGERABLE)
+
+    @trigger_limit.setter
+    def trigger_limit(self, limit):
+        self.set_modifier_stacks(Modifier.RETRIGGERABLE, max(0, int(limit) - 1))
+
+    @property
+    def version(self):
+        """An action's version: 2 while it carries the V2 modifier."""
+        return 2 if self.modifier_stacks(Modifier.V2) else 1
+
+    @version.setter
+    def version(self, version):
+        self.set_modifier_stacks(Modifier.V2, 1 if int(version) >= 2 else 0)
+
+    @property
+    def flipped(self):
+        """True while the item is face down (the Shuffled trial's FLIPPED)."""
+        return bool(self.modifier_stacks(Modifier.FLIPPED))
+
+    @flipped.setter
+    def flipped(self, flipped):
+        self.set_modifier_stacks(Modifier.FLIPPED, 1 if flipped else 0)
+
+
+class Quality:
+    """What an item has BECOME: the tier a golem leaves it at (see Structure).
+
+    User request: "make items combined by the golem 'golden', and show that in
+    their name and appearance. make the player able to combine two golden items
+    into a diamond item, with 4x the magnitude of the original item." A golem
+    folds two of the same item into one, so the item it makes is GOLDEN, and two
+    golden items fold into a DIAMOND.
+
+    The tiers are one small table rather than a flag on each item, because every
+    word about them comes from the same row: the word a name is prefixed with,
+    the multiplier the tier is worth, the colour a tile wears, and what the tier
+    combines INTO. One golem always doubles, so GOLDEN is 2x the plain item and
+    DIAMOND (two goldens) 4x — and DIAMOND has no COMBINES_INTO entry, which is
+    what makes it the last tier.
+    """
+    NORMAL = 0
+    GOLDEN = 1
+    DIAMOND = 2
+
+    # The word an item's name is prefixed with ("" for an untouched item).
+    NAMES: ClassVar[dict[int, str]] = {
+        NORMAL: "", GOLDEN: "Golden", DIAMOND: "Diamond",
+    }
+    # What a tier is worth against the PLAIN item it was combined from.
+    MULTIPLIERS: ClassVar[dict[int, int]] = {
+        NORMAL: 1, GOLDEN: 2, DIAMOND: 4,
+    }
+    # The tier a golem makes of two items of this one; a missing entry is final,
+    # so a diamond is never combined again.
+    COMBINES_INTO: ClassVar[dict[int, int]] = {
+        NORMAL: GOLDEN, GOLDEN: DIAMOND,
+    }
+    # The colour a combined item wears, on its frame and its gem (None: plain).
+    COLORS: ClassVar[dict[int, tuple]] = {
+        NORMAL: None,
+        GOLDEN: (232, 190, 74),      # gold
+        DIAMOND: (140, 222, 236),    # pale diamond blue
+    }
+    ORDER: ClassVar[list[int]] = [NORMAL, GOLDEN, DIAMOND]
+
+    @classmethod
+    def name(cls, quality):
+        return cls.NAMES.get(quality, "")
+
+    @classmethod
+    def of(cls, item):
+        """An item's tier (NORMAL for anything a golem never touched)."""
+        return getattr(item, "quality", cls.NORMAL)
+
+    @classmethod
+    def title(cls, item):
+        """The word an item's name is prefixed with: "Golden Lantern", ..."""
+        name = cls.name(cls.of(item))
+        return f"{name} " if name else ""
+
+    @classmethod
+    def multiplier(cls, quality):
+        return cls.MULTIPLIERS.get(quality, 1)
+
+    @classmethod
+    def combines_into(cls, quality):
+        """The tier two items of this one make, or None when they make nothing."""
+        return cls.COMBINES_INTO.get(quality)
+
+    @classmethod
+    def color(cls, quality):
+        return cls.COLORS.get(quality)
+
+    @classmethod
+    def description(cls, quality):
+        """One line: what the tier is worth, and what it can still become."""
+        made = cls.combines_into(quality)
+        words = (f"A golem's work: {cls.multiplier(quality)}x what the plain "
+                 f"item was.")
+        if made is None:
+            return words + " Nothing combines it further."
+        return (words + f" Two {cls.name(quality).lower()} items make a "
+                        f"{cls.name(made).lower()} "
+                        f"({cls.multiplier(made)}x).")
+
+
+class Ability:
+    """What an ITEM can be used for: the one contract the S key dispatches.
+
+    An ability is the reusable half of an item's behaviour -- WHICH targets it
+    needs, HOW pressing S uses it, and which Game method carries it out. The
+    item's KIND only decides how often it may fire and what pays for it (a tool
+    is reusable and spends energy, an action is spent when it fires, a block's
+    own ability fires from the block), so a new capability is one row here plus
+    one handler, and nothing else: no new key, no new refusal wording, no new
+    sidebar branch (see Game._use_ability and Game._describe_item).
+
+    The TARGET GRAMMAR is deliberately tiny, because the player only has to
+    learn it once: an ability needs nothing, one structure, one other item, or
+    whatever number of targets the item itself asks for (an action's own
+    required_targets). What it needs is NEEDS, what pressing S does is USAGE, and
+    the numbers are the info box's own corner boxes (see ui.info_target_count /
+    ui.info_energy_cost) rather than a sentence, so nothing states a target count
+    or a price twice (user request: "remove redundant parts of the info pop-up
+    about the item's energy or targets").
+    """
+
+    OPEN = 0        # a tool's verb, applied to one structure
+    APPLY = 1       # an action, applied to the targets it asks for
+    OPEN_PACK = 2   # a pack: deal its options and keep part of them
+    DISCARD = 3     # throw this item away with one other item, then draw
+    MODIFY = 4      # a tool that pours MODIFIERS onto one card (a vodka)
+    DRAW_TOOL = 5   # a Mime block: draw a tool out of the deck, for one energy
+
+    NAMES: ClassVar[dict[int, str]] = {
+        OPEN: "Open", APPLY: "Apply", OPEN_PACK: "Open", DISCARD: "Discard",
+        MODIFY: "Modify", DRAW_TOOL: "Draw",
+    }
+    # The target grammar: what an ability needs, and how many. "target" means
+    # the item itself decides (an action's own required_targets).
+    NEEDS: ClassVar[dict[int, tuple[str, int]]] = {
+        OPEN: ("structure", 1),
+        APPLY: ("target", 0),
+        OPEN_PACK: ("nothing", 0),
+        DISCARD: ("item", 1),
+        MODIFY: ("card", 1),
+        DRAW_TOOL: ("nothing", 0),
+    }
+    # What firing it spends is NOT in this table any more: neither currency has
+    # a second home. A used card is destroyed because it says "consume" (see
+    # Keyword), and the energy is the info box's own corner box (see
+    # ui.info_energy_cost) — which is why the numbers are not spelled out in the
+    # item's rows at all.
+    # What pressing S DOES with this ability, in words and with no numbers: the
+    # count and the cost are the info box's corner boxes and the item's own
+    # keywords (user request: "remove redundant parts of the info pop-up about
+    # the item's energy or targets"), so the row says the one thing neither of
+    # them can — what the key is for.
+    USAGE: ClassVar[dict[int, str]] = {
+        OPEN: "Use it on a structure with S",
+        APPLY: "Use it on its target with S",
+        OPEN_PACK: "Open it with S",
+        DISCARD: "Throw it away along with another item, with S",
+        MODIFY: "Pour it onto a card with S",
+        DRAW_TOOL: "Use it to draw a tool out of the deck with S",
+    }
+    # The one Game method that carries each ability out, kept beside the row so
+    # an ability cannot exist without a handler (see Game._use_ability).
+    HANDLERS: ClassVar[dict[int, str]] = {
+        OPEN: "_apply_tool",
+        APPLY: "_apply_action",
+        OPEN_PACK: "_open_owned_pack",
+        DISCARD: "_use_wasteful",
+        MODIFY: "_apply_modifier_tool",
+        DRAW_TOOL: "_use_mime",
+    }
+    # What one use of the ability spends of the run's ENERGY. A tool's and an
+    # action's own price stays where it is (Tool.ENERGY / Action.ENERGY, read by
+    # ui.info_energy_cost); this is the only home for an ability whose item kind
+    # does not normally pay for a use at all — a BLOCK that asks for energy, like
+    # a Mime's S (user request: "on use, draw a tool (0 targets, 1 energy)").
+    ENERGY: ClassVar[dict[int, int]] = {DRAW_TOOL: 1}
+    ORDER: ClassVar[list[int]] = [OPEN, APPLY, OPEN_PACK, DISCARD, MODIFY,
+                                  DRAW_TOOL]
+
+    @classmethod
+    def name(cls, ability):
+        return cls.NAMES.get(ability, "Use")
+
+    @classmethod
+    def of(cls, item):
+        """The ability ``item`` fires with S, or None when it has none.
+
+        The item's KIND decides, except for a block, whose abilities come from
+        its own effects: Wasteful and Mime are the block abilities, and every
+        future one is a single line here -- which is what keeps the S key from
+        growing another branch for each of them.
+        """
+        if item is None:
+            return None
+        kind = getattr(item, "kind", None)
+        if kind == "tool":
+            # A tool OPENS a structure -- unless its table says it pours a
+            # modifier onto a card instead (a vodka), or that it has no verbs at
+            # all (a lump of dirt, which cannot be used).
+            if Tool.modifies(item.value):
+                return cls.MODIFY
+            return cls.OPEN if Tool.opens_structures(item.value) else None
+        if kind == "action":
+            return cls.APPLY
+        if kind == "pack":
+            return cls.OPEN_PACK
+        if Effect.MIME in (getattr(item, "effects", None) or ()):
+            # A Mime block is used with nothing selected: S draws a tool out of
+            # the deck for one energy (see Game._use_mime).
+            return cls.DRAW_TOOL
+        if Effect.WASTEFUL in (getattr(item, "effects", None) or ()):
+            return cls.DISCARD
+        return None
+
+    @classmethod
+    def usage(cls, ability):
+        """What pressing S does with this ability, in words and no numbers.
+
+        User request: "remove redundant parts of the info pop-up about the item's
+        energy or targets" — those two numbers are the info box's corner boxes
+        (see ui.info_badges) and what the use spends of the ITEM is the item's
+        keyword (see components.Keyword), so the row only has to say what the key
+        is for.
+        """
+        return cls.USAGE.get(ability, "Press S to use it")
+
+    @classmethod
+    def handler(cls, ability):
+        """The Game method that carries the ability out (or None)."""
+        return cls.HANDLERS.get(ability)
+
+    @classmethod
+    def energy(cls, ability):
+        """The energy one use of this ability costs (0 when it is free).
+
+        Only an item whose KIND does not already price its use reads this (see
+        the ENERGY table): a tool's and an action's own energy is their table's,
+        so this never states a second price for them.
+        """
+        return cls.ENERGY.get(ability, 0)
+
+
+class Structure:
+    """A thing on the board the player OPENS with a tool to get something out.
+
+    Structures are what the shelf sells now (user request: "replace shop items
+    with 'structures'"): a bought structure is an item lying on the board, and
+    it stays one until the player uses the right tool on it — select the tool,
+    select the structure, press S. What comes out is either a finished ITEM
+    (an action) or a PACK (a bundle to choose from), and the structure is spent
+    when it opens.
+
+    The table is deliberately small and explicit: a structure answers to the
+    verbs it is built for and to nothing else, so a pit can be dug but not
+    broken, and a mirror can be fixed or broken but not dug.
+
+    ONE STRUCTURE PER PACK. Every item in the game is obtainable through a
+    structure (user request: "make all items in the game obtainable through
+    structures. For example, add a new 'tool pack' that gives tools. for each
+    pack, create a new structure."), so each pack type has a structure of its
+    own: QUARRY digs out shapes, SHRINE effects, VAULT scorers, WORKBENCH parts,
+    DEPOT ready-made blocks, LIBRARY cards, CABINET actions, MINT resource
+    points, RIFT anything at all, and SHED the one-shot tools and passive items.
+    The three first structures and the golem keep their own rewards, so there
+    are several ways to the same shelf of goods.
+    """
+    PIT = 0
+    CRYSTAL_POOL = 1
+    MIRROR = 2
+    # The golem is the one structure that asks something of the player instead
+    # of handing a fixed reward over: bring it two of the same item and it makes
+    # them one, with both their magnitudes (user request: "combine 2 of the same
+    # items to create 1 new item with double the magnitude"). It answers to any
+    # tool because it is a workbench rather than a lock.
+    GOLEM = 3
+    # --- One per PACK (see Pack): every kind of item has a way out. ----------
+    QUARRY = 4       # Pack.SHAPE    -- a cut face in the rock
+    SHRINE = 5       # Pack.EFFECT   -- something glimmers on the altar
+    VAULT = 6        # Pack.SCORER   -- a strongbox of scorers
+    WORKBENCH = 7    # Pack.PART     -- parts laid out to take
+    DEPOT = 8        # Pack.BLOCK    -- ready-made blocks stacked up
+    LIBRARY = 9      # Pack.CARD     -- shelves of cards
+    CABINET = 10     # Pack.ACTION   -- drawers of actions
+    MINT = 11        # Pack.RESOURCE -- stamped resource points
+    RIFT = 12        # Pack.RANDOM   -- anything at all
+    SHED = 13        # Pack.TOOL     -- tools and passive items
+    # The shop counter (user request: "add a new structure, the 'shop'. when the
+    # right tool is used on it, it shows a pop-up with the original shop from
+    # before the game restructure: 10 items plus a reroll button"). It hands no
+    # pack over: opening it puts the COUNTER up, and the player spends cash on
+    # what it deals (see Game.open_shop).
+    SHOP = 14
+
+    NAMES: ClassVar[dict[int, str]] = {
+        PIT: "Pit",
+        CRYSTAL_POOL: "Crystal Pool",
+        MIRROR: "Mirror",
+        GOLEM: "Golem",
+        QUARRY: "Quarry",
+        SHRINE: "Shrine",
+        VAULT: "Vault",
+        WORKBENCH: "Workbench",
+        DEPOT: "Depot",
+        LIBRARY: "Library",
+        CABINET: "Cabinet",
+        MINT: "Mint",
+        RIFT: "Rift",
+        SHED: "Shed",
+        SHOP: "Shop",
+    }
+    # What each structure holds, keyed by the verb that opens it. The result is
+    # (kind, value): "pack" names a components.Pack TYPE, "action" a
+    # components.Action value. Reading it the other way round is Structure.result.
+    RESULTS: ClassVar[dict[int, dict[int, tuple[str, int]]]] = {
+        # A pit is a hole to dig in: dig it and what you get out is parts.
+        # Shine a light in first and you see what else fell in there: a TOOL
+        # pack, which is where the one-shot tools and the passive items come
+        # from (user request: the brick, the match and concrete).
+        PIT: {Verb.DIG: ("pack", Pack.PART),
+              Verb.REVEAL: ("pack", Pack.TOOL)},
+        # Still water shows you what is in it: revealing it or digging it out
+        # hands over the Cleansing action, which makes a piece 1.5x stronger.
+        CRYSTAL_POOL: {Verb.REVEAL: ("action", Action.CLEANSING),
+                       Verb.DIG: ("action", Action.CLEANSING)},
+        # A mirror shows you yourself: fix it and it Recognises, break it and
+        # it is Strength. The two verbs give the two very different halves.
+        MIRROR: {Verb.FIX: ("action", Action.RECOGNITION),
+                 Verb.BREAK: ("action", Action.STRENGTH)},
+        # A golem is a workbench: any tool wakes it, and what it makes is the
+        # two items the player brought. The "merge" row's value is how many of
+        # them an opening takes, so the number a golem asks for is data too.
+        GOLEM: {verb: ("merge", 2) for verb in Verb.ORDER},
+        # --- One structure per PACK: nothing in the game is out of reach. -----
+        # Each opens with a single verb, so a level's board asks for a
+        # particular tool; the rift is the exception, and any tool wakes it.
+        QUARRY: {Verb.DIG: ("pack", Pack.SHAPE)},
+        SHRINE: {Verb.FIX: ("pack", Pack.EFFECT)},
+        VAULT: {Verb.BREAK: ("pack", Pack.SCORER)},
+        WORKBENCH: {Verb.FIX: ("pack", Pack.PART)},
+        DEPOT: {Verb.BREAK: ("pack", Pack.BLOCK)},
+        LIBRARY: {Verb.REVEAL: ("pack", Pack.CARD)},
+        CABINET: {Verb.REVEAL: ("pack", Pack.ACTION)},
+        MINT: {Verb.DIG: ("pack", Pack.RESOURCE)},
+        RIFT: {verb: ("pack", Pack.RANDOM) for verb in Verb.ORDER},
+        SHED: {Verb.REVEAL: ("pack", Pack.TOOL)},
+        # A shop is lit up rather than broken into: revealing it opens its
+        # counter (see Game.open_shop), which is not a pack at all.
+        SHOP: {Verb.REVEAL: ("shop", 0)},
+    }
+    COMMENTS: ClassVar[dict[int, str]] = {
+        PIT: "Something is down there.",
+        CRYSTAL_POOL: "Look closer.",
+        MIRROR: "Who is that?",
+        GOLEM: "Two of a kind, made one.",
+        QUARRY: "Fresh-cut shapes.",
+        SHRINE: "Something glimmers.",
+        VAULT: "Locked for a reason.",
+        WORKBENCH: "Bits and pieces, laid out.",
+        DEPOT: "Stacked and ready.",
+        LIBRARY: "Every card wants a run.",
+        CABINET: "One use each.",
+        MINT: "Stamped and counted.",
+        RIFT: "Anything could come out.",
+        SHED: "Someone left their kit behind.",
+        SHOP: "Open for business.",
+    }
+    # The SHORT line the collection prints for a structure whose sidebar
+    # description is too long for the codex's five-line box (see
+    # codex_description). One entry, because only the golem explains a ladder.
+    CODEX: ClassVar[dict[int, str]] = {
+        GOLEM: ("Use any tool with 2 of the same item: they become 1 golden "
+                "item, then a diamond."),
+    }
+    # How rare each structure is (see Rarity). A structure is FREE, so its tier
+    # cannot be its price the way an action's or a part's is: it follows what the
+    # structure HANDS OVER instead. The plainest doors — the pit, the pool and
+    # the workbench of loose parts — are Common; a mirror and the single-pack
+    # doors that hand over a finished thing are dearer; and the rift, which can
+    # deal anything any other door can, is the one Epic. A structure's tier IS
+    # how often one is dealt (user request: "make the frequency of everything in
+    # the collection change based on its rarity"): every random draw over
+    # Structure.ORDER weighs by it (see main.rarity_weighted_choice), so pits come
+    # up most and the rift least, with no separate odds table to keep in step.
+    RARITIES: ClassVar[dict[int, int]] = {
+        PIT: Rarity.COMMON, CRYSTAL_POOL: Rarity.COMMON,
+        QUARRY: Rarity.COMMON, WORKBENCH: Rarity.COMMON, MINT: Rarity.COMMON,
+        MIRROR: Rarity.UNUSUAL, SHRINE: Rarity.UNUSUAL, VAULT: Rarity.UNUSUAL,
+        DEPOT: Rarity.UNUSUAL,
+        LIBRARY: Rarity.RARE, CABINET: Rarity.RARE, SHED: Rarity.RARE,
+        GOLEM: Rarity.RARE,
+        RIFT: Rarity.EPIC,
+        SHOP: Rarity.RARE,
+    }
+    # Structures are FREE (user request: "make all structures free (no need to
+    # buy them for them to be used)"): a shelf slot hands one over as scenery the
+    # player's tools open, so there is nothing to pay and nothing to unlock. The
+    # table stays the one place a structure's price would live.
+    PRICES: ClassVar[dict[int, int]] = {structure: 0
+                                        for structure in range(SHOP + 1)}
+    COLORS: ClassVar[dict[int, tuple]] = {
+        PIT: (60, 52, 44),             # dug earth
+        CRYSTAL_POOL: (40, 110, 130),  # still water
+        MIRROR: (150, 160, 178),       # silvered glass
+        GOLEM: (140, 128, 112),        # river clay
+        QUARRY: (118, 124, 132),       # cut stone
+        SHRINE: (150, 110, 190),       # a glimmer of violet
+        VAULT: (196, 150, 70),         # brass and amber
+        WORKBENCH: (108, 168, 118),    # the assembly green of a part pack
+        DEPOT: (150, 112, 88),         # stacked timber
+        LIBRARY: (182, 84, 120),       # card magenta
+        CABINET: (70, 150, 160),       # action teal
+        MINT: (176, 168, 74),          # resource ochre
+        RIFT: (128, 128, 138),         # anything grey
+        SHED: (140, 156, 172),         # steel
+        SHOP: (168, 120, 84),          # awning canvas
+    }
+    GLYPHS: ClassVar[dict[int, str]] = {
+        PIT: "\u25bc", CRYSTAL_POOL: "\u25c6",
+        MIRROR: "\u25a7", GOLEM: "\u25b2",
+        QUARRY: "\u25ae", SHRINE: "\u2726", VAULT: "\u25a3",
+        WORKBENCH: "\u2b22", DEPOT: "\u25a4", LIBRARY: "\u25a5",
+        CABINET: "\u25a6", MINT: "\u25c9", RIFT: "\u2737",
+        SHED: "\u2692", SHOP: "$",
+    }
+    ORDER: ClassVar[list[int]] = [
+        PIT, CRYSTAL_POOL, MIRROR, GOLEM,
+        QUARRY, SHRINE, VAULT, WORKBENCH, DEPOT, LIBRARY, CABINET, MINT,
+        RIFT, SHED, SHOP,
+    ]
+
+    @classmethod
+    def name(cls, structure):
+        return cls.NAMES.get(structure, "Unknown structure")
+
+    @classmethod
+    def comment(cls, structure):
+        return cls.COMMENTS.get(structure, "")
+
+    @classmethod
+    def result(cls, structure, verb):
+        """What opening ``structure`` with ``verb`` gives, or None.
+
+        None means the structure does not answer to that verb at all: a pit
+        cannot be broken, so breaking one does nothing and spends nothing.
+        """
+        return cls.RESULTS.get(structure, {}).get(verb)
+
+    @classmethod
+    def verbs(cls, structure):
+        """The verbs this structure answers to, in Verb.ORDER."""
+        openers = cls.RESULTS.get(structure, {})
+        return [verb for verb in Verb.ORDER if verb in openers]
+
+    @classmethod
+    def merges(cls, structure):
+        """True when opening this structure COMBINES items instead of paying one out."""
+        for verb in cls.verbs(structure):
+            kind, _value = cls.result(structure, verb)
+            if kind == "merge":
+                return True
+        return False
+
+    @classmethod
+    def merge_count(cls, structure):
+        """How many of the player's items an opening takes (0 when it takes none)."""
+        for verb in cls.verbs(structure):
+            kind, value = cls.result(structure, verb)
+            if kind == "merge":
+                return value
+        return 0
+
+    @classmethod
+    def description(cls, structure):
+        """One line: what opens it, and what comes out."""
+        if cls.merges(structure):
+            count = cls.merge_count(structure)
+            golden = Quality.name(Quality.GOLDEN).lower()
+            diamond = Quality.name(Quality.DIAMOND).lower()
+            return (f"Use any tool on it with {count} of the same item selected: "
+                    f"they become 1 {golden} item, with both their magnitudes. "
+                    f"Two {golden} items make a {diamond} one.")
+        parts = []
+        for verb in cls.verbs(structure):
+            kind, value = cls.result(structure, verb)
+            if kind == "shop":
+                made = "its counter (buy and reroll)"
+            else:
+                made = (Pack.name(value) if kind == "pack"
+                        else Action.name(value))
+            parts.append(f"{Verb.name(verb)} \u2192 {made}")
+        if not parts:
+            return "Nothing opens it."
+        # A structure that answers to every verb with the SAME thing (the rift,
+        # which is a way to a Random Pack however it is opened) says so once
+        # instead of listing the same reward four times.
+        made_values = {cls.result(structure, verb) for verb in cls.verbs(structure)}
+        if len(cls.verbs(structure)) > 1 and len(made_values) == 1:
+            kind, value = made_values.pop()
+            if kind == "shop":
+                return "Use any tool on it: its counter (buy and reroll)."
+            made = Pack.name(value) if kind == "pack" else Action.name(value)
+            return f"Use any tool on it: {made}."
+        return f"Use a tool on it: {', '.join(parts)}."
+
+    @classmethod
+    def codex_description(cls, structure):
+        """What the collection prints for a structure: a line that FITS.
+
+        The codex box holds five short lines (see ui.COLLECTION_DESC_LINES), and
+        a structure's full description is written for the sidebar's wider column
+        -- the golem's, in particular, explains the whole tier ladder. This is
+        the same rule stated for that box, so no entry is ever cut off.
+        """
+        return cls.CODEX.get(structure) or cls.description(structure)
+
+    @classmethod
+    def rarity(cls, structure):
+        """How rare this structure is (see RARITIES); Common if it has no row.
+
+        A structure is free, so its tier is the one thing about it the price
+        cannot answer (see Rarity). It is also the structure's frequency: every
+        random draw weighs by this tier.
+        """
+        return cls.RARITIES.get(structure, Rarity.COMMON)
+
+
+class Tool:
+    """A verb, carried by an item: what a structure is opened WITH (see Structure).
+
+    The four the player starts with (user request: "make the player start with
+    these 4 items") are never spent, so a structure bought later can still be
+    opened. Using one is exactly like using an action: select the tool, select
+    the structure, press S (see Game._apply_tool), and an OPENING spends the
+    tool's own ENERGY, which is 1 for the four and whatever the table says for
+    the rest.
+
+    A tool is an ITEM, though, and the FREE ones are CONSUMED when they are used:
+    a brick breaks or digs for no energy, and a glowstick or a spark lights a
+    structure up for nothing. A tool that charges energy is never spent (user
+    request: "remove the 'consume' keyword from all tools with energy cost that
+    is not equal to 0"), so paying is what buys the tool's permanence. Their
+    whole text is the vocabulary in Keyword, so an item's keywords ARE its rules:
+
+        Brick     -- break, dig, consume (0 energy)
+        Match     -- reveal, reusable, draw 1 (1 energy)
+
+    A tool that carries several verbs uses the first one its structure answers
+    to, so a brick digs a pit and breaks a mirror.
+    """
+    SHOVEL = 0
+    FLASHLIGHT = 1
+    SCREWDRIVER = 2
+    HAMMER = 3
+    BRICK = 4
+    MATCH = 5
+    GLOWSTICK = 6
+    PRY_BAR = 7
+    CHISEL = 8
+    GILDING_CLOTH = 9
+    WRECKING_BAR = 10
+    MULTI_TOOL = 11
+    DIRT = 12
+    DRILL = 13
+    PICKAXE = 14
+    SPARK = 15
+    VODKA = 16
+
+    NAMES: ClassVar[dict[int, str]] = {
+        SHOVEL: "Shovel", FLASHLIGHT: "Flashlight",
+        SCREWDRIVER: "Screwdriver", HAMMER: "Hammer",
+        BRICK: "Brick", MATCH: "Match",
+        GLOWSTICK: "Glowstick", PRY_BAR: "Pry Bar", CHISEL: "Chisel",
+        GILDING_CLOTH: "Gilding Cloth", WRECKING_BAR: "Wrecking Bar",
+        MULTI_TOOL: "Multi-Tool",
+        DIRT: "Dirt", DRILL: "Excavator", PICKAXE: "Pickaxe", SPARK: "Spark",
+        VODKA: "Vodka",
+    }
+    # The verbs each tool applies, in the order it tries them. The four starters
+    # carry one each; a brick carries two and uses whichever its structure
+    # answers to (so it digs a pit and breaks a mirror).
+    VERBS: ClassVar[dict[int, tuple]] = {
+        SHOVEL: (Verb.DIG,), FLASHLIGHT: (Verb.REVEAL,),
+        SCREWDRIVER: (Verb.FIX,), HAMMER: (Verb.BREAK,),
+        BRICK: (Verb.BREAK, Verb.DIG), MATCH: (Verb.REVEAL,),
+        # A glowstick is the free way into the REVEAL half (the free one-shot
+        # for the other two verbs), a pry bar is the permanent tool with two
+        # verbs, and a multi-tool answers every door there is -- once a run.
+        GLOWSTICK: (Verb.REVEAL,), PRY_BAR: (Verb.DIG, Verb.BREAK),
+        CHISEL: (Verb.FIX,), GILDING_CLOTH: (Verb.FIX, Verb.REVEAL),
+        WRECKING_BAR: (Verb.BREAK,),
+        MULTI_TOOL: (Verb.DIG, Verb.REVEAL, Verb.FIX, Verb.BREAK),
+        # A drill answers every door and pays in deck space (see MAKES); dirt
+        # has no verb at all, which is what "does nothing" means here.
+        DRILL: (Verb.BREAK, Verb.FIX, Verb.DIG, Verb.REVEAL),
+        DIRT: (),
+        PICKAXE: (Verb.DIG,),
+        SPARK: (Verb.REVEAL,),
+        VODKA: (),
+    }
+    # What one use spends of the run's energy (see MAX_ENERGY). The four starters
+    # cost 1; a brick is free, which is what makes a 0-energy opening possible.
+    ENERGY: ClassVar[dict[int, int]] = {
+        SHOVEL: 1, FLASHLIGHT: 1, SCREWDRIVER: 1, HAMMER: 1,
+        BRICK: 0, MATCH: 1,
+        # Breadth is what some of the bigger numbers buy: a tool with two verbs
+        # costs 2 of a run's 3. The multi-tool answers every door there is and is
+        # never spent, but it costs one (user request: "make multitool cost 1
+        # energy") -- what it charges for is the ONE opening it does a run, not
+        # the breadth it picks that opening from.
+        GLOWSTICK: 0, PRY_BAR: 2, CHISEL: 1, GILDING_CLOTH: 2,
+        WRECKING_BAR: 1, MULTI_TOOL: 1,
+        DIRT: 0, DRILL: 0, PICKAXE: 1, SPARK: 0, VODKA: 1,
+    }
+    # The tools that are DESTROYED by using them: the "consume" keyword.
+    #
+    # Only a FREE tool is ever spent (user request: "remove the 'consume'
+    # keyword from all tools with energy cost that is not equal to 0"): a brick,
+    # a glowstick and a spark cost no energy and go up in the opening, while a
+    # tool that charges energy -- the starters, the match, the pry bar, the
+    # chisel, the gilding cloth, the wrecking bar, the multi-tool, the pickaxe
+    # and the vodka -- is reusable. The two other free tools are permanent for
+    # their own reasons: a drill pays in deck space (see MAKES) and a lump of
+    # dirt cannot be used at all.
+    CONSUMES: ClassVar[tuple] = (BRICK, GLOWSTICK, SPARK)
+    # The tools that do NOT print which way they go.
+    #
+    # User request: "make some tools have neither the consume nor reusable
+    # keyword." An item's keywords ARE its rules (see Keyword), so the word is
+    # only worth printing where the player cannot already read the answer: these
+    # five say it in their own line instead — a brick and a glowstick "then it is
+    # used up", a spark burns out, and a match and a pry bar are "never used up"/
+    # "never spent" — so a "consume" or "reusable" chip would only repeat them.
+    # Their RULE is unchanged: the fate lives in the tables below, not in the
+    # word (see consumes / Game._use_up_tool), so a brick is still spent and a
+    # match still survives, whichever words it wears.
+    SILENT: ClassVar[tuple] = (BRICK, MATCH, GLOWSTICK, PRY_BAR, SPARK)
+    # ...and how many items one use draws for the player (0 for a tool that
+    # draws nothing): the match's "draw 1". A tool that is spent draws on its way
+    # out (the square it gave up takes the item); one that survives still draws,
+    # because the word is about USING it, not about being destroyed (see
+    # Game._use_up_tool).
+    DRAWS: ClassVar[dict[int, int]] = {MATCH: 1}
+    # The AMOUNT each tool carries (its magnitude, see items.ToolItem.amount and
+    # Game._item_magnitudes). A tool that only opens the door holds no number of
+    # its own (0); these two shape the REWARD, and their amount is how many
+    # steps of that shaping one use makes -- which is also what a golem folds
+    # when it combines two of them (see AMOUNT_EFFECT).
+    AMOUNTS: ClassVar[dict[int, float]] = {CHISEL: 1, GILDING_CLOTH: 1}
+    # What a tool's amount DOES to the opening it makes: the chisel pushes the
+    # reward's pack one SIZE up the ladder, the gilding cloth one QUALITY tier
+    # up. A tool with no entry only opens the door.
+    AMOUNT_EFFECT: ClassVar[dict[int, str]] = {
+        CHISEL: "pack_size", GILDING_CLOTH: "quality",
+    }
+    # The words the sidebar prints for what an amount means (see the Magnitude
+    # row in Game._describe_item): "1 pack size bigger a use". A door that holds
+    # a single item instead of a pack gets a COPY per step (see
+    # Game._structure_rewards), so the chisel's label says both.
+    AMOUNT_LABELS: ClassVar[dict[int, str]] = {
+        CHISEL: "pack size bigger (or a copy more) a use",
+        GILDING_CLOTH: "quality tier higher a use",
+    }
+    # The tools that take every structure standing NEXT TO the one they are used
+    # on with them: one swing, every neighbour that answers the verb.
+    SWEEPS: ClassVar[tuple] = (WRECKING_BAR,)
+    # What a tool LEAVES BEHIND in the player's DECK when it is used: the item
+    # it packs in ((kind, value), how many). A drill answers every door for no
+    # energy and pays in deck space; a pickaxe digs and strikes a spark.
+    MAKES: ClassVar[dict[int, tuple]] = {
+        DRILL: (("tool", DIRT), 1),
+        PICKAXE: (("tool", SPARK), 1),
+    }
+    # The modifiers an item of this kind is BORN with (see components.Modifier).
+    # A spark is TEMPORARY however it arrives -- struck by a pickaxe or dealt by
+    # a Tool Pack -- so the keyword on its tile is always true.
+    BORN_WITH: ClassVar[dict[int, tuple]] = {
+        SPARK: ((Modifier.TEMPORARY, 1),),
+    }
+    # The one tool that does not OPEN anything: it pours stacks of a modifier
+    # onto a CARD instead (see Ability.MODIFY / Game._apply_modifier_tool).
+    MODIFIES: ClassVar[dict[int, tuple]] = {
+        VODKA: (Modifier.FORGOTTEN, MAGNITUDES.VODKA_FORGOTTEN),
+    }
+    # The tools that are by-products rather than finds: they come out of another
+    # tool's MAKES, so a Tool Pack never deals them (dirt is junk).
+    BY_PRODUCTS: ClassVar[tuple] = (DIRT,)
+    DESCRIPTIONS: ClassVar[dict[int, str]] = {
+        SHOVEL: "Digs: use it on a structure to open it up.",
+        FLASHLIGHT: "Reveals: use it on a structure to show what it holds.",
+        SCREWDRIVER: "Fixes: use it on a structure to put it in order.",
+        HAMMER: "Breaks: use it on a structure to smash it open.",
+        BRICK: "Breaks or digs a structure for no energy, then it is used up.",
+        MATCH: "Reveals a structure and draws an item. It costs 1 energy, but it is never used up.",
+        GLOWSTICK: "Reveals a structure for no energy, then it is used up.",
+        PRY_BAR: "Digs or breaks a structure. It is never spent, but costs 2 energy.",
+        CHISEL: "Fixes a structure and grows its reward: a bigger pack, or an extra copy.",
+        GILDING_CLOTH: "Fixes or reveals a structure; the reward arrives a quality tier higher.",
+        WRECKING_BAR: "Breaks a structure and every structure next to it.",
+        MULTI_TOOL: "Answers every verb, so it opens any structure -- for 1 energy.",
+        DIRT: "Does nothing at all: a lump of dirt taking up room in your deck.",
+        DRILL: "Opens any structure for no energy, but packs a lump of Dirt into your deck.",
+        PICKAXE: "Digs a structure open and strikes a Spark into your deck.",
+        SPARK: "Reveals a structure for no energy and burns out. It is Temporary: gone after this run.",
+        VODKA: "Pours 3 stacks of forgotten into a card. It costs 1 energy, and the bottle lasts the run.",
+    }
+    COMMENTS: ClassVar[dict[int, str]] = {
+        SHOVEL: "Down we go.",
+        FLASHLIGHT: "A little light.",
+        SCREWDRIVER: "Tighten it up.",
+        HAMMER: "Everything looks like a nail.",
+        BRICK: "Good for one thing.",
+        MATCH: "Strike, and strike again.",
+        GLOWSTICK: "Snap and shine.",
+        PRY_BAR: "Leverage.",
+        CHISEL: "A little off the top.",
+        GILDING_CLOTH: "Make it shine.",
+        WRECKING_BAR: "Take the wall with it.",
+        MULTI_TOOL: "Everything, once.",
+        DIRT: "Just dirt.",
+        DRILL: "Loud, and it leaves a mess.",
+        PICKAXE: "Strike while the vein is open.",
+        SPARK: "One bright moment.",
+        VODKA: "You will not remember this.",
+    }
+    COLORS: ClassVar[dict[int, tuple]] = {
+        SHOVEL: (120, 95, 60),
+        FLASHLIGHT: (195, 180, 70),
+        SCREWDRIVER: (80, 120, 150),
+        HAMMER: (120, 80, 80),
+        BRICK: (150, 85, 65),
+        MATCH: (200, 120, 60),
+        GLOWSTICK: (150, 205, 120),
+        PRY_BAR: (140, 140, 160),
+        CHISEL: (110, 150, 150),
+        GILDING_CLOTH: (200, 170, 90),
+        WRECKING_BAR: (170, 90, 110),
+        MULTI_TOOL: (95, 115, 150),
+        DIRT: (110, 90, 70),
+        DRILL: (170, 140, 60),
+        PICKAXE: (120, 130, 145),
+        SPARK: (230, 210, 90),
+        VODKA: (150, 190, 210),
+    }
+    GLYPHS: ClassVar[dict[int, str]] = {
+        SHOVEL: "d", FLASHLIGHT: "r", SCREWDRIVER: "f", HAMMER: "b",
+        BRICK: "k", MATCH: "m",
+        GLOWSTICK: "g", PRY_BAR: "p", CHISEL: "c", GILDING_CLOTH: "l",
+        WRECKING_BAR: "w", MULTI_TOOL: "t",
+        DIRT: ".", DRILL: "E", PICKAXE: "i", SPARK: "*", VODKA: "v",
+    }
+    # What a tool is worth if it is sold, and what a TOOL pack prices its options
+    # at (see components.pack_base_price). A spent tool is cheap because it is
+    # good for one opening; one that survives costs what its permanence is worth.
+    PRICES: ClassVar[dict[int, int]] = {
+        SHOVEL: 0, FLASHLIGHT: 0, SCREWDRIVER: 0, HAMMER: 0, BRICK: 12,
+        MATCH: 14,
+        # What a Tool Pack prices these at: breadth and permanence cost.
+        GLOWSTICK: 10, PRY_BAR: 40, CHISEL: 24, GILDING_CLOTH: 34,
+        WRECKING_BAR: 22, MULTI_TOOL: 60,
+        # Dirt is junk and worth nothing; a spark is a free opening, so it is
+        # cheap; the two permanent tools cost what their breadth is worth.
+        DIRT: 0, DRILL: 36, PICKAXE: 28, SPARK: 8, VODKA: 26,
+    }
+    # The tools the player STARTS with. The rest are not starting kit: they come
+    # out of TOOL packs.
+    STARTERS: ClassVar[tuple] = (SHOVEL, FLASHLIGHT, SCREWDRIVER, HAMMER)
+    # The catalogue, in reading order: the four starters (one verb each), then
+    # the tools that are used up by using them, then the two the golem can fold
+    # (the amount tools).
+    ORDER: ClassVar[list[int]] = [
+        SHOVEL, FLASHLIGHT, SCREWDRIVER, HAMMER,
+        BRICK, MATCH, GLOWSTICK, WRECKING_BAR,
+        CHISEL, GILDING_CLOTH, PRY_BAR, MULTI_TOOL,
+        DRILL, PICKAXE, SPARK, VODKA, DIRT,
+    ]
+    # What a TOOL pack deals (see components.tool_pack_options): everything but
+    # the four starters, so every tool in the game is obtainable from one.
+    PACK_ORDER: ClassVar[tuple] = (BRICK, MATCH, GLOWSTICK, WRECKING_BAR,
+                                   CHISEL, GILDING_CLOTH, PRY_BAR,
+                                   MULTI_TOOL, DRILL, PICKAXE, SPARK, VODKA)
+
+    @classmethod
+    def name(cls, tool):
+        return cls.NAMES.get(tool, "Unknown tool")
+
+    @classmethod
+    def verbs(cls, tool):
+        """Every Verb this tool applies, in the order it tries them."""
+        return tuple(cls.VERBS.get(tool, (Verb.DIG,)))
+
+    @classmethod
+    def verb(cls, tool):
+        """The first Verb this tool applies, or None for one that has none.
+
+        A dirt has no verb at all (it "does nothing"), and a vodka does not OPEN
+        anything either -- it pours modifiers onto a card (see MODIFIES) -- so
+        neither has a first verb to name.
+        """
+        verbs = cls.verbs(tool)
+        return verbs[0] if verbs else None
+
+    @classmethod
+    def energy(cls, tool):
+        """What one use of the tool spends of the run's energy."""
+        return cls.ENERGY.get(tool, 1)
+
+    @classmethod
+    def consumes(cls, tool):
+        """True when the tool is DESTROYED by using it (the "consume" keyword).
+
+        Only a tool that costs no energy is spent (see CONSUMES): paying is what
+        keeps a tool in the player's hand.
+        """
+        return tool in cls.CONSUMES
+
+    @classmethod
+    def draws(cls, tool):
+        """How many items one use draws for the player afterwards (0 for none)."""
+        return cls.DRAWS.get(tool, 0)
+
+    @classmethod
+    def states_fate(cls, tool):
+        """True when the tool prints "consume" or "reusable" (see SILENT).
+
+        A tool whose own description already says whether it survives does not
+        repeat it as a chip (user request: "make some tools have neither the
+        consume nor reusable keyword"); the rule itself never depends on the
+        word — see consumes and Game._use_up_tool.
+        """
+        return tool not in cls.SILENT
+
+    @classmethod
+    def keywords(cls, tool):
+        """The tool's text, as keywords (see Keyword).
+
+        A tool that is DESTROYED by using it reads "consume", and one that
+        survives reads "reusable": a used card is discarded unless its keywords
+        say otherwise (see Game._discard_used_card), so the word is never a
+        decoration. Some tools print NEITHER (see SILENT) because their own line
+        already says it — a brick "is used up", a match is "never used up" — and
+        their fate is read from the table rather than from the word. Only the
+        free tools are spent (see CONSUMES), so a tool that charges energy is
+        reusable whether or not it says so. A tool with no verbs and nothing to
+        modify -- a lump of DIRT -- reads "unplayable", because that is exactly
+        what it does: nothing.
+        """
+        words = [Keyword.for_verb(verb) for verb in cls.verbs(tool)]
+        if not words and cls.modifies(tool) is None:
+            return (Keyword.UNPLAYABLE,)
+        if cls.states_fate(tool):
+            words.append(Keyword.CONSUME if cls.consumes(tool)
+                         else Keyword.REUSABLE)
+        if cls.draws(tool):
+            words.append(Keyword.DRAW)
+        return tuple(words)
+
+    @classmethod
+    def description(cls, tool):
+        return cls.DESCRIPTIONS.get(tool, "A tool.")
+
+    @classmethod
+    def comment(cls, tool):
+        return cls.COMMENTS.get(tool, "")
+
+    @classmethod
+    def amount(cls, tool):
+        """The AMOUNT (magnitude) a tool carries: how many steps its reward is
+        shaped by (see AMOUNT_EFFECT), 0 for a tool that only opens the door."""
+        return cls.AMOUNTS.get(tool, 0)
+
+    @classmethod
+    def amount_effect(cls, tool):
+        """What the tool's amount does to its reward ("pack_size"/"quality")."""
+        return cls.AMOUNT_EFFECT.get(tool)
+
+    @classmethod
+    def amount_label(cls, tool):
+        """What the number means, in the sidebar's words (0 has no label)."""
+        return cls.AMOUNT_LABELS.get(tool, "")
+
+    @classmethod
+    def sweeps(cls, tool):
+        """True when one use of the tool opens the structures NEXT to its target."""
+        return tool in cls.SWEEPS
+
+    @classmethod
+    def makes(cls, tool):
+        """What the tool leaves in the deck: ((kind, value), count), or None."""
+        return cls.MAKES.get(tool)
+
+    @classmethod
+    def born_with(cls, tool):
+        """The modifiers an item of this tool is made with (see BORN_WITH)."""
+        return cls.BORN_WITH.get(tool, ())
+
+    @classmethod
+    def modifies(cls, tool):
+        """The (modifier, stacks) this tool pours onto a card, or None."""
+        return cls.MODIFIES.get(tool)
+
+    @classmethod
+    def opens_structures(cls, tool):
+        """True when the tool is used on a STRUCTURE (every tool but dirt/vodka)."""
+        return bool(cls.verbs(tool))
+
+    @classmethod
+    def bigger_pack_size(cls, size, steps):
+        """A pack size ``steps`` rungs up the ladder, never past the biggest.
+
+        The chisel's payoff on a door that rolls its pack at random (see
+        Game._structure_rewards) comes out one size bigger per point of amount,
+        and a Normal pack pushed three rungs is a Mega one. A door that holds a
+        single item instead of a pack has no size to push, so the same steps come
+        out as that many extra copies of it.
+        """
+        order = list(Pack.SIZE_ORDER)
+        index = order.index(size) if size in order else 0
+        return order[max(0, min(len(order) - 1, index + int(steps)))]
+
+    @classmethod
+    def better_quality(cls, quality, steps):
+        """A tier ``steps`` rungs up the ladder, never past DIAMOND."""
+        for _ in range(max(0, int(steps))):
+            made = Quality.combines_into(quality)
+            if made is None:
+                break
+            quality = made
+        return quality
+
+    @classmethod
+    def for_verb(cls, verb):
+        """The STARTER tool that applies ``verb`` (one per verb, see VERBS)."""
+        for tool in cls.STARTERS:
+            if verb in cls.verbs(tool):
+                return tool
+        return None
+
+class Passive:
+    """An UNPLAYABLE item: it is never used, it just lies in the hand and pays.
+
+    User request: "add an item, 'concrete', that gives +30 chips at the start of
+    the run, and is passive." A passive has no ability at all (see
+    Game._use_ability), which is exactly what its one keyword says, and its
+    payoff is read once at the start of every run (see Game._apply_passive_items),
+    at the same moment the cards' start effects fire.
+    """
+    CONCRETE = 0
+
+    NAMES: ClassVar[dict[int, str]] = {CONCRETE: "Concrete"}
+    # The text is a template: a passive carries its own AMOUNT (see the amount
+    # classmethod below and items.PassiveItem.amount), so a Concrete a golem
+    # folded with another one really says "Adds 60 chips".
+    DESCRIPTIONS: ClassVar[dict[int, str]] = {
+        CONCRETE: ("Adds {amount:g} chips at the start of "
+                   "every run. It cannot be used."),
+    }
+    # The payoff each passive pays at the start of a run: (scorer, magnitude), in
+    # the same shape a whole card's row uses (see MAGNITUDES.CARD_RATIOS).
+    PAYOFFS: ClassVar[dict[int, tuple[int, float]]] = {
+        CONCRETE: (Scorer.CHIPS_ADD, MAGNITUDES.CONCRETE_CHIPS),
+    }
+    COMMENTS: ClassVar[dict[int, str]] = {CONCRETE: "Set in stone."}
+    PRICES: ClassVar[dict[int, int]] = {CONCRETE: 16}
+    COLORS: ClassVar[dict[int, tuple]] = {CONCRETE: (150, 150, 145)}
+    GLYPHS: ClassVar[dict[int, str]] = {CONCRETE: "c"}
+    ORDER: ClassVar[list[int]] = [CONCRETE]
+
+    @classmethod
+    def name(cls, passive):
+        return cls.NAMES.get(passive, "Unknown item")
+
+    @classmethod
+    def description(cls, passive, amount=None):
+        """What the passive does, at the magnitude it actually carries.
+
+        A passive has an amount like every other item (Concrete's 30 chips), so
+        a combined one describes the number it really pays rather than the
+        table's average.
+        """
+        if amount is None:
+            amount = cls.amount(passive)
+        return cls.DESCRIPTIONS.get(passive, "An item.").format(amount=amount)
+
+    @classmethod
+    def comment(cls, passive):
+        return cls.COMMENTS.get(passive, "")
+
+    @classmethod
+    def payoff(cls, passive):
+        """The (scorer, magnitude) a passive pays at the start of every run."""
+        return cls.PAYOFFS.get(passive, (Scorer.NONE, 0))
+
+    @classmethod
+    def amount(cls, passive):
+        """The AMOUNT (magnitude) a passive carries: its payoff's number.
+
+        Every item in the game carries one (see items.PassiveItem.amount), so
+        Concrete's is MAGNITUDES.CONCRETE_CHIPS -- 30 chips -- and a golem that
+        folds two of them together leaves a Concrete of 60.
+        """
+        return cls.PAYOFFS.get(passive, (Scorer.NONE, 0))[1]
+
+    @classmethod
+    def keywords(cls, passive):
+        """A passive item's whole text is one word: it cannot be used."""
+        return (Keyword.UNPLAYABLE,)
+
+
+def tool_pack_options():
+    """The (kind, value) items a TOOL pack offers: the one-shots and the passives."""
+    return ([("tool", value) for value in Tool.PACK_ORDER]
+            + [("passive", value) for value in Passive.ORDER])
+
+
+class Keyword:
+    """The single words an item's text is made of.
+
+    User request: "add terminology for items. just include a single word that
+    means something more specific." Every word is one rule, so an item's keywords
+    ARE what it does and the player only has to learn a handful of them:
+
+        dig, reveal, fix, break  -- which verb opens a structure (see Verb)
+        consume                  -- the item is destroyed when it is used
+        reusable                 -- using it does NOT discard it (see below)
+        draw N                   -- using it draws N items
+        unplayable               -- it cannot be used: it acts on its own
+
+    Every CARD is written with these words now (user request: "make all cards
+    homogenous, and treat them the same way"). The three kinds of card in the
+    Cards family — a whole card, an action and a tool — differ in which words
+    they carry, not in what the words mean:
+
+    * a WHOLE CARD is unplayable: it is never used, it pays on its own (Joker,
+      Explorer, Inferno, ... just as a passive item does);
+    * an ACTION is consumed by being used, so it says "consume" (or "reusable"
+      when a modifier says otherwise);
+    * a TOOL carries its verbs, then which way it goes, and often "draw".
+
+    CONSUME and REUSABLE are opposites, so an item that is used is one or the
+    other: a used card is DISCARDED unless its keywords say "reusable" (user
+    request: "when a card is used, discard it unless it has the keyword
+    reusable" — see Game._discard_used_card). Any item can be made reusable with
+    the modifier of the same name (see Modifier.REUSABLE), which prints the word
+    here.
+
+    Items never spell these rules out a second time: a tool's, a structure's, a
+    passive item's, a whole card's and an action's keywords all come from here
+    (see Keyword.of), which is the one place the vocabulary lives.
+    """
+    # The four verbs share the Verb table's own words, so a verb and its keyword
+    # can never drift apart.
+    DIG = 0
+    REVEAL = 1
+    FIX = 2
+    BREAK = 3
+    CONSUME = 4
+    DRAW = 5
+    UNPLAYABLE = 6
+    TEMPORARY = 7
+    REUSABLE = 8
+
+    NAMES: ClassVar[dict[int, str]] = {
+        DIG: "dig", REVEAL: "reveal", FIX: "fix", BREAK: "break",
+        CONSUME: "consume", DRAW: "draw", UNPLAYABLE: "unplayable",
+        TEMPORARY: "temporary", REUSABLE: "reusable",
+    }
+    DESCRIPTIONS: ClassVar[dict[int, str]] = {
+        DIG: "Opens a structure by digging it up",
+        REVEAL: "Opens a structure by showing what is inside it",
+        FIX: "Opens a structure by putting it in order",
+        BREAK: "Opens a structure by smashing it open",
+        CONSUME: "Destroyed when it is used",
+        DRAW: "Using it draws this many items",
+        UNPLAYABLE: ("Cannot be used: it acts on its own, without being played "
+                     "(a whole card, or a passive item)"),
+        TEMPORARY: "Destroyed at the end of the run it was made for",
+        REUSABLE: "Using it does not discard it: it stays in your hand",
+    }
+    # The keyword each Verb is written with.
+    VERB_KEYWORDS: ClassVar[dict[int, int]] = {
+        Verb.DIG: DIG, Verb.REVEAL: REVEAL, Verb.FIX: FIX, Verb.BREAK: BREAK,
+    }
+    ORDER: ClassVar[list[int]] = [DIG, REVEAL, FIX, BREAK, CONSUME, DRAW,
+                                  UNPLAYABLE, TEMPORARY, REUSABLE]
+
+    @classmethod
+    def for_verb(cls, verb):
+        """The keyword a Verb is written with."""
+        return cls.VERB_KEYWORDS.get(verb, cls.DIG)
+
+    @classmethod
+    def name(cls, keyword):
+        return cls.NAMES.get(keyword, "")
+
+    @classmethod
+    def description(cls, keyword):
+        return cls.DESCRIPTIONS.get(keyword, "")
+
+    @classmethod
+    def text(cls, keywords, counts=None):
+        """The keywords as one line: "break, dig, consume" (or "" for none).
+
+        ``counts`` fills in the number a counted keyword needs, so a match reads
+        "reveal, consume, draw 1".
+        """
+        counts = counts or {}
+        words = []
+        for keyword in keywords:
+            name = cls.name(keyword)
+            if keyword == cls.DRAW and counts.get(keyword):
+                name = f"{name} {counts[keyword]:g}"
+            if name:
+                words.append(name)
+        return ", ".join(words)
+
+    @classmethod
+    def tokens(cls, item):
+        """An item's keywords as (keyword, word) pairs, in Keyword.ORDER.
+
+        The one place the WORDS are built, so the chips the info box draws and
+        the one line an item's tile prints can never drift apart: ``word`` is the
+        keyword's name, with the item's own number after a counted one ("draw 1").
+        """
+        counts = {}
+        if getattr(item, "kind", None) == "tool" and Tool.draws(item.value):
+            counts[cls.DRAW] = Tool.draws(item.value)
+        pairs = []
+        for keyword in cls.of(item):
+            name = cls.name(keyword)
+            if keyword == cls.DRAW and counts.get(keyword):
+                name = f"{name} {counts[keyword]:g}"
+            if name:
+                pairs.append((keyword, name))
+        return tuple(pairs)
+
+    @classmethod
+    def line(cls, item):
+        """An item's keywords as the one line the sidebar shows.
+
+        The words come from Keyword.tokens and the numbers from the item itself,
+        so a match reads "reveal, consume, draw 1" and a brick "break, dig,
+        consume": the same rules, in the same words, wherever they are shown.
+        """
+        return ", ".join(word for _keyword, word in cls.tokens(item))
+
+    @classmethod
+    def of(cls, item):
+        """The keywords an item is described with, in Keyword.ORDER.
+
+        A tool reads its verbs, whether it is consumed or reusable, and what it
+        draws; a passive item and a WHOLE CARD read "unplayable" (neither is ever
+        used: both pay on their own); an ACTION reads "consume", because using
+        one destroys it; a structure reads the verbs it answers to. User request:
+        "make all cards homogenous, and treat them the same way" — a whole card
+        says "unplayable" and an action says "consume" because that is how each
+        one behaves, rather than leaving the kind's name to imply it.
+        """
+        kind = getattr(item, "kind", None)
+        if kind == "tool":
+            words = list(Tool.keywords(item.value))
+        elif kind == "passive":
+            words = list(Passive.keywords(item.value))
+        elif kind == "structure":
+            words = [cls.for_verb(verb) for verb in Structure.verbs(item.value)]
+        elif kind == "card":
+            # A whole card is never played: it pays at the start or the end of a
+            # run (or when its trigger happens) simply by being owned, exactly
+            # as a passive item does.
+            words = [cls.UNPLAYABLE]
+        elif kind == "action":
+            # Using an action destroys it — that IS what "consume" means, and it
+            # is the word the card now wears instead of the kind implying it.
+            words = [cls.CONSUME]
+        else:
+            words = []
+        # A modifier can ALSO be a word on the tile: TEMPORARY is one (user
+        # request: "the keyword 'temporary' means it will be destroyed next
+        # round"), and so is REUSABLE -- an item marked reusable says so
+        # wherever it is shown (see Modifier.REUSABLE). The words keep the
+        # order the item's own table gave them (a brick reads "break, dig").
+        if Modifier.has(item, Modifier.TEMPORARY) and cls.TEMPORARY not in words:
+            words.append(cls.TEMPORARY)
+        if Modifier.has(item, Modifier.REUSABLE) and cls.REUSABLE not in words:
+            words.append(cls.REUSABLE)
+        # ...and the two are opposites: an item that is not thrown away when it
+        # is used says "reusable", not "consume", whatever its table says.
+        if cls.REUSABLE in words and cls.CONSUME in words:
+            words = [word for word in words if word != cls.CONSUME]
+        return tuple(words)
+
+    @classmethod
+    def has(cls, item, keyword):
+        """True when ``item`` carries ``keyword`` (see Keyword.of).
+
+        This is the question the game asks about a rule: an item is DISCARDED
+        when it is used unless Keyword.has(item, Keyword.REUSABLE) (see
+        Game._discard_used_card), so the word and the rule can never disagree.
+        """
+        return keyword in cls.of(item)
+
+
+# The label the info box gives an item's keyword row. Its words are drawn as
+# CHIPS that the player hovers for each rule (see ui.draw_item_info), so the
+# label is spelled once here and both the describing and the drawing read it.
+KEYWORD_ROW_LABEL = "Keywords"
+
+
+
 class Component:
     """A purchasable building piece: a shape, an effect, a scorer, or a condition.
 
@@ -2468,14 +5358,19 @@ class Component:
     # group is not a purchasable component (see the MATCH GROUPS section).
     # CONDITION = "condition"
 
-    def __init__(self, kind, value, amount=0, price=0, name="", col=0, row=0):
+    def __init__(self, kind, value, amount=0, price=0, name="", col=0, row=0,
+                 quality=Quality.NORMAL):
         self.kind = kind
         self.value = value
         self.amount = amount
         self.price = price
         self.name = name
-        self.col = col
+        self.col = col  # the SHOP cell the offer is drawn in (never a board cell)
         self.row = row
+        self.board_cell = None  # the board square the owned component lies on
+        # The tier a golem left it at (see Quality): a component a golem has
+        # combined wears its word in its name and its colour on its tile.
+        self.quality = quality
 
     @property
     def shape(self):
@@ -2507,29 +5402,35 @@ class Component:
         return self.amount or Effect.MAGNITUDE.get(self.value, 0)
 
     @classmethod
-    def shape_component(cls, value, price=None, name="", col=0, row=0):
+    def shape_component(cls, value, price=None, name="", col=0, row=0,
+                        quality=Quality.NORMAL):
         if price is None:
             price = COMPONENT_PRICES.get((cls.SHAPE, value), 0)
-        return cls(cls.SHAPE, value, price=price, name=name or Shape.name(value), col=col, row=row)
+        return cls(cls.SHAPE, value, price=price, name=name or Shape.name(value),
+                   col=col, row=row, quality=quality)
 
     @classmethod
-    def effect_component(cls, value, price=None, name="", col=0, row=0, magnitude=None):
+    def effect_component(cls, value, price=None, name="", col=0, row=0, magnitude=None,
+                         quality=Quality.NORMAL):
         """An effect piece. ``magnitude`` is its own rolled strength, which the
         piece CARRIES (its payoff and its description) but never pays for: the
         piece costs the catalog price however strongly it rolled."""
         if price is None:
             price = effect_component_price(value)
         return cls(cls.EFFECT, value, amount=magnitude or 0, price=price,
-                   name=name or Effect.name(value), col=col, row=row)
+                   name=name or Effect.name(value), col=col, row=row,
+                   quality=quality)
 
     @classmethod
-    def scorer_component(cls, value, amount=0, price=None, name="", col=0, row=0):
+    def scorer_component(cls, value, amount=0, price=None, name="", col=0, row=0,
+                         quality=Quality.NORMAL):
         """A scorer piece. ``amount`` is its own rolled magnitude: it sets the
         piece's payoff, but never its price (see scorer_component_price)."""
         if price is None:
             price = scorer_component_price(value)
         return cls(cls.SCORER, value, amount=amount, price=price,
-                   name=name or Scorer.name(value), col=col, row=row)
+                   name=name or Scorer.name(value), col=col, row=row,
+                   quality=quality)
 
     # COMMENTED OUT with the conditions: the condition component (the trigger
     # half a player bought and paired with a scorer in the card builder).
@@ -2539,6 +5440,160 @@ class Component:
     #     if price is None:
     #         price = COMPONENT_PRICES.get((cls.CONDITION, value), 0)
     #     return cls(cls.CONDITION, value, price=price, name=name or condition_name(value), col=col, row=row)
+
+
+class Group:
+    """The FAMILY an item belongs to, and what that family is for.
+
+    User request: "sort all items into groups, and show it in their description
+    what group they are in." Every item the game can show belongs to exactly one
+    group, DERIVED from what it is (Group.of — the same rule Keyword.of and
+    Quality.of use), so an item can never be made in a group nobody can read,
+    and its description says in one line what the group is for.
+
+    User request: "join together cards, tools, and actions into one group called
+    'cards'." A card, an action and a tool are one family (CARDS): they are the
+    things the player KEEPS and plays, differing only in what holding one does —
+    a card pays every run, an action fires once, a tool opens a structure.
+
+    The group also sorts items: Group.ORDER is the reading order the deck's
+    overlay lists a collection in (see Game.deck_overlay_items), so the deck
+    reads by family — the block parts first, because they are what a hand is
+    built from — rather than in the order things were bought.
+
+    The kinds that are not the player's have groups of their own: a level's FOE
+    and its PROPs (the sidebar describes them too, and what they are is the most
+    useful thing to say about them) and a TRIAL, which is a way to play a run
+    rather than an item — its group is what the collection's cells print on those
+    entries, so every cell of the codex says what it is looking at.
+    """
+    BLOCK = 0
+    PART = 1
+    CARDS = 2
+    STRUCTURE = 3
+    PACK = 4
+    PASSIVE = 5
+    TOKEN = 6
+    RESOURCE = 7
+    FOE = 8
+    PROP = 9
+    TRIAL = 10
+
+    NAMES: ClassVar[dict[int, str]] = {
+        BLOCK: "Block", PART: "Part", CARDS: "Cards",
+        STRUCTURE: "Structure", PACK: "Pack",
+        PASSIVE: "Passive", TOKEN: "Token", RESOURCE: "Resource",
+        FOE: "Foe", PROP: "Prop", TRIAL: "Trial",
+    }
+    # What each family is, in the one line its items' descriptions print.
+    DESCRIPTIONS: ClassVar[dict[int, str]] = {
+        BLOCK: ("A square of board the marble bounces off and scores on: one "
+                "shape, its effects and its scorer."),
+        PART: ("A piece of a block — a shape, an effect or a scorer — laid out "
+               "with the others and assembled into a block with S."),
+        CARDS: ("Something you keep and play: it pays on its own, or is used "
+                "once and spent, or opens a structure it is aimed at "
+                "(the keywords say which)."),
+        STRUCTURE: ("Scenery a tool opens into a card or a pack. It costs "
+                    "nothing and is spent when it opens."),
+        PACK: ("A bundle of offers: press S to deal its options and keep the "
+               "ones you choose. A marble is what a marble pack hands over, and "
+               "it waits in the top bar's tray until it is rolled."),
+        PASSIVE: ("Unplayable: it pays at the start of a run simply by being "
+                  "owned."),
+        TOKEN: ("A kept block: its scorer fires every run on its own, without a "
+                "marble ever touching it."),
+        RESOURCE: ("Points of one scorer, banked at once instead of kept as an "
+                   "item."),
+        FOE: ("The level's enemy: it fights back instead of scoring, and a "
+              "marble's hit deals its chips x mult as damage."),
+        PROP: ("The level's own furniture: it is part of the course and can "
+               "never be taken up, sold or upgraded."),
+        TRIAL: ("A way to play a run: it changes the rules for the run you "
+                "play under it, and is beaten by finishing one."),
+    }
+    # Which item KIND makes up each group (see Component.SHAPE / _item_name). A
+    # board block has no `kind` of its own; Group.of reads it as a "block".
+    KINDS: ClassVar[dict[int, tuple]] = {
+        BLOCK: ("block",),
+        PART: (Component.SHAPE, Component.EFFECT, Component.SCORER),
+        CARDS: ("card", "action", "tool"),
+        STRUCTURE: ("structure",),
+        PACK: ("pack", "marble"),
+        PASSIVE: ("passive",),
+        TOKEN: ("token",),
+        RESOURCE: ("resource",),
+        TRIAL: ("trial",),
+    }
+    # The colour a group's badge wears in an item's description (see
+    # ui._draw_group_badge): one hue per family, so the group is recognisable
+    # before a word of it is read. The whole CARDS family shares one hue, since
+    # it is one family now.
+    COLORS: ClassVar[dict[int, tuple]] = {
+        BLOCK: (124, 172, 232),      # board blue
+        PART: (146, 200, 116),       # the pieces a block is built from
+        CARDS: (214, 138, 208),      # what you keep and play
+        STRUCTURE: (170, 148, 126),  # scenery and clay
+        PACK: (198, 198, 118),       # a bundle
+        PASSIVE: (152, 152, 152),    # it just lies there
+        TOKEN: (186, 158, 238),      # a kept block
+        RESOURCE: (118, 190, 220),   # banked points
+        FOE: (224, 96, 96),          # the level's enemy
+        PROP: (146, 134, 122),       # the level's furniture
+        TRIAL: (238, 168, 96),       # a way to play a run
+    }
+    ORDER: ClassVar[list[int]] = [BLOCK, PART, CARDS, STRUCTURE, PACK, PASSIVE,
+                                  TOKEN, RESOURCE, FOE, PROP, TRIAL]
+
+    @classmethod
+    def name(cls, group):
+        return cls.NAMES.get(group, "Item")
+
+    @classmethod
+    def description(cls, group):
+        return cls.DESCRIPTIONS.get(group, "")
+
+    @classmethod
+    def color(cls, group):
+        """The colour this group's badge wears (see ui._draw_group_badge)."""
+        return cls.COLORS.get(group, (200, 200, 200))
+
+    @classmethod
+    def of_kind(cls, kind):
+        """The group a bare item KIND belongs to, or None (see Group.KINDS)."""
+        for group, kinds in cls.KINDS.items():
+            if kind in kinds:
+                return group
+        return None
+
+    @classmethod
+    def of(cls, item):
+        """The group an item is in, or None for something that is not an item.
+
+        The level's own things say so first (an enemy is a Foe and its furniture
+        a Prop, whatever they are built from), then the item's own kind decides.
+        A Block standing on the board carries no kind, so it reads as a block;
+        the top bar's readouts (Cash, Energy) are not items at all and have no
+        group.
+        """
+        if item is None:
+            return None
+        if getattr(item, "is_enemy", False):
+            return cls.FOE
+        if getattr(item, "is_level_prop", False):
+            return cls.PROP
+        kind = getattr(item, "kind", None)
+        if kind is None and hasattr(item, "rect"):
+            kind = "block"
+        return cls.of_kind(kind)
+
+    @classmethod
+    def rank(cls, group):
+        """Where a group sorts (the index of its row in Group.ORDER)."""
+        try:
+            return cls.ORDER.index(group)
+        except ValueError:
+            return len(cls.ORDER)
 
 
 # Fixed price for every component type. A block's price is 90% of the sum of
@@ -2565,49 +5620,51 @@ COMPONENT_PRICES = {
     (Component.SHAPE, Shape.SAWTOOTH): 11,
     # COMMENTED OUT with the shape itself: (Component.SHAPE, Shape.CRADLE): 11,
     (Component.SHAPE, Shape.BUMP): 9,
-    (Component.SHAPE, Shape.KEY): 8,
-    (Component.SHAPE, Shape.LOCK): 10,
+    # A Key/Lock pair is bought as one offer that hands over both halves (see
+    # Game._buy_shop_item / _keep_pack_block), so its shape price is what the
+    # pair costs: 6x the old $8/$10 (user request: "make locks and keys each
+    # cost 6x more"). A block is priced at 75% of its parts, so a bare Key block
+    # goes $10 -> $40 and a bare Lock block $12 -> $49.
+    (Component.SHAPE, Shape.KEY): 48,
+    (Component.SHAPE, Shape.LOCK): 60,
     (Component.EFFECT, Effect.NONE): 6,
-    # Every effect the shop SELLS is HALVED from the prices above (rounded
-    # down): a block is mostly its effect, and the effect is what makes it worth
-    # building, so this row is what an effect-heavy build actually pays for.
-    # Everything priced FROM this table follows, because none of it keeps a
-    # table of its own — a block carrying an effect (see block_price_for), and
-    # the pack bases averaged out of these very prices, the effect pack included
-    # (see pack_base_price / _drawn_average). Rarity follows too: an offer's
-    # weight is 1/price (see main.component_weight), so every effect is commoner
-    # now. Effect.NONE is deliberately NOT halved (it is the empty-slot row a
-    # plain wall or a role block pays for, not an effect the game sells; halving
-    # it would shave $2 off every one of those).
-    (Component.EFFECT, Effect.BOUNCY): 14,
-    (Component.EFFECT, Effect.ACCELERATOR): 12,
-    (Component.EFFECT, Effect.PISTON): 18,
-    (Component.EFFECT, Effect.GRAVITY): 10,
-    (Component.EFFECT, Effect.BLACK_HOLE): 11,
-    (Component.EFFECT, Effect.PORTAL): 15,
-    (Component.EFFECT, Effect.ROTATE): 8,
-    (Component.EFFECT, Effect.SLIPPERY): 6,
-    (Component.EFFECT, Effect.FRAGILE): 10,
-    (Component.EFFECT, Effect.GROWING): 12,
-    (Component.EFFECT, Effect.SHRINKING): 12,
-    (Component.EFFECT, Effect.STICKY): 11,
-    (Component.EFFECT, Effect.REPULSOR): 11,
-    (Component.EFFECT, Effect.CONVEYOR): 10,
-    (Component.EFFECT, Effect.ZIPPER): 11,
-    (Component.EFFECT, Effect.PHASE): 13,
-    (Component.EFFECT, Effect.SPLITTER): 62,
+    (Component.EFFECT, Effect.BOUNCY): 28,
+    (Component.EFFECT, Effect.ACCELERATOR): 25,
+    (Component.EFFECT, Effect.PISTON): 36,
+    (Component.EFFECT, Effect.GRAVITY): 20,
+    (Component.EFFECT, Effect.BLACK_HOLE): 23,
+    (Component.EFFECT, Effect.PORTAL): 31,
+    (Component.EFFECT, Effect.ROTATE): 16,
+    (Component.EFFECT, Effect.SLIPPERY): 12,
+    (Component.EFFECT, Effect.FRAGILE): 20,
+    (Component.EFFECT, Effect.GROWING): 24,
+    (Component.EFFECT, Effect.SHRINKING): 24,
+    (Component.EFFECT, Effect.STICKY): 22,
+    (Component.EFFECT, Effect.REPULSOR): 23,
+    (Component.EFFECT, Effect.CONVEYOR): 20,
+    (Component.EFFECT, Effect.ZIPPER): 22,
+    (Component.EFFECT, Effect.PHASE): 26,
+    (Component.EFFECT, Effect.SPLITTER): 124,
     # The gondola is a moving platform: dearer than a static wall effect (it
     # patrols a whole lane and can carry a marble with it), but nowhere near
     # the splitter's "another marble" price.
-    (Component.EFFECT, Effect.GONDOLA): 23,
+    (Component.EFFECT, Effect.GONDOLA): 46,
+    # Wasteful does nothing to the marble: it is a build-phase ability, worth
+    # about an ordinary wall effect.
+    (Component.EFFECT, Effect.WASTEFUL): 30,
+    # Mime copies a block on the collision AND a tool on the use, so it does two
+    # things rather than one and costs a little more than Wasteful: $42 puts it in
+    # the Rare band (see Rarity.BANDS) and makes it come up less often than the
+    # common effects.
+    (Component.EFFECT, Effect.MIME): 42,
     (Component.SCORER, Scorer.NONE): 6,
     (Component.SCORER, Scorer.CHIPS_ADD): 12,
     (Component.SCORER, Scorer.MULT_ADD): 17,
     (Component.SCORER, Scorer.MULT_MUL): 25,
     # The run roles are real goods: the shop sells each as a plain Rect block,
     # so these prices set that block's price (75% of shape + effects + scorer)
-    # and its rarity (weight = 1/price): a Start block costs $109 and a Finish
-    # block $53, and the Start role is the rarer of the two.
+    # and its tier: a Start block costs $109 and a Finish
+    # block $53, and both are Legendary, so they come up least of any part.
     (Component.SCORER, Scorer.START): 140,
     (Component.SCORER, Scorer.FINISH): 65,
     (Component.SCORER, Scorer.QUICK): 16,
@@ -2639,6 +5696,7 @@ COMPONENT_PRICES = {
     (Component.SCORER, Scorer.COLOSSUS): 26,
     (Component.SCORER, Scorer.UNDERTAKER): 26,
     (Component.SCORER, Scorer.DEBT): 24,
+    (Component.SCORER, Scorer.PACKED): 24,
     # COMMENTED OUT with the conditions: the condition component prices, which
     # were also the collision conditions' rarity axis. A match group is not a
     # component and is priced by match_group_price instead.
@@ -2714,8 +5772,8 @@ def effect_component_price(effect):
     return COMPONENT_PRICES.get((Component.EFFECT, effect), 0)
 
 
-def block_price_for(shape, effects, scorer, part_price=None):
-    """A block's price is 75% of the sum of its parts' prices.
+def block_price_for(shape, effects, scorer):
+    """A block's price is 75% of the sum of its parts' CATALOG prices.
 
     Deliberately blind to the rolled magnitudes: two blocks built from the same
     shape, effects and scorer cost the same whether the scorer rolled 6 chips
@@ -2723,22 +5781,10 @@ def block_price_for(shape, effects, scorer, part_price=None):
     buy and the roll on the shelf is free upside (see scorer_component_price).
     A plain shape/scorer lookup still prices the bare block, and the free
     defaults (Rect shape, no effect, no scorer) add nothing.
-
-    ``part_price`` is HOW a part is priced. It defaults to the catalogue row, a
-    fixed number — what a pack's bases average (see pack_base_price) and what a
-    block offer's own stamp is built from. A game passes its own lookup to price
-    a block from what its parts cost RIGHT NOW (see Game._part_price_now), which
-    is what makes a block follow the parts it is made of: buying a Black Hole
-    effect raises the price of every block carrying one, and buying a block —
-    which counts each of its parts, see Game._record_component_purchases —
-    raises the price of those parts and of every other block sharing them.
     """
-    if part_price is None:
-        def part_price(kind, value):
-            return COMPONENT_PRICES.get((kind, value), 0)
-    total = (part_price(Component.SHAPE, shape)
-             + sum(part_price(Component.EFFECT, effect) for effect in effects)
-             + part_price(Component.SCORER, scorer))
+    total = (COMPONENT_PRICES.get((Component.SHAPE, shape), 0)
+             + sum(effect_component_price(e) for e in effects)
+             + scorer_component_price(scorer))
     return int(total * 0.75)
 
 
@@ -2750,18 +5796,21 @@ def block_price_for(shape, effects, scorer, part_price=None):
 # every pack that deals it, and no pack can drift out of step with the shop it
 # sits in.
 #
-# "Worth" means what a DRAW of that pool is worth, not the plain average: the
-# shop weights an offer by 1/price (see main.component_weight — dearer items
-# are rarer), so an expensive outlier takes up far less of the pool than it
-# would by count. The expected price of a drawn item is therefore the HARMONIC
-# mean of the pool's prices, which is what keeps one $124 Splitter from pricing
-# every effect pack at Splitter money.
+# "Worth" means what a DRAW from that pool is worth, not the plain average: an
+# option is weighted by its tier's rarity (see main.rarity_weighted_choice), so a
+# $60 Legendary counts 0.2 against a $12 Common's 1.0 and an expensive outlier
+# takes up far less of the pool than it would by count. A ready-made BLOCK is the
+# same: its shape, its scorer and its effects are each drawn by tier too (see
+# main.component_weight / effect_sample), so every part of it is priced the same
+# way the draw hands it over.
 def _drawn_average(prices):
-    """The average price of an item drawn the way the shop draws it (see above)."""
+    """The average price of an item a pack deals (see above)."""
     prices = [price for price in prices if price > 0]
     if not prices:
         return 0.0
-    return len(prices) / sum(1.0 / price for price in prices)
+    weights = [Rarity.weight(Rarity.from_price(price)) for price in prices]
+    return (sum(price * weight for price, weight in zip(prices, weights))
+            / sum(weights))
 
 
 def _flat_average(prices):
@@ -2809,39 +5858,36 @@ def card_pool_prices():
 
 
 def average_card_price():
-    """What one shop card offer is worth, tier odds and all.
+    """What one packed card is worth, rarity weights and all.
 
-    The shop draws the TIER first, by Rarity.WEIGHTS, and the card flat inside
-    the drawn tier (see main.random_card_option_value), so the expected price is
-    the tier-weighted average of each tier's own average — NOT the plain average
-    over every card, which would count the 26 Common match groups 26 times over.
+    A pack weights every card by its OWN tier (see main.rarity_weighted_choice),
+    so the expected price is the weighted mean over the pool's entries — one term
+    per entry, each carrying its tier's weight — rather than the plain average
+    over every card, which would count the 26 Common match groups 26 times over
+    at full price.
     """
     entries = card_pool_prices()
     if not entries:
         return 0.0
-    # The tier weights are RELATIVE to each other, so the divisor is the sum of
-    # the TIERS' weights — one term each, however many cards carry the tier.
-    total_weight = sum(Rarity.weight(tier) for tier in Rarity.ORDER) or 1.0
-    total = 0.0
-    for tier in Rarity.ORDER:
-        prices = [price for price, rarity in entries if rarity == tier]
-        total += Rarity.weight(tier) * _flat_average(prices)
+    total_weight = sum(Rarity.weight(rarity) for _price, rarity in entries) or 1.0
+    total = sum(Rarity.weight(rarity) * price
+                for price, rarity in entries if price > 0)
     return total / total_weight
 
 
 def pack_base_price(pack_type):
     """The average value of ONE option of a pack of this type.
 
-    * a shape/effect/scorer pack deals that pool, drawn as the shop draws it
-      (by price, so the pool's expected price is its HARMONIC mean — see
-      _drawn_average);
+    * a shape/effect/scorer pack deals that pool, weighted by rarity;
     * a PART pack draws its kind evenly, so it is worth the mean of the three;
     * a BLOCK pack deals ready-made blocks, whose price is 75% of the sum of
       their parts (see block_price_for): one shape, one scorer and the average
-      1.5 effects a random block rolls (see main.random_effect_count), each of
-      those drawn by price like the parts of any other offer;
-    * a CARD pack deals shop card offers (see average_card_price);
-    * an ACTION pack deals actions, drawn by price like everything else;
+      1.5 effects a random block rolls (see main.random_effect_count) — and every
+      part is drawn by RARITY, so each is priced at the tier-weighted average
+      (see _drawn_average);
+    * a CARD pack deals cards, weighted by rarity (see average_card_price);
+    * an ACTION pack deals actions weighted by rarity;
+    * a TOOL pack deals tools and passives weighted by rarity;
     * a RESOURCE pack deals resource points, each worth RESOURCE_PACK_FACTOR
       times what a trigger banks: the average option is worth that many points
       times the price of ONE conversion (a card, a block or an action — the
@@ -2867,12 +5913,16 @@ def pack_base_price(pack_type):
         return average_card_price()
     if pack_type == Pack.ACTION:
         return _drawn_average(list(Action.PRICES.values()))
+    if pack_type == Pack.TOOL:
+        return _drawn_average([Tool.PRICES[value] for value in Tool.PACK_ORDER]
+                              + [Passive.PRICES[value]
+                                 for value in Passive.ORDER])
     if pack_type == Pack.RESOURCE:
         scorers = list(Scorer.RESOURCE_RATE)
-        points = _flat_average([RESOURCE_PACK_FACTOR
-                                * resource_points_for(scorer,
-                                                      Scorer.DEFAULT_AMOUNT.get(scorer, 0))
-                                for scorer in scorers])
+        points = _drawn_average([RESOURCE_PACK_FACTOR
+                                 * resource_points_for(scorer,
+                                                       Scorer.DEFAULT_AMOUNT.get(scorer, 0))
+                                 for scorer in scorers])
         conversion = _flat_average([pack_base_price(Pack.CARD),
                                     pack_base_price(Pack.BLOCK),
                                     pack_base_price(Pack.ACTION)])
@@ -2883,12 +5933,8 @@ def pack_base_price(pack_type):
     return 0.0
 
 
-# Every pack except the SHAPE pack is half its catalogue price (user request:
-# "Make all packs other than shape packs 50% cheaper"). The discount is applied
-# ONCE, at the very end of pack_price, and deliberately NOT inside
-# pack_base_price: the bases compose each other (a part pack is the mean of the
-# shape, effect and scorer bases, and a random pack averages all of them), so
-# discounting a base would discount everything built on it a second time.
+# What a pack of any type OTHER than a shape pack multiplies its price by: the
+# shape pack is the one type sold at what its options are worth (see pack_price).
 NON_SHAPE_PACK_PRICE_FACTOR = 0.5
 
 
@@ -2898,8 +5944,10 @@ def pack_price(pack_type, size):
     Rounded down to a whole dollar and never free, and blind to the options the
     pack actually rolled: two jumbo shape packs cost the same however well or
     badly their five shapes landed, exactly as a component's own roll never
-    changes its price (see scorer_component_price). Every type but the shape
-    pack is then halved (see NON_SHAPE_PACK_PRICE_FACTOR).
+    changes its price (see scorer_component_price).
+
+    A SHAPE pack is the one type sold at par; every other pack goes for
+    NON_SHAPE_PACK_PRICE_FACTOR of what its options are worth.
     """
     base = pack_base_price(pack_type) * Pack.SIZE_PRICE_FACTORS.get(size, 1.0)
     if pack_type != Pack.SHAPE:
@@ -3132,10 +6180,10 @@ NAMED_CONDITION_RATIO = {
     # Island is 2x the base, so its canonical xMult pairing multiplies by 1.5
     # per island — "+0.5 xMult for each unconnected group of unlocked board
     # units" (+Chips pays 60 a group, +Mult 8). The count is of GROUPS, not
-    # units, so it is the same 1 on the starter 2x3 board as on a board that
+    # units, so it is the same 1 on the starter board as on a board that
     # has been unlocked into one big continent: what it rewards is a board left
     # broken into separate islands.
-    Condition.ISLAND: 0.5,
+    Condition.ISLAND: 2.0,
 }
 # The named conditions, in a stable display order (collision conditions follow
 # them in CONDITION_ORDER).
@@ -3173,11 +6221,24 @@ def magnitude_payoff(scorer, ratio, units, scale=1.0):
     a composed card pays for the magnitude it carries.
     """
     if scorer == Scorer.CHIPS_ADD:
-        per_unit = int(30 * scale * ratio + 0.5)
+        per_unit = int(MAGNITUDES.CHIPS_PER_UNIT * scale * ratio + 0.5)
         return (round(per_unit * units), 0, 1.0)
     if scorer == Scorer.MULT_ADD:
-        return (0, 4 * scale * ratio * units, 1.0)
-    return (0, 0, 1 + 0.25 * scale * ratio * units)
+        return (0, MAGNITUDES.MULT_PER_UNIT * scale * ratio * units, 1.0)
+    return (0, 0, 1 + MAGNITUDES.XMULT_PER_UNIT * scale * ratio * units)
+
+
+def payoff_text(chips, mult, factor):
+    """A payoff tuple (see magnitude_payoff) as text: "+80 chips", "+12 mult",
+    "x5 mult" — or "nothing" when the measure came to nothing at all (a card
+    whose gate is shut pays no units, so it pays nothing)."""
+    if chips:
+        return f"+{chips:g} chip{_plural(chips)}"
+    if mult:
+        return f"+{mult:g} mult"
+    if factor == 1:
+        return "nothing"
+    return f"x{factor:g} mult"
 
 
 def _format_amount(scorer, ratio, scale=1.0, dev=""):
@@ -3188,13 +6249,13 @@ def _format_amount(scorer, ratio, scale=1.0, dev=""):
     "(+2)" token that follows the magnitude.
     """
     if scorer == Scorer.CHIPS_ADD:
-        n = int(30 * scale * ratio + 0.5)
+        n = int(MAGNITUDES.CHIPS_PER_UNIT * scale * ratio + 0.5)
         return f"+{n} chips{dev}" if n != 1 else f"+1 chip{dev}"
     if scorer == Scorer.MULT_ADD:
-        n = 4 * scale * ratio
+        n = MAGNITUDES.MULT_PER_UNIT * scale * ratio
         s = f"{n:.3f}".rstrip("0").rstrip(".")
         return f"+{s} mult{dev}"
-    factor = 1 + 0.25 * scale * ratio
+    factor = 1 + MAGNITUDES.XMULT_PER_UNIT * scale * ratio
     s = f"{factor:.3f}".rstrip("0").rstrip(".")
     return f"x{s} mult{dev}"
 
@@ -3287,10 +6348,10 @@ def _generic_effect_phrase(scorer, amount=None, dev="", block_phrase=None):
         return (f"{points_text(resource_points_for(Scorer.IDEAS, amount))} idea "
                 f"point{_plural_points(resource_points_for(Scorer.IDEAS, amount))}{pdev}")
     if scorer == Scorer.PICKY:
-        return (f"{points_text(resource_points_for(Scorer.PICKY, amount))} option "
+        return (f"{points_text(resource_points_for(Scorer.PICKY, amount))} structure "
                 f"point{_plural_points(resource_points_for(Scorer.PICKY, amount))}{pdev}")
     if scorer == Scorer.FRESH:
-        return f"{amount:g} free reroll{_plural(amount)}{dev}"
+        return f"{amount:g} Reroll card{_plural(amount)}{dev}"
     if scorer == Scorer.SATANIC:
         return f"x{amount:g} mult{dev}"
     if scorer == Scorer.SUMMIT:
@@ -3312,8 +6373,11 @@ def _generic_effect_phrase(scorer, amount=None, dev="", block_phrase=None):
         return (f"{amount:g} mult{dev} for each pixel the run's marbles have "
                 "traveled so far")
     if scorer == Scorer.DRILL:
-        return (f"{amount:g} locked board square{_plural(amount)}{dev} unlocked "
-                "after the run")
+        return (f"{amount:g} Board Unit{_plural(amount)}{dev} after the run, each "
+                "opening a locked square you pick")
+    if scorer == Scorer.PACKED:
+        return (f"{amount:g} inventory slot{_plural(amount)}{dev} when touched, "
+                "kept for good")
     if scorer == Scorer.UNDERTAKER:
         return f"{amount:g} mult{dev} for each block destroyed this run"
     if scorer == Scorer.DEBT:
@@ -3422,11 +6486,14 @@ for _cond in CONDITION_ORDER:
 # _generic_effect_phrase instead.
 _GENERIC_SCORER_EFFECT = {
     Scorer.QUICK: "chips from the speed of the next block hit",
-    Scorer.RANDOM: "+35 chips, +5 mult, or +0.3 xMult at random",
+    Scorer.RANDOM: f"+{MAGNITUDES.RANDOM_CHIPS} chips, "
+                   f"+{MAGNITUDES.RANDOM_MULT:g} mult, or "
+                   f"+{MAGNITUDES.RANDOM_XMULT:g} xMult at random",
     Scorer.ECHO: "another trigger of the same block's own scorer",
-    Scorer.GILDED: "1/6 of your current chips as mult",
+    Scorer.GILDED: f"1/{MAGNITUDES.GILDED_DIVISOR:g} of your current chips as mult",
     Scorer.BOMB: "a bomb on that block, unlocking the units around it after a run",
-    Scorer.LUCKY: "a 1/3 chance of 130 chips and a 1/9 chance of $40",
+    Scorer.LUCKY: f"a 1/3 chance of {MAGNITUDES.LUCKY_CHIPS} chips and a 1/9 "
+                  f"chance of ${MAGNITUDES.LUCKY_CASH}",
 }
 
 # ---------------------------------------------------------------------------
@@ -3649,10 +6716,10 @@ def card_price_for(card):
 #
 # Every card built here is COMMON (see Rarity and Card.RARITIES): the tier of a
 # match-group card belongs to the group, and all 26 groups are common — the
-# tiers above Common are the whole cards. Since the shop draws the TIER first
-# (Common weighs 1 against a Legendary's 0.2 — see Rarity.WEIGHTS) and the card
-# inside it flat, all 26 groups share the ONE Common slice of the offers along
-# with the 3 cheap whole cards, instead of each group adding its own.
+# tiers above Common are the whole cards. A pack weights every entry by its own
+# tier (Common weighs 1 against a Legendary's 0.2 — see Rarity.WEIGHTS), so all
+# 26 groups carry the SAME weight as one of the cheap whole cards rather than
+# each adding a rarer slice of its own.
 # The pipe group, by name: the shapes the Fountain whole card watches (it
 # counts the blocks of a marble's contacts that are in it — see Game's pipe
 # streak counters) and the first group of SHAPE_GROUPS below, so the card and
@@ -3778,7 +6845,7 @@ def _match_group_description(group, scorer, amount=None):
         return f"Gives {_format_amount(scorer, 1.0, scale, dev)} {trigger}"
     if scorer == Scorer.SUMMIT:
         # Summit measures the row the collided block sits on.
-        gain = amount or Scorer.DEFAULT_AMOUNT.get(Scorer.SUMMIT, 0.75)
+        gain = amount or Scorer.DEFAULT_AMOUNT.get(Scorer.SUMMIT, 0)
         return (f"Gives {gain:g} mult{dev} for each row above the bottom row "
                 f"that {COLLISION_REFERENCE} sits on, {trigger}")
     if scorer == Scorer.SATANIC:
@@ -3866,3 +6933,939 @@ def card_price_for(card):
     """
     return Card.PRICES.get(card, 20)
 
+# =============================================================================
+# LEVELS
+#
+# A game is 8 rounds of 3 runs (24 RUNS), and every run is one LEVEL (user
+# request: "instead of having a score requirement, create levels where each
+# level has a different set of structures and enemies, and different parts of
+# the board are unlocked"). A level is WON when every enemy in it is defeated
+# and every marble has reached the Finish; the player may give up on a level at
+# any time with Y, which counts it as lost (three lost levels end the game).
+# =============================================================================
+
+
+class EnemyType:
+    """The enemy ROSTER: each type is a way of combining a shape, effects and an
+    enemy scorer (user request: "different types of enemies are embodied by
+    different ways they are combined with shapes and effects").
+
+    An enemy is not a thing of its own any more — it is a BLOCK whose scorer is
+    one of ``Scorer.ENEMY_SCORERS`` (see ENEMY_PARTS below). That is what makes
+    the behaviours divisible in the right way: the ones a player must not be able
+    to strip off to cheese a hard enemy (eating marbles, shrugging off hits,
+    running away) live in the SCORER, while movement that the board can supply —
+    a drifter's sliding — is the ordinary GONDOLA effect, so a drifter is
+    literally "rect + gondola + the plain foe scorer".
+    """
+
+    SLIME = 0    # a sitting target: rect, no effects, the plain foe scorer
+    DRIFTER = 1  # slides along its lane: rect + gondola + the plain foe scorer
+    COWARD = 2   # backs away from the marble: the coward scorer
+    BEETLE = 3   # only a few hits land: the armoured scorer
+    MAW = 4      # eats the marble that touches it: the muncher scorer
+
+    ORDER = (SLIME, DRIFTER, COWARD, BEETLE, MAW)
+
+
+# What each enemy type is MADE of: the same shape/effects/scorer every other
+# block in the game is built from (see Block), plus the name and the line the
+# info box reads out. A level's enemy spawns name a type; the game builds the
+# block from these parts (see Game._place_level_enemies).
+ENEMY_PARTS = {
+    EnemyType.SLIME: {
+        "shape": Shape.RECT, "effects": (), "scorer": Scorer.ENEMY,
+        "name": "Slime",
+        "description": "Sits still and takes whatever the marble deals it",
+    },
+    EnemyType.DRIFTER: {
+        "shape": Shape.RECT, "effects": (Effect.GONDOLA,), "scorer": Scorer.ENEMY,
+        "angle": 90,   # a lane along its row, like the cable car it is built from
+        "name": "Drifter",
+        "description": "Slides back and forth along its row",
+    },
+    EnemyType.COWARD: {
+        "shape": Shape.RECT, "effects": (), "scorer": Scorer.COWARD,
+        "name": "Coward",
+        "description": "Runs away from the nearest marble",
+    },
+    EnemyType.BEETLE: {
+        "shape": Shape.RECT, "effects": (), "scorer": Scorer.ARMOURED,
+        "name": "Beetle",
+        "description": "Only a few hits land on it, so each one must count",
+    },
+    EnemyType.MAW: {
+        "shape": Shape.RECT, "effects": (), "scorer": Scorer.MUNCHER,
+        "name": "Maw",
+        "description": "Swallows the marble that touches it",
+    },
+}
+
+
+def enemy_parts(enemy_type):
+    """The parts an enemy type is built from (see ENEMY_PARTS)."""
+    return ENEMY_PARTS.get(enemy_type, ENEMY_PARTS[EnemyType.SLIME])
+
+
+def enemy_scorer(enemy_type):
+    """The enemy SCORER a type wears — the thing that makes it an enemy."""
+    return enemy_parts(enemy_type)["scorer"]
+
+
+def enemy_type_for(shape, effects, scorer):
+    """The roster entry a set of parts IS, or the closest one.
+
+    An enemy the PLAYER builds (a disassembled one put back together — see
+    Game._place_block_at) comes back from its parts, so its type is whichever
+    roster entry wears exactly those; a mixed-up build falls back to the entry
+    that wears its scorer, which is what actually makes it an enemy.
+    """
+    effects = tuple(e for e in (effects or ()) if e != Effect.NONE)
+    for enemy_type in EnemyType.ORDER:
+        parts = enemy_parts(enemy_type)
+        if (parts["scorer"] == scorer and parts["shape"] == shape
+                and tuple(parts["effects"]) == effects):
+            return enemy_type
+    for enemy_type in EnemyType.ORDER:
+        if enemy_parts(enemy_type)["scorer"] == scorer:
+            return enemy_type
+    return EnemyType.SLIME
+
+
+ENEMY_NAMES = {enemy_type: parts["name"]
+               for enemy_type, parts in ENEMY_PARTS.items()}
+
+ENEMY_DESCRIPTIONS = {enemy_type: parts["description"]
+                      for enemy_type, parts in ENEMY_PARTS.items()}
+
+# How much of a LEVEL's health budget one enemy is worth, relative to the
+# others, keyed by its SCORER: the scorer is what an enemy IS (see
+# Scorer.ENEMY_SCORERS), so the plain foe — a Slime and a Drifter alike — soaks
+# one share, and the behaviours that make an enemy harder to finish are worth
+# more. A level's TOTAL health is what its run used to ask for as a score (see
+# Level.enemy_health and Game._level_health_budget), so these shares only decide
+# how that total is split between the enemies standing in it, whatever level
+# they are on.
+ENEMY_HP_SHARE = {
+    Scorer.ENEMY: 250,
+    Scorer.COWARD: 380,
+    Scorer.ARMOURED: 240,
+    Scorer.MUNCHER: 520,
+}
+
+
+def split_enemy_health(scorers, budget):
+    """Split a level's health budget between its enemies: whole numbers, exact.
+
+    ``scorers`` are the enemies' enemy SCORERS and ``budget`` is the damage the
+    level asks for in total -- the score its run used to require before levels
+    replaced the score target (user request: "make the sum of all enemies'
+    health equal to the total required score that was originally there"). The
+    split follows ENEMY_HP_SHARE, and the LAST hit of the share-out is what keeps
+    the promise: the remainders are handed out one point at a time, largest
+    remainder first, so the enemies always add up to the budget exactly rather
+    than to "about" it. Every enemy gets at least 1 point, so a run whose target
+    is 0 still puts a real (if feeble) obstacle on the board.
+    """
+    scorers = tuple(scorers)
+    if not scorers:
+        return ()
+    budget = max(int(budget), len(scorers))
+    weights = [ENEMY_HP_SHARE.get(scorer, ENEMY_HP_SHARE[Scorer.ENEMY])
+               for scorer in scorers]
+    total = sum(weights)
+    health = [budget * weight // total for weight in weights]
+    # Hand the rounding remainder to the enemies with the most left over, so no
+    # point of the budget is lost to the floor division above.
+    remainders = sorted(range(len(scorers)),
+                        key=lambda index: (-(budget * weights[index] % total),
+                                           index))
+    for index in remainders[:budget - sum(health)]:
+        health[index] += 1
+    return tuple(health)
+
+# How many hits an ARMOURED enemy can take at all (damage past the last one is
+# ignored, so a huge single hit cannot carry through). It is part of the
+# ARMOURED scorer: a player cannot take the limit off the enemy by disassembling
+# it, because the limit IS the scorer (user request: "behaviors that are
+# integral to an enemy's behavior ... should be incorporated into the enemy
+# scorer").
+ARMOURED_HITS = 3
+
+# The colour each enemy type's tile is drawn in (see ui._draw_enemy). One per
+# TYPE rather than per scorer, so a Slime and a Drifter read apart on the board
+# even though they share the plain foe scorer.
+ENEMY_COLORS = {
+    EnemyType.SLIME: Scorer.COLORS[Scorer.ENEMY],
+    EnemyType.DRIFTER: (188, 132, 72),
+    EnemyType.COWARD: Scorer.COLORS[Scorer.COWARD],
+    EnemyType.BEETLE: Scorer.COLORS[Scorer.ARMOURED],
+    EnemyType.MAW: Scorer.COLORS[Scorer.MUNCHER],
+}
+
+# What each ENEMY scorer does to the marble that fights it. These are the rules
+# that live in the SCORER rather than riding on the block as an effect, so no
+# player can take them off a hard enemy (user request: "behaviors that are
+# integral to an enemy's behavior ... should be incorporated into the enemy
+# scorer"); the info box reads one out beside the enemy's health and its damage.
+Scorer.ENEMY_RULES = {
+    Scorer.ENEMY: "it is a plain foe: destroy it",
+    Scorer.COWARD: "it backs away from the nearest marble",
+    Scorer.ARMOURED: f"only {ARMOURED_HITS} hits land on it at all",
+    Scorer.MUNCHER: "it eats the marble that touches it",
+}
+
+
+
+# The blocks a level may place as its own furniture, keyed by the marker a
+# level's props use. A marker says only WHICH prop stands on a square; the shape,
+# effect and angle are the same data every other block is built from (see
+# Game._place_level_props). Accelerator angles follow Block's own convention:
+# 0 pushes up, 90 right, 180 down, 270 left (the direction its arrow points).
+PROP_PARTS = {
+    "w": {"shape": Shape.RECT},                                    # plain wall
+    "o": {"shape": Shape.RECT, "effects": (Effect.BOUNCY,)},        # bouncy
+    "x": {"shape": Shape.RECT, "effects": (Effect.PHASE,)},         # phase
+    "t": {"shape": Shape.RECT, "effects": (Effect.PISTON,)},        # piston
+    "~": {"shape": Shape.RECT, "effects": (Effect.SLIPPERY,)},      # ice
+    "g": {"shape": Shape.RECT, "effects": (Effect.GONDOLA,)},       # cable car
+    "^": {"shape": Shape.RECT, "effects": (Effect.ACCELERATOR,), "angle": 0},
+    ">": {"shape": Shape.RECT, "effects": (Effect.ACCELERATOR,), "angle": 90},
+    "v": {"shape": Shape.RECT, "effects": (Effect.ACCELERATOR,), "angle": 180},
+    "<": {"shape": Shape.RECT, "effects": (Effect.ACCELERATOR,), "angle": 270},
+    "/": {"shape": Shape.SLOPE, "angle": 0},                        # ramp up-right
+    "\\": {"shape": Shape.SLOPE, "angle": 90},                       # ramp up-left
+    "-": {"shape": Shape.FLAT_LINE},                                # shelf
+    "k": {"shape": Shape.KEY, "key_number": 1},                     # key
+    "l": {"shape": Shape.LOCK, "key_number": 1},                    # its lock
+}
+
+
+# How many structures a level puts out every run (user request: "have 4
+# structures each run instead of 1"). A level authors the KINDS that suit it and
+# Level._plan_structures repeats them up to this many, so the board always holds
+# four things worth a tool -- one more than the three energy a run is given,
+# which is the choice the structures are there to pose.
+STRUCTURES_PER_RUN = 4
+
+# How many ENEMIES an ENDLESS wave rolls (see components.Mode / EndlessLevel):
+# the least and the most a run can deal. Adventure levels author their own cast;
+# an endless save has no level to author one, so the count is rolled between
+# these bounds and every enemy's TYPE and SQUARE are rolled too. The wave gives
+# up LEVEL_ENEMY_CUT of them like every authored level does (see _level_enemies).
+ENDLESS_ENEMY_COUNT = (2, 4)
+
+# How many foes a level's cast gives up before a run is dealt it (user request:
+# "remove 1 enemy from each level for both adventure and endless"). A level
+# keeps at least one enemy, so the cut never leaves a run with nothing to fight;
+# the author's list stays the design and this is the difficulty dial over it.
+LEVEL_ENEMY_CUT = 1
+
+
+def _level_enemies(enemies, cells=()):
+    """A level's cast minus LEVEL_ENEMY_CUT foes, and never fewer than one.
+
+    The cut takes the LAST foe standing on one of the level's own opened squares,
+    so a foe the level BURIES in its wall — an enemy the player has to buy a
+    Board Unit (or phase) to reach, which is a piece of the level's design, not
+    filler — always survives it. A cast that is all buried (nothing opens around
+    its foes) simply gives up its last one instead.
+    """
+    if LEVEL_ENEMY_CUT <= 0 or len(enemies) <= 1:
+        return tuple(enemies)
+    opened = set(cells)
+    on_the_board = [index for index in reversed(range(len(enemies)))
+                    if (enemies[index][1], enemies[index][2]) in opened]
+    buried = [index for index in reversed(range(len(enemies)))
+              if index not in on_the_board]
+    # Never the last foe standing: a run needs something to fight.
+    dropped = set((on_the_board + buried)[:min(LEVEL_ENEMY_CUT, len(enemies) - 1)])
+    return tuple(foe for index, foe in enumerate(enemies) if index not in dropped)
+
+
+class Level:
+    """One level: its squares, the props on them, its enemies and structures.
+
+    ``parts`` builds the level's own set of pre-unlocked board squares from
+    (kind, dx, dy, width, height) rectangles offset from the CENTRE square of the
+    board: "rect" adds squares, "hole" takes them away again. Every level opens
+    about the same NUMBER of squares but in a different SHAPE -- a wide arena, a
+    hole-punched field, two tiers joined by a neck, an hourglass shaft, a tower, a
+    cross, two rooms and a corridor, a ring, corner rooms joined by thin
+    corridors, detached islands -- so the board itself is what makes a level feel
+    different.
+
+    ``props`` are the blocks the level places for the player, ("^", dx, dy) etc
+    (see PROP_PARTS): walls to bounce off, bouncers, accelerators to climb with,
+    phase blocks, slopes, shelves, a key and its lock.
+
+    ``enemies`` are (type, dx, dy) placements, where the type names one of the
+    entries in ENEMY_PARTS: an enemy is a BLOCK built from that entry's shape,
+    effects and enemy scorer (user request: "make enemies a scorer"). An enemy
+    placed on a square the level does NOT open is BURIED: it is drawn inside the
+    wall and can only be reached once the player buys that square (or phases into
+    it), which is what makes those levels a decision about Board Units. Enemies
+    placed at opposite ends of the board force the marble to be driven upwards
+    with pistons and accelerators. What an enemy is WORTH in health is not stored
+    here: a level's total health is the score its run used to require (see
+    enemy_health), split between its enemies by the scorer each one wears.
+
+    ``structures`` are the structure kinds the level puts out, and every level
+    offers STRUCTURES_PER_RUN of them: the list repeats until it is four long, so
+    a level that authors one pit hands out four pits and a level that authors
+    pit/pool/mirror hands out those three plus a second pit.
+    """
+
+    # An authored level is never an endless one (see EndlessLevel below): the
+    # game asks this rather than isinstance, so a save's mode is the only thing
+    # that decides how a run is laid out.
+    is_endless = False
+
+    def __init__(self, number, name, parts, props, enemies, structures):
+        self.number = number
+        self.name = name
+        self.parts = parts
+        self.props = props
+        # The structures this level puts on its own squares (user request: "add
+        # structures as part of the level"): the shop deals nothing any more, so
+        # a pit, a crystal pool or a mirror is a piece of the LEVEL, standing on
+        # one of the squares the level opens and opened with a tool like any
+        # other structure.
+        self.authored_structures = tuple(structures)
+        self.structures = self._plan_structures(structures)
+        self.cells = self._cells(parts)
+        # The cast as the level AUTHORED it, kept beside the one a run is dealt
+        # (one foe fewer, see _level_enemies), so the difference is readable.
+        self.authored_enemies = tuple(enemies)
+        enemies = _level_enemies(enemies, self.cells)
+        self.enemy_spawns = tuple(enemies)
+        self.enemies = tuple(enemy_type for enemy_type, _, _ in enemies)
+        self.structure_spawns = self._structure_spawns()
+
+    @staticmethod
+    def _plan_structures(values):
+        """The structures a run of this level actually lays out.
+
+        Every run gets STRUCTURES_PER_RUN of them (user request: "have 4
+        structures each run instead of 1"), so the level's own kinds repeat until
+        the board holds four: a pit level hands out four pits, a level that
+        authored pit/pool/mirror hands out those three and a pit again.
+        """
+        values = tuple(values)
+        if not values:
+            return ()
+        return tuple(values[index % len(values)]
+                     for index in range(STRUCTURES_PER_RUN))
+
+    @staticmethod
+    def _cells(parts):
+        """The squares a level's rectangles add and its holes take away."""
+        cells = set()
+        for kind, dx, dy, width, height in parts:
+            for x in range(dx, dx + width):
+                for y in range(dy, dy + height):
+                    if kind == "rect":
+                        cells.add((x, y))
+                    else:
+                        cells.discard((x, y))
+        return frozenset(cells)
+
+    @property
+    def enemy_count(self):
+        return len(self.enemies)
+
+    def enemy_health(self, budget, scorers=None):
+        """How much health each enemy of this level gets out of ``budget``.
+
+        ``budget`` is the damage the whole level asks for -- the score its run
+        used to require before levels replaced the score target -- so the
+        enemies' health always adds up to it (see split_enemy_health). ``scorers``
+        are the enemy scorers of the enemies actually placed, defaulting to the
+        level's own cast: the split is by SCORER (see ENEMY_HP_SHARE), and the
+        game passes what it placed, which is how a level whose square was already
+        taken still spends its whole budget on the enemies that did make it onto
+        the board.
+        """
+        if scorers is None:
+            scorers = tuple(enemy_scorer(enemy_type)
+                            for enemy_type in self.enemies)
+        return split_enemy_health(scorers, budget)
+
+    def _structure_spawns(self):
+        """Where this level's structures stand: spread through its own squares.
+
+        The level's free squares (see below) are cut into one slice per
+        structure and each structure takes the middle of its slice, so four of
+        them land near each end of the level and at even intervals between --
+        four structures down one diagonal would leave the rest of the board with
+        nothing to open. A square the level already uses for a prop or an enemy
+        is passed over: a structure must neither stand on the level's own
+        furniture nor take an enemy's square (it is the LEVEL's thing, and the
+        level's shape is what decides where its cast and its scenery go).
+        """
+        cells = sorted(self.cells, key=lambda cell: (cell[1], cell[0]))
+        values = getattr(self, "structures", ())
+        if not cells or not values:
+            return ()
+        busy = {(dx, dy) for _, dx, dy in self.enemy_spawns}
+        busy |= {(dx, dy) for _, dx, dy in self.props}
+        free = [cell for cell in cells if cell not in busy] or cells
+        count = len(values)
+        spawns = []
+        for index, value in enumerate(values):
+            start = index * len(free) // count
+            stop = max(start + 1, (index + 1) * len(free) // count)
+            dx, dy = free[(start + stop - 1) // 2]
+            spawns.append((value, dx, dy))
+        return tuple(spawns)
+
+    def is_buried(self, dx, dy):
+        """True when the square is one the level does NOT open (an enemy in a wall)."""
+        return (dx, dy) not in self.cells
+
+    @property
+    def size(self):
+        """The level's footprint in squares (its bounding box)."""
+        xs = [x for x, _ in self.cells]
+        ys = [y for _, y in self.cells]
+        return (max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+
+    def __repr__(self):  # pragma: no cover - debugging aid
+        return f"Level({self.number}, {self.name!r})"
+
+
+class EndlessLevel(Level):
+    """One run of an ENDLESS save: no level, just a random wave on the board.
+
+    User request: "Endless mode has no levels: unlocked board squares are the
+    same and conserved across runs. all structures are random, and all enemies
+    are random." So this level-shaped object carries none of adventure's authored
+    furniture:
+
+    * ``cells`` are the squares the player has ALREADY unlocked, as offsets from
+      the board's centre. Laying the wave out therefore opens nothing new (see
+      Game._open_level_region) and the board is exactly what it was last run —
+      conserved, and growing only when the player buys a Board Unit;
+    * ``props`` are empty: there is no level to bring walls, bouncers or a
+      key/lock;
+    * ``structure_spawns`` and ``enemy_spawns`` are ROLLED per run (see
+      Game._roll_endless_plan): random kinds and random types on random free
+      squares of the unlocked board, four structures and 2-4 foes as
+      ENDLESS_ENEMY_COUNT says (less the LEVEL_ENEMY_CUT every cast gives up).
+
+    Everything downstream — the health budget split, the tools that open a
+    structure, the debt of enemies owed, the layout that keeps a reroll — reads
+    this exactly as it reads an authored Level, which is why endless needs no
+    second copy of any of it.
+    """
+
+    is_endless = True
+
+    def __init__(self, number, cells, structures, enemies):
+        self.number = number
+        self.name = "Endless"
+        self.parts = ()
+        self.props = ()
+        self.authored_structures = tuple(value for value, _, _ in structures)
+        self.structures = self.authored_structures
+        self.cells = frozenset(cells)
+        # The wave's own plan: (value, dx, dy) per structure, (type, dx, dy) per
+        # enemy, already placed by Game._roll_endless_plan. An endless wave gives
+        # up LEVEL_ENEMY_CUT of its rolled foes exactly like an authored level
+        # (see _level_enemies).
+        self.structure_spawns = tuple(structures)
+        enemies = _level_enemies(enemies, self.cells)
+        self.enemy_spawns = tuple(enemies)
+        self.enemies = tuple(enemy_type for enemy_type, _, _ in enemies)
+
+    def __repr__(self):  # pragma: no cover - debugging aid
+        return f"EndlessLevel(run {self.number})"
+
+
+LEVELS = (
+    # --- Slime Garden: the plain shapes -------------------------------------
+    Level(1, "Slime Garden",
+          (("rect", -4, -3, 9, 6),),
+          (),
+          ((EnemyType.SLIME, 0, 0),),
+          (Structure.PIT,)),
+    Level(2, "Slime Garden",
+          (("rect", -5, -3, 10, 6), ("hole", -1, -1, 2, 2)),
+          (("w", 0, -3), ("w", 0, 2)),
+          ((EnemyType.DRIFTER, -3, 0), (EnemyType.SLIME, 2, 1)),
+          (Structure.PIT, Structure.SHED)),
+    Level(3, "Slime Garden",
+          (("rect", -4, -3, 8, 7),),
+          (("o", -3, 2), ("o", 3, 2), ("o", 0, -3)),
+          ((EnemyType.SLIME, 0, -2), (EnemyType.DRIFTER, 0, 2)),
+          (Structure.PIT, Structure.CRYSTAL_POOL)),
+    # --- Crystal Shore: things separated ------------------------------------
+    Level(4, "Crystal Shore",
+          (("rect", -5, -4, 9, 3), ("rect", -4, 1, 9, 3), ("rect", -1, -1, 2, 1)),
+          (("/", 0, -1), ("<", -4, 2), ("-", -4, -4), ("-", 3, -4)),
+          ((EnemyType.DRIFTER, -2, -3), (EnemyType.SLIME, 1, 2)),
+          (Structure.CRYSTAL_POOL, Structure.QUARRY)),
+    Level(5, "Crystal Shore",
+          (("rect", -5, -4, 10, 2), ("rect", -5, 2, 10, 2), ("rect", -1, -2, 2, 4)),
+          (("o", -4, -4), ("o", 3, -4), ("o", -4, 3), ("o", 3, 3)),
+          ((EnemyType.COWARD, 0, -4), (EnemyType.DRIFTER, 0, 3)),
+          (Structure.CRYSTAL_POOL, Structure.SHRINE)),
+    Level(6, "Crystal Shore",
+          (("rect", -4, -2, 9, 5), ("rect", 0, 4, 2, 2)),
+          (("x", 0, 2),),
+          ((EnemyType.SLIME, 0, 0), (EnemyType.SLIME, 0, 4)),
+          (Structure.CRYSTAL_POOL, Structure.MIRROR, Structure.GOLEM)),
+    # --- Mirror Halls: vertical play ---------------------------------------
+    Level(7, "Mirror Halls",
+          (("rect", -4, -4, 8, 3), ("rect", -4, 1, 8, 3),
+           ("rect", -4, -1, 1, 2), ("rect", 3, -1, 1, 2)),
+          (("^", -4, 2), ("^", 3, 2), ("g", -4, 0), ("-", -4, -4), ("-", 3, -4)),
+          ((EnemyType.SLIME, 0, -3), (EnemyType.SLIME, -3, 2)),
+          (Structure.MIRROR, Structure.VAULT)),
+    Level(8, "Mirror Halls",
+          (("rect", -2, -4, 4, 9), ("rect", -5, -1, 10, 3)),
+          (("o", -5, 0), ("o", 4, 0)),
+          ((EnemyType.SLIME, 0, -4), (EnemyType.DRIFTER, -4, 0),
+           (EnemyType.BEETLE, 0, 4)),
+          (Structure.MIRROR, Structure.LIBRARY)),
+    Level(9, "Mirror Halls",
+          (("rect", -5, -2, 4, 5), ("rect", -1, -1, 4, 2), ("rect", 3, -2, 4, 5)),
+          (("x", 0, -1), ("/", -5, -2), ("/", 6, -2)),
+          ((EnemyType.COWARD, -4, 0), (EnemyType.BEETLE, 0, 0),
+           (EnemyType.SLIME, 4, 0)),
+          (Structure.MIRROR, Structure.PIT, Structure.GOLEM)),
+    # --- Deep Pits: holes and buried things --------------------------------
+    Level(10, "Deep Pits",
+          (("rect", -5, -3, 10, 6), ("hole", -3, -1, 2, 2), ("hole", 1, -1, 2, 2)),
+          (("o", -5, 2), ("o", 4, 2)),
+          ((EnemyType.DRIFTER, 0, -3), (EnemyType.SLIME, 5, -3)),
+          (Structure.PIT, Structure.MINT)),
+    Level(11, "Deep Pits",
+          (("rect", -5, -4, 2, 9), ("rect", -3, -1, 7, 2), ("rect", 3, -4, 2, 9)),
+          (("\\", -5, 0), ("/", 4, 0)),
+          ((EnemyType.SLIME, -5, -4), (EnemyType.MAW, 0, 0),
+           (EnemyType.SLIME, 4, 4)),
+          (Structure.PIT, Structure.DEPOT)),
+    Level(12, "Deep Pits",
+          (("rect", -5, -2, 5, 5), ("rect", 1, -2, 5, 5)),
+          (("-", -4, 2), ("-", 4, 2)),
+          ((EnemyType.MAW, 0, 0), (EnemyType.SLIME, -3, 0),
+           (EnemyType.BEETLE, 3, 0), (EnemyType.MAW, 5, 3)),
+          (Structure.PIT, Structure.CRYSTAL_POOL, Structure.GOLEM)),
+    # --- The Cold Field: ice, shelves, stairs -------------------------------
+    Level(13, "The Cold Field",
+          (("rect", -5, -2, 11, 5), ("hole", -4, -2, 2, 2), ("hole", 2, 1, 2, 2)),
+          (("~", -3, 2), ("~", -2, 2), ("~", -1, 2), ("~", 1, 2),
+           ("-", -5, 0), ("-", 5, 0)),
+          ((EnemyType.COWARD, -4, 0), (EnemyType.BEETLE, 0, 0),
+           (EnemyType.SLIME, 4, 2)),
+          (Structure.CRYSTAL_POOL, Structure.MIRROR, Structure.CABINET)),
+    Level(14, "The Cold Field",
+          (("rect", -5, 2, 10, 2), ("rect", -5, 0, 4, 2), ("rect", -2, -2, 4, 2),
+           ("rect", 1, -4, 4, 2), ("rect", 4, -2, 2, 4)),
+          (("/", -5, 0), ("/", -2, -2), ("/", 1, -4), ("~", 1, 2), ("~", 3, 2)),
+          ((EnemyType.SLIME, 3, -4), (EnemyType.DRIFTER, -3, 2)),
+          (Structure.CRYSTAL_POOL, Structure.WORKBENCH)),
+    Level(15, "The Cold Field",
+          (("rect", -5, -4, 10, 8), ("hole", -3, -2, 6, 4)),
+          (("~", -2, -4), ("~", 2, -4), ("~", -2, 3), ("~", 2, 3)),
+          ((EnemyType.DRIFTER, -4, 0), (EnemyType.BEETLE, 0, -4),
+           (EnemyType.COWARD, 4, 0)),
+          (Structure.MIRROR, Structure.RIFT)),
+    # --- Hollow Spire: tall things -----------------------------------------
+    Level(16, "Hollow Spire",
+          (("rect", -2, -5, 5, 11),),
+          (("-", -2, -3), ("-", 2, -1), ("-", -2, 1), ("-", 2, 3), ("^", 0, 4)),
+          ((EnemyType.SLIME, 0, -5), (EnemyType.BEETLE, 0, 0),
+           (EnemyType.MAW, 0, 5)),
+          (Structure.PIT, Structure.MIRROR, Structure.GOLEM)),
+    Level(17, "Hollow Spire",
+          (("rect", -5, -4, 3, 3), ("rect", 3, -4, 3, 3),
+           ("rect", -5, 2, 3, 3), ("rect", 3, 2, 3, 3),
+           ("rect", 0, -3, 1, 1), ("rect", -2, -3, 5, 1), ("rect", 0, 3, 1, 1),
+           ("rect", -2, 3, 5, 1), ("rect", 0, 0, 1, 1)),
+          (("o", -4, -2), ("o", 4, -2), ("o", -4, 2), ("o", 4, 2)),
+          ((EnemyType.BEETLE, -4, -4), (EnemyType.DRIFTER, 4, -4),
+           (EnemyType.COWARD, -4, 3), (EnemyType.SLIME, 4, 3),
+           (EnemyType.MAW, 0, 0)),
+          (Structure.PIT, Structure.CRYSTAL_POOL, Structure.SHED,
+           Structure.SHOP)),
+    Level(18, "Hollow Spire",
+          (("rect", -4, -3, 9, 6), ("hole", -2, -1, 2, 2)),
+          (("k", -4, -3), ("l", 0, 1)),
+          ((EnemyType.MAW, 0, 2), (EnemyType.DRIFTER, -3, 0)),
+          (Structure.PIT, Structure.MIRROR, Structure.GOLEM, Structure.QUARRY)),
+    # --- Glass Cathedral: naves, columns, rings ----------------------------
+    Level(19, "Glass Cathedral",
+          (("rect", -5, 1, 10, 3), ("rect", -5, -4, 10, 2),
+           ("rect", -4, -2, 1, 3), ("rect", 3, -2, 1, 3)),
+          (("o", -5, -4), ("o", 4, -4), ("^", -4, 2), ("^", 3, 2)),
+          ((EnemyType.BEETLE, -4, -4), (EnemyType.DRIFTER, 0, 1),
+           (EnemyType.SLIME, 4, 2)),
+          (Structure.MIRROR, Structure.CRYSTAL_POOL)),
+    Level(20, "Glass Cathedral",
+          (("rect", -5, -2, 5, 5), ("rect", 1, -3, 3, 3), ("rect", 0, 3, 3, 3),
+           ("rect", 4, 1, 2, 2)),
+          (("x", -3, 0), ("x", 2, -3), ("x", 1, 3), ("v", 4, 1)),
+          ((EnemyType.SLIME, -4, 0), (EnemyType.BEETLE, 2, -2),
+           (EnemyType.COWARD, 1, 4)),
+          (Structure.MIRROR, Structure.SHRINE, Structure.VAULT)),
+    Level(21, "Glass Cathedral",
+          (("rect", -5, -4, 10, 2), ("rect", -5, -2, 2, 6), ("rect", 3, -2, 2, 6),
+           ("rect", -1, 4, 4, 1)),
+          (("^", -4, -1), ("^", 4, 2)),
+          ((EnemyType.SLIME, 0, -4), (EnemyType.DRIFTER, -4, 0),
+           (EnemyType.COWARD, 4, 1), (EnemyType.BEETLE, 0, 4)),
+          (Structure.PIT, Structure.MIRROR, Structure.GOLEM)),
+    # --- The Last Marble: the big finishes ---------------------------------
+    Level(22, "The Last Marble",
+          (("rect", -5, -2, 11, 5),),
+          (("w", -3, -2), ("w", 3, -2), ("w", -3, 2), ("w", 3, 2),
+           ("o", -5, 0), ("o", 5, 0)),
+          ((EnemyType.BEETLE, -4, 0), (EnemyType.COWARD, 4, 0),
+           (EnemyType.DRIFTER, 0, -2), (EnemyType.SLIME, 0, 2),
+           (EnemyType.MAW, 0, 0)),
+          (Structure.PIT, Structure.CRYSTAL_POOL, Structure.MIRROR, Structure.GOLEM)),
+    Level(23, "The Last Marble",
+          (("rect", -4, -4, 8, 3), ("rect", -4, 2, 8, 3), ("rect", -1, -1, 2, 3)),
+          (("^", -3, 2), ("^", 2, 2), (">", -4, 3), ("t", 0, 1)),
+          ((EnemyType.BEETLE, -3, -3), (EnemyType.DRIFTER, 2, -3),
+           (EnemyType.MAW, 0, 3)),
+          (Structure.CRYSTAL_POOL, Structure.MIRROR, Structure.GOLEM,
+           Structure.LIBRARY)),
+    Level(24, "The Last Marble",
+          (("rect", -5, -2, 10, 5), ("rect", -2, -5, 2, 2), ("rect", 2, 4, 2, 2)),
+          (("o", -5, -2), ("o", 4, 1), ("^", 0, 2), ("x", -5, 2)),
+          ((EnemyType.MAW, 0, 0), (EnemyType.BEETLE, -4, -2),
+           (EnemyType.BEETLE, 4, 2), (EnemyType.COWARD, -4, 2),
+           (EnemyType.COWARD, 4, -2), (EnemyType.SLIME, -2, -5),
+           (EnemyType.SLIME, 2, 4), (EnemyType.DRIFTER, 0, -2)),
+          (Structure.PIT, Structure.CRYSTAL_POOL, Structure.MIRROR,
+           Structure.GOLEM, Structure.QUARRY, Structure.SHRINE,
+           Structure.VAULT, Structure.WORKBENCH, Structure.DEPOT,
+           Structure.LIBRARY, Structure.CABINET, Structure.MINT,
+           Structure.RIFT, Structure.SHED, Structure.SHOP)),
+)
+
+
+def level_for(run_number):
+    """The Level a run of the game plays (run 0 is level 1; the last level repeats)."""
+    index = min(max(int(run_number), 0), len(LEVELS) - 1)
+    return LEVELS[index]
+
+
+# --- WHEN an item's behaviour fires ------------------------------------------
+# User request: "organize an item's functionality by when it triggers: blocks are
+# triggered on 'collision', actions and tools are triggered on 'use', etc. in each
+# item's info box, format them in the following way: ([trigger] -> [effect]). for
+# example, flashlight would be (use -> reveal). concrete would be (start -> +30
+# chips)."
+#
+# So every item's functionality is read as a PAIR: the trigger says WHEN, and the
+# effect says WHAT. The trigger is a property of the KIND (a block can only fire
+# when something touches it, a tool can only fire when it is used), which is what
+# makes the scheme the same everywhere; the effect is the item's own short rule,
+# built from its own tables — a tool's verbs, a passive's payoff, a card's text
+# without its timing clause — so the pair can never say something the item does
+# not do (see Trigger.effect).
+TRIGGER_ROW_LABEL = "Triggers"
+
+
+class Trigger:
+    """WHEN an item acts, and WHAT it does when it does — one pair per item.
+
+    The five triggers, and which kinds wear them:
+
+    * COLLISION — a block, a loose part and a MARBLE: the marble touching the
+      block is the only thing that can make one pay (see Game._score_off);
+    * USE — an action, a tool, a PACK and a STRUCTURE: nothing happens until the
+      player presses S on it (a structure is the thing a use opens);
+    * START — a passive item (the Concrete) and a whole card whose row says
+      "start": it pays when a run begins (see Game._apply_passive_items);
+    * END — a whole card whose row says "end", and a Spirit token that settles
+      with the run's xMult: it pays when a run ends;
+    * BREAK — a whole card that pays on a fragile block of yours shattering;
+    * ALWAYS — any other whole card: it is on the whole time you own it.
+
+    The pair is printed as "(trigger -> effect)" — a flashlight is "(use ->
+    reveal)", a Concrete "(start -> +30 chips)" — and the info box leads with it
+    (see Game._describe_item). The words are lowercase like the keyword
+    vocabulary they sit next to (see Keyword).
+    """
+    START = 0
+    COLLISION = 1
+    USE = 2
+    END = 3
+    BREAK = 4
+    ALWAYS = 5
+
+    NAMES: ClassVar[dict[int, str]] = {
+        START: "start", COLLISION: "collision", USE: "use",
+        END: "end", BREAK: "break", ALWAYS: "always",
+    }
+    DESCRIPTIONS: ClassVar[dict[int, str]] = {
+        START: "Fires when a run starts",
+        COLLISION: "Fires when the marble collides with the block",
+        USE: "Fires when the item is used (S)",
+        END: "Fires when a run ends",
+        BREAK: "Fires when one of your fragile blocks breaks",
+        ALWAYS: "Always on while you own it",
+    }
+    ORDER: ClassVar[list[int]] = [START, COLLISION, USE, END, BREAK, ALWAYS]
+
+    @classmethod
+    def name(cls, trigger):
+        return cls.NAMES.get(trigger, "use")
+
+    @classmethod
+    def description(cls, trigger):
+        return cls.DESCRIPTIONS.get(trigger, "")
+
+    @classmethod
+    def of(cls, item):
+        """Which trigger an ITEM wears, or None for something that is not one.
+
+        Read from the item's KIND first — a block cannot fire on use and a tool
+        cannot fire on collision — and from the card's own row when the kind
+        allows several (a whole card is START, END, BREAK or ALWAYS, see
+        Card.NAMED and match_group_trigger). A resource option, a readout and
+        an enemy are not the player's items and have no pair.
+        """
+        if item is None:
+            return None
+        kind = getattr(item, "kind", None)
+        if kind is None and hasattr(item, "rect") and hasattr(item, "shape"):
+            kind = "block"      # a block standing on the board carries no kind
+        if (kind == "block" or kind == "marble"
+                or kind in (Component.SHAPE, Component.EFFECT, Component.SCORER)):
+            # A block's one trigger is the marble touching it (see
+            # Game._score_off). The exception is the START block, which is where
+            # the marble is released FROM: its own trigger is the run starting,
+            # and no collision ever makes it pay.
+            if getattr(item, "scorer", None) == Scorer.START:
+                return cls.START
+            return cls.COLLISION
+        if kind in ("action", "tool", "pack", "structure"):
+            return cls.USE
+        if kind == "passive":
+            return cls.START
+        if kind == "token":
+            return cls.END if getattr(item, "fires_at_end", False) else cls.START
+        if kind == "card":
+            value = getattr(item, "value", None)
+            phase = (Card.NAMED.get(value) or (None,))[0]
+            if phase == "start":
+                return cls.START
+            if phase == "end":
+                return cls.END
+            if phase is not None:
+                return cls.BREAK
+            if match_group_card_meta(value) is not None:
+                return cls.COLLISION
+            return cls.ALWAYS
+        return None
+
+    @classmethod
+    def effect(cls, item):
+        """WHAT the item does when it fires, as one short clause.
+
+        Built from the item's own tables, never written twice: a tool says its
+        verbs ("reveal"), a passive says the payoff its row pays ("+30 chips"),
+        a block says what its scorer pays and which effects it carries, a whole
+        card says its own text without the timing clause (that half is the
+        trigger), and a structure says what it hands over.
+        """
+        kind = getattr(item, "kind", None)
+        if kind is None and hasattr(item, "rect") and hasattr(item, "shape"):
+            kind = "block"
+        if kind in ("block", Component.SHAPE, Component.EFFECT, Component.SCORER):
+            return _block_effect(item, kind)
+        if kind == "marble":
+            return MarbleType.effect(item.value)
+        if kind == "action":
+            return _sentence_case(
+                _without_version_clause(Action.description(item.value, 1, 0)))
+        if kind == "tool":
+            return _tool_effect(item)
+        if kind == "passive":
+            return _passive_effect(item)
+        if kind == "token":
+            block = item.block
+            return _scorer_effect(block.scorer, block.scorer_amount)
+        if kind == "structure":
+            return _structure_effect(item.value)
+        if kind == "pack":
+            return (f"{Pack.options(item.size)} options, "
+                    f"keep {Pack.keep(item.size)}")
+        if kind == "card":
+            return _card_effect(item)
+        return ""
+
+    @classmethod
+    def line(cls, item):
+        """The item's pair, as the info box prints it: "(use -> reveal)".
+
+        None for something that is not an item (a readout, a resource option) —
+        the box then shows no pair at all.
+        """
+        trigger = cls.of(item)
+        effect = cls.effect(item)
+        if trigger is None or not effect:
+            return None
+        return f"({cls.name(trigger)} -> {effect})"
+
+
+def _sentence_case(text):
+    """Drop the capital off a sentence that now sits inside "(use -> ...)".
+
+    The pair reads as one phrase, so the effect half is lowercase unless its
+    first word is a NAME: "Triples the resource points" becomes "triples the
+    resource points", "A marble's blow" becomes "a marble's blow", while a first
+    word with inner capitals (or none at all) is left alone.
+    """
+    match = re.match(r"[A-Za-z][A-Za-z'-]*", text)
+    if match is None:
+        return text
+    word = match.group(0)
+    if word[0].isupper() and (not word[1:] or word[1:].islower()):
+        return text[0].lower() + text[1:]
+    return text
+
+
+def _without_version_clause(text):
+    """An action's text without its "(v2: ...)" tail — the v1 rule it always has.
+
+    The pair states what the item DOES, once, and the box's own Version row says
+    which version the copy in hand is (see Game._describe_item_parts), so the
+    pair must not read as two rules at once.
+    """
+    marker = text.find(" (v2:")
+    if marker != -1:
+        end = text.find(")", marker)
+        if end != -1:
+            text = text[:marker] + text[end + 1:]
+    return text.rstrip(". ")
+
+
+def _scorer_effect(scorer, amount=0):
+    """What one scoring touch of this scorer pays: "+30 chips", "x2 mult", ..."""
+    if scorer in (None, Scorer.NONE):
+        return ""
+    if scorer == Scorer.START:
+        return "launches the marble"
+    if scorer == Scorer.FINISH:
+        return "finishes the run"
+    if scorer == Scorer.CHIPS_ADD:
+        return f"+{amount:g} chips"
+    if scorer == Scorer.MULT_ADD:
+        return f"+{amount:g} mult"
+    if scorer == Scorer.MULT_MUL:
+        return f"x{amount:g} mult"
+    return _generic_effect_phrase(scorer, amount)
+
+
+# The effects whose half of the (trigger -> effect) pair is a VERB rather than
+# their own name: a Mime block says what it copies, because "(collision -> mime)"
+# tells the player nothing (see Trigger.effect).
+_EFFECT_PAIR_PHRASES = {Effect.MIME: "draws a block"}
+
+
+def _block_effect(item, kind):
+    """A block's (or a loose part's) effect: its scorer, then its effects."""
+    if kind in (Component.SHAPE, Component.EFFECT, Component.SCORER):
+        # A LOOSE part is not a block yet: it says what it adds to one.
+        value = getattr(item, "value", None)
+        if kind == Component.EFFECT:
+            phrase = _EFFECT_PAIR_PHRASES.get(value)
+            return phrase or Effect.name(value).lower()
+        if kind == Component.SCORER:
+            return _scorer_effect(value, getattr(item, "amount", 0)) or Scorer.name(value)
+        return f"{Shape.name(value)} shape"
+    parts = []
+    scorer = getattr(item, "scorer", None)
+    amount = getattr(item, "scorer_amount",
+                     getattr(item, "amount", 0))
+    phrase = _scorer_effect(scorer, amount)
+    if phrase:
+        parts.append(phrase)
+    for effect in getattr(item, "effects", None) or ():
+        name = Effect.name(effect)
+        if name and effect != Effect.NONE:
+            parts.append(_EFFECT_PAIR_PHRASES.get(effect, name.lower()))
+    return ", ".join(parts) or "nothing"
+
+
+def _tool_effect(item):
+    """A tool's effect: the verbs it opens with, or what it pours."""
+    verbs = Tool.verbs(item.value)
+    if verbs:
+        return ", ".join(Verb.name(verb) for verb in verbs)
+    pour = Tool.modifies(item.value)
+    if pour is not None:
+        modifier, stacks = pour
+        return f"{stacks:g} {Modifier.name(modifier)} on a card"
+    return "nothing"
+
+
+def _passive_effect(item):
+    """A passive's effect: the payoff its row pays, at the amount it carries."""
+    payoff = Passive.PAYOFFS.get(item.value)
+    if payoff is None:
+        return ""
+    scorer, _magnitude = payoff
+    amount = getattr(item, "amount", Passive.amount(item.value))
+    return _scorer_effect(scorer, amount)
+
+
+def _structure_effect(value):
+    """A structure's effect: what opening it hands over, per verb."""
+    handed = []
+    for verb in Structure.verbs(value):
+        result = Structure.result(value, verb)
+        if result is None:
+            continue
+        kind, result_value = result
+        if kind == "pack":
+            text = Pack.name(result_value)
+        elif kind == "action":
+            text = Action.name(result_value)
+        elif kind == "merge":
+            text = "combine 2 of an item"
+        elif kind == "shop":
+            text = "its counter"
+        else:
+            text = str(result_value)
+        if text not in handed:
+            handed.append(text)
+    return " or ".join(handed) or "nothing"
+
+
+def _card_effect(item):
+    """A whole card's effect: its own text with the timing clause taken out.
+
+    The timing is the first half of the pair (see Trigger.of), so the pair says
+    each half once: a Joker's "Adds 4 mult at the start of the run" reads "(start
+    -> Adds 4 mult)", and a match-group card's "... when the marble collides
+    with a Pipe block" reads "(collision -> Gives +45 chips)". The text comes
+    from the same door the card's own row uses (card_description), so the two can
+    never drift apart.
+    """
+    value = getattr(item, "value", None)
+    text = card_description(value, getattr(item, "amount", 0))
+    meta = match_group_card_meta(value)
+    if meta is not None:
+        trigger = match_group_trigger(meta[0])
+        text = text.replace(f", {trigger}", "").replace(f" {trigger}", "")
+    else:
+        for clause in (" at the start of the run", " at the end of the run",
+                       " at the start of every run",
+                       " at the end of every run"):
+            # The clause can sit mid-sentence with its own commas ("Adds, at the
+            # end of the run, 0.5 mult") or at the end ("Adds 4 mult at the start
+            # of the run."), so both shapes are taken out.
+            text = text.replace("," + clause + ",", " ")
+            if text.endswith(clause + "."):
+                text = text[: -len(clause + ".")]
+            text = text.replace(clause + ",", ",").replace(clause, "")
+        text = text.replace(", ,", ",").replace(",,", ",").replace("  ", " ")
+    return _sentence_case(text.rstrip(". "))

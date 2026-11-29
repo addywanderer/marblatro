@@ -178,7 +178,7 @@ class RunsTests(GameTestCase):
         self.assertEqual(marble.sticky_timer, 0.0)      # the hold never happened
         self.assertIsNone(marble.sticky_velocity)
         self.assertEqual(list(marble.history), [])       # the future is gone
-        self.assertTrue(self.game.procrastination_used)
+        self.assertEqual(self.game.procrastination_rewinds, 1)
 
 
     def test_the_rewind_history_is_exactly_one_second_deep(self):
@@ -249,24 +249,42 @@ class RunsTests(GameTestCase):
         self.game.touched_scorers = {main.Scorer.CHIPS_ADD}  # 3 unique types
 
         time_good, dist_good, uniq_good, _ = self.game._score_factors()
-        exponent = (time_good / 2 + dist_good + uniq_good) * (4 / 5)
+        # The exponent is half the three factors plus a flat 0.5, so it runs
+        # from 0.5 (nothing) to 2 (everything, all three at their ceiling).
+        exponent = 0.5 + (time_good + dist_good + uniq_good) / 2
 
         # The total keeps its fractional value internally (rounded only on
         # display), so it equals the raw float base ** exponent.
         self.assertEqual(self.game._compute_total_score(), 300 ** exponent)
 
 
-    def test_compute_total_score_floor_is_base_to_min_exponent(self):
-        # No time/distance/uniqueness -> the exponent drops to ~0, so the
-        # score is base ** ~0, essentially 1 (the minimum a run can score).
-        # The total is a float now (rounded only on display), so it can sit a
-        # hair above 1.0 rather than truncating to exactly 1.
+    def test_a_long_run_pays_half_the_time_curves_penalty(self):
+        # User request: "halve the penalty for having time longer than the
+        # threshold." Past the ideal window the time factor is
+        # 1 - TIME_PENALTY_SHARE * (run_time - ideal) ** 2 / TIME_SCALE, so a run
+        # ten seconds over pays half of what the bare quadratic asks for.
+        self.assertEqual(main.TIME_PENALTY_SHARE, 0.5)
+        self.game.run_time = main.TIME_IDEAL + 10.0
+        bare = (10.0 ** 2) / main.TIME_SCALE
+        self.assertAlmostEqual(self.game._score_factors()[0],
+                               1 - main.TIME_PENALTY_SHARE * bare)
+        # Inside the window nothing is charged at all, and a hopelessly slow run
+        # still ends up under zero: the penalty is halved, not removed.
+        self.game.run_time = main.TIME_IDEAL
+        self.assertEqual(self.game._score_factors()[0], 1.0)
+        self.game.run_time = main.TIME_IDEAL + 40.0
+        self.assertLess(self.game._score_factors()[0], 0)
+
+    def test_compute_total_score_collapses_on_a_hopelessly_slow_run(self):
+        # Time is the only factor the run itself can push negative: far past the
+        # ideal time the quadratic penalty drags the exponent under 0, so the
+        # total collapses toward zero and the run cannot clear any real target.
         self.game.score_chips = 50
         self.game.score_mult = 2
         self.game.run_time = 1e6  # far from the ideal time
         total = self.game._compute_total_score()
-        self.assertAlmostEqual(total, 1.0)
-        self.assertGreaterEqual(total, 1.0)
+        self.assertLess(total, 1.0)
+        self.assertGreaterEqual(total, 0.0)
 
 
     def test_compute_total_score_guards_zero_base(self):
@@ -310,23 +328,19 @@ class RunsTests(GameTestCase):
 
         self.assertEqual(unique_types,
                          len(main.Shape.ORDER) + len(main.Effect.ORDER) + len(main.Scorer.ORDER))
-        # Time peaks just below 1.0 (its modulator makes a zero-length run
-        # score 0 on time) and distance saturates toward (but never exceeds)
-        # 1.0 via arctan. Uniqueness is LINEAR: uniq_good = unique_types /
-        # UNIQUE_SCALE, so it can exceed 1.0 when more than UNIQUE_SCALE types
-        # are touched (UNIQUE_SCALE is 1/2 the total component count).
-        self.assertAlmostEqual(time_good, 875 / 884, places=6)
-        for value in (time_good, dist_good):
+        # Every factor is normalized to 0..1: time is 1 across its whole
+        # ideal window, and distance and uniqueness saturate toward (but never
+        # reach) 1.0 via arctan.
+        self.assertEqual(time_good, 1.0)
+        for value in (time_good, dist_good, uniq_good):
             self.assertGreaterEqual(value, 0.0)
             self.assertLessEqual(value, 1.0)
-        self.assertEqual(uniq_good, unique_types / main.UNIQUE_SCALE)
         self.assertGreater(dist_good, 0.0)
-        self.assertLess(dist_good, 1.0)
-        self.assertGreater(uniq_good, 1.0)  # more than UNIQUE_SCALE types touched
-        # A zero-length run scores 0 on time (the modulator's purpose).
+        self.assertGreater(uniq_good, 0.0)
+        # A zero-length run counts as the fastest possible run.
         self.game.run_time = 0.0
         time_zero, _, _, _ = self.game._score_factors()
-        self.assertAlmostEqual(time_zero, 0.0, places=6)
+        self.assertAlmostEqual(time_zero, 1.0, places=6)
 
 
     def test_marble_accumulates_distance(self):
@@ -366,9 +380,11 @@ class RunsTests(GameTestCase):
 
 
     def test_reset_run_applies_marble_type_to_spawned_marbles(self):
-        # Spawned marbles inherit the save's marble type; rubber balls get two
-        # random (distinct) half-colors and the bouncy flag.
+        # Spawned marbles inherit the marble the roll loaded (the tray's own
+        # marble, or the save's type when the tray is empty); rubber balls get
+        # two random (distinct) half-colors and the bouncy flag.
         self.game.marble_type = main.MarbleType.RUBBER_BALL
+        self.game.marbles_owned = [main.MarbleType.RUBBER_BALL]
         self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
         self.assertEqual(len(self.game.marbles), 1)
@@ -383,6 +399,7 @@ class RunsTests(GameTestCase):
         # restitution) and wear two distinct half-colors, but do not use the
         # rubber ball's full bouncy flag.
         self.game.marble_type = main.MarbleType.PING_PONG
+        self.game.marbles_owned = [main.MarbleType.PING_PONG]
         self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
         m = self.game.marbles[0]
@@ -426,30 +443,52 @@ class RunsTests(GameTestCase):
         self.assertFalse(self.game.run_complete)
 
 
-    def test_run_not_cleared_when_score_below_requirement(self):
+    def test_a_level_is_not_cleared_while_an_enemy_stands(self):
+        # A level is won by clearing its enemies and getting every marble home,
+        # so a huge score does not save a run that leaves an enemy alive.
         marble = self._add_marble()
         marble.distance = 100.0
         marble.finished = True
         self.game.run_active = True
         self.game.run_complete = False
         self.game.run_time = 3.0
-        self.game.score_chips = 100
-        self.game.score_mult = 2
-        self.game.required_score = 10000
+        self.game.score_chips = 1000000
+        self.game.score_mult = 100
+        # A level that owes a kill it did not get: the foe is still standing and
+        # the debt is unpaid (see Game.enemies_owed).
+        self.game.level_enemies_required = self.game.enemies_defeated + 1
+        self.game.grid[(1, 1)] = main.Enemy(1, 1)
+        # With marbles still in the tray this roll would simply be followed by
+        # another (see Game._end_roll), so the loss needs the tray empty.
+        self._out_of_marbles()
 
         self.game._handle_block_contacts([])
 
         self.assertTrue(self.game.run_complete)
         self.assertFalse(self.game.run_cleared)
         self.assertTrue(self.game.awaiting_after_run)
-        # A failed run counts as a fail but doesn't advance until CONTINUE.
+        # A failed level counts as a fail but doesn't advance until CONTINUE.
         self.assertEqual(self.game.run_results, [False])
         self.assertEqual(self.game.failed_runs, 1)
-        self.assertEqual(self.game.required_score, 10000)
 
-        self.game._continue_run()
+    def test_a_level_clears_once_its_enemies_are_down(self):
+        # The other half: with no enemy left standing, a home marble wins the
+        # level however modest its score.
+        marble = self._add_marble()
+        marble.finished = True
+        self.game.run_active = True
+        self.game.run_complete = False
+        self.game.run_time = 3.0
+        self.game.score_chips = 1
+        self.game.score_mult = 1
 
-        self.assertEqual(self.game.required_score, main.REQUIRED_SCORES[1])
+        self.game._handle_block_contacts([])
+
+        self.assertTrue(self.game.run_complete)
+        self.assertTrue(self.game.run_cleared)
+        self.assertEqual(self.game.run_results, [True])
+        self.assertEqual(self.game.runs_cleared, 1)
+        self.assertEqual(self.game.failed_runs, 0)
 
 
     def test_reset_run_clears_run_cleared_flag(self):
@@ -473,7 +512,7 @@ class RunsTests(GameTestCase):
         # numpy float -> numpy bool into run_results, which then breaks JSON
         # saves ("Object of type bool is not JSON serializable").
         self.game.marble_type = main.MarbleType.PING_PONG  # any type triggers it
-        self._complete_run(1000000, required=1)
+        self._complete_run(1000000)
         self.assertEqual(self.game.run_results, [True])
         self.assertIs(type(self.game.run_results[0]), bool)
         self.assertIs(type(self.game.score_total), float)
@@ -501,15 +540,15 @@ class RunsTests(GameTestCase):
     def test_three_failed_runs_means_defeat(self):
         # The 3rd lost run ends the game immediately with a defeat game over.
         # (Required scores are set explicitly so each run's outcome is exact.)
-        self._complete_run(1000000, required=1)  # run 1: clear
+        self._complete_run(1000000)  # run 1: clear
         self.game._continue_run()
-        self._complete_run(100, required=1000)  # run 2: fail (1st loss)
-        self.game._continue_run()
-        self.assertFalse(self.game.game_over)
-        self._complete_run(100, required=1000)  # run 3: fail (2nd loss)
+        self._complete_run(100, cleared=False)  # run 2: fail (1st loss)
         self.game._continue_run()
         self.assertFalse(self.game.game_over)
-        self._complete_run(100, required=1000)  # run 4: fail (3rd loss)
+        self._complete_run(100, cleared=False)  # run 3: fail (2nd loss)
+        self.game._continue_run()
+        self.assertFalse(self.game.game_over)
+        self._complete_run(100, cleared=False)  # run 4: fail (3rd loss)
         self.game._continue_run()
         self.assertTrue(self.game.game_over)
         self.assertFalse(self.game.game_won)
@@ -520,7 +559,7 @@ class RunsTests(GameTestCase):
 
     def test_perfect_win_when_all_runs_cleared(self):
         for _ in range(main.TOTAL_RUNS):
-            self._complete_run(1000000, required=1)
+            self._complete_run(1000000)
             self.game._continue_run()
         self.assertTrue(self.game.game_over)
         self.assertTrue(self.game.game_won)
@@ -533,9 +572,9 @@ class RunsTests(GameTestCase):
         # and wins (not perfect). Failing the final run would end in defeat.
         for run in range(main.TOTAL_RUNS):
             if run in (2, 12):
-                self._complete_run(100, required=1000)  # fail
+                self._complete_run(100, cleared=False)  # fail
             else:
-                self._complete_run(1000000, required=1)  # clear
+                self._complete_run(1000000)  # clear
             self.game._continue_run()
         self.assertTrue(self.game.game_over)
         self.assertTrue(self.game.game_won)
@@ -674,22 +713,23 @@ class RunsTests(GameTestCase):
         self.assertEqual(ui._fmt_tenth(0.26), "0.3")
 
 
-    def test_a_runs_banked_xmult_lands_when_the_run_ends(self):
-        # Every xMult a run earns is banked and multiplied into the multiplier
-        # once, by the run's OWN finish path (see _flush_run_xmult) — so a run
-        # that touched a Sharp block still ends with its x3, and the total is
-        # worked out from the settled multiplier.
+    def test_a_scorers_xmult_lands_with_the_touch(self):
+        # A scorer pays its xMult where the marble collides with it (see
+        # _apply_xmult_now), so a run that touched a Sharp block PLAYS with that
+        # factor already in its multiplier — nothing is left for the run to
+        # settle.
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.SHARP)
         self.game.run_active = True
         self.game.score_chips = 100
         self.game.score_mult = 1
         block = self.game.grid[(0, 0)]
+        factor = block.scorer_amount
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
         self.game._handle_block_contacts([block])
-        self.assertEqual(self.game.score_mult, 1)              # banked
-        self.assertAlmostEqual(self.game.run_xmult_pending, 3)
-        banked_only = self.game._compute_total_score()
+        self.assertAlmostEqual(self.game.score_mult, factor)    # already paid
+        self.assertEqual(self.game.run_xmult_pending, 1.0)
+        playing_total = self.game._compute_total_score()
 
         self.game.marbles = [marble]
         marble.finished = True
@@ -697,33 +737,45 @@ class RunsTests(GameTestCase):
         self.game._handle_block_contacts([])
 
         self.assertTrue(self.game.run_complete)
-        self.assertAlmostEqual(self.game.score_mult, 3)         # settled
+        self.assertAlmostEqual(self.game.score_mult, factor)    # untouched
         self.assertEqual(self.game.run_xmult_pending, 1.0)
-        # The total is built from the SETTLED multiplier, so the run scores
-        # more than it would have with the xMult still sitting in the bank.
-        self.assertGreater(self.game.score_total, banked_only)
+        # The run scored its factor while it played, so the total it settles on
+        # is the one it was already showing.
+        self.assertAlmostEqual(self.game.score_total, playing_total)
 
 
     def test_the_xmult_bank_resets_with_the_run(self):
+        # (START first: reset_run refuses to start a run without one.)
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
-        self.game.run_active = True
+        self.game.upgrades_enabled = False
+        _base_chips, base_mult = self._start_run_base()
+
         block = main.Block(1, 1, scorer=main.Scorer.SHARP)
         self.game.grid[(1, 1)] = block
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
         self.game._handle_block_contacts([block])
-        self.assertAlmostEqual(self.game.run_xmult_pending, 3)
+        self.assertAlmostEqual(self.game.score_mult,
+                               base_mult * block.scorer_amount)
+        self.game._apply_xmult(2.0)                  # a card banks for the end
+        self.assertAlmostEqual(self.game.run_xmult_pending, 2.0)
 
         self.assertTrue(self.game.reset_run())
 
-        # A restarted run banks nothing from the one it replaced.
+        # A restarted run carries nothing over from the one it replaced: not
+        # the card xMult still sitting in the bank, and not the factor the
+        # replaced run's Sharp block had already paid into its multiplier.
         self.assertEqual(self.game.run_xmult_pending, 1.0)
+        self.assertAlmostEqual(self.game.score_mult, base_mult)
 
 
-    def test_xmult_rewards_always_multiply(self):        # xMult is a run-end calculation: _apply_xmult BANKS the factor (and
-        # returns it, the figure the particle shows) and the run's finish path
-        # multiplies the multiplier by the whole banked product once, so a
-        # run's factors compound no matter how many there were.
+    def test_xmult_rewards_always_multiply(self):
+        # A CARD's xMult (and every other run-END payoff) goes through
+        # _apply_xmult: it BANKS the factor (and returns it, the figure the
+        # particle shows) and the run's finish path multiplies the multiplier by
+        # the whole banked product once, so a run's card factors compound no
+        # matter how many there were. A SCORER's xMult never takes this path —
+        # it lands with the touch (see _apply_xmult_now).
         self.game.score_mult = 2
 
         self.assertEqual(self.game._apply_xmult(1.25), 1.25)
@@ -745,7 +797,7 @@ class RunsTests(GameTestCase):
         self.game._on_fragile_broken(block)
         self.game._on_fragile_broken(block)  # two breaks this run
         self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 6)
-        self._complete_run(10000, required=100)
+        self._complete_run(10000)
         self.game._continue_run()
         self.assertEqual(self.game.wrecking_bonus[main.Scorer.MULT_ADD], 6)
         self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 0)
@@ -813,26 +865,24 @@ class RunsTests(GameTestCase):
         self.assertIn((cx, cy), self.game.visited_cells)
 
 
-    def test_visited_units_ignore_the_off_board_and_clear_each_run(self):
+    def test_visited_units_follow_the_marble_across_every_square(self):
         marble = self._add_marble(
             position=(main.MARBLE_BOX_COORDS[0] + 20, main.MARBLE_BOX_COORDS[1] + 20))
         self.game._note_visited_cell(marble)
         self.assertEqual(self.game.visited_cells, {(0, 0)})
-        # A unit outside the grid is not a board unit, and a marble flung past
-        # an edge records only the units its BODY still reaches into — here, with
-        # its centre 5px past the left edge, only the edge unit it is still
-        # hanging into (see _marble_overlaps_cell).
+        # The board is infinitely large, so a unit past the window's left edge
+        # is a real unit: a marble hanging over the edge records both the unit
+        # its body is still in and the one it has just reached.
         marble.position = np.array(
             [main.MARBLE_BOX_COORDS[0] - 5.0, main.MARBLE_BOX_COORDS[1] + 20.0])
         self.game._note_visited_cell(marble)
-        self.assertEqual(self.game.visited_cells, {(0, 0)})
-        # A whole marble's width clear of the board is in no unit at all, so it
-        # records nothing.
+        self.assertEqual(self.game.visited_cells, {(0, 0), (-1, 0)})
+        # However far it is flung, the units it reaches into are recorded.
         marble.position = np.array(
-            [main.MARBLE_BOX_COORDS[0] - 2 * main.MARBLE_RADIUS,
+            [main.MARBLE_BOX_COORDS[0] - 3 * main.GRID_SIZE + 20.0,
              main.MARBLE_BOX_COORDS[1] + 20.0])
         self.game._note_visited_cell(marble)
-        self.assertEqual(self.game.visited_cells, {(0, 0)})
+        self.assertIn((-3, 0), self.game.visited_cells)
 
     def test_visited_units_are_every_unit_the_marble_reaches_into(self):
         # The measure is the user's "any point of the marble inside any point of
@@ -975,17 +1025,21 @@ class RunsTests(GameTestCase):
 
 
     def test_long_run_doubles_ideal_time(self):
-        # With Long run, the time factor peaks at double the ideal time and is
-        # off-peak at the normal ideal time.
+        # With Long run the full-credit window lasts twice as long, so a run at
+        # double the normal ideal time still earns the whole time contribution
+        # where a normal run has already started to pay for its length.
+        self.game.run_time = main.TIME_IDEAL * 2
+        normal, _, _, _ = self.game._score_factors()
         self.game.trials_enabled = True
         self.game.current_trial = main.Trial.LONG_RUN
-        self.game.run_time = main.TIME_IDEAL * 2
         peak, _, _, _ = self.game._score_factors()
-        self.game.run_time = main.TIME_IDEAL
-        off_peak, _, _, _ = self.game._score_factors()
-        self.assertGreater(peak, 0.9)
-        self.assertGreater(peak, off_peak)
-        self.assertLess(off_peak, 0.5)
+        self.assertEqual(peak, 1.0)
+        self.assertGreater(peak, normal)
+        # Past the doubled window it pays for its length too, just more slowly.
+        self.game.run_time = main.TIME_IDEAL * 3
+        long_off_peak, _, _, _ = self.game._score_factors()
+        self.assertLess(long_off_peak, peak)
+        self.assertGreater(long_off_peak, 0.5)
 
 
     def test_repeats_only_counts_types_only_once_touched_twice(self):
@@ -1032,7 +1086,7 @@ class RunsTests(GameTestCase):
 
     def test_retry_undoes_cleared_run(self):
         self.game.cash = 100
-        self._complete_run(10000, required=1)
+        self._complete_run(10000)
         self.assertTrue(self.game.awaiting_after_run)
         self.assertEqual(self.game.runs_cleared, 1)
 
@@ -1043,13 +1097,13 @@ class RunsTests(GameTestCase):
         self.assertEqual(self.game.last_run_cash_gained, 0)
         self.assertAlmostEqual(self.game.cash, 100)  # award undone
         self.assertEqual(self.game.run_number, 0)
-        self.assertEqual(self.game.required_score, 1)
+        self.assertEqual(self.game.required_score, main.REQUIRED_SCORES[0])
         self.assertFalse(self.game.awaiting_after_run)
         self.assertFalse(self.game.run_complete)
 
 
     def test_retry_undoes_failed_run(self):
-        self._complete_run(100, required=1000)
+        self._complete_run(100, cleared=False)
         self.assertEqual(self.game.failed_runs, 1)
 
         self.game._retry_run()
@@ -1060,7 +1114,7 @@ class RunsTests(GameTestCase):
 
 
     def test_continue_advances_to_next_run(self):
-        self._complete_run(10000, required=1000)
+        self._complete_run(10000)
         self.assertTrue(self.game.awaiting_after_run)
 
         self.game._continue_run()  # the player CONTINUEs to the next run
@@ -1166,12 +1220,12 @@ class RunsTests(GameTestCase):
 
     def test_continue_after_final_run_ends_game(self):
         for _ in range(main.TOTAL_RUNS - 1):
-            self._complete_run(1000000, required=1)
+            self._complete_run(1000000)
             self.game._continue_run()
         self.assertFalse(self.game.game_over)
         self.assertEqual(self.game.run_number, main.TOTAL_RUNS - 1)
 
-        self._complete_run(1000000, required=1)  # 24th run clears and CONTINUEs
+        self._complete_run(1000000)  # 24th run clears and CONTINUEs
         self.game._continue_run()
 
         self.assertTrue(self.game.game_over)

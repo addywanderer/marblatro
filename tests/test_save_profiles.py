@@ -128,6 +128,67 @@ class SaveSystemTests(unittest.TestCase):
         self.assertEqual(loaded_card.value, card.value)
         self.assertEqual(loaded_card.price, card.price)
 
+    def test_every_kind_of_item_round_trips(self):
+        # One guard for the whole item zoo: a kind that the serializer does not
+        # know falls through to the Component shape, which reads fields the new
+        # kind may not have (a Passive has no `amount`, and that took the
+        # autosave down -- user report). Every kind the game can offer must come
+        # back as itself.
+        items = [
+            main.BlockItem(0, 0, main.Shape.PIPE, main.Effect.BOUNCY,
+                           main.Scorer.CHIPS_ADD, 30, 50, "Pipe +Chips"),
+            main.Block(1, 2, shape=main.Shape.CIRCLE, scorer=main.Scorer.MULT_ADD,
+                       scorer_amount=2),
+            _card_item(main.match_group_for_shape(main.Shape.PIPE),
+                       main.Scorer.MULT_ADD),
+            main.ActionItem(main.Action.DEJA_VU,
+                            main.Action.PRICES[main.Action.DEJA_VU], version=1),
+            main.StructureItem(main.Structure.PIT, 0),
+            main.ToolItem(main.Tool.SHOVEL),
+            main.PassiveItem(main.Passive.CONCRETE,
+                             main.Passive.PRICES[main.Passive.CONCRETE]),
+            main.ResourceOption(main.Scorer.CHIPS_ADD, 1.5, 1.5),
+            main.ItemPack(main.Pack.TOOL, 2,
+                          [main.PassiveItem(main.Passive.CONCRETE, 16)],
+                          0),
+        ]
+        for item in items:
+            with self.subTest(kind=getattr(item, "kind", None)):
+                # EVERY item carries an amount (a magnitude), which is what the
+                # fallback shape reads without asking whether it is there.
+                self.assertTrue(hasattr(item, "amount"))
+                loaded = save_system._deserialize_item(
+                    save_system._serialize_item(item))
+                self.assertEqual(getattr(loaded, "kind", None),
+                                 getattr(item, "kind", None))
+                self.assertEqual(type(loaded).__name__, type(item).__name__)
+                self.assertEqual(getattr(loaded, "value", None),
+                                 getattr(item, "value", None))
+
+    def test_a_combined_passive_keeps_the_amount_it_carries(self):
+        # The golem can fold two Concretes into a 60-chip one, so the number is
+        # the ITEM's and has to ride through the save.
+        self.game.toolbox.add(main.PassiveItem(
+            main.Passive.CONCRETE, main.Passive.PRICES[main.Passive.CONCRETE],
+            amount=2 * main.MAGNITUDES.CONCRETE_CHIPS))
+        fresh = main.Game()
+        save_system._load_save_data(fresh, save_system._save_data(self.game), 1)
+        passives = [item for item in fresh.hand_items()
+                    if getattr(item, "kind", None) == "passive"]
+        self.assertEqual(len(passives), 1)
+        self.assertEqual(passives[0].amount,
+                         2 * main.MAGNITUDES.CONCRETE_CHIPS)
+
+    def test_a_passive_in_the_hand_survives_a_save(self):
+        self.game.toolbox.add(main.PassiveItem(
+            main.Passive.CONCRETE, main.Passive.PRICES[main.Passive.CONCRETE]))
+        fresh = main.Game()
+        save_system._load_save_data(fresh, save_system._save_data(self.game), 1)
+        passives = [item for item in fresh.hand_items()
+                    if getattr(item, "kind", None) == "passive"]
+        self.assertEqual(len(passives), 1)
+        self.assertIsNotNone(fresh.item_cell(passives[0]))
+
     def test_p_key_saves_to_active_slot(self):
         self.game.save_slot = 1
         self.game.cash = 55555
@@ -144,7 +205,10 @@ class SaveSystemTests(unittest.TestCase):
         self.assertIsNotNone(data)
         self.assertEqual(data["cash"], 55555)
         self.assertEqual(len(data["grid"]), 1)
-        self.assertEqual(len(data["toolbox"]), 3)  # start + finish + pipe
+        # start + finish + 4 tools + the pipe this test added. A bare Game has
+        # no BALL PACK: only a level start deals one (and save used to deal a
+        # spare one on the way to the slot — see _retry_run).
+        self.assertEqual(len(data["toolbox"]), 7)
         self.assertEqual(len(data["cards"]), 1)
         self.assertEqual(data["cards"][0]["value"], card.value)
         self.assertTrue(save_system._slot_has_save(1))
@@ -153,6 +217,12 @@ class SaveSystemTests(unittest.TestCase):
         """Run the game loop for the given number of seconds of play."""
         for _ in range(int(round(seconds / main.DT))):
             self.game.update()
+
+    def _ball_packs(self):
+        """How many BALL PACKs the player is holding (see _place_ball_pack)."""
+        return sum(1 for item in self.game.toolbox.items
+                   if isinstance(item, main.OfferPack)
+                   and item.pack_type == "ball")
 
     def test_autosave_writes_the_slot_every_thirty_seconds(self):
         # The game only saves on P or on quitting, so long sessions autosave:
@@ -195,6 +265,7 @@ class SaveSystemTests(unittest.TestCase):
         # instead, and writes at the first moment the game is being built.
         self.game.save_slot = 3
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        self.game.marbles.append(main.Marble(300, 300))   # a roll in flight
         self.game.run_active = True
         self.game.cash = 999
 
@@ -231,6 +302,65 @@ class SaveSystemTests(unittest.TestCase):
                     "required_score", "run_results", "unlocked_cells",
                     "cards", "toolbox", "grid", "shop", "actions"):
             self.assertEqual(auto[key], pressed[key], key)
+
+    def test_autosave_between_rolls_keeps_the_run(self):
+        # User report: "when the game autosaves, it resets the run." A run is
+        # rolled once per marble now, so the build phase BETWEEN its rolls is a
+        # state the timer can capture — and the save path used to END the run on
+        # its way to the slot (see Game._retry_run), handing the spent marble
+        # back, healing the level and wiping the run's gains. Only a FINISHED
+        # run (one awaiting RETRY/CONTINUE) is taken back out of a save.
+        game = self.game
+        game.save_slot = 4
+        save_system.start_new_game_in_slot(game, 4)
+        game.trials_enabled = False
+        game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        cast = [b for b in game.grid.values()
+                if getattr(b, "plan_index", None) is not None]
+        self.assertTrue(cast)                  # the level dealt its cast
+        foe = cast[0]
+        # A first roll: the game ends up BETWEEN rolls, mid-run.
+        game._load_hole_marble(0)
+        self.assertTrue(game.start_roll())
+        foe.hp = foe.max_hp * 0.25
+        for marble in game.marbles:
+            marble.finished = True
+        game._handle_block_contacts([])
+        self.assertGreater(game.score_banked, 0.0)   # the roll banked its score
+        self.assertFalse(game.run_active)
+        self.assertFalse(game.awaiting_after_run)    # a live run, not a finished one
+        before = (game.score_banked, list(game.roll_marbles_spent),
+                  list(game.marbles_owned), foe.hp, game.energy, game.level_number)
+
+        self._play_seconds(main.AUTOSAVE_INTERVAL + 1.0)
+
+        self.assertTrue(save_system._slot_has_save(4))
+        after = (game.score_banked, list(game.roll_marbles_spent),
+                 list(game.marbles_owned), foe.hp, game.energy, game.level_number)
+        self.assertEqual(after, before)              # the run is untouched
+        # Saving is not a level start either: the build phase it writes keeps
+        # the ONE ball pack the level dealt instead of dealing a spare.
+        self.assertEqual(self._ball_packs(), 1)
+        self._press(main.pygame.K_p)
+        self.assertEqual(self._ball_packs(), 1)
+        # ...and the save is the run as it stands, so a load resumes it: the
+        # banked score, the marble this run has spent, and the damage done.
+        data = save_system._read_slot(4)
+        self.assertEqual(data["score_banked"], before[0])
+        self.assertEqual(data["roll_marbles_spent"], before[1])
+        self.assertEqual(data["level_enemy_hp"], {str(foe.plan_index): before[3]})
+        fresh = main.Game()
+        fresh.title_screen = False
+        fresh.trials_enabled = False
+        save_system.load_slot(fresh, 4)
+        resumed = [b for b in fresh.grid.values()
+                   if getattr(b, "plan_index", None) == foe.plan_index]
+        self.assertEqual(len(resumed), 1)
+        self.assertAlmostEqual(resumed[0].hp, foe.hp)   # the damage survived
+        self.assertEqual(fresh.score_banked, before[0])
+        self.assertEqual(fresh.roll_marbles_spent, before[1])
+        self.assertEqual(len(fresh.marbles_owned), len(before[2]))
 
     def test_save_records_required_fields(self):
         self.game.save_slot = 2
@@ -323,10 +453,12 @@ class SaveSystemTests(unittest.TestCase):
         self.assertEqual(fresh.grid[(1, 1)].random_rolls["reward"], 1)
         self.assertEqual(fresh.cards[0].random_rolls["cash"], True)
         # And the reloaded block really does pay what the run had chosen, even
-        # though a 0.9 draw would pay xMult if it rolled now.
-        fresh.score_mult = 1
+        # though a 0.9 draw would pay xMult if it rolled now. The score is per
+        # marble, so the marble starts from the mult this test measures.
         fresh.run_active = True
         fresh.marbles = [main.Marble(300, 300)]
+        fresh.marbles[0].chips = 0
+        fresh.marbles[0].mult = 1
         fresh.marbles[0].collisions_this_tick = [fresh.grid[(1, 1)]]
         with mock.patch("main.random.random", return_value=0.9):
             fresh._handle_block_contacts([fresh.grid[(1, 1)]])
@@ -358,13 +490,13 @@ class SaveSystemTests(unittest.TestCase):
 
 
     def test_board_unlock_state_saves_and_loads(self):
-        # A new game locks the board to the centered 2x3; squares unlocked in
+        # A new game locks the board to its start region; squares unlocked in
         # the shop and Board Units still in hand persist through a save/load
         # instead of snapping back to a fully-unlocked board.
         save_system.start_new_game_in_slot(self.game, 4)
         self.assertTrue(self.game.is_cell_locked(0, 0))
         self.game._unlock_cell(0, 0)
-        self.game._unlock_cell(9, 14)
+        self.game._unlock_cell(main.GRID_WIDTH - 1, main.GRID_HEIGHT - 1)
         self.game.board_units = 2
         save_system.save_game(self.game)
         data = save_system._read_slot(4)
@@ -377,9 +509,9 @@ class SaveSystemTests(unittest.TestCase):
         save_system.load_slot(fresh, 4)
 
         # The partially-unlocked board (and the units in hand) come back intact.
+        corner = (main.GRID_WIDTH - 1, main.GRID_HEIGHT - 1)
         self.assertFalse(fresh.is_cell_locked(0, 0))
-        self.assertFalse(fresh.is_cell_locked(9, 14))
-        self.assertTrue(fresh.is_cell_locked(4, 5))  # still locked after load
+        self.assertFalse(fresh.is_cell_locked(*corner))
         self.assertTrue(fresh.is_cell_locked(0, 1))  # never unlocked, still locked
         self.assertEqual(fresh.unlocked_cells, self.game.unlocked_cells)
         self.assertEqual(fresh.board_units, 2)
@@ -387,7 +519,7 @@ class SaveSystemTests(unittest.TestCase):
         fresh._board_walls_dirty = True
         wall_cells = {(w.x, w.y) for w in fresh._board_wall_blocks()}
         self.assertNotIn((0, 0), wall_cells)
-        self.assertIn((4, 5), wall_cells)
+        self.assertNotIn(corner, wall_cells)
 
     def test_a_loaded_save_keeps_its_pairing_numbers_out_of_new_pairs(self):
         # A pairing number is handed out by a counter that lives in the running
@@ -406,8 +538,10 @@ class SaveSystemTests(unittest.TestCase):
         self.game.save_slot = 5
         save_system.save_game(self.game)
 
-        main._next_key_number = 0     # what a brand-new process starts from
-        main._next_portal_number = 0  # ...for portals too
+        # What a brand-new process starts from: the number counters live with the
+        # rolls that hand them out (see rolling.py).
+        main.rolling._next_key_number = 0
+        main.rolling._next_portal_number = 0
 
         fresh = main.Game()
         fresh.title_screen = False
@@ -512,35 +646,42 @@ class SaveSystemTests(unittest.TestCase):
         self.game.cash = 5000
         self.game.actions.append(main.ActionItem(main.Action.DEATH, 60))
         self.game.actions.append(main.ActionItem(main.Action.RECOGNITION, 60, version=2))
+        # An action that carries a MAGNITUDE keeps it too: a Lantern a golem
+        # merged must still draw what it was made to draw (see
+        # MAGNITUDES.ACTIONS).
+        self.game.actions.append(main.ActionItem(main.Action.LANTERN, 26, amount=4))
         save_system.save_game(self.game)
         data = save_system._read_slot(3)
-        self.assertEqual(len(data["actions"]), 2)
+        self.assertEqual(len(data["actions"]), 3)
         self.assertEqual(data["actions"][0]["value"], main.Action.DEATH)
         self.assertEqual(data["actions"][0]["version"], 1)
         self.assertEqual(data["actions"][1]["value"], main.Action.RECOGNITION)
         self.assertEqual(data["actions"][1]["version"], 2)
+        self.assertEqual(data["actions"][2]["amount"], 4)
 
         fresh = main.Game()
         fresh.title_screen = False
         fresh.trials_enabled = False
         save_system.load_slot(fresh, 3)
-        self.assertEqual(len(fresh.actions), 2)
+        self.assertEqual(len(fresh.actions), 3)
         self.assertEqual(fresh.actions[0].value, main.Action.DEATH)
         self.assertEqual(fresh.actions[0].version, 1)
         self.assertEqual(fresh.actions[1].value, main.Action.RECOGNITION)
         self.assertEqual(fresh.actions[1].version, 2)
+        self.assertEqual(fresh.actions[2].amount, 4)
 
     def test_resource_points_save_and_load(self):
         # Shreds/Rubble/Ideas/Picky points persist with the save, along with
-        # free rerolls (granted by Fresh) and bonus shop slots. Parts and
-        # Fresh grant immediately, so they save no point banks.
+        # free rerolls (granted by Fresh) and the structures Picky's points
+        # bought. Parts and Fresh grant immediately, so they save no point
+        # banks.
         self.game.save_slot = 3
         self.game.shred_points = 2
         self.game.rubble_points = 3
         self.game.idea_points = 4
         self.game.free_rerolls = 2
         self.game.option_points = 1
-        self.game.bonus_slots = 3
+        self.game.bonus_structures = 3
         save_system.save_game(self.game)
         data = save_system._read_slot(3)
         self.assertEqual(data["shred_points"], 2)
@@ -548,7 +689,7 @@ class SaveSystemTests(unittest.TestCase):
         self.assertEqual(data["idea_points"], 4)
         self.assertEqual(data["free_rerolls"], 2)
         self.assertEqual(data["option_points"], 1)
-        self.assertEqual(data["bonus_slots"], 3)
+        self.assertEqual(data["bonus_structures"], 3)
         self.assertNotIn("part_points", data)
         self.assertNotIn("fresh_points", data)
 
@@ -561,9 +702,13 @@ class SaveSystemTests(unittest.TestCase):
         self.assertEqual(fresh.idea_points, 4)
         self.assertEqual(fresh.free_rerolls, 2)
         self.assertEqual(fresh.option_points, 1)
-        self.assertEqual(fresh.bonus_slots, 3)
-        # The shop is synced to show the banked bonus slots on refresh.
-        self.assertEqual(fresh.shop.bonus_slots, 3)
+        self.assertEqual(fresh.bonus_structures, 3)
+        # ...and the three structures stand on the board the load laid out.
+        extra = [item for item in fresh.shop.items
+                 if getattr(item, "is_bonus_structure", False)]
+        self.assertEqual(len(extra), 3)
+        self.assertTrue(all(fresh.item_cell(item) is not None
+                            for item in extra))
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
     def test_condition_component_and_built_card_save_and_load(self):
@@ -787,8 +932,9 @@ class SaveSystemTests(unittest.TestCase):
         self.assertEqual(fresh.trial_marble_weight, 0.9)
 
         # Vertigo: the decided gravity direction comes back as the index into
-        # main.VERTIGO_DIRECTIONS the save stored, so the loaded run pulls the
-        # same way (the patched draw would give index 0).
+        # main.VERTIGO_DIRECTIONS the save stored (clamped to the list, so a save
+        # written when it had more entries still loads), so the loaded run pulls
+        # the same way (the patched draw would give index 0).
         self.game.trial_decision = {"trial": main.Trial.VERTIGO, "gravity": 5}
         data = save_system._save_data(self.game)
         self.assertEqual(data["trial_decision"]["gravity"], 5)
@@ -796,7 +942,7 @@ class SaveSystemTests(unittest.TestCase):
         fresh.current_trial = main.Trial.VERTIGO
         with mock.patch("main.random.randrange", return_value=0):
             fresh._apply_trial()
-        self.assertEqual(fresh.trial_gravity_dir, main.VERTIGO_DIRECTIONS[5])
+        self.assertEqual(fresh.trial_gravity_dir, main.VERTIGO_DIRECTIONS[-1])
 
         # A save from before any of this loads with no decision at all.
         del data["trial_decision"]
@@ -820,13 +966,10 @@ class SaveSystemTests(unittest.TestCase):
 
         fresh = main.Game()
         fresh.title_screen = False
-        fresh.trials_enabled = False
         save_system.load_slot(fresh, 5)
-        # Loading rebuilds the game from a clean base (see _load_save_data),
-        # which turns the trial system back on — and the run's drawn trial comes
-        # back with the save, so it must be switched off again HERE for the run
-        # below to be the plain run this test is about (a Deal breaker draw
-        # would silence the board and the token with it).
+        # The trial system is switched off AFTER the load: loading rebuilds the
+        # Game, which draws a trial id afresh, and a drawn Deal breaker would gag
+        # every block scorer this test reads (see Game._deal_breaker_gags).
         fresh.trials_enabled = False
         self.assertEqual(fresh.tokens[0].block.random_rolls,
                          token.block.random_rolls)
@@ -871,7 +1014,9 @@ class SaveSystemTests(unittest.TestCase):
         main.REQUIRED_SCORES[:] = [1]
 
     def test_clicking_empty_slot_opens_marble_selection_then_starts(self):
-        # A new save asks which marble type to use before starting the game.
+        # A new save asks for its mode, difficulty and upgrades before starting
+        # the game. There is no marble to choose: the save is dealt a TRAY of
+        # marbles instead (see Game.marbles_owned).
         game = main.Game()
         game.title_screen = True
         game.trials_enabled = False
@@ -880,12 +1025,11 @@ class SaveSystemTests(unittest.TestCase):
         self.assertFalse(game.title_screen)
         self.assertTrue(game.marble_selecting)
         self.assertEqual(game.save_slot, 1)
-        # Pick the 8 ball: the game starts with it and remembers the choice.
-        self._click(game.marble_card_rect(1).center)
+        self._click(main.MARBLE_START_BUTTON_RECT.center)
         self.assertFalse(game.marble_selecting)
         self.assertEqual(game.save_slot, 1)
-        self.assertEqual(game.marble_type, main.MarbleType.EIGHT_BALL)
         self.assertEqual(game.run_number, 0)
+        self.assertEqual(len(game.marbles_owned), main.MARBLE_START_COUNT)
 
     def test_clicking_occupied_slot_confirms_then_loads(self):
         self.game.save_slot = 1
@@ -915,11 +1059,10 @@ class SaveSystemTests(unittest.TestCase):
         self._click(save_system.slot_wipe_button_rect().center)
         self.assertTrue(fresh.marble_selecting)
         self.assertFalse(save_system._slot_has_save(1))  # old save wiped
-        # Pick the rubber ball to finish starting the fresh game.
-        self._click(fresh.marble_card_rect(2).center)
+        # Press START to finish starting the fresh game.
+        self._click(main.MARBLE_START_BUTTON_RECT.center)
         self.assertFalse(fresh.marble_selecting)
         self.assertEqual(fresh.save_slot, 1)
-        self.assertEqual(fresh.marble_type, main.MarbleType.RUBBER_BALL)
         self.assertEqual(fresh.cash, 60)  # reset to a fresh game
 
     def test_marble_selection_back_returns_to_title(self):
@@ -948,18 +1091,23 @@ class SaveSystemTests(unittest.TestCase):
         save_system.load_slot(fresh, 3)
         self.assertEqual(fresh.marble_type, main.MarbleType.EIGHT_BALL)
 
-    def test_clicking_ping_pong_card_selects_ping_pong(self):
-        # The 4th marble-type card (index 3) is the ping-pong ball.
+    def test_new_save_is_dealt_the_starting_marble_tray(self):
+        # User request: "instead of the player choosing one marble and sticking
+        # with it for the entire game ... give each marble a rarity." There is no
+        # marble card to click any more: a new save is dealt MARBLE_START_COUNT
+        # plain marbles into the top bar's tray.
         game = main.Game()
         game.title_screen = True
         game.trials_enabled = False
         self.game = game
         self._click(save_system.slot_rect(0).center)
         self.assertTrue(game.marble_selecting)
-        self._click(game.marble_card_rect(3).center)
+        self._click(main.MARBLE_START_BUTTON_RECT.center)
         self.assertFalse(game.marble_selecting)
         self.assertEqual(game.save_slot, 1)
-        self.assertEqual(game.marble_type, main.MarbleType.PING_PONG)
+        self.assertEqual(
+            game.marbles_owned,
+            [main.MarbleType.VANILLA] * main.MARBLE_START_COUNT)
 
     def test_ping_pong_marble_type_saves_and_loads(self):
         # The chosen ping-pong type persists with the save (one per save).
@@ -974,15 +1122,15 @@ class SaveSystemTests(unittest.TestCase):
         save_system.load_slot(fresh, 4)
         self.assertEqual(fresh.marble_type, main.MarbleType.PING_PONG)
 
-    def test_marble_card_rects_fit_all_types_above_back_button(self):
-        # The selection screen stacks every marble type (now 4, incl. the
-        # ping-pong ball) above the BACK button / upgrade-toggle rows.
-        game = main.Game()
-        for i, mt in enumerate(main.MarbleType.ORDER):
-            rect = game.marble_card_rect(i)
-            self.assertGreater(rect.top, 0)
-            self.assertLess(rect.bottom, main.MARBLE_BACK_BUTTON_RECT.top)
-            self.assertLess(rect.bottom, main.MARBLE_UPGRADES_TOGGLE_RECT.top)
+    def test_new_save_screen_buttons_do_not_overlap(self):
+        # The screen now ends in a START button above the BACK / upgrade / mode
+        # rows, and the marble ladder sits above START (the marble cards the
+        # screen used to stack are gone).
+        start = main.MARBLE_START_BUTTON_RECT
+        self.assertGreater(start.top, 0)
+        self.assertLess(start.bottom, main.MARBLE_BACK_BUTTON_RECT.top)
+        self.assertLess(start.bottom, main.MARBLE_UPGRADES_TOGGLE_RECT.top)
+        self.assertLess(start.bottom, main.MARBLE_MODE_ADVENTURE_RECT.top)
 
     def test_title_screen_draws_without_raising(self):
         self.game.save_slot = 1
@@ -1086,14 +1234,15 @@ class SaveSystemTests(unittest.TestCase):
         self.assertTrue(self.game.title_screen)
         self.assertFalse(self.game.game_over)
 
-    def test_return_to_menu_button_rect_is_bottom_left(self):
-        # The play-screen MAIN MENU button lives in the empty bottom-left
-        # corner, clear of the board, panels, run dots, and trial box.
+    def test_return_to_menu_button_rect_is_in_the_top_bar(self):
+        # The play-screen MAIN MENU button lives in the top bar, clear of the
+        # board (which fills everything under the bar).
         btn = main.RETURN_TO_MENU_BUTTON_RECT
         self.assertTrue(btn.colliderect(
             main.pygame.Rect(0, 0, main.SCREEN_WIDTH, main.SCREEN_HEIGHT)))
-        self.assertEqual(btn.bottom, main.SCREEN_HEIGHT)
-        self.assertTrue(btn.right < main.MARBLE_BOX_COORDS[0])
+        self.assertLessEqual(btn.bottom, main.TOP_BAR_HEIGHT)
+        self.assertLess(main.TOP_BAR_HEIGHT, main.MARBLE_BOX_COORDS[1] + 1)
+        self.assertGreaterEqual(btn.top, 0)
 
     def test_clicking_return_to_menu_button_goes_to_title(self):
         # Clicking the bottom-left MAIN MENU button leaves the play screen,
@@ -1141,7 +1290,15 @@ class SaveSystemTests(unittest.TestCase):
         fresh.trials_enabled = False
         save_system.load_slot(fresh, 1)
         self.assertEqual(fresh.cash, 432)
-        self.assertEqual(len(fresh.grid), 1)
+        # The player's own block is back where it was; the level's cast stands
+        # beside it, because a load lays the level out too (see _load_save_data /
+        # _begin_level) — the level is on the board in the build phase, not
+        # waiting for the next run to start.
+        self.assertEqual(fresh.grid[(2, 2)].scorer, main.Scorer.CHIPS_ADD)
+        level_blocks = [block for block in fresh.grid.values()
+                        if getattr(block, "is_enemy", False)
+                        or getattr(block, "is_level_prop", False)]
+        self.assertEqual(len(fresh.grid) - len(level_blocks), 1)
         self.assertEqual(len(fresh.cards), 1)
 
     def test_game_over_menu_button_autosaves(self):
@@ -1289,8 +1446,8 @@ class SaveSystemTests(unittest.TestCase):
         metagame.buy_upgrade("xmult")
         self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
-        self.assertEqual(self.game.score_chips, 1 + 30)
-        self.assertEqual(self.game.score_mult, (1 + 4) * 1.25)
+        self.assertEqual(self.game.score_chips, main.RUN_BASE_CHIPS + 30)
+        self.assertEqual(self.game.score_mult, (main.RUN_BASE_MULT + 4) * 1.25)
 
     def test_metagame_persists_across_reload(self):
         metagame.add_dice(500)
@@ -1312,7 +1469,7 @@ class SaveSystemTests(unittest.TestCase):
         self.assertTrue(game.upgrades_enabled)  # on by default
         self._click(main.MARBLE_UPGRADES_TOGGLE_RECT.center)
         self.assertFalse(game.upgrades_enabled)  # toggled off
-        self._click(game.marble_card_rect(0).center)  # pick a marble
+        self._click(main.MARBLE_START_BUTTON_RECT.center)  # start the save
         self.assertFalse(game.marble_selecting)
         self.assertEqual(game.save_slot, 1)
         self.assertFalse(game.upgrades_enabled)  # survives the game start
@@ -1323,8 +1480,8 @@ class SaveSystemTests(unittest.TestCase):
         self.game.upgrades_enabled = False
         self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
-        self.assertEqual(self.game.score_chips, 1)  # no +30 bonus
-        self.assertEqual(self.game.score_mult, 1)
+        self.assertEqual(self.game.score_chips, main.RUN_BASE_CHIPS)  # no +30 bonus
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT)
 
     def test_upgrades_enabled_saves_and_loads(self):
         self.game.save_slot = 2
@@ -1381,18 +1538,23 @@ class SaveSystemTests(unittest.TestCase):
 
     def test_undiscovered_entries_show_question_marks(self):
         # Locked collection entries show "???" for name and description. Only
-        # the two run-role scorers (Start/Finish) are revealed to begin with —
-        # they are reported as known without being written to the file, since
-        # every game hands the player those two blocks; everything else stays
-        # hidden on a fresh game.
+        # what every game hands the player to begin with is revealed: the two
+        # run-role scorers (Start/Finish), the four starter TOOLS, and the plain
+        # Vanilla marble every save is dealt. All three are reported as known
+        # without being written to the file (every game hands the player those
+        # blocks, tools and marbles); everything else stays hidden on a fresh
+        # game.
         entries = self.game._collection_entries()
-        self.assertTrue(entries)  # every card/component/trial is listed
+        self.assertTrue(entries)  # every card/component/tool/trial is listed
         self.assertTrue(all(name == "???" and desc == "???"
                             for _, _, name, desc, _, d in entries if not d))
         self.assertTrue(any(not d for _, _, _, _, _, d in entries))  # most are hidden
         revealed = [(kind, value) for kind, value, _, _, _, d in entries if d]
         self.assertEqual(revealed,
-                         [("scorer", main.Scorer.START), ("scorer", main.Scorer.FINISH)])
+                         [("scorer", main.Scorer.START),
+                          ("scorer", main.Scorer.FINISH)]
+                         + [("tool", value) for value in main.Tool.STARTERS]
+                         + [("marble", main.MarbleType.VANILLA)])
 
     def test_trial_discovered_on_cleared_run(self):
         # Beating a run with a trial reveals it in the collection.
@@ -1400,7 +1562,10 @@ class SaveSystemTests(unittest.TestCase):
         self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
         self.game.marbles[0].finished = True
-        self.game.required_score = 1
+        # A level clears once its enemies are down and the marble is home (see
+        # components.LEVELS).
+        for enemy in self.game.live_enemies():
+            self.game._defeat_enemy(enemy)
         self.game.score_chips = 1
         self.game.score_mult = 1
         self.game._handle_block_contacts([])
@@ -1916,56 +2081,13 @@ class ProfileTests(unittest.TestCase):
         self.game.profile_renaming = False
         self.game.draw()
 
-    def test_a_hoard_hold_survives_a_save_and_load(self):
-        # The hold is saved as the CELL it was pinned in (see Shop.slot_key), so
-        # the loaded shop comes back with the same offer still held — and the
-        # hold is clipped against the cards the load restored, so it can never
-        # outlive the Hoard that pays for it.
-        self.game.save_slot = 2
-        self.game.cards.append(main.CardItem(main.Card.HOARD, 36))
-        held = self.game.shop.items[0]
-        slot = self.game.shop.slot_key(held)
-        self.game.shop.locked = [slot]
-        save_system.save_game(self.game)
 
-        fresh = main.Game()
-        fresh.title_screen = False
-        fresh.trials_enabled = False
-        save_system.load_slot(fresh, 2)
-
-        self.assertEqual(fresh.shop.locked, [slot])
-        self.assertEqual(fresh.shop_lock_cap(), 1)
-        fresh._refresh_shop()
-        self.assertEqual(fresh.shop.locked, [slot])
-        self.assertEqual(fresh.shop.item_at(
-            (fresh.shop.rect.x + held.col * main.GRID_SIZE + 20,
-             fresh.shop.rect.y + held.row * main.GRID_SIZE + 20)).name,
-            held.name)
-
-    def test_a_saved_hold_without_its_card_is_clipped_on_load(self):
-        # A hold cannot outlive the card: loading clips the saved holds against
-        # the cards just restored, so a save whose Hoard is gone holds nothing.
-        self.game.save_slot = 4
-        self.game.shop.locked = [self.game.shop.slot_key(self.game.shop.items[0])]
-        save_system.save_game(self.game)
-
-        fresh = main.Game()
-        fresh.title_screen = False
-        fresh.trials_enabled = False
-        save_system.load_slot(fresh, 4)
-
-        self.assertEqual(fresh.shop_lock_cap(), 0)
-        self.assertEqual(fresh.shop.locked, [])
-
-    def test_the_gained_slots_survive_a_save_and_load(self):
-        # Inaction's banked uses and handed-over slots and Foresight's action
-        # slots are permanent for the game, so the loaded game keeps the wider
-        # card tray and action row — and an unlimited action area stays
-        # unlimited through a save.
+    def test_the_inaction_energy_and_foresight_draws_survive_a_save_and_load(self):
+        # The two permanent gifts are for the GAME, so a loaded game keeps its
+        # bigger energy budget and its wider draw.
         self.game.save_slot = 3
-        self.game.inaction_used = 2 * main.INACTION_USES_PER_SLOT
-        self.game.card_slots_won = 1
-        self.game.action_slots_won = 1
+        self.game.inaction_used = 2 * main.INACTION_USES_PER_ENERGY
+        self.game.foresight_draws = 2
         save_system.save_game(self.game)
 
         fresh = main.Game()
@@ -1973,36 +2095,84 @@ class ProfileTests(unittest.TestCase):
         fresh.trials_enabled = False
         save_system.load_slot(fresh, 3)
 
-        self.assertEqual(fresh.inaction_used, 2 * main.INACTION_USES_PER_SLOT)
-        self.assertEqual(fresh.card_slots_won, 1)
-        self.assertEqual(fresh.action_slots_won, 1)
-        self.assertEqual(fresh.max_cards, main.MAX_CARDS + 3)
-        self.assertEqual(fresh.max_actions, main.MAX_ACTIONS + 1)
+        self.assertEqual(fresh.inaction_used,
+                         2 * main.INACTION_USES_PER_ENERGY)
+        self.assertEqual(fresh.foresight_draws, 2)
+        self.assertEqual(fresh.max_energy,
+                         main.MAX_ENERGY + 2 * main.MAGNITUDES.INACTION_ENERGY)
+        self.assertEqual(fresh.draw_count(), main.DECK_DRAW_SIZE + 2)
+        # The card area is unlimited either way.
+        self.assertEqual(fresh.max_cards, main.CARD_SLOTS_UNLIMITED)
         # An old save with none of the keys reads as an untouched game.
         self.assertEqual(main.Game().inaction_used, 0)
-        self.assertEqual(main.Game().card_slots_won, 0)
-        self.assertEqual(main.Game().action_slots_won, 0)
-        self.assertFalse(main.Game().action_slots_unlimited)
+        self.assertEqual(main.Game().foresight_draws, 0)
 
-    def test_an_unlimited_action_area_survives_a_save_and_load(self):
-        self.game.save_slot = 6
-        self.game.action_slots_unlimited = True
-        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)
-                             for _ in range(main.SLOT_ROW_SLOTS + 3)]
+    def test_inventory_slots_won_survive_a_save_and_load(self):
+        # Packed's room is permanent for the game (it unlocks board squares), so
+        # the loaded game keeps what the save had won.
+        self.game.save_slot = 2
+        self.game._reset_board_to_start()   # a new save's board is mostly locked
+        self.game._grant_inventory_slots(3)
         save_system.save_game(self.game)
 
         fresh = main.Game()
         fresh.title_screen = False
         fresh.trials_enabled = False
-        save_system.load_slot(fresh, 6)
+        save_system.load_slot(fresh, 2)
 
-        self.assertTrue(fresh.action_slots_unlimited)
-        self.assertEqual(fresh.max_actions, main.ACTION_SLOTS_UNLIMITED)
-        self.assertEqual(len(fresh.actions), main.SLOT_ROW_SLOTS + 3)
-        self.assertEqual(fresh.action_area_page, 0)      # a view state, reset
-        # The paged row can still reach every loaded action.
-        self.assertTrue(fresh.action_row_window()[2])
-        self.assertTrue(fresh._grant_random_action())    # room for one more
+        self.assertEqual(fresh.inventory_slots_won, 3)
+        self.assertEqual(fresh.inventory_slots_run_gain, 0)
+        # An old save with none of the keys reads as an untouched game.
+        self.assertEqual(main.Game().inventory_slots_won, 0)
+
+    def test_a_sold_card_survives_a_save_and_load(self):
+        # Selling a card is a fact about the PLAYER, not about the run, so the
+        # save keeps it: it is what lifts the Deal breaker trial's gag for good
+        # (see main.Game._deal_breaker_gags), and a reload that forgot it would
+        # gag a board the player has already freed.
+        self.game.save_slot = 3
+        self.game.card_sold = True
+        save_system.save_game(self.game)
+
+        fresh = main.Game()
+        fresh.title_screen = False
+        fresh.trials_enabled = False
+        save_system.load_slot(fresh, 3)
+
+        self.assertTrue(fresh.card_sold)
+        # ...and with the sale kept, no Deal breaker run of that loaded game is
+        # gagged, while a save that never sold a card still is.
+        fresh.trials_enabled = True
+        fresh.current_trial = main.Trial.DEAL_BREAKER
+        fresh._apply_trial()
+        self.assertFalse(fresh._deal_breaker_gags())
+        gaggable = main.Game()
+        gaggable.title_screen = False
+        gaggable.trials_enabled = True
+        gaggable.current_trial = main.Trial.DEAL_BREAKER
+        gaggable._apply_trial()
+        self.assertFalse(gaggable.card_sold)
+        self.assertTrue(gaggable._deal_breaker_gags())
+        # A save written before the record existed reads as "never sold".
+        data = save_system._save_data(self.game)
+        data.pop("card_sold")
+        old = main.Game()
+        old.title_screen = False
+        old.trials_enabled = False
+        save_system._load_save_data(old, data, 3)
+        self.assertFalse(old.card_sold)
+
+    def test_the_action_area_is_a_fixed_size(self):
+        # Foresight used to widen the action area; it hands over an extra drawn
+        # item instead (see Game._action_foresight), so MAX_ACTIONS is the answer
+        # every path gets and nothing an action does can raise it.
+        self.assertEqual(self.game.max_actions, main.MAX_ACTIONS)
+        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)
+                             for _ in range(main.MAX_ACTIONS)]
+        for action in self.game.actions:
+            self.game._on_item_gained(action)
+        self.assertFalse(self.game._grant_random_action())
+        self.assertIn("only hold", self.game.shop_message)
 
     def test_a_banked_odyssey_item_survives_a_save_and_load(self):
         # The item is out of the inventory while the run it waits out is being

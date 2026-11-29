@@ -28,21 +28,26 @@ else:  # pragma: no cover - only when ui.py is imported standalone
     import main as _ui_source
 
 BG_COLOR = _ui_source.BG_COLOR
+BAR_COLOR = _ui_source.BAR_COLOR
+BAR_TEXT_X = _ui_source.BAR_TEXT_X
+BAR_TEXT_Y = _ui_source.BAR_TEXT_Y
+BAR_TEXT_WIDTH = _ui_source.BAR_TEXT_WIDTH
+DECK_BUTTON_RECT = _ui_source.DECK_BUTTON_RECT
+DECK_OVERLAY_BUTTON_RECT = _ui_source.DECK_OVERLAY_BUTTON_RECT
+ENERGY_BAR_RECT = _ui_source.ENERGY_BAR_RECT
+ENERGY_COLOR = _ui_source.ENERGY_COLOR
+MAX_ENERGY = _ui_source.MAX_ENERGY
 BLACK = _ui_source.BLACK
 BLOCK_INTERIOR_COLOR = _ui_source.BLOCK_INTERIOR_COLOR
 BLUE = _ui_source.BLUE
 BORD_WIDTH = _ui_source.BORD_WIDTH
-BOARD_UNIT_COL = _ui_source.BOARD_UNIT_COL
+BOARD_UNIT_BUTTON_RECT = _ui_source.BOARD_UNIT_BUTTON_RECT
 BOARD_UNIT_PRICE = _ui_source.BOARD_UNIT_PRICE
-BOARD_UNIT_ROW = _ui_source.BOARD_UNIT_ROW
-ACTION_AREA_COORDS = _ui_source.ACTION_AREA_COORDS
 ACTION_UPGRADE_COST = _ui_source.ACTION_UPGRADE_COST
 ACTION_UPGRADE_RECT = _ui_source.ACTION_UPGRADE_RECT
-ALL_ITEMS_RECT = _ui_source.ALL_ITEMS_RECT
-DISCARD_MAX_ITEMS = _ui_source.DISCARD_MAX_ITEMS
-CARD_AREA_COORDS = _ui_source.CARD_AREA_COORDS
 CARD_COLOR = _ui_source.CARD_COLOR
 Difficulty = _ui_source.Difficulty
+Mode = _ui_source.Mode
 GRAY = _ui_source.GRAY
 GREEN = _ui_source.GREEN
 GRID_HEIGHT = _ui_source.GRID_HEIGHT
@@ -52,7 +57,6 @@ INACCESSIBLE_COORDS = _ui_source.INACCESSIBLE_COORDS
 MARBLE_BOX_COLOR = _ui_source.MARBLE_BOX_COLOR
 MARBLE_BOX_COORDS = _ui_source.MARBLE_BOX_COORDS
 MARBLE_RADIUS = _ui_source.MARBLE_RADIUS
-MAX_ACTIONS = _ui_source.MAX_ACTIONS
 ORANGE = _ui_source.ORANGE
 PEG_RADIUS = _ui_source.PEG_RADIUS
 points_text = _ui_source.points_text
@@ -66,9 +70,13 @@ RUN_DOT_RADIUS = _ui_source.RUN_DOT_RADIUS
 RUNS_PER_ROUND = _ui_source.RUNS_PER_ROUND
 SCREEN_HEIGHT = _ui_source.SCREEN_HEIGHT
 SCREEN_WIDTH = _ui_source.SCREEN_WIDTH
+SCORE_PANEL_RECT = _ui_source.SCORE_PANEL_RECT
+SHOP_COORDS = _ui_source.SHOP_COORDS
+SHOP_OVERLAY_COLS = _ui_source.SHOP_OVERLAY_COLS
+SHOP_STRUCTURE_OFFERS = _ui_source.SHOP_STRUCTURE_OFFERS
+TOP_BAR_HEIGHT = _ui_source.TOP_BAR_HEIGHT
 SHOP_REFRESH_COST = _ui_source.SHOP_REFRESH_COST
 TOTAL_RUNS = _ui_source.TOTAL_RUNS
-TOKEN_COORDS = _ui_source.TOKEN_COORDS
 TRAIL_LIFE = _ui_source.TRAIL_LIFE
 TRAIL_RADIUS_SCALE = _ui_source.TRAIL_RADIUS_SCALE
 TRAIL_SPACING = _ui_source.TRAIL_SPACING
@@ -88,20 +96,41 @@ GAME_OVER_CONTINUE_BUTTON_RECT = _ui_source.GAME_OVER_CONTINUE_BUTTON_RECT
 GAME_OVER_MENU_BUTTON_RECT = _ui_source.GAME_OVER_MENU_BUTTON_RECT
 GAME_OVER_NEW_BUTTON_RECT = _ui_source.GAME_OVER_NEW_BUTTON_RECT
 MARBLE_BACK_BUTTON_RECT = _ui_source.MARBLE_BACK_BUTTON_RECT
+MARBLE_MODE_ADVENTURE_RECT = _ui_source.MARBLE_MODE_ADVENTURE_RECT
+MARBLE_MODE_ENDLESS_RECT = _ui_source.MARBLE_MODE_ENDLESS_RECT
+MARBLE_START_BUTTON_RECT = _ui_source.MARBLE_START_BUTTON_RECT
 MARBLE_UPGRADES_TOGGLE_RECT = _ui_source.MARBLE_UPGRADES_TOGGLE_RECT
 RETURN_TO_MENU_BUTTON_RECT = _ui_source.RETURN_TO_MENU_BUTTON_RECT
-SELL_OVERLAY_RECT = _ui_source.SELL_OVERLAY_RECT
-SHOP_REFRESH_BUTTON_RECT = _ui_source.SHOP_REFRESH_BUTTON_RECT
+# COMMENTED OUT with shop rerolling (see config.py): the reroll button is gone.
+# SHOP_REFRESH_BUTTON_RECT = _ui_source.SHOP_REFRESH_BUTTON_RECT
 TRIAL_BOX_RECT = _ui_source.TRIAL_BOX_RECT
-UPGRADE_OVERLAY_RECT = _ui_source.UPGRADE_OVERLAY_RECT
 UPGRADES_BACK_BUTTON_RECT = _ui_source.UPGRADES_BACK_BUTTON_RECT
 UPGRADES_BUTTON_RECT = _ui_source.UPGRADES_BUTTON_RECT
 ActionItem = _ui_source.ActionItem
 Block = _ui_source.Block
 BlockItem = _ui_source.BlockItem
 CardItem = _ui_source.CardItem
-ItemPack = _ui_source.ItemPack
+PassiveItem = _ui_source.PassiveItem
+StructureItem = _ui_source.StructureItem
+ToolItem = _ui_source.ToolItem
 MarbleType = _ui_source.MarbleType
+Marble = _ui_source.Marble
+_configure_marble_type = _ui_source._configure_marble_type
+display_marble = _ui_source.display_marble
+RUBBER_BALL_COLORS = _ui_source.RUBBER_BALL_COLORS
+PING_PONG_COLORS = _ui_source.PING_PONG_COLORS
+MARBLE_BOX_RECT = _ui_source.MARBLE_BOX_RECT
+MARBLE_HOLE_RECT = _ui_source.MARBLE_HOLE_RECT
+MARBLE_TRAY_COLOR = _ui_source.MARBLE_TRAY_COLOR
+MARBLE_HOLE_COLOR = _ui_source.MARBLE_HOLE_COLOR
+MARBLE_BOX_GRAVITY = _ui_source.MARBLE_BOX_GRAVITY
+MARBLE_BOX_BOUNCE = _ui_source.MARBLE_BOX_BOUNCE
+MARBLE_BOX_FRICTION = _ui_source.MARBLE_BOX_FRICTION
+MARBLE_BOX_DRAG = _ui_source.MARBLE_BOX_DRAG
+MARBLE_BOX_REST_SPEED = _ui_source.MARBLE_BOX_REST_SPEED
+MARBLE_BOX_PAD = _ui_source.MARBLE_BOX_PAD
+Modifier = _ui_source.Modifier
+Quality = _ui_source.Quality
 achievements = _ui_source.achievements
 collection = _ui_source.collection
 metagame = _ui_source.metagame
@@ -149,16 +178,26 @@ def block_borders_on():
 from components import (
     MATCH_GROUPS,
     Action,
+    Ability,
     Card,
     Component,
     Effect,
+    Group,
+    KEYWORD_ROW_LABEL,
+    Keyword,
     Pack,
+    Quality,
     Rarity,
+    Structure,
+    Tool,
+    Passive,
     Scorer,
     Shape,
     Trial,
     match_group_card_meta,
     match_group_label,
+    marble_pack_copies,
+    marble_rarity,
     shade,
 )
 
@@ -249,82 +288,103 @@ def _draw_locked_boundary(game):
     that never finish anything, so they must not claim to.
     """
     def locked(cx, cy):
-        """True when that square exists and is still locked.
+        """True when that square is still locked.
 
-        Squares outside the grid read False, so the box's own edges are left to
-        the outer border instead of collecting a band of their own.
+        The board is infinite, so any square that is not unlocked is locked —
+        there is no edge of the board to leave alone any more (the window's own
+        edge is just where the drawing stops).
         """
-        return (0 <= cx < GRID_WIDTH and 0 <= cy < GRID_HEIGHT
-                and game.is_cell_locked(cx, cy))
+        return game.is_cell_locked(cx, cy)
 
-    x0, y0 = MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1]
-    for gy in range(GRID_HEIGHT):
-        for gx in range(GRID_WIDTH):
-            if game.is_cell_locked(gx, gy):
-                continue
-            left = x0 + gx * GRID_SIZE
-            top = y0 + gy * GRID_SIZE
-            right = left + GRID_SIZE
-            bottom = top + GRID_SIZE
-            # The four squares diagonal to this one: a band covers the 6x6
-            # corner square at one of its ends only when that diagonal square
-            # is locked, so no band ever reaches onto the playable region.
-            over_up = BORD_WIDTH if locked(gx, gy - 1) else 0
-            over_down = BORD_WIDTH if locked(gx, gy + 1) else 0
-            over_left = BORD_WIDTH if locked(gx - 1, gy) else 0
-            over_right = BORD_WIDTH if locked(gx + 1, gy) else 0
-            up_left = BORD_WIDTH if locked(gx - 1, gy - 1) else 0
-            up_right = BORD_WIDTH if locked(gx + 1, gy - 1) else 0
-            down_left = BORD_WIDTH if locked(gx - 1, gy + 1) else 0
-            down_right = BORD_WIDTH if locked(gx + 1, gy + 1) else 0
-            bands = []
-            if over_left:
-                bands.append((left - BORD_WIDTH, top - up_left, BORD_WIDTH,
-                              GRID_SIZE + up_left + down_left))
-            if over_right:
-                bands.append((right, top - up_right, BORD_WIDTH,
-                              GRID_SIZE + up_right + down_right))
-            if over_up:
-                bands.append((left - up_left, top - BORD_WIDTH,
-                              GRID_SIZE + up_left + up_right, BORD_WIDTH))
-            if over_down:
-                bands.append((left - down_left, bottom,
-                              GRID_SIZE + down_left + down_right, BORD_WIDTH))
-            for band in bands:
-                pygame.draw.rect(game.screen, (30, 30, 30), band)
+    x0, y0 = game.cell_to_screen(0, 0)
+    for gx, gy in game.visible_cells():
+        if game.is_cell_locked(gx, gy):
+            continue
+        left = x0 + gx * GRID_SIZE
+        top = y0 + gy * GRID_SIZE
+        right = left + GRID_SIZE
+        bottom = top + GRID_SIZE
+        # The four squares diagonal to this one: a band covers the 6x6
+        # corner square at one of its ends only when that diagonal square
+        # is locked, so no band ever reaches onto the playable region.
+        over_up = BORD_WIDTH if locked(gx, gy - 1) else 0
+        over_down = BORD_WIDTH if locked(gx, gy + 1) else 0
+        over_left = BORD_WIDTH if locked(gx - 1, gy) else 0
+        over_right = BORD_WIDTH if locked(gx + 1, gy) else 0
+        up_left = BORD_WIDTH if locked(gx - 1, gy - 1) else 0
+        up_right = BORD_WIDTH if locked(gx + 1, gy - 1) else 0
+        down_left = BORD_WIDTH if locked(gx - 1, gy + 1) else 0
+        down_right = BORD_WIDTH if locked(gx + 1, gy + 1) else 0
+        bands = []
+        if over_left:
+            bands.append((left - BORD_WIDTH, top - up_left, BORD_WIDTH,
+                          GRID_SIZE + up_left + down_left))
+        if over_right:
+            bands.append((right, top - up_right, BORD_WIDTH,
+                          GRID_SIZE + up_right + down_right))
+        if over_up:
+            bands.append((left - up_left, top - BORD_WIDTH,
+                          GRID_SIZE + up_left + up_right, BORD_WIDTH))
+        if over_down:
+            bands.append((left - down_left, bottom,
+                          GRID_SIZE + down_left + down_right, BORD_WIDTH))
+        for band in bands:
+            pygame.draw.rect(game.screen, (30, 30, 30), band)
+
+
+def _draw_block_camera(game, block):
+    """Draw a board block where the CAMERA puts it.
+
+    Blocks live in world pixels (see Block.rect), so a block is drawn with the
+    camera offset applied. The rect is moved for the length of the call and
+    restored immediately, so the simulation's idea of where the block is never
+    changes — only where it is seen.
+    """
+    cam = game.camera
+    if cam == (0, 0):
+        draw_block(block, game.screen)
+        return
+    block.rect.move_ip(-cam[0], -cam[1])
+    try:
+        draw_block(block, game.screen)
+    finally:
+        block.rect.move_ip(cam[0], cam[1])
 
 
 def draw_board(game, border_color=(30, 30, 30)):
-    """Draw the dynamic marble box (the board), same look as draw_marble_box.
+    """Draw the board across the whole window, as far as the camera can see.
 
-    Unlocked squares get the normal board fill; LOCKED squares are painted
-    locked_fill(game) — a darker shade of the same colour while a trial runs, so
-    they stay in the run's palette, and the red void when there is no trial, so
-    the board reads as floating. While the Explorer card is owned, every board
-    unit a marble has BEEN IN this run (game.visited_cells) is repainted in
-    BG_COLOR instead — the very colour the title screen's background is filled
-    with — so the player watches the card's measure fill up square by square.
-    The original thin grid overlay stays across the whole 10x15 area — including
-    over locked squares — so the player can see every unit they can expand the
-    board into. The boundary between the playable region and the locked squares
-    gets a thick border of its own (see _draw_locked_boundary), and the thick
-    outer border is drawn last exactly like draw_marble_box.
+    The board is infinitely large, so there is no box to draw: the WINDOW is
+    filled with the two kinds of square and the player drags the view across the
+    rest (see Game.pan_board).
+
+    * An UNLOCKED square gets the normal board fill (the running trial's own
+      colour, lightened — see panel_fill).
+    * A LOCKED square keeps the BACKGROUND's pattern — the very tessellation the
+      screen behind the board is painted with (see draw_background), or the flat
+      background colour when no trial is running — so the locked region reads as
+      "not board" rather than as a different-coloured board (user request:
+      "locked board squares having the background's pattern on them").
+
+    While the Explorer card is owned, every board unit a marble has BEEN IN this
+    run (game.visited_cells) is repainted in BG_COLOR instead — so the player
+    watches the card's measure fill up square by square. The thin grid overlay
+    covers the playable region and its edge, but NOT the void inside the locked
+    region (see _draw_grid_lines). The boundary between the playable region and
+    the locked squares gets a thick border of its own (see
+    _draw_locked_boundary).
     """
-    x, y = MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1]
-    width = GRID_SIZE * GRID_WIDTH
-    height = GRID_SIZE * GRID_HEIGHT
-    # Normal board fill over the whole box (the running trial's own colour,
-    # lightened — see panel_fill), then the locked squares repainted a step
-    # darker (see locked_fill) so the playable region looks like it floats.
-    pygame.draw.rect(game.screen, panel_fill(game), (x, y, width, height))
-    if game.board_locked():
-        locked = locked_fill(game)
-        for gy in range(GRID_HEIGHT):
-            for gx in range(GRID_WIDTH):
-                if game.is_cell_locked(gx, gy):
-                    pygame.draw.rect(game.screen, locked,
-                                     (x + gx * GRID_SIZE, y + gy * GRID_SIZE,
-                                      GRID_SIZE, GRID_SIZE))
+    view = game.board_viewport()
+    # The locked region first: it covers the window, and the unlocked squares
+    # are painted over it, so the two meet exactly on the grid lines.
+    _draw_locked_backdrop(game, view)
+    cells = game.visible_cells()
+    unlocked_fill = panel_fill(game)
+    for gx, gy in cells:
+        if game.is_cell_locked(gx, gy):
+            continue
+        pygame.draw.rect(game.screen, unlocked_fill,
+                         game._board_item_rect(gx, gy))
     # Explorer's visited units, painted exactly as the card is measured: the
     # same set Game._note_visited_cell fills in (a unit per board cell a
     # marble's centre has been in this run, cleared by every new run). Painted
@@ -336,36 +396,273 @@ def draw_board(game, border_color=(30, 30, 30)):
     if game._has_card(Card.EXPLORER):
         for gx, gy in getattr(game, "visited_cells", ()):
             pygame.draw.rect(game.screen, BG_COLOR,
-                             (x + gx * GRID_SIZE, y + gy * GRID_SIZE,
-                              GRID_SIZE, GRID_SIZE))
-    # Thin interior grid lines (same style as draw_marble_box), across locked
-    # squares too so their unit boundaries stay visible.
-    for gx in range(1, GRID_WIDTH):
-        gx_x = x + gx * GRID_SIZE
-        pygame.draw.line(game.screen, (30, 30, 30), (gx_x, y), (gx_x, y + height), 1)
-    for gy in range(1, GRID_HEIGHT):
-        gy_y = y + gy * GRID_SIZE
-        pygame.draw.line(game.screen, (30, 30, 30), (x, gy_y), (x + width - 1, gy_y), 1)
+                             game._board_item_rect(gx, gy))
+    # Thin interior grid lines over the board (see _draw_grid_lines).
+    _draw_grid_lines(game, view)
     # The locked squares make a wall around the playable region, outlined with
     # the board's own thick border: it lies just outside the region, so the
     # blocks, marbles and particles drawn after the board (see draw) can never
-    # cover it. Drawn over the thin lines above, under the outer border below.
+    # cover it.
     if game.board_locked():
         _draw_locked_boundary(game)
-    # The thick outer border, drawn last so it sits in front of the inner
-    # lines at the box's edges (mirrors draw_marble_box).
-    for gx in (0, GRID_WIDTH):
-        gx_x = x + gx * GRID_SIZE
-        bord = -BORD_WIDTH // 2 - 1 if gx == 0 else BORD_WIDTH // 2
-        line_w = BORD_WIDTH if gx == 0 else BORD_WIDTH + 1
-        pygame.draw.line(game.screen, border_color, (gx_x + bord, y - BORD_WIDTH),
-                         (gx_x + bord, y + height + BORD_WIDTH), line_w)
-    for gy in (0, GRID_HEIGHT):
-        gy_y = y + gy * GRID_SIZE
-        bord = -BORD_WIDTH // 2 - 1 if gy == 0 else BORD_WIDTH // 2
-        line_w = BORD_WIDTH if gy == 0 else BORD_WIDTH + 1
-        pygame.draw.line(game.screen, border_color, (x, gy_y + bord),
-                         (x + width - 1, gy_y + bord), line_w)
+    # The window's own frame: the dark board border, or the all-finishes trial's
+    # finish colour, which is the edge a marble finishes on.
+    pygame.draw.rect(game.screen, border_color, view, BORD_WIDTH)
+
+
+# How far the board's thin grid darkens the square it is drawn on. A fraction of
+# the board's own fill rather than a fixed colour, so the grid stays faint on the
+# plain board and under a trial's own tint alike.
+GRID_LINE_FADE = 0.18
+
+
+def grid_line_color(game):
+    """The board's thin grid-line colour: the panel fill, just a little darker."""
+    return _shade(panel_fill(game), 1.0 - GRID_LINE_FADE)
+
+
+def _draw_grid_lines(game, view):
+    """Draw the board's faint grid, and none of it inside the locked void.
+
+    An edge is drawn when at least one of the two squares it separates is
+    UNLOCKED — so every square of the playable region stays readable, its edge
+    against the void included — while a line buried between two locked squares
+    is not drawn at all, where the void should read as one unbroken stretch (user
+    request: "remove grid lines that are between locked board squares"). The
+    lines are also faint (user request: "make the grid lines more faint"): they
+    are the board's own fill, barely darkened (see grid_line_color), instead of
+    the near-black they used to be.
+
+    Lines are drawn as RUNS of consecutive squares, so a screenful of board costs
+    a couple of dozen draws rather than one per square.
+    """
+
+    def edge_runs(indexes, on_edge):
+        """(first, last) runs of consecutive index whose edge is drawn."""
+        first = last = None
+        for index in indexes:
+            if on_edge(index):
+                if first is None:
+                    first = index
+                last = index
+            elif first is not None:
+                yield first, last
+                first = None
+        if first is not None:
+            yield first, last
+
+    color = grid_line_color(game)
+    gx0, gy0 = game.screen_to_cell(view.topleft)
+    gx1, gy1 = game.screen_to_cell((view.right - 1, view.bottom - 1))
+    # One square past the window on every side, so its edge squares are framed.
+    columns = range(gx0 - 1, gx1 + 2)
+    rows = range(gy0 - 1, gy1 + 2)
+    for gy in rows:
+        for first, last in edge_runs(
+                columns,
+                lambda gx: (not game.is_cell_locked(gx, gy - 1)
+                            or not game.is_cell_locked(gx, gy))):
+            x, y = game.cell_to_screen(first, gy)
+            pygame.draw.line(game.screen, color, (x, y),
+                             (x + (last - first + 1) * GRID_SIZE - 1, y), 1)
+    for gx in columns:
+        for first, last in edge_runs(
+                rows,
+                lambda gy: (not game.is_cell_locked(gx - 1, gy)
+                            or not game.is_cell_locked(gx, gy))):
+            x, y = game.cell_to_screen(gx, first)
+            pygame.draw.line(game.screen, color, (x, y),
+                             (x, y + (last - first + 1) * GRID_SIZE - 1), 1)
+
+
+# --- Item shadows -----------------------------------------------------------
+# User request: "add a shadow under and on the right sides of each item and
+# locked square if there is an empty, unlocked board square there. if there is a
+# shadow on both the bottom and right edges of an item, the bottom-right corner
+# of the item should have a shadow too to connect the shadows on the two sides.
+# make the shadow simple, geometric, and composed of 5 shade layers instead of
+# continuous gradient."
+#
+# A shadow is cast ONTO THE OPEN BOARD, never onto the item itself: an item fills
+# its square, so the shadow falls in the squares below and to its right (the
+# ones the light reaches), which is also why it is drawn only when that square is
+# unlocked, empty board. It is a flat black wash in five hard steps — the darkest
+# against the item and each step past it lighter — so the fade is banded rather
+# than a gradient.
+SHADOW_LAYERS = 5                  # the flat steps of the fade
+SHADOW_STEP = 2                    # px each step reaches out from the item
+SHADOW_DEPTH = SHADOW_LAYERS * SHADOW_STEP
+# One alpha per step, nearest the item first (0-255, over whatever is below).
+SHADOW_ALPHAS = (92, 68, 46, 27, 12)
+
+# The bands are all one square wide, so each is drawn once and blitted over and
+# over (see _shadow_band / _shadow_corner).
+_SHADOW_ART = {}
+
+
+def _shadow_band(length, across):
+    """One 5-step shadow band, cached: ``length`` long, SHADOW_DEPTH deep.
+
+    ``across`` picks the way the band reaches out from the item: "row" is the
+    shadow cast on the square BELOW an item, which fades downwards, and "column"
+    is the one cast on the square to its RIGHT, which fades rightwards.
+    """
+    key = (across, length)
+    band = _SHADOW_ART.get(key)
+    if band is not None:
+        return band
+    if across == "row":
+        band = pygame.Surface((length, SHADOW_DEPTH), pygame.SRCALPHA)
+        steps = [pygame.Rect(0, i * SHADOW_STEP, length, SHADOW_STEP)
+                 for i in range(SHADOW_LAYERS)]
+    else:
+        band = pygame.Surface((SHADOW_DEPTH, length), pygame.SRCALPHA)
+        steps = [pygame.Rect(i * SHADOW_STEP, 0, SHADOW_STEP, length)
+                 for i in range(SHADOW_LAYERS)]
+    for step, alpha in zip(steps, SHADOW_ALPHAS):
+        band.fill((0, 0, 0, alpha), step)
+    _SHADOW_ART[key] = band
+    return band
+
+
+def _shadow_corner():
+    """The block that joins the bottom and right shadows at an item's corner.
+
+    User request: "if there is a shadow on both the bottom and right edges of an
+    item, the bottom-right corner of the item should have a shadow too to connect
+    the shadows on the two sides." The bottom band fades downwards and the right
+    band fades rightwards, so the corner is a STAIRCASE: each step-square takes
+    the darker of the two bands it continues (step max(i, j)), which is what
+    makes the two edges read as one shadow turning the corner.
+    """
+    band = _SHADOW_ART.get("corner")
+    if band is not None:
+        return band
+    band = pygame.Surface((SHADOW_DEPTH, SHADOW_DEPTH), pygame.SRCALPHA)
+    for i in range(SHADOW_LAYERS):
+        for j in range(SHADOW_LAYERS):
+            band.fill((0, 0, 0, SHADOW_ALPHAS[max(i, j)]),
+                      pygame.Rect(i * SHADOW_STEP, j * SHADOW_STEP,
+                                  SHADOW_STEP, SHADOW_STEP))
+    _SHADOW_ART["corner"] = band
+    return band
+
+
+def draw_item_shadows(game, items=None):
+    """Cast each item's — and each locked square's — shadow on the open board.
+
+    The board is drawn flat, so an item and the locked region around it looked
+    like they were printed ON the squares; a shadow under and to the right of
+    each of them lifts them off it. A shadow only appears where the light
+    actually lands — on an UNLOCKED square that holds nothing (user request: "add
+    a shadow under and on the right sides of each item and locked square if there
+    is an empty, unlocked board square there") — so two items standing side by
+    side cast no shadow on each other, and an item beside the locked region casts
+    none into it.
+
+    Every square is checked once and each shadow is a cached band, so this costs
+    a handful of blits a frame however big the visible board is. Drawn straight
+    after draw_board, so the blocks, cards and tokens all sit on top of it.
+    """
+    view = game.board_viewport()
+    if items is None:
+        items = game.board_items()
+    # What stands where: the blocks in the grid and every other item laid out on
+    # a square (the same list draw() paints, see Game.board_items).
+    occupied = set(game.grid)
+    for item in items:
+        if isinstance(item, Block):
+            continue                      # already counted, by its grid square
+        cell = game.item_cell(item)
+        if cell is not None:
+            occupied.add(cell)
+
+    def open_board(cell):
+        """True when the light can reach that square: unlocked and empty."""
+        return cell not in occupied and not game.is_cell_locked(*cell)
+
+    def cast(rect, cell):
+        """Shadow ``rect`` on the squares below and to the right of ``cell``."""
+        below = open_board((cell[0], cell[1] + 1))
+        right = open_board((cell[0] + 1, cell[1]))
+        if below:
+            game.screen.blit(_shadow_band(rect.width, "row"),
+                             (rect.left, rect.bottom))
+        if right:
+            game.screen.blit(_shadow_band(rect.height, "column"),
+                             (rect.right, rect.top))
+        if below and right:
+            # Both edges dark, so the corner between them is dark too: it is
+            # what joins the two shadows round the item's bottom-right corner.
+            game.screen.blit(_shadow_corner(), (rect.right, rect.bottom))
+
+    # The locked region casts too, so the playable region reads as a platform
+    # sunk into it. One square wider than the window on each side: a square just
+    # out of view still casts onto the edge of it.
+    gx0, gy0 = game.screen_to_cell(view.topleft)
+    gx1, gy1 = game.screen_to_cell((view.right - 1, view.bottom - 1))
+    cam = game.camera
+    # Nothing lands on the window's own frame (drawn inside the viewport's edge
+    # by draw_board), so the border stays one flat colour all the way round.
+    previous_clip = game.screen.get_clip()
+    game.screen.set_clip(view.inflate(-2 * BORD_WIDTH, -2 * BORD_WIDTH))
+    try:
+        for gx in range(gx0 - 1, gx1 + 2):
+            for gy in range(gy0 - 1, gy1 + 2):
+                if game.is_cell_locked(gx, gy):
+                    cast(game._board_item_rect(gx, gy), (gx, gy))
+        for item in items:
+            if isinstance(item, Block):
+                # A block is drawn where it PHYSICALLY is, not where its square
+                # is: a cable car rides along its lane, and its shadow rides
+                # with it.
+                cast(item.rect.move(-cam[0], -cam[1]), (item.x, item.y))
+                continue
+            cell = game.item_cell(item)
+            if cell is not None:
+                cast(game._board_item_rect(*cell), cell)
+    finally:
+        game.screen.set_clip(previous_clip)
+
+
+def background_scroll(game):
+    """The blit offset that makes the tiled background move with the board.
+
+    The trial tessellation is drawn behind everything (see draw_background) and
+    again on the locked squares (see _draw_locked_backdrop). It used to sit still
+    while the board was dragged, which made the world slide under a fixed pattern;
+    the pattern now scrolls WITH the board — the same place it moves, pixel for
+    pixel (user request: "make the background also move, matching the same place
+    the board moves"). The pattern repeats every TILE_SIZE, so only the offset
+    inside one tile matters, and it is expressed as the negative of the camera:
+    the camera moves opposite the board (see Game.pan_board).
+    """
+    camera = getattr(game, "camera", (0, 0))
+    return (-camera[0] % TILE_SIZE, -camera[1] % TILE_SIZE)
+
+
+def _draw_locked_backdrop(game, view):
+    """Fill the window with the background's pattern: the locked squares' look.
+
+    A locked square is not board — it is the void the board floats in — so it is
+    painted with exactly what the screen behind the board is painted with (see
+    draw_background): the run's tessellation while a modifier is in play, and the
+    flat background colour otherwise. Blitting the tiled backdrop once over the
+    window keeps the pattern CONTINUOUS across squares, so the locked region
+    reads as one surface rather than a mosaic of tiles.
+    """
+    source, value = game.tile_source
+    if source is None:
+        pygame.draw.rect(game.screen, BG_COLOR, view)
+        return
+    # Drawn from the same offset as the screen's own background, so the pattern
+    # behind the board and the pattern on the locked squares are the same
+    # pattern, in phase — and both of them scroll with the board.
+    offset = background_scroll(game)
+    game.screen.blit(_tile_background(source, value),
+                     (view.left + offset[0] - TILE_SIZE,
+                      view.top + offset[1] - TILE_SIZE),
+                     view)
 
 
 def draw_shop_item(screen, item, rect):
@@ -375,7 +672,8 @@ def draw_shop_item(screen, item, rect):
               scorer_amount=item.scorer_amount, origin=rect.topleft,
               portal_number=getattr(item, "portal_number", 0),
               key_number=getattr(item, "key_number", 0),
-              effects=getattr(item, "effects", None)), screen)
+              effects=getattr(item, "effects", None),
+              quality=Quality.of(item)), screen)
     elif item.kind == Component.SHAPE:
         draw_block_shape_only(Block(0, 0, shape=item.value, origin=rect.topleft), screen)
     elif item.kind == Component.EFFECT:
@@ -383,6 +681,10 @@ def draw_shop_item(screen, item, rect):
     elif item.kind == Component.SCORER:
         pygame.draw.rect(screen, Scorer.color(item.value), rect)
         pygame.draw.rect(screen, WHITE, rect, 2)
+        # ...and the scorer's own mark on it (see _scorer_art), so the tile says
+        # WHICH scorer it is and not only which colour it is.
+        _blit_icon_art(screen, _scorer_art(item.value), rect.center,
+                       int(min(rect.width, rect.height) * 0.62))
     # COMMENTED OUT with the conditions: a condition component was drawn as a
     # trigger tile (a white face with a mini shape/effect or a letter glyph).
     #
@@ -400,6 +702,324 @@ def draw_shop_item(screen, item, rect):
         draw_resource_option(screen, item, rect)
     elif getattr(item, "kind", None) == "pack":
         draw_pack(screen, item, rect)
+    elif getattr(item, "kind", None) == "marble":
+        draw_marble_icon(screen, item.value, rect)
+    elif getattr(item, "kind", None) == "structure":
+        draw_structure(screen, item, rect)
+    elif getattr(item, "kind", None) == "tool":
+        draw_tool(screen, item, rect)
+    elif getattr(item, "kind", None) == "passive":
+        draw_passive(screen, item, rect)
+    # A combined item wears its tier (see components.Quality): a frame in the
+    # tier's colour and a gem in the corner, so a golden or diamond item is
+    # picked out of the board at a glance. A block is marked by draw_block,
+    # which draws the item's own face.
+    if getattr(item, "kind", None) != "block":
+        _draw_modifier_marks(screen, rect, item)
+
+
+def _draw_modifier_marks(screen, rect, item):
+    """Mark an item with everything riding on it (see components.Modifier).
+
+    Two halves, because they answer different questions: the TIER gets the frame
+    and the gem (a golem's work is worth something, see _draw_quality_mark), and
+    the modifiers that run on a clock get a small plate in the bottom-left --
+    "F3" for three stacks of forgotten, "T" for a temporary item -- so a board
+    reads what has been done to an item at a glance.
+    """
+    _draw_quality_mark(screen, rect, Quality.of(item))
+    plates = [(Modifier.FORGOTTEN, f"F{Modifier.stacks(item, Modifier.FORGOTTEN)}"),
+              (Modifier.TEMPORARY, "T")]
+    x = rect.left + 3
+    for modifier, label in plates:
+        colour = Modifier.color(modifier)
+        if not colour or not Modifier.has(item, modifier):
+            continue
+        plate = pygame.Rect(x, rect.bottom - 12, 14 if len(label) > 1 else 10, 9)
+        pygame.draw.rect(screen, colour, plate, border_radius=2)
+        pygame.draw.rect(screen, (30, 30, 30), plate, 1, border_radius=2)
+        text = font("tiny").render(label, True, (25, 25, 25))
+        screen.blit(text, text.get_rect(center=plate.center))
+        x += plate.width + 2
+
+
+def _draw_quality_mark(screen, rect, quality):
+    """Mark a golem-combined item with its tier's colour and a gem.
+
+    Nothing is drawn for a plain item, so ordinary tiles look exactly as they
+    always did; a golden or diamond one wears the colour of its tier on an inset
+    frame plus a small gem in its top-right corner (see components.Quality).
+    """
+    color = Quality.color(quality)
+    if color is None:
+        return
+    pygame.draw.rect(screen, color, rect.inflate(-4, -4), 2)
+    size = max(4, min(rect.width, rect.height) // 6)
+    center = (rect.right - size - 4, rect.top + size + 4)
+    gem = [(center[0], center[1] - size), (center[0] + size, center[1]),
+           (center[0], center[1] + size), (center[0] - size, center[1])]
+    pygame.draw.polygon(screen, color, gem)
+    pygame.draw.polygon(screen, (30, 30, 30), gem, 1)
+
+
+def draw_passive(screen, item, rect, label=True):
+    """Draw an unplayable item: a plain slab with its glyph and its word.
+
+    It has no verb and no trigger, so its tile says the one thing that matters:
+    UNPLAYABLE (see components.Keyword).
+    """
+    color = Passive.COLORS.get(item.value, (140, 140, 140))
+    pygame.draw.rect(screen, color, rect, border_radius=2)
+    pygame.draw.rect(screen, (40, 40, 40), rect, 2, border_radius=2)
+    icon_size = int(min(rect.width, rect.height) * 0.6)
+    centre = (rect.centerx, rect.centery - (4 if label else 0))
+    if not _blit_icon_art(screen, _passive_art(item.value), centre, icon_size):
+        glyph = font("glyph").render(Passive.GLYPHS.get(item.value, "?"), True,
+                                     (30, 30, 30))
+        screen.blit(glyph, glyph.get_rect(center=centre))
+    if label:
+        text = font("tiny").render("PASSIVE", True, (30, 30, 30))
+        screen.blit(text, text.get_rect(midbottom=(rect.centerx, rect.bottom - 2)))
+
+
+def draw_structure(screen, item, rect):
+    """Draw a structure: a solid block of its own material, with its ICON.
+
+    A structure is not a component or a card — it is a THING on the board that a
+    tool opens (see Structure) — so it wears its material (earth, water, glass)
+    and a small drawing of what it is (see _draw_structure_icon), and the tool
+    that opens it is named on hover (see Game._describe_item).
+    """
+    color = Structure.COLORS.get(item.value, (90, 90, 90))
+    pygame.draw.rect(screen, color, rect, border_radius=4)
+    pygame.draw.rect(screen, WHITE, rect, 2, border_radius=4)
+    if not _draw_structure_icon(screen, item.value, rect):
+        # No art for this value (a save from a build that had another kind): the
+        # tile's glyph still says something rather than leaving a blank face.
+        glyph = font("glyph").render(Structure.GLYPHS.get(item.value, "?"),
+                                     True, WHITE)
+        screen.blit(glyph, glyph.get_rect(center=rect.center))
+
+
+def _draw_structure_icon(screen, value, rect):
+    """Draw a structure's own icon inside its tile.
+
+    User request: "give each structure an icon." Every structure used to wear
+    one geometric glyph; each now has a little drawing of its own — a hole, a
+    pool, a mirror, a clay figure, cut stone, a glimmering shrine, a vault door,
+    a workbench, stacked crates, shelves of books, drawers, a coin, a tear in the
+    world, a shed — drawn in pale ink over the tile's material, so a board of
+    structures reads at a glance and two of them are never confused.
+
+    Returns True when it drew something, and False for a value it has no art for
+    (draw_structure then falls back to the glyph).
+    """
+    if rect.width < 10 or rect.height < 10:
+        return False
+    light = (240, 242, 246)
+    mid = (196, 202, 210)
+    ink = (44, 42, 40)
+    x, y, w, h = rect.x, rect.y, rect.width, rect.height
+    u = max(2, min(w, h) // 8)          # one unit of the drawing
+    cx, cy = rect.center
+
+    def box(gx, gy, gw, gh, colour, radius=0):
+        pygame.draw.rect(screen, colour,
+                         pygame.Rect(int(gx), int(gy), int(gw), int(gh)),
+                         border_radius=radius)
+
+    def ring(gx, gy, r, colour, thickness=1):
+        pygame.draw.circle(screen, colour, (int(gx), int(gy)), int(r), thickness)
+
+    def disc(gx, gy, r, colour):
+        pygame.draw.circle(screen, colour, (int(gx), int(gy)), int(r))
+
+    if value == Structure.PIT:
+        # A hole in the ground, with a rim of dug earth and a stone falling in.
+        disc(cx, cy + u // 2, u * 2.6, ink)
+        ring(cx, cy + u // 2, u * 2.6, mid, max(1, u // 2))
+        disc(cx - u, cy - u, max(1, u // 2), mid)
+        disc(cx + u * 2, cy - u - u // 2, max(1, u // 3), mid)
+        return True
+    if value == Structure.CRYSTAL_POOL:
+        # Still water: a wide pool with two crystals glinting on it.
+        box(x + u * 2, cy - u, w - u * 4, u * 3, mid, radius=u)
+        box(x + u * 2, cy - u, w - u * 4, u, light, radius=u)
+        for px, py, size in ((cx - u * 2, cy + u // 2, u),
+                             (cx + u * 2, cy, max(2, u * 3 // 4))):
+            pygame.draw.polygon(screen, light,
+                                [(px, py - size), (px + size, py),
+                                 (px, py + size), (px - size, py)])
+        return True
+    if value == Structure.MIRROR:
+        # A looking glass: a silvered oval in a frame, with a shine across it.
+        box(cx - u * 2, y + u * 2, u * 4, h - u * 4, mid, radius=u * 2)
+        box(cx - u, y + u * 3, u * 2, h - u * 6, light, radius=u)
+        pygame.draw.line(screen, light, (cx - u * 2, y + u * 3),
+                         (cx - u, y + u * 2), 2)
+        return True
+    if value == Structure.GOLEM:
+        # A figure of river clay: a head, a body and two heavy arms.
+        disc(cx, y + u * 2, u * 1.4, mid)
+        box(cx - u * 1.5, y + u * 3, u * 3, h - u * 5, mid, radius=u)
+        box(cx - u * 3, y + u * 4, u, u * 3, mid, radius=u // 2)
+        box(cx + u * 2, y + u * 4, u, u * 3, mid, radius=u // 2)
+        disc(cx - u // 2, y + u * 2, max(1, u // 3), ink)
+        disc(cx + u // 2, y + u * 2, max(1, u // 3), ink)
+        return True
+    if value == Structure.QUARRY:
+        # Cut stone: three stepped blocks of a quarry face.
+        box(x + u, y + u * 4, u * 3, u * 3, mid)
+        box(x + u * 4, y + u * 3, u * 3, u * 4, light, )
+        box(x + u * 2, y + u, u * 4, u * 2, mid)
+        pygame.draw.line(screen, ink, (x + u * 2, y + u * 3),
+                         (x + u * 6, y + u * 3), 1)
+        return True
+    if value == Structure.SHRINE:
+        # An altar with something glimmering above it.
+        box(cx - u * 2, y + h - u * 3, u * 4, u * 2, mid, radius=u // 2)
+        pygame.draw.polygon(screen, light,
+                            [(cx, y + u), (cx + u, y + u * 3),
+                             (cx, y + u * 5), (cx - u, y + u * 3)])
+        ring(cx, y + u * 3, u * 2, light)
+        return True
+    if value == Structure.VAULT:
+        # A strongbox door: a round wheel with four spokes on a heavy frame.
+        box(x + u, y + u, w - u * 2, h - u * 2, mid, radius=u // 2)
+        ring(cx, cy, u * 2, ink, 2)
+        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+            pygame.draw.line(screen, ink, (cx, cy),
+                             (cx + dx * u * 2, cy + dy * u * 2), 2)
+        disc(cx, cy, max(1, u // 2), light)
+        return True
+    if value == Structure.WORKBENCH:
+        # A bench top on two legs, with a hammer lying on it.
+        box(x + u, cy, w - u * 2, u, light)
+        box(x + u, cy + u, u, u * 3, mid)
+        box(x + w - u * 2, cy + u, u, u * 3, mid)
+        box(cx - u * 2, cy - u * 2, u * 2, u, light)
+        box(cx + u // 2, cy - u * 3, u // 2, u * 3, mid)
+        return True
+    if value == Structure.DEPOT:
+        # Crates stacked: two rows of two, with slats.
+        for gx in (x + u, x + u * 4):
+            for gy in (y + u * 2, y + u * 5):
+                box(gx, gy, u * 3, u * 2, mid)
+                pygame.draw.line(screen, ink, (gx, gy + u),
+                                 (gx + u * 3, gy + u), 1)
+        return True
+    if value == Structure.LIBRARY:
+        # Shelves of books: a shelf line with three spines on it.
+        box(x + u, y + u * 2, w - u * 2, u, mid)
+        for index, height in enumerate((u * 4, u * 5, u * 3)):
+            left = x + u * 2 + index * u * 2
+            box(left, y + h - u * 2 - height, u * 1.5, height, light)
+        box(x + u, y + h - u * 2, w - u * 2, u, mid)
+        return True
+    if value == Structure.CABINET:
+        # A chest of drawers: three drawers with a knob each.
+        box(x + u * 2, y + u, w - u * 4, h - u * 2, mid, radius=u // 2)
+        for index in range(3):
+            top = y + u * 2 + index * u * 2
+            pygame.draw.line(screen, ink, (x + u * 2, top),
+                             (x + w - u * 2, top), 1)
+            disc(cx, top - u, max(1, u // 2), light)
+        return True
+    if value == Structure.MINT:
+        # A stamped coin, with the press mark on it.
+        disc(cx, cy, u * 3, light)
+        ring(cx, cy, u * 3, ink, 2)
+        ring(cx, cy, u * 2, ink)
+        box(cx - u // 2, cy - u, u, u * 2, ink)
+        return True
+    if value == Structure.RIFT:
+        # A tear in the world: a bright seam between two dark jaws.
+        pygame.draw.polygon(screen, ink,
+                            [(cx - u * 2, y + u), (cx, cy - u),
+                             (cx - u, cy + u), (cx - u * 2, y + h - u),
+                             (cx + u, cy + u), (cx + u * 2, y + u * 2)])
+        pygame.draw.line(screen, light, (cx, cy - u * 2), (cx, cy + u * 2), 2)
+        return True
+    if value == Structure.SHED:
+        # A little shed: a pitched roof over a door.
+        pygame.draw.polygon(screen, light,
+                            [(cx, y + u), (x + w - u, cy), (x + u, cy)])
+        box(x + u * 2, cy, w - u * 4, h - u * 4, mid)
+        box(cx - u, cy + u, u * 2, h - u * 5, ink)
+        return True
+    if value == Structure.SHOP:
+        # A market stall: a striped awning over a counter, with a coin on it.
+        for step in range(4):
+            colour = light if step % 2 == 0 else (186, 96, 82)
+            box(x + u + step * (w - u * 2) / 4, y + u,
+                (w - u * 2) / 4, u * 2, colour)
+        box(x + u, cy - u // 2, w - u * 2, u // 2, mid)
+        box(x + u * 2, cy + u, w - u * 4, h - u * 5, mid)
+        disc(cx, cy + u * 2, max(1, u // 2), ink)
+        return True
+    return False
+
+
+def draw_tool(screen, item, rect, label=True):
+    """Draw a tool: a slim tile in its own colour with its verb's letter.
+
+    A tool never leaves the player's hand, so it is drawn small and plain — a
+    working tool rather than a prize — with its glyph (d / r / f / b) and a
+    corner mark for the verb it applies (see Tool / Verb).
+    """
+    color = Tool.COLORS.get(item.value, (110, 110, 110))
+    pygame.draw.rect(screen, color, rect, border_radius=3)
+    pygame.draw.rect(screen, WHITE, rect, 1, border_radius=3)
+    icon_size = int(min(rect.width, rect.height) * 0.62)
+    centre = (rect.centerx, rect.centery - (3 if label else 0))
+    if not _blit_icon_art(screen, _tool_art(item.value), centre, icon_size):
+        glyph = font("glyph").render(Tool.GLYPHS.get(item.value, "?"), True, WHITE)
+        screen.blit(glyph, glyph.get_rect(center=centre))
+    if label:
+        text = font("tiny").render(Tool.name(item.value).upper()[:6], True, WHITE)
+        screen.blit(text, text.get_rect(midbottom=(rect.centerx, rect.bottom - 2)))
+
+
+def board_unit_button_label(game):
+    """The text on the BOARD UNIT button: its price, and the units in hand."""
+    price = game._board_unit_price()
+    units = getattr(game, "board_units", 0)
+    return f"BOARD UNIT ${price}" if not units else f"BOARD UNIT ${price} x{units}"
+
+
+def draw_board_unit_button(game):
+    """Draw the bar's BOARD UNIT button: buy one unit for a square of board.
+
+    A Board Unit is not an item the player owns — it is counted in
+    ``Game.board_units`` and spent by clicking a locked square — so it needs no
+    art and no shelf slot: it is a button in the top bar (user request: "make
+    board slots a button in the top bar instead of a shop item"). The label
+    carries the price and the units already in hand, so the button is also the
+    readout.
+    """
+    rect = BOARD_UNIT_BUTTON_RECT
+    price = game._board_unit_price()
+    affordable = game.cash >= price
+    hovered = rect.collidepoint(pygame.mouse.get_pos())
+    pygame.draw.rect(game.screen,
+                     (45, 95, 55) if not hovered else (58, 118, 70),
+                     rect, border_radius=4)
+    pygame.draw.rect(game.screen, WHITE, rect, 1, border_radius=4)
+    # The glyph the old tile wore: a plus inside a square, "one square of board".
+    glyph = pygame.Rect(rect.x + 8, rect.y + 7, 18, 18)
+    pygame.draw.rect(game.screen, WHITE, glyph, 1)
+    pygame.draw.line(game.screen, WHITE, (glyph.centerx, glyph.y + 3),
+                     (glyph.centerx, glyph.bottom - 3), 1)
+    pygame.draw.line(game.screen, WHITE, (glyph.x + 3, glyph.centery),
+                     (glyph.right - 3, glyph.centery), 1)
+    label = game.tiny_font.render(board_unit_button_label(game), True,
+                                  WHITE if affordable else RED)
+    game.screen.blit(label, (glyph.right + 6, rect.centery - 2
+                             - label.get_height() // 2))
+    if game.board_units:
+        count = game.tiny_font.render(f"x{game.board_units}", True, YELLOW)
+        game.screen.blit(count, count.get_rect(bottomright=(rect.right - 3,
+                                                            rect.bottom - 3)))
 
 
 def draw_resource_option(screen, option, rect):
@@ -418,6 +1038,71 @@ def draw_resource_option(screen, option, rect):
     screen.blit(label, label.get_rect(center=(rect.centerx, rect.top + 9)))
 
 
+# The BALL and MARBLE packs are not shelf packs (see items.OfferPack): they have
+# no row in the components.Pack tables, so their face is drawn from these two.
+MARKER_PACK_COLORS = {"ball": (198, 162, 92), "marble": (150, 120, 220)}
+MARKER_PACK_GLYPHS = {"ball": "B", "marble": "M"}
+
+
+def pack_color(pack_type):
+    """A pack's face colour, for a shelf pack or one of the two marker packs."""
+    if isinstance(pack_type, str):
+        return MARKER_PACK_COLORS.get(pack_type, (120, 120, 130))
+    return Pack.color(pack_type)
+
+
+def pack_glyph(pack_type):
+    """A pack's fallback glyph (drawn when its icon art is missing)."""
+    if isinstance(pack_type, str):
+        return MARKER_PACK_GLYPHS.get(pack_type, "?")
+    return Pack.glyph(pack_type)
+
+
+def pack_rule_text(pack):
+    """The one-line rule under a pack's name: what it deals and what is kept.
+
+    A shelf pack reads from its SIZE (see Pack.options / Pack.size_description);
+    a ball pack is always one pick of the whole ladder, and a marble pack hands
+    over the copies its own tier is worth (see components.MARBLE_PACK_COPIES).
+    """
+    pack_type = getattr(pack, "pack_type", None)
+    count = len(getattr(pack, "options", ()) or ())
+    if pack_type == "ball":
+        return (f"{count} options, keep 1 — each one a marble pack of its own "
+                f"rarity")
+    if pack_type == "marble":
+        copies = marble_pack_copies(pack.rarity) if pack.rarity is not None else 1
+        plural = "" if copies == 1 else "s"
+        return (f"{count} options, keep 1 — {copies} marble{plural} of the type "
+                f"you pick")
+    return f"{Pack.options(pack.size)} options, {Pack.size_description(pack.size)}"
+
+
+def draw_pack_bundle(screen, pack_type, rect):
+    """Draw a pack's sealed bundle: the box, its band and the type's glyph.
+
+    What a pack LOOKS like before its contents are known — the type's colour
+    and letter, and no size at all (see draw_pack for the size pips and the option
+    count, and ui.draw_collection_icon for the codex entry, which is about the
+    TYPE rather than any one size). Returns the band rect, which is where the
+    size's pips go.
+    """
+    colour = pack_color(pack_type)
+    screen.fill((38, 38, 44), rect)
+    pygame.draw.rect(screen, colour, rect, 3)
+    # What the pack HOLDS, drawn on the box itself (see _build_pack_art): the
+    # type's letter used to sit here. It goes UNDER the band, so the band still
+    # runs across the bundle as a strap and the pips still land on it.
+    icon_size = int(min(rect.width, rect.height) * 0.62)
+    if not _blit_icon_art(screen, _pack_art(pack_type),
+                          (rect.centerx, rect.centery), icon_size):
+        glyph = font("tile").render(pack_glyph(pack_type), True, WHITE)
+        screen.blit(glyph, glyph.get_rect(center=(rect.centerx, rect.top + 11)))
+    band = pygame.Rect(rect.x + 2, rect.centery - 3, rect.width - 4, 7)
+    screen.fill(colour, band)
+    return band
+
+
 def draw_pack(screen, pack, rect):
     """Draw a pack: a sealed bundle in its type's colour, in the cell's box.
 
@@ -425,25 +1110,35 @@ def draw_pack(screen, pack, rect):
     surprise until it is opened): a dark bundle with a band across it in the
     type's colour, the size pip, and the type's glyph. A pack being kept from
     (mid-choice) draws the same bundle, so the shop slot still reads as the
-    pack it holds.
+    pack it holds. The pips are the pack's own SIZE count; how many options the
+    player may actually take is the game's (a Bulk Order widens it ? see
+    Game.pack_keep), and the overlay's header and the hover row say that one.
     """
-    colour = Pack.color(pack.pack_type)
-    screen.fill((38, 38, 44), rect)
-    pygame.draw.rect(screen, colour, rect, 3)
-    # The band across the bundle, with the size's pip on it.
-    band = pygame.Rect(rect.x + 2, rect.centery - 3, rect.width - 4, 7)
-    screen.fill(colour, band)
+    band = draw_pack_bundle(screen, pack.pack_type, rect)
     keep_big = pack.keep > 1
     pips = pack.keep
     for index in range(pips):
         cx = rect.centerx + (index - (pips - 1) / 2) * 9
         pygame.draw.circle(screen, (30, 30, 34), (int(cx), band.centery), 2)
-    glyph = font("tile").render(Pack.glyph(pack.pack_type), True, WHITE)
-    screen.blit(glyph, glyph.get_rect(center=(rect.centerx, rect.top + 11)))
     size = font("tiny").render(
-        f"{Pack.options(pack.size)}", True, (235, 235, 235) if not keep_big
-        else (255, 215, 0))
+        f"{len(getattr(pack, 'options', ()) or ())}", True,
+        (235, 235, 235) if not keep_big else (255, 215, 0))
     screen.blit(size, size.get_rect(midbottom=(rect.centerx, rect.bottom - 3)))
+
+
+def draw_marble_icon(screen, marble_type, rect):
+    """Draw a marble of the given TYPE into a small cell (see draw_marble_tray).
+
+    The tray's hole, the marble packs' options and the codex all want the same
+    little sphere the board draws, so this is the one place that draws one: the
+    type's own marble ON SHOW (see marble.display_marble) — its own art in the
+    colours it always wears, turning slowly — parked in the cell's middle and
+    drawn by draw_marble.
+    """
+    display = display_marble(marble_type)
+    display.position = np.array([float(rect.centerx), float(rect.centery)])
+    display.radius = max(3.0, min(rect.width, rect.height) / 2 - 3)
+    draw_marble(display, screen, 0.0)
 
 
 # The open pack's overlay: a panel over the middle of the play screen with one
@@ -517,13 +1212,12 @@ def draw_pack_overlay(game):
     game.screen.blit(backdrop, (0, 0))
     panel = pack_panel_rect(game)
     pygame.draw.rect(game.screen, (28, 28, 34), panel, border_radius=10)
-    pygame.draw.rect(game.screen, Pack.color(pack.pack_type), panel, 3,
+    pygame.draw.rect(game.screen, pack_color(pack.pack_type), panel, 3,
                      border_radius=10)
     title = font("small").render(pack.name, True,
-                                 Pack.color(pack.pack_type))
+                                 pack_color(pack.pack_type))
     game.screen.blit(title, title.get_rect(midtop=(panel.centerx, panel.y + 8)))
-    rule = (f"{Pack.options(pack.size)} options, {Pack.size_description(pack.size)}"
-            f" — {pack.remaining} left to keep")
+    rule = f"{pack_rule_text(pack)} — {pack.remaining} left to keep"
     rule_surf = font("tiny").render(rule, True, (215, 215, 215))
     game.screen.blit(rule_surf,
                      rule_surf.get_rect(midtop=(panel.centerx, panel.y + 26)))
@@ -544,11 +1238,12 @@ def draw_pack_overlay(game):
             text = font("tiny").render(line, True, (235, 235, 235))
             game.screen.blit(text, text.get_rect(midtop=(rect.centerx, y)))
             y += text.get_height() + 1
-        rows = game._describe_item(option)
+        # The option's own line — never the group's, which the info box shows as
+        # its own box (see Game._describe_item_rows) — WRAPPED into the cell
+        # rather than cut at a fixed number of characters: a hard cut runs past
+        # the cell's edge (and over its neighbours) and reads as a different item.
+        _group_row, rows = game._describe_item_rows(option)
         if rows:
-            # The option's own line, WRAPPED into the cell rather than cut at a
-            # fixed number of characters: a hard cut runs past the cell's edge
-            # (and over its neighbours) and reads as a different item.
             for line in game._wrap_text(rows[-1][1], font("tiny"),
                                         rect.width - 10)[:2]:
                 text = font("tiny").render(line, True, (170, 170, 180))
@@ -564,6 +1259,134 @@ def draw_pack_overlay(game):
     game.screen.blit(label, label.get_rect(center=skip.center))
 
 
+# The SHOP structure's counter (see Game.open_shop): a panel over the play
+# screen with one cell per offer, a REROLL button and a CLOSE button, exactly as
+# the game's shelf was laid out before the levels took the structures over.
+SHOP_OVERLAY_CELL = 132
+SHOP_OVERLAY_GAP = 12
+SHOP_OVERLAY_HEADER = 44
+SHOP_OVERLAY_FOOTER = 46
+
+
+def shop_panel_rect(game):
+    """The panel the SHOP structure's offers are drawn in.
+
+    The rows are worked out from the offers that were actually DEALT rather than
+    from SHOP_STRUCTURE_OFFERS, because a Shopkeeper run deals more than a fresh
+    counter holds (see Game._deal_shop_offers) and the panel has to grow with
+    them.
+    """
+    cols = max(1, int(SHOP_OVERLAY_COLS))
+    count = len(game.shop_offers) if game.shop_open and game.shop_offers else SHOP_STRUCTURE_OFFERS
+    rows = (count + cols - 1) // cols
+    width = cols * SHOP_OVERLAY_CELL + (cols - 1) * SHOP_OVERLAY_GAP + 40
+    height = (rows * SHOP_OVERLAY_CELL + (rows - 1) * SHOP_OVERLAY_GAP
+              + SHOP_OVERLAY_HEADER + SHOP_OVERLAY_FOOTER)
+    return pygame.Rect((SCREEN_WIDTH - width) // 2,
+                       (SCREEN_HEIGHT - height) // 2, width, height)
+
+
+def shop_offer_rects(game):
+    """One rect per offer of the counter, in the order they were dealt.
+
+    Index i of this list is index i of ``game.shop_offers``, so a click maps
+    straight back to the offer it landed on (see Game.shop_offer_at).
+    """
+    if not game.shop_open:
+        return []
+    panel = shop_panel_rect(game)
+    cols = max(1, int(SHOP_OVERLAY_COLS))
+    rects = []
+    for index in range(len(game.shop_offers)):
+        col = index % cols
+        row = index // cols
+        rects.append(pygame.Rect(
+            panel.x + 20 + col * (SHOP_OVERLAY_CELL + SHOP_OVERLAY_GAP),
+            panel.y + SHOP_OVERLAY_HEADER + row * (SHOP_OVERLAY_CELL
+                                                  + SHOP_OVERLAY_GAP),
+            SHOP_OVERLAY_CELL, SHOP_OVERLAY_CELL))
+    return rects
+
+
+def shop_reroll_rect(game):
+    """The counter's REROLL button."""
+    panel = shop_panel_rect(game)
+    return pygame.Rect(panel.centerx + 8, panel.bottom - SHOP_OVERLAY_FOOTER + 10,
+                       170, 28)
+
+
+def shop_close_rect(game):
+    """The counter's CLOSE button."""
+    panel = shop_panel_rect(game)
+    return pygame.Rect(panel.centerx - 178, panel.bottom - SHOP_OVERLAY_FOOTER + 10,
+                       170, 28)
+
+
+def draw_shop_overlay(game):
+    """Draw the SHOP structure's counter: ten offers, its cash and its buttons.
+
+    The overlay is what the player walked up to, so it goes over the whole play
+    screen (a dimmed backdrop included) and holds the clicks until it is closed
+    (see Game._click_shop_overlay). Each cell carries the offer's own art, its
+    name and its price, drawn exactly as the shelf drew it — the counter IS the
+    shop the game had before its levels took the structures over (user request),
+    and an offer the player cannot afford is priced in red rather than hidden.
+    """
+    if not game.shop_open:
+        return
+    backdrop = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+    backdrop.fill((0, 0, 0, 150))
+    game.screen.blit(backdrop, (0, 0))
+    panel = shop_panel_rect(game)
+    pygame.draw.rect(game.screen, (28, 28, 34), panel, border_radius=10)
+    pygame.draw.rect(game.screen, (168, 120, 84), panel, 3, border_radius=10)
+    title = font("small").render("SHOP", True, (235, 205, 150))
+    game.screen.blit(title, title.get_rect(midtop=(panel.centerx, panel.y + 8)))
+    rule = (f"Click an offer to buy it  •  you hold ${game.cash}")
+    rule_surf = font("tiny").render(rule, True, (215, 215, 215))
+    game.screen.blit(rule_surf,
+                     rule_surf.get_rect(midtop=(panel.centerx, panel.y + 28)))
+    mouse = pygame.mouse.get_pos()
+    for offer, rect in zip(game.shop_offers, shop_offer_rects(game)):
+        hovered = rect.collidepoint(mouse)
+        price = game._buy_price(offer)
+        affordable = game.cash >= price
+        pygame.draw.rect(game.screen, (46, 46, 54), rect, border_radius=6)
+        pygame.draw.rect(game.screen, WHITE if hovered else (90, 90, 100),
+                         rect, 2, border_radius=6)
+        inner = pygame.Rect(rect.x + 46, rect.y + 10, GRID_SIZE, GRID_SIZE)
+        draw_shop_item(game.screen, offer, inner)
+        lines = game._wrap_text(game._item_name(offer), font("tiny"),
+                                rect.width - 10)[:2]
+        y = rect.y + 58
+        for line in lines:
+            text = font("tiny").render(line, True, (235, 235, 235))
+            game.screen.blit(text, text.get_rect(midtop=(rect.centerx, y)))
+            y += text.get_height() + 1
+        tag = font("tiny").render(
+            f"${price}" if affordable else f"need ${price}", True,
+            YELLOW if affordable else RED)
+        game.screen.blit(tag, tag.get_rect(midtop=(rect.centerx, y + 1)))
+    reroll = shop_reroll_rect(game)
+    hovered = reroll.collidepoint(mouse)
+    pygame.draw.rect(game.screen, (70, 70, 80) if not hovered else (96, 96, 108),
+                     reroll, border_radius=6)
+    pygame.draw.rect(game.screen, WHITE, reroll, 2, border_radius=6)
+    free = game.free_rerolls > 0
+    label = font("tiny").render(
+        "REROLL (FREE)" if free else f"REROLL ${game.refresh_cost()}",
+        True, WHITE)
+    game.screen.blit(label, label.get_rect(center=reroll.center))
+    close = shop_close_rect(game)
+    hovered = close.collidepoint(mouse)
+    pygame.draw.rect(game.screen, (70, 70, 80) if not hovered else (96, 96, 108),
+                     close, border_radius=6)
+    pygame.draw.rect(game.screen, WHITE, close, 2, border_radius=6)
+    label = font("tiny").render("CLOSE (ESC)", True, WHITE)
+    game.screen.blit(label, label.get_rect(center=close.center))
+
+
+# ---------------------------------------------------------------------------
 def _draw_condition_mini(screen, shape, effect, center, size):
     """Draw a miniature image of a shape or effect, centered at ``center``.
 
@@ -839,6 +1662,19 @@ def _build_action_art(action):
         for y in (14, 25):              # the side edges, dashed
             r(5, y, 3, 9)
             r(32, y, 3, 9)
+    elif action == Action.CLEANSING:          # a magnitude, scaled up
+        r(3, 25, 9, 12)                 # a part's magnitude...
+        r(15, 16, 9, 21)                # ...raised a step...
+        r(27, 6, 9, 31)                 # ...and raised again
+    elif action == Action.LANTERN:            # a lantern, lit
+        # A hanging lamp: the ring, the cap, the glass body drawn as an OUTLINE
+        # (so the flame shows through it) and the base. The card draws items out
+        # of the dark, so the flame is the point of the picture.
+        c(20, 4, 3, 2)                  # the hanging ring
+        r(13, 7, 14, 3)                 # cap
+        rr(10, 11, 20, 20, 3)           # the glass body
+        r(8, 32, 24, 4)                 # base
+        p([(20, 15), (24, 21), (20, 27), (16, 21)])   # the flame
     elif action == Action.FORESIGHT:          # an eye, looking ahead
         # A pointed almond (two crescents meeting at the corners), an iris that
         # touches both lids, and three lashes. Rounded arcs read as a ring or a
@@ -851,6 +1687,140 @@ def _build_action_art(action):
         l(9, 9, 6, 3, 2)                # lashes
         l(20, 4, 20, 1, 2)
         l(31, 9, 34, 3, 2)
+    elif action == Action.EYEBALL:            # a whole eyeball, ball and all
+        # The Eyeball draws a card out of the deck, so the picture is the organ
+        # itself rather than Foresight's flat almond: a filled ball with the
+        # iris and pupil CUT out of it, and three veins running back from it,
+        # which is what tells the two eyes apart at tile size.
+        c(20, 20, 14)                   # the ball
+        punch_circle(20, 20, 8)         # the iris...
+        c(20, 20, 4)                    # ...its rim, drawn back in...
+        punch_circle(20, 20, 2)         # ...and the pupil, a hole
+        l(2, 6, 8, 12, 2)               # veins trailing off the ball
+        l(38, 6, 32, 12, 2)
+        l(2, 32, 8, 27, 2)
+    elif action == Action.DEEP_POCKETS:       # a coat with full pockets
+        # A coat: shoulders, two lapels and a pocket on each side bulging with
+        # what is inside, plus a coin spilling out of one — the card buys a pack
+        # by giving up a structure.
+        p([(12, 6), (28, 6), (36, 36), (4, 36)])    # the coat's body
+        l(20, 6, 20, 36, 2)             # its front opening
+        r(6, 22, 10, 11)                # pocket (left)...
+        c(11, 24, 3)                    # ...with something in it
+        r(24, 22, 10, 11)               # pocket (right)...
+        c(29, 24, 3)
+        c(20, 15, 3)                    # a button
+    elif action == Action.NASTY_COCKTAIL:     # a cocktail glass, something in it
+        # A martini glass with a dubious drink in it and two things sticking
+        # out: the card's strength is the modifiers riding on it, so it is
+        # drawn as a drink with extras in it.
+        p([(6, 8), (34, 8), (20, 24)])  # the bowl
+        l(20, 24, 20, 33, 3)            # the stem
+        l(12, 34, 28, 34, 3)            # the foot
+        l(20, 12, 12, 3, 2)             # a straw, at an angle
+        c(15, 6, 2)                     # an olive on the rim
+        punch_circle(20, 14, 2)         # a bubble in the drink
+    elif action == Action.REROLL:             # a die, ready to be rolled again
+        # The card turns a structure into a random other one, so the picture is
+        # the thing that decides it: a solid die with its pips cut out, which
+        # no other action wears (Deja Vu's loop is an arrow, not a die).
+        r(4, 4, 32, 32)                 # the die itself
+        punch_circle(13, 13, 3)         # its pips, cut out of it
+        punch_circle(27, 13, 3)
+        punch_circle(20, 20, 3)
+        punch_circle(13, 27, 3)
+        punch_circle(27, 27, 3)
+    elif action == Action.DYNAMITE:           # a bound bundle of sticks, lit
+        # Dynamite opens the board itself, so its icon is the charge: three
+        # sticks bound together, with a fuse curling off the middle one and a
+        # spark at its end.
+        rr(6, 15, 7, 21, 2)             # left stick
+        rr(16, 13, 8, 23, 2)            # middle stick (the fuse is lit on it)
+        rr(27, 15, 7, 21, 2)            # right stick
+        r(6, 21, 28, 3)                 # the band binding the bundle
+        l(20, 13, 25, 6, 2)             # the fuse...
+        l(25, 6, 31, 4, 2)
+        p([(33, 0), (34, 3), (37, 4), (34, 5), (33, 8),
+           (32, 5), (29, 4), (32, 3)])  # ...and the spark at its end
+    elif action == Action.HORSESHOE:          # a horseshoe, for luck
+        # The card is a redraw, and what it redraws is a hand: a horseshoe,
+        # open at the bottom, with its nail holes cut out and a calk on each
+        # foot. The arch is the top half of a ring, so the shoe curves rather
+        # than sitting square like the Expansion icon's grid.
+        arc(6, 4, 28, 28, 0, 180, 7)    # the arch over the top
+        r(6, 16, 7, 17)                 # leg (left)
+        r(27, 16, 7, 17)                # leg (right)
+        r(3, 32, 13, 4)                 # the calks the legs stand on
+        r(24, 32, 13, 4)
+        punch_circle(20, 8, 2)          # nail holes, cut out of the iron
+        punch_circle(9, 26, 2)
+        punch_circle(31, 26, 2)
+    elif action == Action.RECYCLING:          # three arrows chasing each other
+        # Recycling turns one item into a draw, so the picture is the mark for
+        # it: a triangle of three arrows, each chasing the next, with the
+        # corners left open so the arrowheads read at tile size. Deja Vu's loop
+        # is a single round arrow and Foresight's an eye, so the triangle is
+        # what tells this one apart.
+        def arrow(x1, y1, x2, y2):
+            """A shaft ending in a head that points the way it travels."""
+            l(x1, y1, x2, y2, 3)
+            dx, dy = x2 - x1, y2 - y1
+            length = math.hypot(dx, dy) or 1.0
+            ux, uy = dx / length, dy / length
+            tip = (x2 + ux * 6, y2 + uy * 6)
+            back = (x2 - ux * 1, y2 - uy * 1)
+            p([tip, (back[0] - uy * 4.5, back[1] + ux * 4.5),
+               (back[0] + uy * 4.5, back[1] - ux * 4.5)])
+
+        arrow(18, 9, 28.5, 25.5)        # top side, running down to the right
+        arrow(29, 29.5, 11.5, 29.5)     # bottom side, running left
+        arrow(11, 25.5, 19, 8.5)        # left side, running back up
+    elif action == Action.STORMCLOUD:         # a cloud with a lightning bolt
+        # The card does a tool's four jobs and then wrecks something, so the
+        # picture is the weather: a bank of cloud with a bolt out of it, cut
+        # clear of the cloud so the two shapes read apart even in one colour.
+        c(13, 15, 8)                    # the cloud's puff (left)
+        c(24, 12, 9)                    # ...its tall middle...
+        c(32, 17, 6)                    # ...and a smaller one (right)
+        r(8, 16, 26, 7)                 # the flat underside
+        punch_rect(0, 23, GRID_SIZE, 2)  # the gap the bolt starts in
+        p([(25, 22), (14, 33), (20, 33), (16, 39),
+           (29, 27), (22, 27), (28, 22)])   # the bolt
+    elif action == Action.FLOOR_PLANS:        # a plan of rooms, seen from above
+        # The card deals the blocks a run is BUILT from, so the picture is the
+        # drawing those blocks make: an outer wall, two partitions dividing it
+        # into rooms, and a doorway punched out of one of them.
+        l(7, 6, 33, 6, 3)               # the outer wall: top...
+        l(33, 6, 33, 34, 3)             # ...right...
+        l(33, 34, 7, 34, 3)             # ...bottom...
+        l(7, 34, 7, 6, 3)               # ...and left
+        l(7, 20, 23, 20, 3)             # a partition across the left rooms
+        l(23, 20, 23, 34, 3)            # one down the middle-right
+        l(23, 6, 23, 13, 3)             # a short wall off the top
+        punch_rect(11, 18, 6, 5)        # a doorway through the partition
+        punch_rect(20, 26, 7, 5)        # ...and one through the middle wall
+    elif action == Action.TOAD_JUICE:         # a stoppered flask, something in it
+        # The card destroys an item, so the picture is the bottle that does it: a
+        # corked flask with a heavy body, the surface of the brew cut across the
+        # glass and two bubbles rising out of it. The Nasty Cocktail is an OPEN
+        # glass with a straw and the Lantern a hanging lamp, so a stoppered
+        # bottle is what tells this one apart at tile size.
+        r(16, 2, 8, 5)                  # the cork
+        r(17, 7, 6, 6)                  # the neck
+        rr(9, 12, 22, 24, 6)            # the flask's body
+        punch_rect(9, 22, 22, 2)        # the surface of what is in it
+        punch_circle(16, 29, 2)         # a bubble...
+        punch_circle(25, 32, 2)         # ...and another, rising
+    elif action == Action.LACQUER:            # a brush laying a coat on a card
+        # The card makes something permanently reusable, so the picture is the
+        # coat going on: a card at an angle, a brush stroke laid across it and
+        # the brush itself coming off the top-right corner. The Floor plans is a
+        # plan viewed square on and the Recognition's sheets are two cards, so a
+        # diagonal card under a stroke is what tells this one apart.
+        p([(7, 12), (25, 7), (34, 27), (16, 32)])       # the item being lacquered
+        l(10, 22, 27, 17, 3)            # the coat, laid across it
+        l(24, 14, 33, 6, 4)             # the brush handle
+        p([(21, 17), (28, 12), (31, 18), (24, 22)])     # its bristles
     return art
 
 
@@ -1405,19 +2375,25 @@ _TILE_BACKGROUND_CACHE = {}
 
 
 def _tile_background(source, value):
-    """The cached full-screen background for a modifier: its tile edge to edge.
+    """The cached tiled background for a modifier: its tile edge to edge.
 
     Built once per modifier (the screen never changes size) instead of every
     frame, because it is 15x10 tile blits. The tile size divides the screen, so
     no partial tile is left at the edges and no shading pass is needed on top:
     the tessellation IS the background (the panels drawn over it echo it in a
     lighter shade — see panel_fill).
+
+    It is built one tile WIDER and TALLER than the screen, so the whole screen can
+    still be covered by one blit when the pattern is scrolled by up to a tile (see
+    background_scroll).
     """
     background = _TILE_BACKGROUND_CACHE.get((source, value))
     if background is None:
-        background = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
-        for y in range(0, SCREEN_HEIGHT, TILE_SIZE):
-            for x in range(0, SCREEN_WIDTH, TILE_SIZE):
+        width = SCREEN_WIDTH + TILE_SIZE
+        height = SCREEN_HEIGHT + TILE_SIZE
+        background = pygame.Surface((width, height))
+        for y in range(0, height, TILE_SIZE):
+            for x in range(0, width, TILE_SIZE):
                 draw_tile(background, source, value,
                           pygame.Rect(x, y, TILE_SIZE, TILE_SIZE))
         _TILE_BACKGROUND_CACHE[(source, value)] = background
@@ -1438,20 +2414,6 @@ def panel_fill(game):
     return MARBLE_BOX_COLOR if tint is None else tint
 
 
-def locked_fill(game):
-    """The fill for a LOCKED board square in a run.
-
-    The run modifier's tile colour again, a step darker than the panels (see
-    components.TileArt.locked_color), so the squares the board cannot be played
-    on yet stay inside the run's palette instead of showing the red void through
-    it, while still reading as unlit next to the unlocked ones. With no modifier
-    it is the void itself, exactly as before: there is no tile colour to match.
-    """
-    source, value = game.tile_source
-    tint = None if source is None else source.locked_color(value)
-    return BG_COLOR if tint is None else tint
-
-
 def draw_background(game):
     """Paint the screen behind everything the game draws onto it.
 
@@ -1461,12 +2423,18 @@ def draw_background(game):
     collection and other full-screen tabs, which fill their own background) it
     is the plain background colour. This is one of the two places a tile is ever
     drawn — see draw_tile.
+
+    The tessellation scrolls with the board (see background_scroll), so dragging
+    the board carries the pattern along with it instead of sliding the world
+    under a fixed backdrop.
     """
     source, value = game.tile_source
     if source is None:
         game.screen.fill(BG_COLOR)
         return
-    game.screen.blit(_tile_background(source, value), (0, 0))
+    offset = background_scroll(game)
+    game.screen.blit(_tile_background(source, value),
+                     (offset[0] - TILE_SIZE, offset[1] - TILE_SIZE))
 
 
 def _build_whole_card_art(card):
@@ -1478,6 +2446,17 @@ def _build_whole_card_art(card):
     """
     art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
     c, r, rr, l, p, _arc = _icon_art_drawers(art)
+
+    # Punching a fully transparent mark CUTS a hole in what has been drawn, so an
+    # icon can be a solid silhouette with holes (the Bounty's mug shot, the
+    # Battery's charge bars). The action icons have had these all along; the
+    # whole cards gained them with the fight-shaped cards.
+    def punch_rect(x, y, w, h):
+        pygame.draw.rect(art, (0, 0, 0, 0), (x, y, w, h))
+
+    def punch_circle(x, y, rad):
+        pygame.draw.circle(art, (0, 0, 0, 0), (x, y), rad)
+
     if card == Card.JOKER:                    # a jester's hat
         p([(20, 3), (14, 19), (26, 19)])
         p([(6, 10), (10, 19), (17, 19)])
@@ -1843,6 +2822,159 @@ def _build_whole_card_art(card):
         # The marble, passing through, with the tick of its motion behind it.
         c(27, 25, 6)
         l(19, 31, 25, 31, 2)
+    elif card == Card.TRASH_CAN:              # a bin, lid on, ribs showing
+        # A tapered bin: the lid across the top, the base narrower than the
+        # brim, and two ribs down the body. The card pays for what the run
+        # threw away, so the picture is the thing things are thrown into.
+        r(5, 9, 30, 4)                  # lid
+        r(16, 4, 8, 3)                  # handle
+        l(9, 15, 12, 34, 3)             # body, left side
+        l(31, 15, 28, 34, 3)            # body, right side
+        l(11, 34, 29, 34, 3)            # base
+        l(16, 18, 17, 30, 2)            # ribs
+        l(24, 18, 23, 30, 2)
+    elif card == Card.SMELLY_SOCKS:           # a pair of socks, and the stink
+        # Two socks (a leg bending into a foot each) with stink lines rising off
+        # them: the card pays chips and mult every run, and the smell is the
+        # cost it charges. The pair is offset so it reads as two socks rather
+        # than one shape at icon size.
+        p([(5, 18), (14, 18), (14, 31), (20, 31), (20, 36), (5, 36)])
+        p([(18, 14), (27, 14), (27, 27), (33, 27), (33, 32), (18, 32)])
+        l(8, 12, 8, 7, 2)               # stink, off the left sock
+        l(8, 7, 12, 4, 2)
+        l(23, 9, 23, 5, 2)              # stink, off the right sock
+        l(23, 5, 27, 2, 2)
+    elif card == Card.BOUNTY:                 # a wanted poster, torn corner and all
+        # The card pays cash for every foe the marble destroys, so the picture is
+        # the poster that names the price: a sheet with its upper corner torn
+        # away, a mug-shot square and "$" stamped at the foot.
+        p([(6, 4), (30, 4), (34, 8), (34, 36), (6, 36)])   # the sheet, corner torn
+        punch_rect(9, 7, 8, 9)          # the mug shot
+        punch_rect(19, 8, 12, 2)        # the name line...
+        punch_rect(19, 12, 9, 2)        # ...and the charge
+        punch_rect(15, 20, 11, 2)       # the reward line, under which the "$"
+        c(20, 29, 4)                    # the coin...
+        punch_rect(19, 26, 2, 6)        # ...with the dollar's bar cut through...
+        punch_rect(17, 28, 6, 2)
+    elif card == Card.BLUNT_INSTRUMENT:       # a hammer head, dead weight
+        # One blow that is not halved: a heavy head on a short haft, drawn blunt
+        # and square so it reads as weight rather than as the Wrecking Ball's
+        # breaking hammer (which is drawn with a claw).
+        rr(6, 8, 28, 14, 2)             # the head
+        r(17, 22, 6, 15)                # the haft
+        r(13, 33, 14, 4)                # its butt
+        punch_rect(10, 12, 4, 6)        # two notches, so the head reads as steel
+        punch_rect(26, 12, 4, 6)
+    elif card == Card.BATTERY:                # a cell, posts and a charge
+        # Energy is the run's budget, and this is the only thing that raises it:
+        # a cell with a post at each end, the level marks down one side and a
+        # full bar of charge.
+        r(14, 3, 12, 4)                 # the positive post
+        rr(8, 7, 24, 29, 3)             # the body
+        punch_rect(12, 12, 3, 19)       # the charge column, cut out of it
+        punch_rect(17, 12, 3, 19)
+        punch_rect(22, 12, 3, 19)
+        punch_rect(8, 31, 24, 2)        # the seam above the floor
+        r(17, 36, 6, 3)                 # the negative post
+    elif card == Card.BULK_ORDER:             # a crate, split by its tape
+        # Every pack keeps one more option while this is owned, so the picture is
+        # the crate full of them: slats, a strap across the middle and the tape
+        # over the seam.
+        rr(5, 10, 30, 25, 2)            # the crate
+        l(5, 17, 35, 17, 2)             # slats...
+        l(5, 27, 35, 27, 2)
+        r(18, 10, 4, 25)                # the strap over the seam
+        punch_rect(18, 6, 4, 4)         # the tape's ends, standing proud
+        punch_rect(18, 34, 4, 4)
+    elif card == Card.PROSPECTOR:             # a gold pan with a nugget in it
+        # The ball pack dealt one rung up: a shallow pan tilted in running water,
+        # with the nuggets it has caught sitting in the bottom of it.
+        p([(5, 20), (35, 20), (28, 33), (12, 33)])   # the pan
+        punch_rect(11, 23, 18, 6)       # its hollow
+        c(17, 27, 2)                    # a caught nugget...
+        c(23, 25, 2)
+        l(4, 15, 12, 19, 2)             # water running in (left)
+        l(36, 15, 28, 19, 2)            # ...and out (right)
+        l(20, 6, 20, 17, 2)             # the handle's riser
+    elif card == Card.DEALER:                 # a hand of cards being dealt
+        # The hand grows by one item a run: three cards fanned in a hand with a
+        # fourth sliding off the top of the deck.
+        rr(6, 18, 12, 18, 1)            # card (left)
+        rr(13, 13, 12, 18, 1)           # card (middle)
+        rr(20, 18, 12, 18, 1)           # card (right)
+        l(26, 4, 33, 12, 2)             # the card being dealt...
+        r(27, 11, 7, 10)                # ...standing on its corner
+    elif card == Card.CONTRACTOR:             # a scaffold over a pit
+        # One more structure a run: three poles and the boards across them, with
+        # the hole being worked on underneath.
+        l(9, 6, 9, 34, 2)               # left pole
+        l(31, 6, 31, 34, 2)             # right pole
+        l(9, 14, 31, 14, 2)             # top board...
+        l(9, 24, 31, 24, 2)             # ...and the one below it
+        punch_rect(14, 28, 12, 5)       # the opening being built over
+    elif card == Card.MARBLE_BAG:             # a drawstring pouch of marbles
+        # The tray a run starts with, two marbles richer: a pouch gathered at the
+        # neck, its tie pulled tight and a few marbles showing at the mouth.
+        p([(8, 17), (32, 17), (27, 35), (13, 35)])   # the pouch
+        r(8, 16, 24, 3)                 # its neck
+        l(13, 10, 27, 10, 2)            # the drawstring, pulled across...
+        l(13, 10, 9, 5, 2)              # ...and its two ends
+        l(27, 10, 31, 5, 2)
+        c(16, 25, 2)                    # marbles in the body of the pouch
+        c(24, 25, 2)
+        c(20, 30, 2)
+    elif card == Card.ATTRITION:              # a marble worn down to a pebble
+        # The run's spent marbles, ground away one by one: a marble with a bite
+        # taken out of it, chippings falling away beneath.
+        c(19, 17, 10, 3)                # the marble, its edge worn thin
+        punch_circle(28, 12, 5)         # the bite taken out of it
+        c(13, 30, 2)                    # the chippings
+        c(21, 33, 2)
+        c(27, 28, 2)
+    elif card == Card.TINKERER:               # a wrench over a bolt
+        # The first tool use of a run costs nothing: a spanner round a nut, with
+        # the little spark of a job done.
+        l(14, 26, 28, 12, 4)            # the handle
+        c(29, 10, 7, 3)                 # the jaw...
+        punch_circle(29, 10, 3)         # ...open round a bolt
+        c(29, 10, 1)                    # the bolt itself
+        l(9, 8, 13, 12, 2)              # the spark
+        l(8, 14, 12, 15, 2)
+    elif card == Card.WHOLESALER:             # a price tag cut in half
+        # Size upgrades for less: a tag on a string with its old price struck out
+        # and the cut written under it.
+        p([(8, 8), (30, 8), (34, 13), (30, 30), (8, 30)])   # the tag
+        punch_circle(13, 13, 2)         # its punch hole
+        l(16, 20, 28, 20, 2)            # the struck-out old price...
+        l(16, 20, 24, 26, 2)            # ...diagonal through
+        l(22, 26, 30, 26, 2)            # the new one, shorter
+        l(24, 4, 28, 8, 2)              # the string
+    elif card == Card.SHOPKEEPER:             # an awning over a counter
+        # The Shop structure's counter, open for business: a striped awning, the
+        # counter under it and a coin on the top.
+        p([(4, 8), (36, 8), (32, 17), (8, 17)])      # the awning
+        punch_rect(14, 8, 3, 9)         # its stripes, cut out of it
+        punch_rect(23, 8, 3, 9)
+        r(6, 22, 28, 5)                 # the counter top
+        r(10, 27, 4, 9)                 # its legs...
+        r(26, 27, 4, 9)
+        c(20, 28, 3)                    # a coin, paid
+    elif card == Card.CONNOISSEUR:            # a marble under a loupe
+        # Rarity, appraised: a loupe held over a marble, the glass ringed and its
+        # handle angled away.
+        c(17, 16, 9, 3)                 # the lens...
+        c(17, 16, 6)                    # ...its glass
+        l(23, 22, 32, 33, 4)            # the handle
+        c(30, 28, 2)                    # a marble being looked at
+    elif card == Card.ANCHOR:                 # an anchor on its chain
+        # Nothing moves while this is down: a stock, a shank and the two flukes,
+        # with the chain run up out of the top of it.
+        c(20, 8, 3, 2)                  # the ring
+        r(19, 11, 3, 17)                # the shank
+        r(11, 16, 18, 3)                # the stock
+        p([(8, 30), (13, 24), (18, 30), (14, 30), (8, 34)])    # fluke (left)
+        p([(32, 30), (27, 24), (22, 30), (26, 30), (32, 34)])  # fluke (right)
+        punch_circle(20, 8, 1)          # the ring's hole
     return art
 
 
@@ -1904,6 +3036,393 @@ def _blit_icon_art(surface, art, center, size):
 #     """Blit a named condition's name-based icon (scaled) onto ``surface``."""
 #     return _blit_icon_art(surface, _named_condition_art(condition),
 #                           center, size)
+
+
+def _cached_item_art(key, build):
+    """The cached 40x40 art for one item value, built on first use."""
+    art = _ICON_ART_CACHE.get(key)
+    if art is None:
+        art = build()
+        _ICON_ART_CACHE[key] = art
+    return art
+
+
+def _tool_art(tool):
+    """The 40x40 icon art for a tool, or None for a value with no art."""
+    if tool not in Tool.NAMES:
+        return None
+    return _cached_item_art(("tool", tool), lambda: _build_tool_art(tool))
+
+
+def _build_tool_art(tool):
+    """Draw a tool's icon: what the tool IS, not its verb's letter.
+
+    A tool used to wear one letter (d / r / f / b / k / m). Each now shows its
+    own picture -- a spade, a torch, a screwdriver, a hammer, a brick and a lit
+    match -- drawn in WHITE because a tool's tile is a saturated colour (see
+    draw_tool).
+    """
+    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    c, r, rr, l, p, _arc = _icon_art_drawers(art, WHITE)
+
+    def punch(x, y, w, h):
+        pygame.draw.rect(art, (0, 0, 0, 0), (x, y, w, h))
+
+    if tool == Tool.SHOVEL:                   # a spade: grip, shaft, blade
+        r(12, 2, 16, 4)                       # the grip
+        r(18, 6, 4, 13)                       # the shaft
+        p([(6, 19), (34, 19), (34, 25), (20, 38), (6, 25)])   # the blade
+        punch(18, 23, 4, 9)                   # the blade's slot
+    elif tool == Tool.FLASHLIGHT:             # a torch throwing a cone of light
+        r(3, 15, 9, 10)                       # the body
+        p([(12, 11), (21, 11), (21, 29), (12, 29)])   # the head
+        p([(22, 14), (37, 4), (37, 36), (22, 26)])    # the beam
+    elif tool == Tool.SCREWDRIVER:            # a handle, a shaft, a flat tip
+        pygame.draw.rect(art, WHITE, (12, 2, 16, 14), border_radius=5)
+        l(20, 16, 20, 32, 4)                  # the shaft
+        r(15, 32, 10, 6)                      # the tip
+    elif tool == Tool.HAMMER:                 # a hammer with a claw
+        r(5, 6, 22, 10)                       # the head
+        p([(27, 6), (37, 11), (27, 16)])      # the claw
+        l(16, 16, 16, 37, 5)                  # the handle
+    elif tool == Tool.BRICK:                  # a brick, its mortar punched out
+        r(4, 11, 32, 18)
+        punch(4, 19, 32, 3)                   # the course line
+        punch(15, 11, 3, 8)                   # a joint above the course
+        punch(26, 22, 3, 7)                   # a joint below it
+    elif tool == Tool.MATCH:                  # a match, its head alight
+        l(13, 21, 27, 37, 3)                  # the stick
+        c(12, 15, 6)                          # the head
+        l(4, 7, 1, 4, 2)                      # sparks
+        l(19, 4, 22, 1, 2)
+        l(4, 13, 1, 11, 2)
+    elif tool == Tool.GLOWSTICK:              # a bent tube, snapping bright
+        l(9, 32, 27, 14, 6)                   # the tube
+        c(29, 12, 6)                          # the lit end
+        l(16, 6, 13, 2, 2)                    # rays
+        l(36, 22, 39, 20, 2)
+        l(33, 4, 33, 1, 2)
+    elif tool == Tool.PRY_BAR:                # a bar with a hooked claw
+        l(13, 33, 30, 9, 5)                   # the shaft
+        p([(30, 9), (38, 3), (36, 12), (32, 15)])   # the hook
+        p([(13, 33), (7, 39), (4, 34), (9, 28)])    # the wedge
+    elif tool == Tool.CHISEL:                 # a bevelled blade on a handle
+        p([(10, 4), (30, 4), (25, 20), (15, 20)])   # the blade
+        r(17, 20, 6, 6)                       # the neck
+        pygame.draw.rect(art, WHITE, (12, 26, 16, 12), border_radius=4)
+        l(15, 8, 25, 8, 2)                    # the bevel
+    elif tool == Tool.GILDING_CLOTH:          # a folded cloth and a sparkle
+        p([(3, 30), (10, 20), (19, 26), (28, 16), (36, 22), (36, 34), (3, 34)])
+        p([(28, 3), (30, 10), (37, 12), (30, 14), (28, 21), (26, 14),
+           (19, 12), (26, 10)])               # the shine
+    elif tool == Tool.WRECKING_BAR:           # a heavy bar splitting a wall
+        l(10, 36, 26, 8, 6)                   # the bar
+        p([(26, 8), (36, 2), (37, 12), (30, 16)])   # the split claw
+        l(4, 8, 9, 12, 2)                     # cracks in what it hit
+        l(9, 12, 4, 17, 2)
+        l(2, 16, 7, 19, 2)
+    elif tool == Tool.MULTI_TOOL:             # one handle, three tools out
+        pygame.draw.rect(art, WHITE, (17, 22, 6, 16), border_radius=3)
+        p([(20, 4), (26, 20), (14, 20)])      # a blade
+        l(30, 8, 24, 20, 3)                   # a screwdriver
+        l(8, 12, 16, 20, 3)                   # a saw
+        c(20, 20, 4)                          # the pivot
+    elif tool == Tool.DIRT:                   # a lump of soil, clods and all
+        p([(3, 32), (8, 20), (16, 15), (25, 18), (33, 25), (37, 32)])
+        c(12, 27, 3)                          # clods
+        c(24, 24, 3)
+        c(30, 29, 2)
+    elif tool == Tool.DRILL:                  # a drill body over its bit
+        pygame.draw.rect(art, WHITE, (6, 8, 20, 12), border_radius=3)
+        r(26, 11, 8, 6)                       # the chuck
+        l(20, 20, 20, 34, 4)                  # the bit
+        p([(16, 34), (24, 34), (20, 38)])     # its point
+        l(9, 23, 15, 27, 3)                   # the handle
+    elif tool == Tool.PICKAXE:                # a curved head on a shaft
+        _arc(4, 2, 32, 26, 20, 160, 5)        # the pick head
+        l(20, 12, 20, 37, 4)                  # the handle
+    elif tool == Tool.SPARK:                  # a struck spark
+        p([(20, 3), (24, 16), (37, 20), (24, 24), (20, 37), (16, 24),
+           (3, 20), (16, 16)])
+        l(6, 6, 2, 2, 2)                      # the struck splinters
+        l(34, 6, 38, 2, 2)
+    elif tool == Tool.VODKA:                  # a bottle, neck and label
+        r(17, 2, 6, 8)                        # the neck
+        pygame.draw.rect(art, WHITE, (11, 10, 18, 26), border_radius=4)
+        pygame.draw.rect(art, (0, 0, 0, 0), (14, 18, 12, 6))   # the label gap
+    return art
+
+
+def _passive_art(passive):
+    """The 40x40 icon art for a passive item, or None for a value with no art."""
+    if passive not in Passive.NAMES:
+        return None
+    return _cached_item_art(("passive", passive),
+                            lambda: _build_passive_art(passive))
+
+
+def _build_passive_art(passive):
+    """Draw a passive item's icon: a poured slab, aggregate and all.
+
+    Black ink, because a passive's tile is the pale grey of its material (see
+    draw_passive).
+    """
+    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    c, r, rr, l, p, _arc = _icon_art_drawers(art)
+    if passive == Passive.CONCRETE:
+        rr(4, 9, 32, 22, 3)                   # the slab
+        c(12, 17, 2)                          # the aggregate
+        c(27, 15, 2)
+        c(19, 25, 2)
+        c(30, 24, 1)
+        l(8, 21, 14, 26, 2)                   # a crack across it
+        l(14, 26, 17, 22, 2)
+    return art
+
+
+def _pack_art(pack_type):
+    """The 40x40 icon art for a pack type, or None for a value with no art."""
+    if isinstance(pack_type, str):
+        return _cached_item_art(("markerpackart", pack_type),
+                                lambda: _build_marker_pack_art(pack_type))
+    if pack_type not in Pack.NAMES:
+        return None
+    return _cached_item_art(("packart", pack_type),
+                            lambda: _build_pack_art(pack_type))
+
+
+def _build_marker_pack_art(pack_type):
+    """What a BALL or MARBLE pack holds: a marble, and a fan of them for a ball.
+
+    Neither is a shelf pack (see items.OfferPack), so neither has a row in the
+    Pack tables: a marble pack holds one marble of its own tier, and a ball pack
+    a choice of five marble packs — drawn as a fan of them.
+    """
+    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    c, r, rr, l, p, _arc = _icon_art_drawers(art, WHITE)
+    if pack_type == "ball":
+        for index, cx in enumerate((10, 20, 30)):
+            c(cx, 12 if index != 1 else 8, 5, 2)
+        rr(6, 18, 28, 16, 3)
+    else:
+        c(20, 20, 9, 2)
+        l(20, 11, 20, 20, 2)
+    return art
+
+
+def _build_pack_art(pack_type):
+    """Draw what a pack HOLDS: the one thing its bundle's letter used to say.
+
+    The bundle and its band are the type's colour (see draw_pack_bundle); the
+    icon on the box says what is inside -- shapes, effects, scorers, parts,
+    blocks, cards, actions, resource points, anything at all, or tools.
+    """
+    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    c, r, rr, l, p, _arc = _icon_art_drawers(art, WHITE)
+    if pack_type == Pack.SHAPE:               # a square and a circle
+        rr(5, 8, 15, 15, 3)
+        c(26, 26, 8, 3)
+    elif pack_type == Pack.EFFECT:            # a spark
+        p([(20, 3), (24, 16), (37, 20), (24, 24), (20, 37), (16, 24),
+           (3, 20), (16, 16)])
+    elif pack_type == Pack.SCORER:            # a starred tile
+        p([(20, 3), (31, 14), (35, 28), (20, 37), (5, 28), (9, 14)])
+        c(20, 20, 4)
+    elif pack_type == Pack.PART:              # a gear
+        c(20, 20, 9, 4)
+        r(17, 2, 6, 7)
+        r(17, 31, 6, 7)
+        r(2, 17, 7, 6)
+        r(31, 17, 7, 6)
+    elif pack_type == Pack.BLOCK:             # a block with a corner cut
+        p([(6, 6), (24, 6), (34, 16), (34, 34), (6, 34)])
+        l(6, 6, 24, 6, 3)
+    elif pack_type == Pack.CARD:              # two cards, fanned
+        pygame.draw.rect(art, WHITE, (5, 9, 19, 26), 3, border_radius=3)
+        pygame.draw.rect(art, WHITE, (17, 5, 19, 26), 3, border_radius=3)
+    elif pack_type == Pack.ACTION:            # a lightning bolt
+        p([(24, 3), (9, 22), (18, 22), (14, 37), (31, 16), (21, 16)])
+    elif pack_type == Pack.RESOURCE:          # a cut gem
+        p([(20, 4), (33, 15), (20, 36), (7, 15)])
+        l(7, 15, 33, 15, 2)
+        l(20, 4, 20, 36, 2)
+    elif pack_type == Pack.RANDOM:            # a die
+        rr(6, 6, 28, 28, 3)
+        c(13, 13, 3)
+        c(27, 13, 3)
+        c(20, 20, 3)
+        c(13, 27, 3)
+        c(27, 27, 3)
+    elif pack_type == Pack.TOOL:              # a wrench
+        c(12, 28, 9, 5)
+        p([(9, 21), (3, 15), (3, 5), (11, 3), (16, 9), (21, 15)])
+        l(17, 23, 30, 10, 5)
+        c(31, 8, 6, 4)
+    return art
+
+
+def _scorer_art(scorer):
+    """The 40x40 icon art for a scorer, or None for a value with no art.
+
+    The three run roles have faces of their own (a marble, a checkerboard, a
+    plain tile), so they have no art here.
+    """
+    if scorer not in Scorer.NAMES or scorer in (Scorer.NONE, Scorer.START,
+                                                Scorer.FINISH):
+        return None
+    return _cached_item_art(("scorerart", scorer),
+                            lambda: _build_scorer_art(scorer))
+
+
+def _build_scorer_art(scorer):
+    """Draw a scorer's icon: WHAT IT PAYS, as a small white drawing.
+
+    A scorer component used to be a plain colour tile -- the colour is still its
+    own (see Scorer.color), and the mark on top says which scorer it is, so two
+    scorers that sit near each other in hue are still told apart in the shop, on
+    the board and in the collection.
+    """
+    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    c, r, rr, l, p, arc = _icon_art_drawers(art, WHITE)
+    if scorer == Scorer.CHIPS_ADD:            # a coin with a plus
+        c(20, 20, 14, 3)
+        r(18, 11, 4, 18)
+        r(11, 18, 18, 4)
+    elif scorer == Scorer.MULT_ADD:           # an up arrow
+        p([(20, 4), (34, 21), (26, 21), (26, 36), (14, 36), (14, 21), (6, 21)])
+    elif scorer == Scorer.MULT_MUL:           # a times sign
+        l(9, 9, 31, 31, 6)
+        l(31, 9, 9, 31, 6)
+    elif scorer == Scorer.QUICK:              # speed chevrons
+        p([(3, 8), (15, 20), (3, 33), (9, 33), (21, 20), (9, 8)])
+        p([(18, 8), (30, 20), (18, 33), (24, 33), (36, 20), (24, 8)])
+    elif scorer == Scorer.CASH:               # a banknote
+        rr(3, 10, 34, 20, 3)
+        c(20, 20, 6, 3)
+        l(8, 20, 8, 20, 3)
+    elif scorer == Scorer.SHARP:              # a blade
+        p([(6, 31), (30, 5), (36, 11), (12, 37)])
+        l(9, 31, 13, 35, 2)
+    elif scorer == Scorer.PARTS:              # a gear
+        c(20, 20, 9, 4)
+        r(17, 2, 6, 7)
+        r(17, 31, 6, 7)
+        r(2, 17, 7, 6)
+        r(31, 17, 7, 6)
+    elif scorer == Scorer.SHREDS:             # torn strips
+        p([(6, 6), (14, 6), (13, 34), (5, 34)])
+        p([(17, 6), (25, 6), (24, 34), (16, 34)])
+        p([(28, 6), (36, 6), (35, 34), (27, 34)])
+    elif scorer == Scorer.RUBBLE:             # a heap of stones
+        p([(4, 34), (12, 20), (20, 34)])
+        p([(14, 34), (24, 14), (33, 34)])
+        c(30, 30, 4)
+    elif scorer == Scorer.IDEAS:              # a light bulb
+        c(20, 15, 10)
+        r(16, 25, 8, 8)
+        l(17, 36, 23, 36, 3)
+    elif scorer == Scorer.RANDOM:             # a die
+        rr(6, 6, 28, 28, 3)
+        c(13, 13, 3)
+        c(27, 13, 3)
+        c(20, 20, 3)
+        c(13, 27, 3)
+        c(27, 27, 3)
+    elif scorer == Scorer.EFFECTIVE:          # two sparkles
+        p([(16, 3), (19, 15), (31, 18), (19, 21), (16, 33), (13, 21),
+           (1, 18), (13, 15)])
+        p([(30, 24), (32, 31), (38, 33), (32, 35), (30, 41), (28, 35),
+           (22, 33), (28, 31)])
+    elif scorer == Scorer.FRESH:              # a broom
+        l(28, 4, 16, 22, 5)                   # the handle
+        p([(6, 22), (20, 26), (16, 38), (2, 34)])   # the head
+        l(10, 30, 8, 36, 2)                   # bristles
+        l(15, 31, 14, 37, 2)
+    elif scorer == Scorer.PICKY:              # a funnel
+        p([(4, 6), (36, 6), (24, 20), (24, 36), (16, 36), (16, 20)])
+    elif scorer == Scorer.VOYAGER:            # a compass needle
+        p([(20, 4), (26, 20), (20, 36), (14, 20)])
+        c(20, 20, 3)
+    elif scorer == Scorer.SATANIC:            # horns
+        p([(4, 20), (10, 4), (18, 18)])
+        p([(36, 20), (30, 4), (22, 18)])
+        l(8, 26, 32, 26, 4)
+        l(12, 32, 28, 32, 4)
+    elif scorer == Scorer.SUMMIT:             # a mountain
+        p([(2, 34), (16, 8), (26, 24), (32, 14), (38, 34)])
+        l(16, 8, 12, 20, 2)
+    elif scorer == Scorer.AIRBALL:            # a ball on a puff of air
+        c(20, 8, 6)
+        arc(6, 18, 14, 14, 0, 180, 3)
+        arc(20, 18, 14, 14, 0, 180, 3)
+        arc(13, 24, 14, 14, 0, 180, 3)
+    elif scorer == Scorer.SEED:               # a sprout
+        l(20, 20, 20, 38, 3)                  # the stem
+        p([(20, 22), (8, 14), (8, 24)])       # a leaf
+        p([(20, 16), (32, 8), (32, 18)])      # the other leaf
+    elif scorer == Scorer.DRILL:              # a drill bit
+        p([(10, 4), (30, 4), (20, 38)])
+        l(12, 10, 28, 10, 2)
+        l(14, 18, 26, 18, 2)
+        l(16, 26, 24, 26, 2)
+    elif scorer == Scorer.LUCKY:              # a four-leaf clover
+        c(13, 13, 8)
+        c(27, 13, 8)
+        c(13, 27, 8)
+        c(27, 27, 8)
+        l(20, 20, 24, 34, 3)
+    elif scorer == Scorer.ROOMY:              # a grid of squares
+        rr(4, 4, 14, 14, 3)
+        rr(22, 4, 14, 14, 3)
+        rr(4, 22, 14, 14, 3)
+        rr(22, 22, 14, 14, 3)
+    elif scorer == Scorer.RALLY:              # a flag
+        l(10, 4, 10, 37, 4)                   # the pole
+        p([(12, 6), (34, 13), (12, 21)])      # the pennant
+    elif scorer == Scorer.ECHO:               # rings echoing out
+        arc(9, 9, 22, 22, 300, 240, 3)
+        arc(5, 5, 30, 30, 300, 240, 3)
+        c(20, 20, 4)
+    elif scorer == Scorer.POWERLINE:          # a lightning bolt
+        p([(24, 3), (9, 22), (18, 22), (14, 37), (31, 16), (21, 16)])
+    elif scorer == Scorer.FRONTIER:           # a fence
+        l(6, 14, 34, 14, 4)
+        l(6, 26, 34, 26, 4)
+        r(8, 6, 5, 28)
+        r(23, 6, 5, 28)
+    elif scorer == Scorer.GILDED:             # a coin with a shine
+        c(18, 22, 12, 3)
+        p([(30, 4), (33, 12), (40, 15), (33, 18), (30, 26), (27, 18),
+           (20, 15), (27, 12)])
+    elif scorer == Scorer.BOMB:               # a bomb, fuse lit
+        c(18, 24, 12)                         # the body
+        r(22, 8, 4, 8)                        # the neck
+        l(24, 8, 32, 2, 3)                    # the fuse
+        c(33, 3, 3)                           # the spark
+    elif scorer == Scorer.CLUSTER:            # a cluster of blocks
+        r(4, 4, 12, 12)
+        r(24, 4, 12, 12)
+        r(4, 24, 12, 12)
+        r(24, 24, 12, 12)
+        c(20, 20, 4)
+    elif scorer == Scorer.COLOSSUS:           # something far bigger than it looks
+        c(20, 20, 16, 3)
+        c(20, 20, 5)
+        l(2, 20, 38, 20, 1)
+        l(20, 2, 20, 38, 1)
+    elif scorer == Scorer.UNDERTAKER:         # a gravestone
+        p([(8, 36), (8, 14), (20, 4), (32, 14), (32, 36)])
+        l(20, 14, 20, 28, 3)
+        l(13, 20, 27, 20, 3)
+    elif scorer == Scorer.DEBT:               # a coin with a minus
+        c(20, 20, 14, 3)
+        r(11, 18, 18, 4)
+    elif scorer == Scorer.PACKED:             # a bag, full
+        rr(6, 14, 28, 22, 3)
+        arc(12, 2, 16, 20, 0, 180, 3)
+        l(14, 20, 14, 30, 3)
+        l(26, 20, 26, 30, 3)
+    return art
 
 
 def _draw_whole_card_icon(surface, card, center, size):
@@ -2025,8 +3544,12 @@ def draw_card_back(screen, rect):
     Both trays use it — an action slot is the same slot as a card slot, so an
     empty slot looks the same wherever it is — and its corners are SQUARE: a
     slot is a cell of the tray panel (see draw_marble_box), not a card face.
+
+    The slot's own background is BLACK (the shop panels are black too), so the
+    empty slots read as black cells with
+    the back's border and dot pattern on them, matching the trays they sit in.
     """
-    pygame.draw.rect(screen, (70, 60, 100), rect)
+    pygame.draw.rect(screen, BLACK, rect)
     pygame.draw.rect(screen, (130, 120, 170), rect, 2)
     for gx in range(rect.left + 7, rect.right - 4, 8):
         for gy in range(rect.top + 7, rect.bottom - 4, 8):
@@ -2042,7 +3565,10 @@ def draw_action(screen, item, rect, selected=False):
     whole upgrade, and one the player has to be able to spot in a full shop. The
     frame breathes between two golds so it catches the eye and the tag is a
     solid gold plate with dark text; a v1 keeps the plain white frame and the
-    small gold "v1" label it always had.
+    small gold "v1" label it always had. A card with NO upgrade (see
+    Action.can_upgrade) wears no tag at all: there is no version to tell the
+    player about (user request: "only show the 'v1' UI on a card if that card
+    can be upgraded").
 
     The center shows the action's own picture (a skull for Death, a loop for
     Deja Vu, ...); the old letter glyph is only a fallback for an action with
@@ -2069,7 +3595,7 @@ def draw_action(screen, item, rect, selected=False):
         glyph = font("glyph").render(
             Action.GLYPHS.get(value, "?"), True, WHITE)
         screen.blit(glyph, glyph.get_rect(center=(rect.centerx, rect.centery + 2)))
-    _draw_version_tag(screen, rect, version)
+    _draw_version_tag(screen, rect, version, value)
 
 
 def action_version_tag_rect(rect):
@@ -2081,13 +3607,18 @@ def action_version_tag_rect(rect):
     return pygame.Rect(rect.right - 21, rect.top + 1, 20, 14)
 
 
-def _draw_version_tag(screen, rect, version):
+def _draw_version_tag(screen, rect, version, value=None):
     """Draw the v1/v2 tag in a mini action card's top-right corner.
 
     v2 is a solid gold plate with dark text, so an upgraded action reads as
     upgraded at a glance wherever the card is drawn (shop, action area, info
-    box); v1 stays the small gold label it always was.
+    box); v1 stays the small gold label it always was. An action with no upgrade
+    has only ever had one version, so it wears nothing: a "v1" there would name
+    a version the player cannot leave (user request: "only show the 'v1' UI on a
+    card if that card can be upgraded").
     """
+    if not Action.can_upgrade(value):
+        return
     if version >= 2:
         tag = action_version_tag_rect(rect)
         pygame.draw.rect(screen, (255, 215, 0), tag, border_radius=4)
@@ -2159,21 +3690,23 @@ class TrailParticle:
     def dead(self):
         return self.age >= self.life
 
-    def draw(self, screen):
+    def draw(self, screen, camera=(0, 0)):
         t = min(self.age / self.life, 1.0)
         radius = self.radius * (1.0 - t)
         if radius < 0.5:
             return
+        x = self.x - camera[0]
+        y = self.y - camera[1]
         if self.fire > 0.01:
             # A burning dot IS its flame: drawing the marble-coloured dot under
             # it would only put a coloured rim around the fire.
-            _draw_trail_flame(screen, self.x, self.y, radius, self.direction,
+            _draw_trail_flame(screen, x, y, radius, self.direction,
                               self.fire)
             return
         size = max(2, int(radius * 2) + 2)
         surf = pygame.transform.smoothscale(self._surf, (size, size))
         surf.set_alpha(int(255 * (1.0 - t)))
-        screen.blit(surf, surf.get_rect(center=(int(self.x), int(self.y))))
+        screen.blit(surf, surf.get_rect(center=(int(x), int(y))))
 
 
 class ScoreParticle:
@@ -2206,13 +3739,14 @@ class ScoreParticle:
     def dead(self):
         return self.age >= self.life
 
-    def draw(self, screen):
+    def draw(self, screen, camera=(0, 0)):
         # Fade by scaling the whole SRCALPHA text surface's alpha with its
         # remaining life (0 at the end -> fully gone).
         t = min(self.age / self.life, 1.0)
         alpha = int(255 * (1.0 - t))
         self._surf.set_alpha(alpha)
-        screen.blit(self._surf, self._surf.get_rect(center=(int(self.x), int(self.y))))
+        screen.blit(self._surf, self._surf.get_rect(
+            center=(int(self.x - camera[0]), int(self.y - camera[1]))))
         self._surf.set_alpha(255)  # reset so the cached surface is reusable
 
 
@@ -2277,19 +3811,30 @@ def _draw_checkerboard(surface, rect, square_size=8):
 def draw_block(block, screen, ghost=False):
     """Draw a block: its shape, its effect icon, and its pairing number."""
     if ghost:
+        # A PREVIEW is never drawn as a placed thing, whatever parts it is made
+        # of: the translucent shape is what says "this is not on the board yet".
+        # An enemy SCORER among the parts would otherwise draw the preview as a
+        # solid foe tile — and a plain Block wearing one has no roster colour or
+        # health to draw it with (user report: clicking an enemy crashed the
+        # preview).
         overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
         _draw_block_shape(block, overlay, outline=(255, 255, 255, 200), fill=(255, 255, 255, 36))
         _draw_block_effect_icon(block, overlay, alpha=170)
         _draw_block_pair_number(block, overlay)
         screen.blit(overlay, (0, 0))
         return
+    if getattr(block, "is_enemy", False):
+        _draw_enemy(block, screen)
+        return
     # A block with no scoring triggers left gets a red border. When block
     # borders are turned off (BLOCK_BORDERS_ON = False), the used state is
     # shown by turning the block's interior red instead, so the player can
     # still tell which blocks have run out of triggers.
     # A block with no scoring triggers left is marked used-up: a red border
-    # (borders on) or, when block borders are turned off, a red interior.
-    exhausted = block.triggers_left <= 0
+    # (borders on) or, when block borders are turned off, a red interior. A
+    # level's own PROP is scenery for the whole run, so it never reads as used.
+    exhausted = (block.triggers_left <= 0
+                 and not getattr(block, "is_level_prop", False))
     has_scorer = block.scorer != Scorer.NONE
     # Outline for LINE shapes and the NONE dotted square (RED once used up).
     outline = RED if exhausted else WHITE
@@ -2337,6 +3882,9 @@ def draw_block(block, screen, ghost=False):
     _draw_block_shape(block, screen, outline=outline, fill=fill)
     _draw_block_effect_icon(block, screen)
     _draw_block_pair_number(block, screen)
+    # A block built from a combined item is golden or a diamond, exactly as the
+    # item in the hand is (see components.Quality).
+    _draw_modifier_marks(screen, block.rect, block)
 
 
 def _draw_block_pair_number(block, surface):
@@ -2397,6 +3945,37 @@ def _draw_padlock_glyph(block, surface, color, cut=False):
         return
     pygame.draw.circle(surface, color, ring, 7, 4)
     pygame.draw.rect(surface, color, body, 3)
+
+
+def _draw_enemy(enemy, screen):
+    """Draw an enemy tile: its colour and its remaining health.
+
+    A real `Enemy` knows its roster colour and its health. A plain Block that
+    merely WEARS an enemy scorer — a part standing on the board, a block item in
+    a shop cell — is still drawn as a foe, in its scorer's colour and with no
+    health bar, because it has neither of those of its own (user report: clicking
+    an enemy crashed drawing one).
+    """
+    if not getattr(enemy, "alive", True):
+        return
+    rect = enemy.rect.copy()
+    rect.inflate_ip(-4, -4)
+    color = getattr(enemy, "color", None) or Scorer.color(enemy.scorer)
+    if getattr(enemy, "hit_flash", 0) > 0:
+        color = tuple(min(255, c + 110) for c in color)
+    pygame.draw.rect(screen, color, rect, border_radius=6)
+    pygame.draw.rect(screen, BLACK, rect, width=2, border_radius=6)
+    max_hp = getattr(enemy, "max_hp", None)
+    if not max_hp:
+        return
+    # Health bar across the bottom of the tile: the share of its HP left.
+    bar = pygame.Rect(rect.x + 4, rect.bottom - 11, rect.width - 8, 7)
+    pygame.draw.rect(screen, (24, 24, 28), bar)
+    share = max(0.0, getattr(enemy, "hp", 0)) / max_hp
+    if share > 0:
+        filled = bar.copy()
+        filled.width = max(1, int(bar.width * share))
+        pygame.draw.rect(screen, (240, 240, 240), filled)
 
 
 def _draw_block_shape(block, surface, outline, fill):
@@ -2758,6 +4337,27 @@ def _draw_block_effect_icon(block, surface, alpha=255, color=None):
         pygame.draw.polygon(surface, color, [
             _icon_point(block, -6, 1), _icon_point(block, 6, 1),
             _icon_point(block, 6, 9), _icon_point(block, -6, 9)])
+    elif block.effect == Effect.WASTEFUL:
+        # A bin with an arrow dropping into it: the block throws itself away.
+        pygame.draw.line(surface, color, _icon_point(block, -8, -6),
+                         _icon_point(block, 8, -6), 2)
+        pygame.draw.lines(surface, color, False, [
+            _icon_point(block, -6, -4), _icon_point(block, -4, 9),
+            _icon_point(block, 4, 9), _icon_point(block, 6, -4)], 2)
+        pygame.draw.line(surface, color, _icon_point(block, 0, -12),
+                         _icon_point(block, 0, -8), 2)
+        pygame.draw.polygon(surface, color, [_icon_point(block, -3, -9),
+                                             _icon_point(block, 3, -9),
+                                             _icon_point(block, 0, -6)])
+    elif block.effect == Effect.MIME:
+        # A copy of a copy: two overlapping frames, the back one a bare outline
+        # and the front one filled (the block copies a block, then a tool).
+        pygame.draw.rect(surface, color, pygame.Rect(0, 0, 13, 13).move(
+            cx - 11, cy - 11), 2)
+        pygame.draw.rect(surface, color, pygame.Rect(0, 0, 13, 13).move(
+            cx - 2, cy - 2), 2)
+        pygame.draw.rect(surface, color, pygame.Rect(0, 0, 5, 5).move(
+            cx + 2, cy + 2))
     else:
         pygame.draw.circle(surface, color, (cx, cy), 7.5, 3)
 
@@ -2848,9 +4448,38 @@ FIRE_CORE_COLOR = (255, 205, 55)
 # _draw_trail_flame.
 FIRE_VISUAL_CAP = 5
 
+# ONE look per marble type (user request: "make each marble have different art
+# that matches its name and is unique from each marble's art today"): the BASE
+# the sphere is shaded as, and the painted FEATURE that rolls around on it. The
+# colours are the type's own (config.MARBLE_PALETTE, picked in
+# marble._configure_marble_type), so this table only says what SHAPE the paint
+# is — which is what makes a Steel Ball read as steel and a Ghost Ball as a ghost.
+#
+# Bases: "sphere" (a plain shaded ball), "metal" (a polished band and a hard
+# rim), "glass" (translucent, with a lit rim), "pebble" (mottled stone),
+# "two_tone" (two halves whose boundary sweeps as it rolls).
+# Features: a key of MARBLE_PATTERNS below.
+MARBLE_ART: dict[int, tuple] = {
+    MarbleType.VANILLA: ("sphere", "speck"),
+    MarbleType.EIGHT_BALL: ("sphere", "eight"),
+    MarbleType.RUBBER_BALL: ("two_tone", None),
+    MarbleType.PING_PONG: ("two_tone", None),
+    MarbleType.SPLITTER_BALL: ("metal", "seam"),
+    MarbleType.GUM_BALL: ("sphere", "candy"),
+    MarbleType.GHOST_BALL: ("glass", "face"),
+    MarbleType.STEEL_BALL: ("metal", "rivets"),
+    MarbleType.FEATHER_BALL: ("sphere", "vane"),
+    MarbleType.GLASS_BALL: ("glass", "crack"),
+    MarbleType.BLUNT_BALL: ("metal", "bar"),
+    MarbleType.LOADED_BALL: ("sphere", "pips"),
+    MarbleType.SUPER_BALL: ("sphere", "bolt"),
+    MarbleType.BOULDER: ("pebble", "cracks"),
+    MarbleType.ANTIGRAVITY_BALL: ("glass", "arrow"),
+}
+
 
 def draw_marble(marble, screen, fire=0.0):
-    """Draw a marble with its 3D rolling surface (type-specific look).
+    """Draw a marble with its 3D rolling surface (a look of its own per type).
 
     ``fire`` is the marble-box fire's current strength (main.FIRE_MAX_INTENSITY
     is its ceiling, see Game._fire_target): while the run's score is past its
@@ -2869,24 +4498,17 @@ def draw_marble(marble, screen, fire=0.0):
         # under the marble rather than over its face.
         _draw_marble_burn_glow(screen, pos, r, fire)
     md, sin_a, cos_a = _marble_roll(marble)
-    if marble.marble_type == MarbleType.EIGHT_BALL:
-        # A black sphere with a white circle + "8" painted on its face.
-        _draw_marble_shaded_sphere(marble, screen, pos, r, (12, 12, 16))
-        _blit_marble_rolling_feature(marble, screen, pos, r, md, sin_a, cos_a,
-                                     _draw_marble_eight_feature)
-    elif marble.marble_type == MarbleType.RUBBER_BALL:
-        _draw_marble_rubber_ball(marble, screen, pos, r, md, sin_a, cos_a)
-    elif marble.marble_type == MarbleType.PING_PONG:
-        # A ping-pong ball wears two half-colors (white + orange) whose
-        # boundary sweeps with the roll — the same rolling look as the
-        # two-tone rubber ball.
+    style, feature = MARBLE_ART.get(marble.marble_type, ("sphere", "speck"))
+    if style == "two_tone":
+        # Two halves whose boundary sweeps with the roll (the rubber ball, the
+        # ping-pong ball): the base IS the two-tone art, so there is no feature.
         _draw_marble_rubber_ball(marble, screen, pos, r, md, sin_a, cos_a)
     else:
-        _draw_marble_shaded_sphere(marble, screen, pos, r, marble.color)
-        # A small contrasting speck rolls across a vanilla marble so its
-        # spin stays visible (it has no painted pattern).
-        _blit_marble_rolling_feature(marble, screen, pos, r, md, sin_a, cos_a,
-                                     _draw_marble_speck_feature)
+        _draw_marble_base(marble, screen, pos, r, style)
+        pattern = MARBLE_PATTERNS.get(feature)
+        if pattern is not None:
+            _blit_marble_rolling_feature(marble, screen, pos, r, md, sin_a,
+                                         cos_a, pattern)
     _draw_marble_gloss(marble, screen, pos, r)
     if burning:
         # The heat wash sits ON the sphere (the marble's painted feature still
@@ -2896,6 +4518,48 @@ def draw_marble(marble, screen, fire=0.0):
         # A phasing marble wears a dashed halo so the player can see that it is
         # currently passing through every block.
         _draw_marble_phase_ring(screen, pos, r)
+
+
+def _draw_marble_base(marble, screen, pos, r, style):
+    """Shade the sphere itself in one of the bases MARBLE_ART names.
+
+    "sphere" is the plain ball every marble used to be; "metal" adds a polished
+    band and a hard dark rim (steel, blunt, splitter); "glass" is translucent
+    with a lit rim (ghost, glass, antigravity); "pebble" is mottled stone (the
+    boulder).
+    """
+    color = marble.color
+    if style == "metal":
+        _draw_marble_shaded_sphere(marble, screen, pos, r, color)
+        if r >= 3:
+            band = pygame.Rect(0, 0, max(3, int(r * 1.1)), max(2, int(r * 1.7)))
+            band.center = (pos[0] - int(r * 0.25), pos[1] - int(r * 0.1))
+            pygame.draw.ellipse(screen, _shade(color, 1.35), band)
+            pygame.draw.arc(screen, _shade(color, 0.5),
+                            (pos[0] - r, pos[1] - r, r * 2, r * 2),
+                            math.radians(200), math.radians(340), 2)
+    elif style == "glass":
+        if r < 2:
+            pygame.draw.circle(screen, color, pos, max(1, r))
+            return
+        surf = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+        pygame.draw.circle(surf, tuple(color) + (150,), (r, r), r)
+        pygame.draw.circle(surf, _shade(color, 0.55) + (170,), (r, r),
+                           max(1, int(r * 0.6)))
+        screen.blit(surf, surf.get_rect(center=pos))
+        pygame.draw.circle(screen, _shade(color, 1.25), pos, r, 1)
+    elif style == "pebble":
+        _draw_marble_shaded_sphere(marble, screen, pos, r, color)
+        for dx, dy, size in ((-0.45, -0.3, 0.28), (0.35, -0.5, 0.22),
+                             (0.1, 0.45, 0.3), (-0.5, 0.4, 0.2),
+                             (0.5, 0.15, 0.18)):
+            if r >= 3:
+                pygame.draw.circle(
+                    screen, _shade(color, 0.72),
+                    (int(pos[0] + dx * r), int(pos[1] + dy * r)),
+                    max(1, int(size * r)))
+    else:
+        _draw_marble_shaded_sphere(marble, screen, pos, r, color)
 
 
 def _draw_marble_burn_glow(screen, pos, r, fire):
@@ -3109,6 +4773,157 @@ def _draw_marble_speck_feature(marble, surf, cx, cy, size):
                        max(2, int(size * 0.13)))
 
 
+# --- The painted features (see MARBLE_ART) -----------------------------------
+#
+# Each one paints a marble's own marking into the small rolling surface that
+# _blit_marble_rolling_feature foreshortens, so the marking turns with the ball
+# exactly like the 8 ball's "8" does. They are keyed by the name MARBLE_ART uses.
+
+def _draw_marble_rivets_feature(marble, surf, cx, cy, size):
+    """Steel: four rivets around the middle of a plate."""
+    r = max(1, int(size * 0.07))
+    reach = size * 0.22
+    for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+        pygame.draw.circle(surf, _shade(marble.color, 0.45),
+                           (int(cx + dx * reach), int(cy + dy * reach)), r)
+    pygame.draw.circle(surf, _shade(marble.color, 1.4), (cx, cy),
+                       max(1, int(size * 0.09)))
+
+
+def _draw_marble_cracks_feature(marble, surf, cx, cy, size):
+    """Boulder: a jagged crack running across the stone."""
+    dark = _shade(marble.color, 0.5)
+    pts = [(int(cx - size * 0.28), int(cy - size * 0.18)),
+           (int(cx - size * 0.06), int(cy - size * 0.02)),
+           (int(cx - size * 0.14), int(cy + size * 0.14)),
+           (int(cx + size * 0.1), int(cy + size * 0.2)),
+           (int(cx + size * 0.28), int(cy + size * 0.06))]
+    pygame.draw.lines(surf, dark, False, pts, max(1, int(size * 0.06)))
+
+
+def _draw_marble_arrow_feature(marble, surf, cx, cy, size):
+    """Antigravity: an arrow pointing straight up (it does not fall)."""
+    up = _shade(marble.color2, 0.9)
+    width = max(1, int(size * 0.08))
+    pygame.draw.line(surf, up, (cx, int(cy + size * 0.26)),
+                     (cx, int(cy - size * 0.16)), width)
+    head = [(int(cx - size * 0.16), int(cy - size * 0.08)),
+            (cx, int(cy - size * 0.3)),
+            (int(cx + size * 0.16), int(cy - size * 0.08))]
+    pygame.draw.lines(surf, up, False, head, width)
+
+
+def _draw_marble_face_feature(marble, surf, cx, cy, size):
+    """Ghost: two hollow eyes and a small 'o' mouth."""
+    ink = _shade(marble.color2, 0.55)
+    eye = max(1, int(size * 0.1))
+    for dx in (-1, 1):
+        pygame.draw.circle(surf, ink, (int(cx + dx * size * 0.18),
+                                       int(cy - size * 0.06)), eye)
+    pygame.draw.circle(surf, ink, (cx, int(cy + size * 0.16)),
+                       max(1, int(size * 0.08)), 1)
+
+
+def _draw_marble_candy_feature(marble, surf, cx, cy, size):
+    """Gum Ball: a scatter of sweets in the ball's own colours."""
+    dot = max(1, int(size * 0.11))
+    spots = ((-0.22, -0.14), (0.16, -0.2), (0.02, 0.12), (0.26, 0.16),
+             (-0.2, 0.2))
+    for index, (dx, dy) in enumerate(spots):
+        colour = (_shade(marble.color2, 1.15) if index % 2
+                  else _shade(marble.color, 1.5))
+        pygame.draw.circle(surf, colour,
+                           (int(cx + dx * size), int(cy + dy * size)), dot)
+
+
+def _draw_marble_crack_feature(marble, surf, cx, cy, size):
+    """Glass: a bright zigzag crack."""
+    light = _shade(marble.color, 1.6)
+    pts = [(int(cx - size * 0.24), int(cy - size * 0.2)),
+           (int(cx - size * 0.02), int(cy - size * 0.04)),
+           (int(cx - size * 0.12), int(cy + size * 0.06)),
+           (int(cx + size * 0.08), int(cy + size * 0.14)),
+           (int(cx + size * 0.22), int(cy + size * 0.3))]
+    pygame.draw.lines(surf, light, False, pts, max(1, int(size * 0.06)))
+
+
+def _draw_marble_pips_feature(marble, surf, cx, cy, size):
+    """Loaded Ball: the five-pip face of a die."""
+    ink = _shade(marble.color2, 0.8)
+    pip = max(1, int(size * 0.09))
+    for dx, dy in ((0, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+        pygame.draw.circle(surf, ink,
+                           (int(cx + dx * size * 0.2), int(cy + dy * size * 0.2)),
+                           pip)
+
+
+def _draw_marble_seam_feature(marble, surf, cx, cy, size):
+    """Splitter: the seam it comes apart on, with a notch either side."""
+    seam = _shade(marble.color2, 0.8)
+    width = max(1, int(size * 0.07))
+    pygame.draw.line(surf, seam, (cx, int(cy - size * 0.3)),
+                     (cx, int(cy + size * 0.3)), width)
+    for dy in (-0.16, 0.16):
+        pygame.draw.circle(surf, seam, (cx, int(cy + dy * size)),
+                           max(1, int(size * 0.07)))
+
+
+def _draw_marble_vane_feature(marble, surf, cx, cy, size):
+    """Feather: the shaft of a quill with barbs along it."""
+    ink = _shade(marble.color2, 0.9)
+    width = max(1, int(size * 0.06))
+    pygame.draw.line(surf, ink, (int(cx - size * 0.06), int(cy + size * 0.3)),
+                     (int(cx + size * 0.14), int(cy - size * 0.3)), width)
+    for i in range(3):
+        y = cy - size * 0.16 + i * size * 0.13
+        pygame.draw.line(surf, ink, (int(cx + size * 0.02), int(y)),
+                         (int(cx - size * 0.2), int(y - size * 0.1)), width)
+        pygame.draw.line(surf, ink, (int(cx + size * 0.06), int(y)),
+                         (int(cx + size * 0.24), int(y - size * 0.16)), width)
+
+
+def _draw_marble_bar_feature(marble, surf, cx, cy, size):
+    """Blunt: a heavy bar across the face, capped at both ends."""
+    bar = _shade(marble.color2, 0.95)
+    height = max(3, int(size * 0.2))
+    rect = pygame.Rect(int(cx - size * 0.3), int(cy - height / 2),
+                       int(size * 0.6), height)
+    pygame.draw.rect(surf, bar, rect)
+    for x in (rect.left, rect.right - max(2, height // 3)):
+        pygame.draw.rect(surf, _shade(marble.color, 0.5),
+                         (x, rect.top - 1, max(2, height // 3), height + 2))
+
+
+def _draw_marble_bolt_feature(marble, surf, cx, cy, size):
+    """Super Ball: a lightning bolt (it speeds up instead of slowing down)."""
+    bolt = _shade(marble.color2, 1.1)
+    pts = [(int(cx + size * 0.06), int(cy - size * 0.3)),
+           (int(cx - size * 0.16), int(cy + size * 0.04)),
+           (int(cx - size * 0.02), int(cy + size * 0.04)),
+           (int(cx - size * 0.1), int(cy + size * 0.3)),
+           (int(cx + size * 0.18), int(cy - size * 0.06)),
+           (int(cx + size * 0.02), int(cy - size * 0.06))]
+    pygame.draw.polygon(surf, bolt, pts)
+
+
+# The painted features MARBLE_ART names, by key.
+MARBLE_PATTERNS = {
+    "speck": _draw_marble_speck_feature,
+    "eight": _draw_marble_eight_feature,
+    "rivets": _draw_marble_rivets_feature,
+    "cracks": _draw_marble_cracks_feature,
+    "arrow": _draw_marble_arrow_feature,
+    "face": _draw_marble_face_feature,
+    "candy": _draw_marble_candy_feature,
+    "crack": _draw_marble_crack_feature,
+    "pips": _draw_marble_pips_feature,
+    "seam": _draw_marble_seam_feature,
+    "vane": _draw_marble_vane_feature,
+    "bar": _draw_marble_bar_feature,
+    "bolt": _draw_marble_bolt_feature,
+}
+
+
 def _draw_marble_rubber_ball(marble, screen, pos, r, md, sin_a, cos_a):
     """Draw a two-tone rubber ball whose color boundary sweeps with the roll.
 
@@ -3164,7 +4979,7 @@ def _draw_gondola_cables(game):
     have one pair of cables stretching the whole way down it (see
     Game._gondola_solids).
     """
-    cars = [block for block in game.grid.values()
+    cars = [block for block in game.board_blocks()
             if block.has_effect(Effect.GONDOLA)]
     if not cars:
         return
@@ -3176,19 +4991,19 @@ def _draw_gondola_cables(game):
         # the cables end where the car's own rect can end.
         near = math.floor(low)
         far = math.floor(high)
-        # The pair sits a few pixels inside the lane's own edges: on the edges
-        # exactly, the cables landed on the board's thin grid lines and read as
-        # part of the grid rather than as the track.
+        # The rect is in WORLD pixels, so the camera offset is taken off here —
+        # the cables are drawn through the same window as everything else.
+        cam = game.camera
         if axis == "x":
             for y in (home.top + 3, home.bottom - 3):
                 pygame.draw.line(game.screen, GONDOLA_CABLE_COLOR,
-                                 (home.left + near, y),
-                                 (home.right - 1 + far, y), 2)
+                                 (home.left + near - cam[0], y - cam[1]),
+                                 (home.right - 1 + far - cam[0], y - cam[1]), 2)
         else:
             for x in (home.left + 3, home.right - 3):
                 pygame.draw.line(game.screen, GONDOLA_CABLE_COLOR,
-                                 (x, home.top + near),
-                                 (x, home.bottom - 1 + far), 2)
+                                 (x - cam[0], home.top + near - cam[1]),
+                                 (x - cam[0], home.bottom - 1 + far - cam[1]), 2)
 
 
 def draw(game):
@@ -3209,59 +5024,120 @@ def draw(game):
         draw_collection(game)
         return
     draw_background(game)
-    # The all-finishes trial paints the marble-box border in the finish
-    # scorer color so its edges read as a finish. Read from active_trial, not
+    # The all-finishes trial paints the board's frame in the finish scorer
+    # colour so its edges read as a finish. Read from active_trial, not
     # current_trial: a game with the trial system switched off holds an id it
     # does not play (see Game.active_trial), and it must not get a finish
     # border for a trial it is not running.
     box_border = (Scorer.color(Scorer.FINISH)
                   if game.active_trial == Trial.ALL_FINISHES else (30, 30, 30))
     draw_board(game, box_border)
-    draw_run_dots(game)
+
+    # Everything the board holds is drawn through the CAMERA: the board is
+    # infinitely large, so a square (or a marble) is drawn wherever the window
+    # shows it (see Game.cell_to_screen / Game.pan_board).
+    cam = game.camera
+
+    # The board holds EVERY item the player owns (see Game.ensure_board_cells):
+    # a block is drawn as a block, and a component, card, action or Spirit token
+    # lying on a square is drawn as the item it is. Only the blocks are physical
+    # — the marble never meets the rest (see Game.board_blocks). The list is
+    # taken once: the shadows below need the same squares.
+    board_items = game.board_items()
+
+    # Each item and each locked square casts a shadow under and to the right of
+    # itself, onto the open board (see draw_item_shadows).
+    draw_item_shadows(game, board_items)
 
     # The cables a cable car rides (see _draw_gondola_cables) go under the
     # blocks, so each car rides along its own lane.
     _draw_gondola_cables(game)
-    for block in game.grid.values():
-        draw_block(block, game.screen)
+    for item in board_items:
+        if isinstance(item, Block):
+            _draw_block_camera(game, item)
+        elif getattr(item, "kind", None) in (None, "token"):
+            continue          # a Spirit token draws itself (see draw_tokens)
+        else:
+            cell = game.item_cell(item)
+            rect = game._board_item_rect(*cell)
+            if not game.board_viewport().colliderect(rect):
+                continue
+            draw_shop_item(game.screen, item, rect)
+            if game.is_shop_offer(item) and not game.is_free_structure(item):
+                # A shop offer is not the player's yet: it wears a padlock and
+                # a chain until it is bought (user request: "add a lock-and
+                # chain ui icon over a shop item to show that has not been
+                # bought yet"). Its price is only shown on hover (see
+                # info_layout).
+                draw_locked_marker(game, rect)
+                continue
+            if (getattr(item, "kind", None) == "card"
+                    and game._card_disabled(item)):
+                # A card the Card cutter trial cut is dimmed, so the player can
+                # see which one stopped working for the run.
+                shade = pygame.Surface(rect.size, pygame.SRCALPHA)
+                shade.fill((0, 0, 0, 140))
+                game.screen.blit(shade, rect.topleft)
+    # A selected item wears a green frame, and the ACTOR — the first one selected,
+    # the item that gets used up — also wears a white inner frame, so one
+    # selection reads the same wherever the player clicked it (see
+    # Game._toggle_item_selection / Game.actor).
+    for item in game.selection:
+        cell = game.item_cell(item)
+        if cell is None:
+            continue
+        rect = game._board_item_rect(*cell)
+        pygame.draw.rect(game.screen, GREEN, rect, 3)
+        if item is game.selected_toolbox_item:
+            pygame.draw.rect(game.screen, WHITE, rect.inflate(-8, -8), 1)
 
-    # The subject of an active action (a placed grid block) is gold-outlined.
+    # The subject of an active action (a block or a card) is gold-outlined.
     subject = game.selected_action_subject
-    if (game.selected_action is not None and isinstance(subject, Block)
-            and (subject.x, subject.y) in game.grid):
-        pygame.draw.rect(game.screen, (255, 215, 0), subject.rect, 3)
+    subject_cell = game.item_cell(subject) if subject is not None else None
+    if game.selected_action is not None and subject_cell is not None:
+        pygame.draw.rect(game.screen, (255, 215, 0),
+                         game._board_item_rect(*subject_cell), 3)
 
-    # The board title sits at the bottom-left of the panel. It hides while
+    # The board title sits at the top-left of the window. It hides while
     # the mouse is over the board so it never sits under the cursor.
     if game._show_marble_box_title():
         title = game.font.render("BOARD", True, WHITE)
-        game.screen.blit(title, (MARBLE_BOX_COORDS[0] + 8,
-                                 MARBLE_BOX_COORDS[1] + MARBLE_BOX_COORDS[3] - 26))
+        game.screen.blit(title, (MARBLE_BOX_COORDS[0] + 8, MARBLE_BOX_COORDS[1] + 6))
 
-    # Fire along the top edge of the box while the score passes the run.
+    # Fire along the top edge of the board while the score passes the run.
     draw_fire(game)
 
     mouse_pos = pygame.mouse.get_pos()
-    grid_x = (mouse_pos[0] - MARBLE_BOX_COORDS[0]) // GRID_SIZE
-    grid_y = (mouse_pos[1] - MARBLE_BOX_COORDS[1]) // GRID_SIZE
-    inside_grid = (
-        MARBLE_BOX_COORDS[0] <= mouse_pos[0] < MARBLE_BOX_COORDS[0] + MARBLE_BOX_COORDS[2]
-        and MARBLE_BOX_COORDS[1] <= mouse_pos[1] < MARBLE_BOX_COORDS[1] + MARBLE_BOX_COORDS[3]
-    )
-    if (inside_grid and 0 <= grid_x < GRID_WIDTH and 0 <= grid_y < GRID_HEIGHT
-            and game.has_selected and not game.is_cell_locked(grid_x, grid_y)):
-        ghost = Block(
-            grid_x,
-            grid_y,
-            shape=game.selected_shape,
-            effect=game.selected_effect,
-            scorer=game.selected_scorer,
-            scorer_amount=game.selected_scorer_amount,
-            angle=game.current_block_angle,
-            portal_number=getattr(game.selected_toolbox_item, "portal_number", 0),
-            key_number=getattr(game.selected_toolbox_item, "key_number", 0),
-        )
-        draw_block(ghost, game.screen, ghost=True)
+    inside_grid = game.board_viewport().collidepoint(mouse_pos)
+    if inside_grid:
+        grid_x, grid_y = game.screen_to_cell(mouse_pos)
+    else:
+        grid_x = grid_y = None
+    if (inside_grid and game.in_hand
+            and not game.is_cell_locked(grid_x, grid_y)):
+        held = game.selected_toolbox_item
+        if not game.in_hand_is_block():
+            # Any other item — a component, a card, an action, a shop offer of
+            # any kind — is MOVED to the cell as itself (see _move_item_to), so
+            # the preview is the item in the cell, not a block built from it.
+            cell = game._board_item_rect(grid_x, grid_y)
+            draw_shop_item(game.screen, held, cell)
+            pygame.draw.rect(game.screen, WHITE, cell, 1)
+        else:
+            ghost = Block(
+                grid_x,
+                grid_y,
+                shape=game.selected_shape,
+                effect=game.selected_effect,
+                scorer=game.selected_scorer,
+                scorer_amount=game.selected_scorer_amount,
+                angle=game.current_block_angle,
+                portal_number=getattr(game.selected_toolbox_item, "portal_number", 0),
+                key_number=getattr(game.selected_toolbox_item, "key_number", 0),
+                quality=Quality.of(getattr(game, "selected_toolbox_item", None)),
+                origin=(MARBLE_BOX_COORDS[0] - cam[0], MARBLE_BOX_COORDS[1] - cam[1]),
+            )
+            draw_block(ghost, game.screen, ghost=True)
 
     # The X-ray trial: the marble and its trail are still SIMULATED (they score
     # and leave their dots) but nothing of them is drawn, so the player has to
@@ -3269,34 +5145,51 @@ def draw(game):
     hidden = game.active_trial == Trial.X_RAY
     if not hidden:
         for particle in game.trail_particles:
-            particle.draw(game.screen)
+            particle.draw(game.screen, cam)
         for marble in game.marbles:
-            draw_marble(marble, game.screen, fire=game.fire_intensity)
+            _draw_marble_camera(game, marble)
     for particle in game.score_particles:
-        particle.draw(game.screen)
-    draw_score_display(game)
-    draw_trial_box(game)
-    draw_toolbox(game)
-    draw_all_items(game)
-    draw_cards(game)
-    draw_action_area(game)
+        particle.draw(game.screen, cam)
     draw_tokens(game)
-    draw_inaccessible(game)
-    draw_sell_overlay(game)
-    draw_upgrade_overlay(game)
-    draw_shop(game)
+    draw_top_bar(game)
+    # Everything that lives IN the bar is clipped to it, so no panel border,
+    # price label or message can ever spill onto the board below.
+    previous_clip = game.screen.get_clip()
+    game.screen.set_clip(pygame.Rect(0, 0, SCREEN_WIDTH, TOP_BAR_HEIGHT))
+    try:
+        # The run/round display is drawn HERE, on the bar's own backplate: it
+        # used to be drawn before the plate, which painted over it (the dots and
+        # their caption were invisible). It is bar furniture, so it is clipped
+        # with the rest of it.
+        draw_run_dots(game)
+        draw_score_display(game)
+        draw_trial_box(game)
+        draw_inaccessible(game)
+        draw_action_upgrade_button(game)
+        draw_bar_readouts(game)
+        # The MAIN MENU button in the top bar: clicking it returns to the title
+        # screen.
+        btn = RETURN_TO_MENU_BUTTON_RECT
+        pygame.draw.rect(game.screen, (60, 60, 80), btn, border_radius=8)
+        pygame.draw.rect(game.screen, WHITE, btn, 2, border_radius=8)
+        label = game.small_font.render("MAIN MENU", True, WHITE)
+        game.screen.blit(label, label.get_rect(center=btn.center))
+    finally:
+        game.screen.set_clip(previous_clip)
     # An OPEN PACK's overlay goes over the play screen but UNDER the sidebar:
     # the sidebar is the info box that follows the mouse, so hovering an option
     # in the overlay reads out what that option is (see draw_pack_overlay).
     draw_pack_overlay(game)
+    # The SHOP structure's counter draws in the same layer: over the play screen
+    # and under the sidebar, so hovering an offer reads it out.
+    draw_shop_overlay(game)
     draw_sidebar(game)
-    # The bottom-left MAIN MENU button: clicking it returns to the title screen.
-    btn = RETURN_TO_MENU_BUTTON_RECT
-    pygame.draw.rect(game.screen, (60, 60, 80), btn, border_radius=8)
-    pygame.draw.rect(game.screen, WHITE, btn, 2, border_radius=8)
-    label = game.small_font.render("MAIN MENU", True, WHITE)
-    game.screen.blit(label, label.get_rect(center=btn.center))
     draw_game_over(game)
+    # The DECK overlay is a look at everything the player owns: it covers the
+    # play screen (and the pack overlay's own panel) until it is closed, and the
+    # game-over screen draws over it, so a finished game still reads clearly.
+    if game.deck_open() and not game.game_over:
+        draw_deck_overlay(game)
     # The bottom popups (achievement unlocks, collection discoveries) draw
     # last so they sit on top of the HUD.
     draw_popups(game)
@@ -3308,33 +5201,69 @@ def draw_fire(game):
     Flames rise from the top edge of the marble box, sized by the current fire
     intensity (which grows with how much the score beat the required score and
     dies down after the run). Each flame flickers so the fire dances, and the
-    marbles inside the box burn along with it (see draw_marble).
+    marbles inside the box burn along with it (see draw_marble). The flames are
+    kept inside the box's width, so a strong fire burns along its top edge
+    rather than over the sides.
     """
     if game.fire_intensity <= 0.01:
         return
     intensity = game.fire_intensity
-    x0, y0 = MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1] - BORD_WIDTH
+    # The flames rise from the board's TOP edge — the seam between the top bar
+    # and the board — and burn downward into the board, so they never cover the
+    # bar's own furniture.
+    x0, y0 = MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1]
     width = MARBLE_BOX_COORDS[2]
     now = pygame.time.get_ticks() / 1000.0
     scale = min(intensity, FIRE_VISUAL_CAP)
+    base = 8 + 10 * scale  # half a flame's base at this strength
     flames = 16
     for i in range(flames):
         cx = x0 + (i + 0.5) / flames * width + math.sin(now * 8 + i * 2.1) * 2
         flick = 0.7 + 0.3 * math.sin(now * 11 + i * 1.7)
         outer_h = (5 + 30 * scale) * flick
         inner_h = outer_h * 0.55
-        w = 8 + 10 * scale
+        # A strong fire's flames are as wide as they are tall, so the flames at
+        # the two ends are narrowed to the room they actually have: the fire
+        # hugs the board's top edge instead of burning over its left and right
+        # sides. The board's own pixels span x0 .. x0 + width - 1, so the base
+        # stops on the last of them.
+        w = max(0.0, min(base, cx - x0, x0 + width - 1 - cx))
         # Outer orange flame with a smaller yellow core (the fire's palette,
         # shared with the marbles' own fire — see FIRE_BODY_COLOR).
         pygame.draw.polygon(game.screen, FIRE_BODY_COLOR,
-                            [(cx - w, y0), (cx + w, y0), (cx, y0 - outer_h)])
+                            [(cx - w, y0), (cx + w, y0), (cx, y0 + outer_h)])
         pygame.draw.polygon(game.screen, FIRE_CORE_COLOR,
-                            [(cx - w * 0.5, y0), (cx + w * 0.5, y0), (cx, y0 - inner_h)])
+                            [(cx - w * 0.5, y0), (cx + w * 0.5, y0), (cx, y0 + inner_h)])
+
+
+def draw_top_bar(game):
+    """Draw the strip along the top of the screen that holds the game's furniture.
+
+    The shop, the score readout, the trial box, the run/round display and the
+    MAIN MENU button all live here (user request), and the board fills the rest
+    of the screen, so the bar gets a backplate of its own to sit on.
+    """
+    bar = pygame.Rect(0, 0, SCREEN_WIDTH, TOP_BAR_HEIGHT)
+    pygame.draw.rect(game.screen, BAR_COLOR, bar)
+    # A dark seam between the bar and the board, so the two read as separate
+    # surfaces without an outline around the whole window.
+    pygame.draw.line(game.screen, (18, 18, 22),
+                     (0, bar.bottom - 1), (bar.right, bar.bottom - 1), BORD_WIDTH - 4)
 
 
 def draw_trial_box(game):
     """Draw the current run's trial above the round/run display, with its buy
-    options while the mouse hovers it."""
+    options while the mouse hovers it.
+
+    The trial's own TIER is written under its rule, in the tier's colour: a trial
+    has a rarity like every other entry in the collection (user request: "give
+    each trial a rarity"), and the tier is also how often the draw hands it over
+    (see Game._roll_trial), so the display is where the player learns that a
+    doubled target is the rarest kind of run modifier and a longer run the
+    commonest.
+    """
+    tier = (Rarity.of_kind("trial", game.current_trial)
+            if game.current_trial is not None else None)
     if game.current_trial is None:
         # No trial: only worth a display when the player could buy one back.
         if not game.trials_enabled:
@@ -3358,6 +5287,12 @@ def draw_trial_box(game):
         line_surf = game.tiny_font.render(line, True, (220, 220, 220))
         game.screen.blit(line_surf, line_surf.get_rect(midtop=(box.centerx, y)))
         y += line_surf.get_height() + 2
+    if tier is not None:
+        # ...and the trial's tier along the bottom of the display, in its own
+        # colour, so the box says how rare this run's rule is.
+        label = game.tiny_font.render(Rarity.name(tier), True, Rarity.color(tier))
+        game.screen.blit(label, label.get_rect(midbottom=(box.centerx,
+                                                          box.bottom - 4)))
     # While the trial can still be bought, hovering the display reveals its two
     # options: the left half swaps the trial, the right half turns it off.
     if game.trial_options_available() and box.collidepoint(pygame.mouse.get_pos()):
@@ -3398,67 +5333,96 @@ def draw_trial_options(game, box):
 
 
 def draw_score_display(game):
-    """Draw the chips / mult / total / required score panel above the marble box."""
-    cx = MARBLE_BOX_COORDS[0] + MARBLE_BOX_COORDS[2] // 2  # center of the marble box
-    top = MARBLE_BOX_COORDS[1]
+    """Draw the level / chips / mult / total score readout in the top bar.
 
-    # Required score sits above the total, with distance and time on either side.
-    required = game.required_font.render(f"{game.required_score}", True, (255, 215, 0))
-    required_rect = required.get_rect(center=(cx, top - 84))
+    The readout used to sit above the board; the board now fills everything
+    under the bar, so the score takes a fixed slice of the BAR itself (between
+    the run dots and the trial box) and is laid out inside it.
+    """
+    region = SCORE_PANEL_RECT
+    cx = region.centerx
+
+    # The LEVEL sits where the required score used to: a run IS a level now, and
+    # its goal is the enemies it still owes a KILL for rather than a score target
+    # (see components.LEVELS). An enemy that has been disassembled or moved is
+    # still owed: only a marble's blow destroys one (user request: "you can only
+    # win if the enemy is destroyed"), so the count is defeats, not heads.
+    #
+    # An ENDLESS save has no levels (see components.Mode): its runs are numbered
+    # instead of named, so the same readout says RUN and calls the wave Endless.
+    level = game.current_level()
+    endless = bool(getattr(level, "is_endless", False))
+    remaining = game.enemies_owed()
+    if remaining:
+        title = f"{level.name}  {remaining} FOE{'' if remaining == 1 else 'S'}"
+        title_color = RED
+    else:
+        title = f"{level.name}  CLEARED"
+        title_color = GREEN
+    number = game.run_number + 1 if endless else level.number
+    required = game.required_font.render(f"{number}", True, (255, 215, 0))
+    required_rect = required.get_rect(center=(cx, region.top + 20))
     game.screen.blit(required, required_rect)
+    label = game.tiny_font.render("RUN" if endless else "LEVEL", True,
+                                  (255, 215, 0))
+    game.screen.blit(label, label.get_rect(midbottom=(cx, region.top + 8)))
 
     total_distance = sum(getattr(marble, "distance", 0.0) for marble in game.marbles)
     distance = game.small_font.render(f"DIST {int(total_distance)}", True, GREEN)
-    game.screen.blit(distance, distance.get_rect(midright=(cx - required_rect.width // 2 - 16, top - 84)))
+    game.screen.blit(distance, distance.get_rect(
+        midright=(region.centerx - required_rect.width // 2 - 10,
+                  required_rect.centery)))
 
     time_text = game.small_font.render(f"TIME {game.run_time:.1f}s", True, BLUE)
-    game.screen.blit(time_text, time_text.get_rect(midleft=(cx + required_rect.width // 2 + 16, top - 84)))
+    game.screen.blit(time_text, time_text.get_rect(
+        midleft=(region.centerx + required_rect.width // 2 + 10,
+                 required_rect.centery)))
 
     # Total score is the centerpiece (rounded to a tenth for display).
     total = game.total_font.render(_fmt_tenth(game.score_total), True, WHITE)
-    total_rect = total.get_rect(center=(cx, top - 50))
+    total_rect = total.get_rect(center=(cx, region.top + 50))
     game.screen.blit(total, total_rect)
 
     # Chips sit left of the total, mult sits right of it.
     chips = game.small_font.render(f"CHIPS {_fmt_tenth(game.score_chips)}", True, GREEN)
-    game.screen.blit(chips, chips.get_rect(midright=(cx - total_rect.width // 2 - 16, top - 50)))
+    game.screen.blit(chips, chips.get_rect(
+        midright=(region.centerx - total_rect.width // 2 - 10, total_rect.centery)))
 
     mult = game.small_font.render(f"MULT {_fmt_tenth(game.score_mult)}", True, BLUE)
-    game.screen.blit(mult, mult.get_rect(midleft=(cx + total_rect.width // 2 + 16, top - 50)))
+    game.screen.blit(mult, mult.get_rect(
+        midleft=(region.centerx + total_rect.width // 2 + 10, total_rect.centery)))
 
-    # Unique component types touched and each score factor's normalized
-    # (0..1) effect on the exponent: distance, time, and uniqueness, shown
-    # directly above the marble box.
-    time_good, dist_good, uniq_good, unique_types = game._score_factors()
-    uniq_label = game.small_font.render(f"UNIQUE {unique_types}", True, (255, 215, 0))
-    game.screen.blit(uniq_label, uniq_label.get_rect(center=(cx, top - 24)))
+    # The level's name and how many of its enemies are still standing (a level
+    # is cleared by killing them all -- there is no score target any more).
+    time_good, dist_good, uniq_good, _unique_types = game._score_factors()
+    uniq_label = game.small_font.render(title, True, title_color)
+    game.screen.blit(uniq_label, uniq_label.get_rect(center=(cx, region.top + 78)))
     factors = game.small_font.render(
         f"D {dist_good:.2f}  T {time_good:.2f}  U {uniq_good:.2f}", True, WHITE)
-    game.screen.blit(factors, factors.get_rect(center=(cx, top - 10)))
+    game.screen.blit(factors, factors.get_rect(center=(cx, region.top + 94)))
 
     # Resource points: "[N] points to next [block/card/component/action]" for
-    # each owned Parts/Shreds/Rubble/Ideas scorer. (The total cash and the last
-    # run's cash gain now live on the shop panel — see draw_shop.) The lines
-    # sit in the left margin, right-aligned to the board's left edge.
-    res_x = MARBLE_BOX_COORDS[0] - 10
-    y = MARBLE_BOX_COORDS[1] + 8
+    # each owned Parts/Shreds/Rubble/Ideas scorer, stacked under the readout on
+    # the tightest line spacing that still reads as separate rows.
+    y = region.top + 100
     for to_next, label in game._resource_display():
         res = game.tiny_font.render(
             f"{points_text(to_next)} point{'' if to_next <= 1 else 's'} "
             f"to next {label}", True, ORANGE)
-        game.screen.blit(res, res.get_rect(midright=(res_x, y)))
-        y += res.get_height() + 3
+        game.screen.blit(res, res.get_rect(center=(cx, y)))
+        y += res.get_height()
 
 
 def draw_run_dots(game):
-    """Draw the 8x3 grid of run indicators above the actions display.
+    """Draw the 8x3 grid of run indicators in the top bar.
 
     Rounds go across (8 columns), each round's 3 runs go down (3 rows), and the
     24th (last) run therefore sits at the bottom right. A dot is gray when its
     run hasn't been played, green when the score target was met, and red when it
     wasn't. Every run reads alike now: the 24th used to be a boss run and stood
     out (black, gold or a deeper red), but it is an ordinary run since the
-    bosses became trials.
+    bosses became trials. The caption and the round/run count share one line
+    above the dots, so the bar says where the player is in the space it has.
     """
     x0, y0 = RUN_DOT_GRID
     for run_index in range(TOTAL_RUNS):
@@ -3473,158 +5437,21 @@ def draw_run_dots(game):
             color = GRAY
         pygame.draw.circle(game.screen, color, (cx, cy), RUN_DOT_RADIUS)
         pygame.draw.circle(game.screen, WHITE, (cx, cy), RUN_DOT_RADIUS, 1)
-
-
-def draw_toolbox(game):
-    """Draw the inventory panel: its grid, title, and the selection borders.
-
-    The panel shows a random SELECTION of the (unbounded) inventory — the
-    panel-sized sample in Toolbox.view — so the cells drawn are that view, not
-    the whole inventory (see draw_all_items for the box that lists everything).
-    Green borders mark the selected/assigned items, gold the card builder's
-    parts, and ORANGE marks items picked for the next discard (shift-click,
-    then F — see Game._discard_selected).
-    """
-    box = game.toolbox
-    draw_marble_box(game.screen, box.rect.x, box.rect.y, box.cols, box.rows,
-                    fill=panel_fill(game))
-
-    # The inventory title sits at the bottom-left of the panel. It hides
-    # while the mouse is over the inventory so it never sits under the
-    # cursor while the player clicks items.
-    if game._show_toolbox_title():
-        title = game.font.render("INVENTORY", True, WHITE)
-        game.screen.blit(title, (box.rect.x + 8, box.rect.bottom - 26))
-
-    view = box.view()
-
-    # Green border cells: the currently selected item (block or component)
-    # plus each assigned component. Index-based, so a duplicated component
-    # only lights up the exact cell that was clicked/assigned — not every
-    # copy that shares the same identity.
-    green_indexes = set()
-    si = game.selected_toolbox_index
-    if (si is not None and 0 <= si < len(view)
-            and view[si] is game.selected_toolbox_item):
-        green_indexes.add(si)
-    for comp, idx in game.assigned_toolbox_indexes.items():
-        if 0 <= idx < len(view) and view[idx] is comp:
-            green_indexes.add(idx)
-        else:
-            # The selection shifted; fall back to the first occurrence. The
-            # component may not be shown at all (the panel shows a SAMPLE of
-            # the inventory), in which case it has no cell to highlight.
-            try:
-                green_indexes.add(view.index(comp))
-            except ValueError:
-                pass
-
-    # Gold border cells: the condition + scorer assigned to the card builder.
-    gold_indexes = set()
-    for comp, idx in getattr(game, "card_builder_indexes", {}).items():
-        if 0 <= idx < len(view) and view[idx] is comp:
-            gold_indexes.add(idx)
-        else:
-            try:
-                gold_indexes.add(view.index(comp))
-            except ValueError:
-                pass
-
-    marked = game.discard_selection
-    for index, item in enumerate(view):
-        col = index % box.cols
-        row = index // box.cols
-        rect = pygame.Rect(box.rect.x + col * GRID_SIZE, box.rect.y + row * GRID_SIZE, GRID_SIZE, GRID_SIZE)
-        draw_shop_item(game.screen, item, rect)
-        if index in green_indexes:
-            pygame.draw.rect(game.screen, GREEN, rect, 3)
-        elif index in gold_indexes:
-            pygame.draw.rect(game.screen, (255, 215, 0), rect, 3)
-        # Picked for the next discard (shift-click, then F).
-        if item in marked:
-            pygame.draw.rect(game.screen, (255, 140, 0), rect, 3)
-        # The subject of an active action (a toolbox block) is gold-outlined.
-        if (game.selected_action is not None and getattr(item, "kind", None) == "block"
-                and game.selected_action_subject is item):
-            pygame.draw.rect(game.screen, (255, 215, 0), rect, 3)
-
-
-def draw_all_items(game):
-    """Draw the box that lists the WHOLE inventory (see ALL_ITEMS_RECT).
-
-    The inventory panel shows a random selection of the (unbounded) inventory;
-    this box on its right edge shows every item owned, scrolled a row at a time
-    with the mouse wheel (see Game.all_items_scroll), so nothing the player owns
-    is unreachable. The footer carries the game's discard count — the resource
-    the F key spends on the marked items (shift-click marks them, and a marked
-    item is ringed orange here and in the panel).
-    """
-    rect = ALL_ITEMS_RECT
-    pygame.draw.rect(game.screen, panel_fill(game), rect, border_radius=8)
-    pygame.draw.rect(game.screen, (30, 30, 30), rect, 2, border_radius=8)
-    items = game.toolbox.items
-    cols = 4
-    rows = (rect.height - 60) // GRID_SIZE          # the icon grid's rows
-    per_page = cols * rows
-    pages = max(1, -(-len(items) // per_page))
-    scroll = max(0, min(game.all_items_scroll, pages - 1))
-    game.all_items_scroll = scroll
-    title = game.tiny_font.render(f"ALL ITEMS ({len(items)})", True, WHITE)
-    game.screen.blit(title, (rect.x + 5, rect.y + 3))
-    start = scroll * per_page
-    marked = game.discard_selection
-    for offset, item in enumerate(items[start:start + per_page]):
-        col = offset % cols
-        row = offset // cols
-        cell = pygame.Rect(rect.x + col * GRID_SIZE, rect.y + 18 + row * GRID_SIZE,
-                           GRID_SIZE, GRID_SIZE)
-        draw_shop_item(game.screen, item, cell)
-        if item in marked:
-            pygame.draw.rect(game.screen, (255, 140, 0), cell, 3)
-    footer = game.tiny_font.render(
-        f"page {scroll + 1}/{pages}  •  DISCARD: {game.discards}", True,
-        (255, 200, 120) if marked else WHITE)
-    game.screen.blit(footer, (rect.x + 5, rect.bottom - 34))
-    hint = game.small_font.render(
-        f"shift-click + F  ({len(marked)}/{DISCARD_MAX_ITEMS})", True,
-        (255, 140, 0) if marked else (170, 170, 180))
-    game.screen.blit(hint, (rect.x + 5, rect.bottom - 19))
-
-
-def draw_cards(game):
-    """Draw the owned cards in the area above the toolbox (max game.max_cards).
-
-    Owned cards render as mini playing cards; empty slots show a card back.
-    The card currently selected for selling gets a green outline. The area is
-    one slot smaller while the Essence card is owned (see Game.max_cards), so
-    the tray and the slots both follow the game's own size.
-
-    The tray is a panel like the inventory and the shop, so it is filled the
-    same way (see panel_fill): the running trial's own colour. A card's rounded
-    corners are what leave that fill visible, so a tray left on the game's own
-    panel colour showed red pixels around every card.
-    """
-    x, y = CARD_AREA_COORDS[0], CARD_AREA_COORDS[1]
-    slots = game.max_cards
-    draw_marble_box(game.screen, x, y, slots, 1, fill=panel_fill(game))
-    title = game.small_font.render("CARDS", True, WHITE)
-    game.screen.blit(title, (x + 8, y - 14))
-    for i in range(slots):
-        rect = pygame.Rect(x + i * GRID_SIZE, y, GRID_SIZE, GRID_SIZE)
-        if i < len(game.cards):
-            draw_card(game.screen, game.cards[i], rect,
-                      selected=game.selected_toolbox_item is game.cards[i])
-            # The subject of an active action (an owned card) is gold-outlined.
-            if (game.selected_action is not None
-                    and game.selected_action_subject is game.cards[i]):
-                pygame.draw.rect(game.screen, (255, 215, 0), rect, 3, border_radius=6)
-            # A card disabled by the Card cutter / deal breaker trial is dimmed.
-            if game._card_disabled(game.cards[i]):
-                overlay = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
-                overlay.fill((0, 0, 0, 120))
-                game.screen.blit(overlay, rect)
-        else:
-            draw_card_back(game.screen, rect)
+    heading = game.tiny_font.render("ROUND / RUN", True, WHITE)
+    where = game.tiny_font.render(
+        f"Round {min(game.round_index + 1, ROUND_COUNT)}/{ROUND_COUNT}  "
+        f"Run {min(game.run_in_round + 1, RUNS_PER_ROUND)}/{RUNS_PER_ROUND}",
+        True, (255, 215, 0))
+    # The caption and the round/run count share ONE line above the dots, so the
+    # whole display stays inside the compact bar (user request: "make the top bar
+    # more compact") and leaves the column under it to the DECK and BOARD UNIT
+    # buttons.
+    gap = 8
+    width = heading.get_width() + gap + where.get_width()
+    left = RUN_DOT_GRID[0] + 4 * RUN_DOT_DX - width // 2
+    top = RUN_DOT_GRID[1] - heading.get_height() - 6
+    game.screen.blit(heading, (left, top))
+    game.screen.blit(where, (left + heading.get_width() + gap, top))
 
 
 def draw_token(screen, token, rect):
@@ -3667,23 +5494,61 @@ def _token_visual(token, rect):
 
 
 def draw_tokens(game):
-    """Draw the Spirit tokens in a column right of the inventory.
+    """Draw the Spirit tokens where they lie on the board.
 
-    One block per token (see ScorerToken) — the block the token kept, drawn as
-    it was on the board. Each fires once per run it covers, as if the marble had
-    collided with it: the payoffs that belong to the run's start fire then, and
-    an xMult block fires as the run settles. The column is a panel in the same
-    style as the other areas, and nothing is drawn when the player owns no
-    tokens.
+    A token is part of what the player owns, so it stands on a board square like
+    every other item (see Game._token_rect) and is drawn there as the block it
+    kept (see ScorerToken). Each fires once per run it covers, as if the marble
+    had collided with it: the payoffs that belong to the run's start fire then,
+    and a multiplier block is held for the run's END instead (see ScorerToken).
     """
-    if not game.tokens:
-        return
-    x, y = TOKEN_COORDS[0], TOKEN_COORDS[1]
-    draw_marble_box(game.screen, x, y, 1, len(game.tokens))
     for i, token in enumerate(game.tokens):
-        draw_token(game.screen, token, game._token_rect(i))
-    label = game.small_font.render("TOKENS", True, WHITE)
-    game.screen.blit(label, (x, y + len(game.tokens) * GRID_SIZE + 4))
+        rect = game._token_rect(i)
+        if rect is not None:
+            draw_token(game.screen, token, rect)
+
+
+def draw_action_upgrade_button(game):
+    """Draw the UPGRADE button for the selected action or pack.
+
+    The action row it used to sit beside is gone — actions lie on the board now
+    — so the button keeps its own small tile in the right-hand column, and it is
+    drawn only while something upgradeable is selected, which is exactly when it
+    can be clicked. An action with no upgrade (see Action.can_upgrade) gets no
+    button: there would be nothing for the cash to buy (user request: "only show
+    the 'v1' UI on a card if that card can be upgraded").
+
+    A selected PACK gets the same tile (user request: "the player can upgrade any
+    pack's size for a certain price"): it shows what one size step costs and
+    what it buys, and nothing is drawn once the pack is at the top of its ladder
+    (a ball pack's top is its max level).
+    """
+    action = game.selected_action
+    rect = ACTION_UPGRADE_RECT
+    if action is None:
+        pack = getattr(game, "selected_toolbox_item", None)
+        if getattr(pack, "kind", None) == "pack" and game.pack_next_size(pack):
+            cost = game.pack_upgrade_cost(pack)
+            pygame.draw.rect(game.screen, (60, 60, 90), rect)
+            pygame.draw.rect(game.screen, WHITE, rect, 2)
+            label = game.tiny_font.render("UPGRADE PACK", True, WHITE)
+            game.screen.blit(
+                label, label.get_rect(center=(rect.centerx, rect.centery - 4)))
+            price = game.tiny_font.render(f"${cost}", True,
+                                          WHITE if game.cash >= cost else RED)
+            game.screen.blit(
+                price, price.get_rect(center=(rect.centerx, rect.centery + 9)))
+        return
+    if not Action.can_upgrade(action.value):
+        return
+    pygame.draw.rect(game.screen, (60, 60, 90), rect)
+    pygame.draw.rect(game.screen, WHITE, rect, 2)
+    label = game.tiny_font.render("UP", True, WHITE)
+    game.screen.blit(label, label.get_rect(center=(rect.centerx, rect.centery - 4)))
+    price = game.tiny_font.render(f"${game._inflated(ACTION_UPGRADE_COST)}", True,
+                                  WHITE if game.cash >= game._inflated(ACTION_UPGRADE_COST)
+                                  else RED)
+    game.screen.blit(price, price.get_rect(center=(rect.centerx, rect.centery + 9)))
 
 
 def draw_inaccessible(game):
@@ -3705,261 +5570,411 @@ def draw_inaccessible(game):
     game.screen.blit(label, (x, y + len(game.inaccessible) * GRID_SIZE + 4))
 
 
-def draw_action_area(game):
-    """Draw the owned actions above the toolbox (max game.max_actions).
+def cash_caption_rect(game):
+    """The screen rect of the top bar's "Cash" caption.
 
-    Owned actions render as mini cards with a v1/v2 tag (a gold frame and a
-    gold plate for the upgraded ones — see draw_action); empty slots show the
-    same slot back the card tray uses (see draw_card_back). The selected action
-    gets a green outline, and its upgrade button appears beside the area
-    (v1 -> v2 for ACTION_UPGRADE_COST).
-
-    The row is RIGHT-aligned with the shop panel's edge and grows leftwards as
-    the Foresight action widens it (see Game.action_area_x), so the upgrade
-    button beside it never has to move and the space it takes is space the
-    card tray is not using. When the player holds more actions than the band can
-    show, the last slot is a PAGER instead of an action, which keeps an
-    unlimited action area usable (see Game.action_row_window).
+    Cash and the last run's earnings are the two things the bar still reports
+    from the old shop panel (user request: "keep the current cash and last run
+    cash gained captions in the top bar"); everything else the shop owned is now
+    an item lying on the board. Both captions stack in the bar's left corner,
+    where the player already looked for them.
     """
-    x, y = game.action_area_x(), ACTION_AREA_COORDS[1]
-    slots = game.action_slots_shown()
-    start, count, paging = game.action_row_window()
-    # The same panel fill the inventory uses (see panel_fill, and draw_cards):
-    # the running trial's own colour, so both trays read as part of the run.
-    draw_marble_box(game.screen, x, y, slots, 1, fill=panel_fill(game))
-    title = game.small_font.render("ACTIONS", True, WHITE)
-    game.screen.blit(title, (x + 8, y - 14))
-    for i in range(slots):
-        rect = game.action_slot_rect(i)
-        if i < count:
-            action = game.actions[start + i]
-            draw_action(game.screen, action, rect,
-                        selected=game.selected_action is action)
-        elif paging and i == slots - 1:
-            # The pager, on the same slot back the empty slots use: a forward
-            # arrow and which page of how many is on show. Clicking it turns
-            # the row (see Game.action_area_pager_at / _page_action_row).
-            draw_card_back(game.screen, rect)
-            mid = rect.center
-            pygame.draw.polygon(game.screen, YELLOW,
-                                [(mid[0] - 4, mid[1] - 7),
-                                 (mid[0] + 6, mid[1] - 1),
-                                 (mid[0] - 4, mid[1] + 5)])
-            pages = -(-len(game.actions) // max(1, slots - 1))
-            label = game.tiny_font.render(f"{game.action_area_page % pages + 1}/{pages}",
-                                          True, YELLOW)
-            game.screen.blit(label, (rect.right - label.get_width() - 1,
-                                     rect.bottom - label.get_height() - 1))
-        else:
-            draw_card_back(game.screen, rect)
-    # The upgrade button shows while an action is selected.
-    action = game.selected_action
-    if action is not None and action in game.actions:
-        btn = ACTION_UPGRADE_RECT
-        if action.version >= 2:
-            text, affordable = "MAXED (v2)", False
-        else:
-            # The inflation trial raises the action-upgrade fee.
-            cost = game._inflated(ACTION_UPGRADE_COST)
-            text = f"UPGRADE ${cost}"
-            affordable = game.cash >= cost
-        pygame.draw.rect(game.screen, (70, 70, 200) if affordable else (90, 90, 90), btn)
-        pygame.draw.rect(game.screen, WHITE, btn, 2)
-        label = game.small_font.render(text, True,
-                                       WHITE if affordable else (255, 120, 120))
-        game.screen.blit(label, label.get_rect(center=btn.center))
-
-
-def draw_sell_overlay(game):
-    """Draw a SELL overlay on the toolbox's bottom-right cell when an item is selected."""
-    item = game.selected_toolbox_item
-    if item is None:
-        return
-    if item not in game.toolbox.items:
-        return  # a placed block selected in the marble box isn't sellable
-    rect = SELL_OVERLAY_RECT
-    overlay = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
-    # The run's role blocks (Start/Finish) can never be sold: their cell shows
-    # a plain refusal instead of a price (see Game._unsellable).
-    unsellable = game._unsellable(item)
-    overlay.fill((90, 90, 95, 200) if unsellable else (200, 30, 30, 200))
-    game.screen.blit(overlay, rect)
-    pygame.draw.rect(game.screen, WHITE, rect, 2)
-    text1 = game.tiny_font.render("SELL[B]", True, WHITE)
-    if unsellable:
-        price_text, price_color = "NO SALE", (200, 200, 200)
-    else:
-        total_price = game._total_price(item)
-        total_price = total_price if total_price else item.price
-        price_text = f"${int(total_price * game._sell_fraction())}"
-        price_color = YELLOW
-    text2 = game.tiny_font.render(price_text, True, price_color)
-    game.screen.blit(text1, text1.get_rect(center=(rect.centerx, rect.top + 13)))
-    game.screen.blit(text2, text2.get_rect(center=(rect.centerx, rect.bottom - 13)))
-
-
-def draw_upgrade_overlay(game):
-    """Draw an UPGRADE overlay (trigger-limit cost) on the toolbox cell left of
-    the SELL cell when a block is selected."""
-    item = game.selected_toolbox_item
-    if item is None or not isinstance(item, (Block, BlockItem)):
-        return
-    if item not in game.toolbox.items:
-        return  # a placed block selected in the marble box isn't sellable/upgradeable here
-    rect = UPGRADE_OVERLAY_RECT
-    cost = game._trigger_upgrade_cost(item)
-    affordable = game.cash >= cost
-    overlay = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
-    overlay.fill((70, 70, 200, 200) if affordable else (90, 90, 90, 200))
-    game.screen.blit(overlay, rect)
-    pygame.draw.rect(game.screen, WHITE, rect, 2)
-    text1 = game.tiny_font.render("UP[D]", True, WHITE)
-    text2 = game.tiny_font.render(f"${cost}", True, YELLOW if affordable else (255, 120, 120))
-    game.screen.blit(text1, text1.get_rect(center=(rect.centerx, rect.top + 13)))
-    game.screen.blit(text2, text2.get_rect(center=(rect.centerx, rect.bottom - 13)))
+    text = game.small_font.render(f"Cash: {game.cash}", True, WHITE)
+    return text.get_rect(topleft=(BAR_TEXT_X, BAR_TEXT_Y))
 
 
 def last_run_cash_rect(game):
-    """The screen rect of the shop's "Last run cash gained" readout.
+    """The screen rect of the bar's "Last run cash gained" readout.
 
     The readout is what the player hovers to see where the last run's cash
     came from (Game._info_target_at turns it into a hover target), so the rect
-    is measured here and shared by the drawing and the hit test.
+    is measured here and shared by the drawing and the hit test. It sits under
+    the cash caption.
     """
     text = game.small_font.render(
         f"Last run cash gained: {game.last_run_cash_gained}", True, GREEN)
-    return text.get_rect(topright=(game.shop.rect.right - 8, game.shop.rect.y + 8))
+    cash = cash_caption_rect(game)
+    return text.get_rect(topleft=(cash.x, cash.bottom + 4))
 
 
 def shop_message_layout(game, message):
-    """Lay a shop message out in the shop panel's bottom strip.
+    """Lay a shop message out in the bar, under the cash captions.
 
-    The message lives in the band between the SHOP title (bottom-left) and the
-    REFRESH button (bottom-right), so it never covers the cash header or the
-    shop items. A message that fits the gap is one small-font line; a wider one
-    wraps onto up to two tiny-font lines. Returns (lines, rect): the rendered
-    line surfaces and the rect they are centred on.
+    The message is the game's one line of feedback — what was bought, sold or
+    unlocked, and why something was refused — so it keeps a permanent place in
+    the top bar now that the shop panel is gone. A message that fits is one
+    small-font line; a wider one wraps onto up to two tiny-font lines. Returns
+    (lines, rect): the rendered line surfaces and the rect they fill.
     """
-    shop = game.shop.rect
-    left = shop.x + 8 + game.font.size("SHOP")[0] + 8
-    right = SHOP_REFRESH_BUTTON_RECT.left - 8
-    gap = max(60, right - left)
-    center = ((left + right) // 2, SHOP_REFRESH_BUTTON_RECT.centery)
+    gap = BAR_TEXT_WIDTH
+    left = BAR_TEXT_X
+    top = last_run_cash_rect(game).bottom + 4
     msg = game.small_font.render(message, True, YELLOW)
     if msg.get_width() <= gap:
-        return [msg], msg.get_rect(center=center)
+        return [msg], msg.get_rect(topleft=(left, top))
     lines = [game.tiny_font.render(line, True, YELLOW)
              for line in game._wrap_text(message, game.tiny_font, gap)][:2]
-    rect = pygame.Rect(0, 0, max(line.get_width() for line in lines),
+    rect = pygame.Rect(left, top, gap,
                        sum(line.get_height() + 1 for line in lines))
-    rect.center = center
     return lines, rect
 
 
-def _draw_shop_held_marker(game, rect):
-    """Mark a shop offer the Hoard whole card is holding (see _toggle_shop_lock).
+def draw_locked_marker(game, rect):
+    """Mark a shop offer as still LOCKED: a padlock and a chain across it.
 
-    A gold frame around the cell says the cell is pinned — a reroll will not
-    touch it — and a padlock in the corner says what is pinning it: the same
-    padlock the Lock shape and the locked board squares are drawn with, so
-    "held" reads in the game's own language instead of as a new icon. The
-    padlock sits in the top-left corner, clear of the item's own art (which
-    fills the middle) and of the price drawn under the cell's bottom edge.
+    Every offer lies on the board until it is bought (see Game._buy_shop_item),
+    so the tile has to say "not yours yet" by itself. The padlock is the one the
+    Lock shape and the locked board squares are drawn with, and the chain run
+    diagonally across the tile reads as "sealed" at a glance without hiding the
+    item's own art (user request: "add a lock-and-chain ui icon over a shop item
+    to show that has not been bought yet").
     """
-    pygame.draw.rect(game.screen, (255, 215, 0), rect, 2)
-    plate = pygame.Rect(rect.x + 1, rect.y + 1, 15, 15)
-    pygame.draw.rect(game.screen, (20, 20, 28), plate)
-    pygame.draw.circle(game.screen, (255, 215, 0),
-                       (plate.centerx, plate.y + 6), 4, 2)
-    pygame.draw.rect(game.screen, (255, 215, 0),
-                     (plate.x + 3, plate.y + 7, plate.width - 6, 6), 2)
+    # A soft dark wash so the art behind the icon reads as pinned down, not
+    # merely decorated.
+    shade = pygame.Surface(rect.size, pygame.SRCALPHA)
+    shade.fill((0, 0, 0, 90))
+    game.screen.blit(shade, rect.topleft)
+    # The chain: three links running corner to corner, plus the two end studs.
+    start = (rect.left + 5, rect.bottom - 5)
+    end = (rect.right - 5, rect.top + 5)
+    pygame.draw.line(game.screen, (200, 205, 215), start, end, 3)
+    for ratio in (0.2, 0.5, 0.8):
+        cx = int(start[0] + (end[0] - start[0]) * ratio)
+        cy = int(start[1] + (end[1] - start[1]) * ratio)
+        pygame.draw.circle(game.screen, (20, 20, 28), (cx, cy), 4)
+        pygame.draw.circle(game.screen, (200, 205, 215), (cx, cy), 4, 2)
+    # The padlock, centred: a shackle over a solid body.
+    body = pygame.Rect(0, 0, 16, 12)
+    body.center = (rect.centerx, rect.centery + 3)
+    pygame.draw.arc(game.screen, (255, 215, 0),
+                    (body.x + 3, body.y - 9, body.width - 6, 14),
+                    0, math.pi, 2)
+    pygame.draw.rect(game.screen, (255, 215, 0), body, border_radius=2)
+    pygame.draw.rect(game.screen, (20, 20, 28), body, 1, border_radius=2)
+    keyhole = (body.centerx, body.centery)
+    pygame.draw.circle(game.screen, (20, 20, 28), keyhole, 2)
 
 
-def draw_shop(game):
-    """Draw the shop panel, its items, prices, refresh button, and messages."""
-    shop = game.shop
-    draw_marble_box(game.screen, shop.rect.x, shop.rect.y, shop.cols, shop.rows,
-                    fill=panel_fill(game))
+def draw_bar_readouts(game):
+    """Draw the top bar's remaining shop furniture: cash, earnings and messages.
 
-    # The shop title sits at the bottom-left of the panel. It hides while the
-    # mouse is over the shop so it never sits under the cursor.
-    if game._show_shop_title():
-        title = game.font.render("SHOP", True, WHITE)
-        game.screen.blit(title, (shop.rect.x + 8, shop.rect.bottom - 26))
-
-    # Cash header along the shop's (empty) top row: the total cash sits at the
-    # top-left and the most recent run's cash gain at the top-right (hovering
-    # that readout breaks the run's earnings down — see last_run_cash_rect).
+    The shop BOX is gone (user request: "completely remove the shop's box"): its
+    offers are items lying on the board, bought by right-clicking them, with
+    their price shown on hover (see ui.info_layout). What is left in the bar is
+    what was never an item.
+    """
     cash_text = game.small_font.render(f"Cash: {game.cash}", True, WHITE)
-    game.screen.blit(cash_text, (shop.rect.x + 8, shop.rect.y + 8))
+    game.screen.blit(cash_text, cash_caption_rect(game))
     gained_text = game.small_font.render(
         f"Last run cash gained: {game.last_run_cash_gained}", True, GREEN)
     game.screen.blit(gained_text, last_run_cash_rect(game))
-
-    # Reroll button above the shop's top-right corner. When a Fresh reroll is
-    # banked, it reads FREE (and shows how many are left) instead of the fee.
-    refresh_btn = SHOP_REFRESH_BUTTON_RECT
-    pygame.draw.rect(game.screen, (60, 60, 160), refresh_btn)
-    pygame.draw.rect(game.screen, WHITE, refresh_btn, 2)
-    free = getattr(game, "free_rerolls", 0)
-    if free > 0:
-        label = f"REFRESH FREE ({free})" if free > 1 else "REFRESH FREE"
-        refresh_text = game.small_font.render(label, True, YELLOW)
-    else:
-        # The price of a reroll: the inflation trial raises it and Brainstorm's
-        # v2 halves it (see Game.refresh_cost), so the label and the charge in
-        # _refresh_shop read the same number.
-        cost = game.refresh_cost()
-        refresh_text = game.small_font.render(f"REFRESH ${cost}", True, WHITE)
-    game.screen.blit(refresh_text, refresh_text.get_rect(center=refresh_btn.center))
-
-    for item in shop.items:
-        rect = pygame.Rect(shop.rect.x + item.col * GRID_SIZE, shop.rect.y + item.row * GRID_SIZE, GRID_SIZE, GRID_SIZE)
-        draw_shop_item(game.screen, item, rect)
-        # Hoard: a held cell is framed and padlocked, so the player can see at a
-        # glance which offers a reroll will leave alone (see _toggle_shop_lock).
-        if shop.slot_key(item) in shop.locked:
-            _draw_shop_held_marker(game, rect)
-        # Show the effective price (component prices rise with each purchase).
-        # An already-upgraded action is sold at the normal action price but is
-        # worth ACTION_UPGRADE_COST more, so its price is drawn in the gold of
-        # its own frame to flag the bargain (see draw_action).
-        upgraded = (getattr(item, "kind", None) == "action"
-                    and getattr(item, "version", 1) >= 2)
-        price = game.small_font.render(f"${game._buy_price(item)}", True,
-                                       (255, 215, 0) if upgraded else WHITE)
-        center_x = shop.rect.x + item.col * GRID_SIZE + GRID_SIZE // 2
-        price_y = shop.rect.y + (item.row + 1) * GRID_SIZE + GRID_SIZE // 2
-        game.screen.blit(price, price.get_rect(center=(center_x, price_y)))
-
-    # The shop's always-present Board Unit tile (the rightmost unit of the
-    # bottom item row): $4 buys an expansion the player spends by clicking a
-    # locked square on the board. A counter shows how many are in hand.
-    bcell = pygame.Rect(shop.rect.x + BOARD_UNIT_COL * GRID_SIZE,
-                        shop.rect.y + BOARD_UNIT_ROW * GRID_SIZE,
-                        GRID_SIZE, GRID_SIZE)
-    pygame.draw.rect(game.screen, (45, 95, 55), bcell)
-    pygame.draw.rect(game.screen, WHITE, bcell, 2)
-    # A plus icon reads as "expand the board" (mini 2x3 grid hint).
-    pygame.draw.rect(game.screen, (255, 255, 255), (bcell.x + 9, bcell.y + 7, 22, 26), 1)
-    pygame.draw.line(game.screen, (255, 255, 255), (bcell.centerx, bcell.y + 10),
-                     (bcell.centerx, bcell.y + 30), 2)
-    pygame.draw.line(game.screen, (255, 255, 255), (bcell.x + 12, bcell.centery),
-                     (bcell.x + 28, bcell.centery), 2)
-    if game.board_units > 0:
-        badge = game.tiny_font.render(f"x{game.board_units}", True, YELLOW)
-        game.screen.blit(badge, badge.get_rect(bottomright=(bcell.right - 3, bcell.bottom - 3)))
-    bu_price = game.small_font.render(f"${game._board_unit_price()}", True, WHITE)
-    bu_center_x = bcell.centerx
-    bu_price_y = shop.rect.y + (BOARD_UNIT_ROW + 1) * GRID_SIZE + GRID_SIZE // 2
-    game.screen.blit(bu_price, bu_price.get_rect(center=(bu_center_x, bu_price_y)))
-
+    # COMMENTED OUT: shop rerolling (user request: "comment out shop rerolling
+    # for now"). A reroll is the REROLL CARD now (see Game._action_reroll) —
+    # Fresh and Brainstorm deal it onto the board — so the button stays parked;
+    # it is kept here only so the old refresh can be read back.
+    #
+    # refresh_btn = SHOP_REFRESH_BUTTON_RECT
+    # pygame.draw.rect(game.screen, (60, 60, 160), refresh_btn)
+    # pygame.draw.rect(game.screen, WHITE, refresh_btn, 2)
+    # free = getattr(game, "free_rerolls", 0)
+    # if free > 0:
+    #     label = f"REFRESH FREE ({free})" if free > 1 else "REFRESH FREE"
+    #     refresh_text = game.small_font.render(label, True, YELLOW)
+    # else:
+    #     cost = game.refresh_cost()
+    #     refresh_text = game.small_font.render(f"REFRESH ${cost}", True, WHITE)
+    # game.screen.blit(refresh_text, refresh_text.get_rect(center=refresh_btn.center))
     if game.shop_message:
         lines, rect = shop_message_layout(game, game.shop_message)
         y = rect.top
         for line in lines:
-            game.screen.blit(line, line.get_rect(midtop=(rect.centerx, y)))
+            game.screen.blit(line, (rect.x, y))
             y += line.get_height() + 1
+    draw_deck_button(game)
+    draw_board_unit_button(game)
+    draw_energy_bar(game)
+    draw_marble_tray(game)
+
+
+def energy_pip_rects(game=None):
+    """The rects of the bar's energy pips, left to right.
+
+    MAX_ENERGY of them, shared out evenly across ENERGY_BAR_RECT, so the bar and
+    the pips can never disagree about how much energy a run has.
+    """
+    rect = ENERGY_BAR_RECT
+    count = max(1, getattr(game, "max_energy", MAX_ENERGY) or MAX_ENERGY)
+    gap = 6
+    width = (rect.width - gap * (count - 1)) // count
+    return [pygame.Rect(rect.x + index * (width + gap), rect.y, width, rect.height)
+            for index in range(count)]
+
+
+def energy_bar_rect(game=None):
+    """The hover rect of the bar's ENERGY readout: its caption and its pips."""
+    rect = ENERGY_BAR_RECT
+    caption_height = 18  # the tiny-font caption (16px line) + its 2px gap
+    return pygame.Rect(rect.x, rect.y - caption_height, rect.width,
+                       rect.height + caption_height + 4)
+
+
+def energy_bar_label(game):
+    """The text over the energy pips: "ENERGY 2/3"."""
+    return f"ENERGY {getattr(game, 'energy', 0)}/{getattr(game, 'max_energy', MAX_ENERGY)}"
+
+
+def draw_energy_bar(game):
+    """Draw the run's ENERGY: one pip per point, the charged ones lit.
+
+    Energy is what the four TOOLS run on (user request: "using any of
+    flashlight, screwdriver, shovel, or hammer consumes 1 energy"): each pip is
+    an opening the run can still afford, and the bar refills at the start of
+    every run (see Game.reset_run), so a full bar is what the shelf's structures
+    are opened with. Hovering it explains that (see Game._info_target_at).
+    """
+    rect = ENERGY_BAR_RECT
+    caption = game.tiny_font.render(energy_bar_label(game), True, ENERGY_COLOR)
+    game.screen.blit(caption, (rect.x, rect.y - caption.get_height() - 2))
+    energy = getattr(game, "energy", 0)
+    for index, pip in enumerate(energy_pip_rects(game)):
+        charged = index < energy
+        pygame.draw.rect(game.screen, ENERGY_COLOR if charged else (44, 44, 52),
+                         pip, border_radius=3)
+        pygame.draw.rect(game.screen, (12, 12, 16) if charged else (70, 70, 82),
+                         pip, 1, border_radius=3)
+
+
+def marble_tray_rect(game=None):
+    """The screen rect of the top bar's marble BOX (see marble.MarbleBox)."""
+    return pygame.Rect(MARBLE_BOX_RECT)
+
+
+def draw_marble_tray(game):
+    """Draw the bar's marble BOX with the HOLE sunk into its own floor.
+
+    User request: "instead of making a list of marbles to put into the hole, put
+    the marbles in a box with gravity and collisions so that the marbles fall to
+    the bottom of the box. Make the player actually need to select and drag a
+    marble into the hole for the roll to start" — and then "make the hole an
+    actual hole that is connected to the marble area".
+
+    So the box is DRAWN as the container the physics lives in (see
+    marble.MarbleBox): a dark well, the marbles sitting in a pile on its floor,
+    and at its right end the HOLE — a pit sunk into that same floor, gold-rimmed
+    on the three sides it has walls on. The pile's floor line runs into the pit's
+    lip and stops, so the hole reads as an opening in the box rather than a box
+    drawn beside it. The marble loaded for the next roll sits down in the pit; a
+    marble being dragged is drawn last, at the cursor, so it passes over the
+    walls and reads as held.
+    """
+    screen = game.screen
+    box = game.marble_box
+    rect = box.rect
+    pit = box.pit
+    mouse = pygame.mouse.get_pos()
+    # A carried marble that is over the hole is about to go in, so the drain
+    # lights up: the player can see the drop is going to land. It uses the same
+    # test the drop does, so the whole column above the mouth lights up too.
+    carrying = (getattr(game, "dragging_marble", None) is not None
+                and game.dragging_marble[0] == "box")
+    on_the_hole = carrying and game._near_hole(mouse)
+    rim = (255, 250, 210) if on_the_hole else MARBLE_HOLE_COLOR
+    pygame.draw.rect(screen, (24, 28, 36), rect, border_radius=5)
+    pygame.draw.rect(screen, MARBLE_TRAY_COLOR, rect, 2, border_radius=5)
+    # The floor the pile rests on: a slab, filled slightly darker than the well so
+    # it reads as SOLID — the hole is what is not there. The caption sits in the
+    # strip above the marbles' ceiling, so a falling marble never hides it.
+    floor_y = int(box.floor + box.radius)
+    mouth_left = pit.centerx - int(round(box.hole_half_width(pit.top)))
+    shelf_w = max(0, mouth_left - rect.left - 2)
+    pygame.draw.rect(screen, (16, 18, 24),
+                     (rect.left + 2, floor_y + 6, rect.width - 4,
+                      max(0, rect.bottom - 2 - floor_y - 6)))
+    # The shelf runs to the drain's MOUTH — the widest part of the hole — and
+    # stops there: the mouth is an open gap in the floor, not a line across it.
+    pygame.draw.rect(screen, (40, 56, 80),
+                     (rect.left + 2, floor_y, shelf_w, 6))
+    pygame.draw.line(screen, (64, 86, 118), (rect.left + 2, floor_y),
+                     (mouth_left, floor_y), 1)
+    # The hole itself, drawn last so it is a hole THROUGH that slab, from the
+    # DRAIN's own profile (MarbleBox.hole_half_width): its mouth flares out at the
+    # pile's floor line, its sides curve in to a throat exactly one marble across,
+    # and its bottom is a semicircle of the marble's own radius, so it holds the
+    # marble perfectly. The profile is also the one a dropped marble falls along.
+    left, right = box.hole_profile()
+    pygame.draw.polygon(screen, (12, 10, 8), left + right[::-1])
+    pygame.draw.lines(screen, rim, False, left)
+    pygame.draw.lines(screen, rim, False, right)
+    caption = game.tiny_font.render(f"MARBLES {len(game.marbles_owned)}", True,
+                                    MARBLE_TRAY_COLOR)
+    screen.blit(caption, (rect.left + 5, rect.top + 1))
+    label = game.tiny_font.render("HOLE", True, rim)
+    screen.blit(label, label.get_rect(midbottom=(pit.centerx, pit.top - 1)))
+    # The marble in the hole: drawn where it is being dropped from while it
+    # falls in, then down in the throat — one marble across, so it fills it.
+    centre = box.hole_draw_center
+    if game.hole_marble is not None:
+        size = 2 * (box.radius + 3)
+        cell = pygame.Rect(0, 0, size, size)
+        cell.center = (int(centre[0]), int(centre[1]))
+        draw_marble_icon(screen, game.hole_marble, cell)
+    else:
+        prompt = game.tiny_font.render("T", True, MARBLE_HOLE_COLOR)
+        screen.blit(prompt, prompt.get_rect(center=(int(centre[0]),
+                                                    int(centre[1]))))
+    # The marbles: every body in the pile, and the held one last so it rides over
+    # them. The hovered marble (the one a click would pick up) is ringed.
+    hovered = None if game.dragging_marble is not None else box.body_at(mouse)
+    held = box.held
+    order = [i for i in range(len(box.bodies)) if i != held]
+    if held is not None and 0 <= held < len(box.bodies):
+        order.append(held)
+    for index in order:
+        marble = box.bodies[index]
+        if index == hovered:
+            pygame.draw.circle(screen, WHITE,
+                               (int(marble.position[0]),
+                                int(marble.position[1])),
+                               int(marble.radius) + 2, 1)
+        draw_marble(marble, screen)
+    # An empty box still has to say what it is for.
+    if not game.marbles_owned and game.hole_marble is None:
+        hint = game.tiny_font.render("out of marbles", True, (150, 150, 165))
+        screen.blit(hint, hint.get_rect(center=((box.left + box.right) // 2,
+                                               int(box.floor) - 4)))
+
+
+
+def deck_button_label(game):
+    """The text on the DECK button: how many items the deck holds, and the draw.
+
+    The deck is the player's whole collection (user request: "a button in the top
+    bar that shows the player's whole deck"), so the button counts every item they
+    own and reports how many of them this run DREW (see Game.drawn_items) — the
+    role blocks, the tools and anything gained during the run stand on the board
+    without having been drawn.
+    """
+    total = len(game.owned_items())
+    drawn = len(game.drawn_items())
+    return f"DECK {total} ({drawn} drawn)"
+
+
+def draw_deck_button(game):
+    """Draw the bar's DECK button (see Game.toggle_deck).
+
+    It is the way into the deck overlay: the board shows only the hand, so the
+    player needs one place to see what they actually own.
+    """
+    rect = DECK_BUTTON_RECT
+    hovered = rect.collidepoint(pygame.mouse.get_pos())
+    pygame.draw.rect(game.screen, (52, 60, 92) if not hovered else (74, 86, 132),
+                     rect, border_radius=4)
+    pygame.draw.rect(game.screen, WHITE, rect, 1, border_radius=4)
+    label = game.tiny_font.render(deck_button_label(game), True, WHITE)
+    game.screen.blit(label, label.get_rect(center=rect.center))
+
+
+def deck_grid(game=None):
+    """The (columns, rows, cell size) the deck overlay lays its items out in."""
+    per_row = 12
+    rows = 6
+    return per_row, rows, GRID_SIZE
+
+
+def deck_panel_rect(game=None):
+    """The panel the deck overlay draws its items on."""
+    columns, rows, size = deck_grid(game)
+    width = columns * size + 32
+    height = rows * size + 74
+    return pygame.Rect((SCREEN_WIDTH - width) // 2, 70, width, height)
+
+
+def deck_overlay_rect(game=None):
+    """The panel the deck overlay draws its items on (see deck_panel_rect)."""
+    return deck_panel_rect(game)
+
+
+def deck_item_rect(index):
+    """The screen rect of the deck overlay's ``index``th item."""
+    columns, rows, size = deck_grid()
+    panel = deck_panel_rect()
+    column = index % columns
+    row = index // columns
+    return pygame.Rect(panel.x + 16 + column * size,
+                       panel.y + 56 + row * size, size, size)
+
+
+def draw_deck_overlay(game):
+    """Draw the player's whole deck: every item they own, drawn once.
+
+    The HAND — the items drawn onto the board for this run — is framed green, so
+    the overlay answers both questions at once: what the deck holds, and which
+    part of it the player is playing with (see Game.deck_items / hand_items).
+    """
+    screen = game.screen
+    shade = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+    shade.fill((0, 0, 0, 170))
+    screen.blit(shade, (0, 0))
+    panel = deck_overlay_rect(game)
+    pygame.draw.rect(screen, BAR_COLOR, panel, border_radius=6)
+    pygame.draw.rect(screen, WHITE, panel, 2, border_radius=6)
+    items = game.deck_overlay_items()
+    drawn = {id(item) for item in game.hand_items()}
+    title = game.font.render(f"DECK — {len(items)} item(s)", True, WHITE)
+    screen.blit(title, (panel.x + 16, panel.y + 8))
+    # While an EYEBALL pick is armed the overlay is a PICKER: the hint says what
+    # to click and how to back out, and every card the action could draw is
+    # framed so the choice is visible without hovering each tile (see
+    # Game.arm_deck_pick).
+    if game.deck_pick_armed():
+        left = game.deck_pick_left
+        hint_text = (f"{game.deck_pick_action.name}: click a card to draw it "
+                     f"({left} pick{'' if left == 1 else 's'} left) — Esc keeps "
+                     f"the card")
+        pickable = game.eyeball_cards()
+    else:
+        hint_text = (f"{len(drawn)} drawn onto the board this run — click "
+                     f"anywhere to close")
+        pickable = []
+    hint = game.tiny_font.render(hint_text, True, YELLOW)
+    screen.blit(hint, (panel.x + 16, panel.y + 8 + title.get_height() + 2))
+    for index, item in enumerate(items):
+        rect = deck_item_rect(index)
+        if not panel.collidepoint(rect.topleft) or not rect.colliderect(panel):
+            break                      # more items than the overlay has slots
+        draw_shop_item(screen, item, rect)
+        if id(item) in drawn:
+            pygame.draw.rect(screen, GREEN, rect, 2)
+        else:
+            wash = pygame.Surface(rect.size, pygame.SRCALPHA)
+            wash.fill((0, 0, 0, 110))
+            screen.blit(wash, rect.topleft)
+        if any(item is card for card in pickable):
+            pygame.draw.rect(screen, YELLOW, rect.inflate(2, 2), 3)
+    close = DECK_OVERLAY_BUTTON_RECT
+    pygame.draw.rect(screen, (52, 60, 92), close, border_radius=4)
+    pygame.draw.rect(screen, WHITE, close, 1, border_radius=4)
+    label = game.small_font.render("CLOSE", True, WHITE)
+    screen.blit(label, label.get_rect(center=close.center))
+
+
+# ---------------------------------------------------------------------------
+# The shop PANEL is gone (user request: "completely remove the shop's box"):
+# every offer is an item lying on the BOARD now, drawn with the rest of the
+# board's items and marked with a padlock and chain while it is unbought (see
+# draw_locked_marker). Its price is only shown on hover (see info_layout), it is
+# bought by right-clicking it (InputMixin.handle_events), and what is left of the
+# old panel in the bar is draw_bar_readouts above.
+#
+# COMMENTED OUT with the panel, kept as history: the SHOP title, the price
+# labels under each offer, the Hoard hold marker (_toggle_shop_lock pins a
+# structure against a card's random take-down now, which the item's own hint
+# says — see Game._action_hint). The Board Unit is a BUTTON in the bar now, not
+# a tile (see draw_board_unit_button / BOARD_UNIT_BUTTON_RECT).
+#
+# def draw_shop(game):
+#     """Draw the shop panel, its items, prices, refresh button, and messages."""
+#     ...
 
 
 def draw_sidebar(game):
@@ -3967,99 +5982,598 @@ def draw_sidebar(game):
 
     The box appears only while the cursor is over a shop item, toolbox
     item, owned card, or placed block, and its size is based on the length
-    of the item's description rather than a fixed panel.
+    of the item's description rather than a fixed panel. It is drawn in the
+    screen's bottom-left corner (see info_box_rect).
+
+    Moving the pointer ONTO the box keeps it up instead of dropping it (a
+    PINNED box, see draw_item_info): that is what lets the player put the cursor
+    on a keyword chip and read that word's rule. What the pointer is over
+    decides which box that is — a chip, then the item under the pointer, then
+    the pinned box itself (see info_box_hover).
     """
     mouse_pos = pygame.mouse.get_pos()
-    item, source = game._info_target_at(mouse_pos)
+    item, source, rect = info_box_hover(game, mouse_pos, game._info_target_at)
     if item is None:
+        game.info_box_pinned = None
         return
-    game._draw_item_info(item, source, mouse_pos)
+    game._draw_item_info(item, source, mouse_pos, rect=rect)
+
+
+# The highlighted box that names an item's group (see _draw_group_badge).
+GROUP_BADGE_PAD = 5         # pixels inside the box, on every side
+GROUP_BADGE_NAME_LINE = 17  # the group's own name
+GROUP_BADGE_LINE = 15       # one wrapped line of what the group is for
+GROUP_BADGE_GAP = 8         # space between the box and the lines around it
+
+# The info box's inner margin: its text starts this far in from the panel's
+# edge, and info_layout's measured width carries one more of them, so the badge
+# spans `rect.width - 3 * INFO_BOX_INSET` (see draw_item_info).
+INFO_BOX_INSET = 12
+# How far the box's own edges sit from the SCREEN's, now that it is pinned to
+# the bottom-left corner rather than drawn near the cursor (user request: "put
+# the info pop-up in the bottom-left corner with a 10px margin"; see
+# info_box_rect).
+INFO_BOX_MARGIN = 10
+# The widest a line of the info box's text gets before it wraps. The keyword
+# CHIPS are laid out against the same number, so the chips and the text they sit
+# among wrap at the same place (see keyword_chip_layout).
+INFO_TEXT_MAX_WIDTH = 240
+
+# The keyword CHIPS: an item's keywords are drawn as small boxes the player
+# hovers to read that word's rule (user request: "instead of including the
+# entire description of each keyword for an item, show the description of a
+# keyword when the player hovers over that keyword in the item's info pop-up").
+KEYWORD_CHIP_HEIGHT = 16
+KEYWORD_CHIP_PAD = 5        # pixels either side of the word, inside the chip
+KEYWORD_CHIP_GAP = 4        # between two chips
+KEYWORD_ROW_GAP = 4         # between two rows of chips, when they wrap
+KEYWORD_CHIP_COLOR = (120, 210, 235)
+# The box a hovered keyword's rule is read in.
+KEYWORD_TOOLTIP_PAD = 6
+KEYWORD_TOOLTIP_LINE = 14
+KEYWORD_TOOLTIP_GAP = 4     # between the chip and its box
+KEYWORD_TOOLTIP_MAX_WIDTH = 240
+
+
+def keyword_chip_layout(game, item, max_width):
+    """Lay an item's keyword chips out, one row at a time.
+
+    Returns (chips, height) where each chip is (keyword, word, x, y, width) with
+    x/y measured from the row's top-left corner. Both the measuring (see
+    info_layout) and the drawing read this, so the words and the boxes around
+    them — which is what a hover is tested against — cannot disagree.
+    """
+    chips = []
+    x = y = 0
+    height = KEYWORD_CHIP_HEIGHT
+    for keyword, word in Keyword.tokens(item):
+        width = game.tiny_font.size(word)[0] + 2 * KEYWORD_CHIP_PAD
+        if chips and x + width > max_width:
+            x = 0
+            y += KEYWORD_CHIP_HEIGHT + KEYWORD_ROW_GAP
+            height = y + KEYWORD_CHIP_HEIGHT
+        chips.append((keyword, word, x, y, width))
+        x += width + KEYWORD_CHIP_GAP
+    return chips, height
+
+
+def keyword_chip_rects(game, item, rect, source):
+    """The on-screen rect of every keyword chip in an info box at ``rect``.
+
+    The one place the chips' SCREEN positions are worked out: drawing a chip and
+    testing the pointer against it both come from here, so a word can never be
+    drawn somewhere other than where it is hovered.
+    """
+    chips, _height = keyword_chip_layout(game, item, INFO_TEXT_MAX_WIDTH)
+    top = None
+    for line, kind, y in info_description_rows(game, item, rect, source):
+        if kind == "label" and line == KEYWORD_ROW_LABEL:
+            top = y
+            break
+    if top is None:
+        return []
+    left = rect.x + INFO_BOX_INSET
+    return [(keyword, word, pygame.Rect(left + x, top + y, width,
+                                        KEYWORD_CHIP_HEIGHT))
+            for keyword, word, x, y, width in chips]
+
+
+def info_description_rows(game, item, rect, source):
+    """Every description row of an info box at ``rect``, with its y.
+
+    Returns [(text, kind, y)] where kind is "label" or "body" — the same rows
+    info_layout measured — so the drawing and the hover test walk ONE list
+    instead of each working the box's heights out for itself. The keyword row is
+    one "label" entry whose words are drawn as chips rather than text, so it
+    advances the walk by the chips' own height (see keyword_chip_layout).
+    """
+    _width, _height, name_lines, desc_lines, _hints = info_layout(game, item,
+                                                                  source)
+    y = rect.y + INFO_BOX_INSET
+    y += info_face_height(item)
+    y += len(name_lines) * 26
+    # The tier's tag, when the item has no face to wear one beside (see
+    # info_tier_reserved_height), then the box naming its group.
+    y += info_tier_reserved_height(game, item)
+    y += group_badge_height(group_badge(game, item))
+    if getattr(item, "price", 0) > 0:
+        y += 20
+        if game._total_price(item) is not None:
+            y += 20
+    rows = []
+    for line, kind in desc_lines:
+        rows.append((line, kind, y))
+        if kind == "label" and line == KEYWORD_ROW_LABEL:
+            _chips, chips_height = keyword_chip_layout(game, item,
+                                                       INFO_TEXT_MAX_WIDTH)
+            y += chips_height
+        else:
+            y += 17
+    return rows
+
+
+# The two boxes in the info box's top-right corner: how many things the item's
+# use takes, and what it costs in energy (see info_badges).
+INFO_BADGE_HEIGHT = 20
+INFO_BADGE_PAD = 5          # pixels either side of the box's contents
+INFO_BADGE_ICON = 10        # the little icon at the box's left
+INFO_BADGE_ICON_GAP = 4     # between that icon and the number
+INFO_BADGE_GAP = 6          # between the targets box and the energy box
+INFO_BADGE_FACE_GAP = 8     # between the card face and the boxes beside it
+INFO_TARGETS_COLOR = (230, 230, 235)
+
+
+def info_energy_cost(item):
+    """The energy the item's USE costs, or None when it costs none of it.
+
+    A tool's opening costs the tool's own energy (0 for a brick, which is still
+    worth showing); an action asks whatever its row asks, and an action that asks
+    nothing shows no box at all (see components.Action.energy). Anything else
+    shows the price its ABILITY names, if any: a Mime block's S is one energy
+    even though a block never pays for anything else (see
+    components.Ability.ENERGY).
+    """
+    kind = getattr(item, "kind", None)
+    if kind == "tool":
+        return Tool.energy(item.value)
+    if kind == "action":
+        return Action.energy(getattr(item, "value", None)) or None
+    return Ability.energy(Ability.of(item)) or None
+
+
+def info_target_count(game, item):
+    """How many targets the item's USE takes, or None when nothing is aimed.
+
+    The number the info box puts beside the energy cost: 1 for a tool (one
+    structure), whatever an action asks for, "0-1" for the action that takes a
+    structure if there is one (see components.Action.optional_target), 0 for a
+    Mime block (its use needs nothing beside it), and nothing for a pack or an
+    item with no ability at all.
+    """
+    ability = Ability.of(item)
+    if ability is None:
+        return None
+    if ability == Ability.APPLY:
+        value = getattr(item, "value", None)
+        if Action.optional_target(value):
+            return "0-1"
+        return game.required_targets(item)
+    if ability in (Ability.OPEN, Ability.MODIFY, Ability.DISCARD,
+                   Ability.DRAW_TOOL):
+        return Ability.NEEDS[ability][1]
+    return None
+
+
+def info_badges(game, item):
+    """The corner boxes an item's info box shows: [(kind, text)], left to right.
+
+    The TARGETS box sits directly left of the ENERGY box (user request: "put an
+    item's energy cost in the top-right corner of the info pop-up, and its number
+    of targets directly to the left of its energy cost box"), so the energy is
+    always the rightmost thing in the box's top-right corner.
+    """
+    badges = []
+    targets = info_target_count(game, item)
+    if targets is not None:
+        badges.append(("targets", f"{targets}"))
+    energy = info_energy_cost(item)
+    if energy is not None:
+        badges.append(("energy", f"{energy}"))
+    return badges
+
+
+def info_badge_layout(game, item):
+    """The corner boxes with their widths: [(kind, text, width)]."""
+    layout = []
+    for kind, text in info_badges(game, item):
+        width = (INFO_BADGE_ICON + INFO_BADGE_ICON_GAP
+                 + game.tiny_font.size(text)[0] + 2 * INFO_BADGE_PAD)
+        width = max(width, INFO_BADGE_HEIGHT + 6)
+        layout.append((kind, text, width))
+    return layout
+
+
+def info_badge_row_width(game, item):
+    """How wide the whole row of corner boxes is (0 when there are none)."""
+    layout = info_badge_layout(game, item)
+    if not layout:
+        return 0
+    return (sum(width for _kind, _text, width in layout)
+            + INFO_BADGE_GAP * (len(layout) - 1))
+
+
+def info_badge_reserved_height(game, item):
+    """How much room the corner boxes take AWAY from the text, in pixels.
+
+    An item with a card FACE has the corner free beside it, so the boxes cost
+    the text nothing. An item without one — a block wearing an ability, say —
+    would have its name under them, so the boxes get their own row above it.
+    """
+    if not info_badges(game, item):
+        return 0
+    if info_face_height(item):
+        return 0
+    return INFO_BADGE_HEIGHT + 6
+
+
+def info_badge_rects(game, item, rect):
+    """The on-screen rects of the corner boxes, right to left."""
+    layout = info_badge_layout(game, item)
+    rects = []
+    right = rect.right - INFO_BOX_INSET
+    for kind, text, width in reversed(layout):
+        rects.append((kind, text,
+                      pygame.Rect(right - width, rect.y + INFO_BOX_INSET,
+                                  width, INFO_BADGE_HEIGHT)))
+        right -= width + INFO_BADGE_GAP
+    return list(reversed(rects))
+
+
+def info_face_height(item):
+    """How tall the mini face at the top of an info box is (0 for no face).
+
+    Every card in the Cards family wears one — a whole card, an action and a
+    tool alike (user request: "make all cards homogenous, and treat them the
+    same way") — so the height is measured here once and used both by the
+    layout and by the drawing, and nothing can disagree about where the name
+    starts.
+    """
+    if getattr(item, "kind", None) in ("card", "action", "tool"):
+        return 62  # the face (40x52) + the gap under it
+    return 0
+
+
+# The RARITY tag: the item's tier, written beside its card face (or under its
+# name when it has none). User request: "put an item's rarity directly to the
+# right of its card ui in the top of the info pop-up, or right under its name."
+RARITY_TAG_HEIGHT = 16
+RARITY_TAG_PAD = 5          # pixels either side of the tier's name
+RARITY_TAG_GAP = 8          # between the card face and the tag, or the name
+RARITY_TAG_FACE_LIFT = 4    # the tag's foot sits this far up from the face's
+
+
+def rarity_tag(game, item):
+    """The item's tier as a tag: (name, colour), or None when it has none.
+
+    The words and the colour are the tier's own (see components.Rarity), so the
+    tag reads like the card's stripe, the codex's tag and the shop's border.
+    The bar's Cash and Energy readouts are not items and have no tier.
+    """
+    tier = Rarity.of(item)
+    if tier is None:
+        return None
+    return Rarity.name(tier), Rarity.color(tier)
+
+
+def rarity_tag_width(game, tag):
+    """How wide a tier's tag is (0 when there is no tag)."""
+    if tag is None:
+        return 0
+    return game.tiny_font.size(tag[0])[0] + 2 * RARITY_TAG_PAD
+
+
+def rarity_tag_rect(game, item, rect):
+    """Where the tier's tag is drawn inside an info box at ``rect``.
+
+    User request: "put an item's rarity directly to the right of its card ui in
+    the top of the info pop-up, or right under its name." An item with a card
+    face wears it to the face's right, on the face's last row (so it never
+    fights the targets/energy boxes in the corner); an item without one — a
+    block, a part, a pack, a structure — wears it right under its name.
+    """
+    tag = rarity_tag(game, item)
+    if tag is None:
+        return None
+    width = rarity_tag_width(game, tag)
+    if info_face_height(item):
+        face = pygame.Rect(rect.x + INFO_BOX_INSET, rect.y + INFO_BOX_INSET,
+                           40, 52)
+        return pygame.Rect(face.right + RARITY_TAG_GAP,
+                           face.bottom - RARITY_TAG_HEIGHT - RARITY_TAG_FACE_LIFT,
+                           width, RARITY_TAG_HEIGHT)
+    top = rect.y + INFO_BOX_INSET + info_badge_reserved_height(game, item)
+    top += len(game._wrap_text(game._item_name(item), game.font,
+                               INFO_TEXT_MAX_WIDTH)) * 26
+    return pygame.Rect(rect.x + INFO_BOX_INSET, top, width, RARITY_TAG_HEIGHT)
+
+
+def info_tier_reserved_height(game, item):
+    """How much room the tier's tag takes AWAY from the text, in pixels.
+
+    An item with a card FACE wears its tag beside the face, so it costs the
+    text nothing; an item without one wears it under its name (see
+    rarity_tag_rect), which pushes everything below down by the tag's height.
+    """
+    if rarity_tag(game, item) is None or info_face_height(item):
+        return 0
+    return RARITY_TAG_HEIGHT + RARITY_TAG_GAP
+
+
+def group_badge(game, item):
+    """The text of an item's group box: the family's name in capitals, or None.
+
+    The name is the group's own and is the ONLY thing the box shows: what the
+    family is for (see components.Group) is read by HOVERING the box (user
+    request: "only show the description of the item's group on hover"), so the
+    box names the family on one line instead of spending three on it. An item
+    with no group — the top bar's Cash and Energy readouts are not items — has no
+    box at all, so this is None for them.
+    """
+    group = Group.of(item)
+    if group is None:
+        return None
+    return Group.name(group).upper()
+
+
+def group_badge_height(badge):
+    """How many pixels a group box takes, gap included (see group_badge).
+
+    Only the NAME's line counts: the meaning is the hover box's job now, so it
+    costs the info box nothing.
+    """
+    if badge is None:
+        return 0
+    return 2 * GROUP_BADGE_PAD + GROUP_BADGE_NAME_LINE + GROUP_BADGE_GAP
+
+
+def group_badge_rect(game, item, rect):
+    """Where an item's group box is drawn inside the info box at ``rect``.
+
+    The box sits directly under the name (user request), and under the tier's
+    tag too when the item has no card face to wear one beside — so the tag and
+    the family's name never land on the same pixels. Returns None for an item
+    with no group (the bar's Cash and Energy readouts).
+    """
+    width = rect.width - 3 * INFO_BOX_INSET
+    badge = group_badge(game, item)
+    if badge is None:
+        return None
+    y = rect.y + INFO_BOX_INSET + info_face_height(item)
+    y += info_badge_reserved_height(game, item)
+    y += len(game._wrap_text(game._item_name(item), game.font,
+                             INFO_TEXT_MAX_WIDTH)) * 26
+    y += info_tier_reserved_height(game, item)
+    return pygame.Rect(rect.x + INFO_BOX_INSET, y, width,
+                       group_badge_height(badge) - GROUP_BADGE_GAP)
 
 
 def info_layout(game, item, source):
     """Measure an item's info box content.
 
-    Returns (width, height, name_lines, desc_lines, hint). width/height are
-    the box's content size (before padding), based on the length of the item's
-    description: lines are word-wrapped at a maximum width and the box grows to
-    fit the widest line and the total number of lines. desc_lines are (text,
-    kind) pairs where kind is "label" or "body".
+    Returns (width, height, name_lines, desc_lines, hint_lines). width/height
+    are the box's content size (before padding), based on the length of the
+    item's description: lines are word-wrapped at a maximum width and the box
+    grows to fit the widest line and the total number of lines. desc_lines are
+    (text, kind) pairs where kind is "label" or "body".
+
+    hint_lines is always empty now: the yellow suggestion under the description
+    was removed (user request: "remove the yellow helper text at the bottom of
+    the pop-up"), so there is nothing to measure or draw. The value is still
+    returned so every caller reads the same five-part answer.
+
+    The item's GROUP is not in desc_lines: it is drawn as a highlighted box
+    directly under the name (see draw_group_badge), and its height is counted
+    here so the box is always big enough for it — and the item's TIER is not in
+    them either, because it is the tag beside the card face (see
+    draw_rarity_tag), which is measured here too.
     """
-    max_text_width = 240  # a line wider than this wraps onto the next
+    max_text_width = INFO_TEXT_MAX_WIDTH  # a line wider than this wraps onto the next
     name_lines = game._wrap_text(game._item_name(item), game.font, max_text_width)
-    rows = game._describe_item(item)
+    _group_row, rows = game._describe_item_rows(item)
     desc_lines = []
+    chip_width = 0
+    chips_height = 0
     for label, text in rows:
         desc_lines.append((label, "label"))
+        if label == KEYWORD_ROW_LABEL:
+            # An item's keywords are CHIPS rather than a line of text (see
+            # keyword_chip_layout): the player hovers one to read its rule.
+            chips, chips_height = keyword_chip_layout(game, item, max_text_width)
+            chip_width = max([x + width for _k, _w, x, _y, width in chips] or [0])
+            continue
         desc_lines.extend((line, "body")
                           for line in game._wrap_text(text, game.small_font, max_text_width))
-    hint = game._action_hint(item, source)
+    hint_lines = []
 
     width = max([game.font.size(line)[0] for line in name_lines] or [0])
+    width = max(width, chip_width)
     width = max(width, max([game.small_font.size(line)[0] for line, _ in desc_lines] or [0]))
-    if hasattr(item, "price"):
+    if getattr(item, "price", 0) > 0:
         width = max(width, game.small_font.size(f"${item.price}")[0])
         total = game._total_price(item)
         if total is not None:
             width = max(width, game.small_font.size(f"TOTAL ${total}")[0])
-    if hint:
-        width = max(width, game.small_font.size(hint)[0])
     width = min(width, max_text_width)
+    # The corner boxes (targets and energy) sit beside the item's card FACE, or
+    # on a row of their own above the name when it has none (see info_badges):
+    # either way the box has to be wide enough to hold them.
+    badge_width = info_badge_row_width(game, item)
+    if badge_width:
+        width = max(width, badge_width)
+        if info_face_height(item):
+            width = max(width, 40 + INFO_BADGE_FACE_GAP + badge_width)
 
     height = len(name_lines) * 26
-    if getattr(item, "kind", None) in ("card", "action"):
-        height += 62  # mini-card/action face (40x52) + gap
-    if hasattr(item, "price"):
+    height += info_face_height(item)
+    height += info_badge_reserved_height(game, item)
+    # The group's box is measured at the width the text above it settled on, so
+    # its own name can never push the box wider than this (the meaning is a
+    # hover box, so it costs the info box nothing).
+    badge = group_badge(game, item)
+    if badge is not None:
+        width = max(width, game.small_font.size(badge)[0]
+                    + 2 * GROUP_BADGE_PAD)
+        width = min(width, max_text_width)
+        height += group_badge_height(badge)
+    # The tier's tag: beside the card face, or under the name when there is
+    # none (see rarity_tag_rect), so the box has to be wide enough either way.
+    tag = rarity_tag(game, item)
+    if tag is not None:
+        tag_width = rarity_tag_width(game, tag)
+        width = max(width, tag_width)
+        if info_face_height(item):
+            width = max(width, 40 + RARITY_TAG_GAP + tag_width)
+        else:
+            height += RARITY_TAG_HEIGHT + RARITY_TAG_GAP
+    if getattr(item, "price", 0) > 0:
         height += 20
         if game._total_price(item) is not None:
             height += 20
-    height += len(desc_lines) * 17 + len(rows) * 6  # row text + gaps
-    if hint:
-        height += 17
-    return width + 12, height, name_lines, desc_lines, hint
+    # A keyword row is drawn as chips rather than as a line of text, so it
+    # counts for the height of its chips instead of one 17px line.
+    if chips_height:
+        height += (len(desc_lines) - 1) * 17 + chips_height
+    else:
+        height += len(desc_lines) * 17
+    height += len(rows) * 6  # the gap under each row
+    return width + INFO_BOX_INSET, height, name_lines, desc_lines, hint_lines
 
 
-def info_box_rect(game, item, source, mouse_pos):
-    """The on-screen rect for an item's info box.
+def info_box_rect(game, item, source):
+    """The on-screen rect for an item's info box: the bottom-left corner.
 
-    Sized to the item's description (via info_layout) and positioned near the
-    cursor, clamped to stay fully on-screen.
+    Sized to the item's description (via info_layout) and anchored to the
+    screen's bottom-left corner with INFO_BOX_MARGIN of space around it (user
+    request: "put the info pop-up in the bottom-left corner with a 10px
+    margin"), so the box is always in the same place: it never covers the item
+    the pointer is reading, and it never chases the cursor. What it does NOT do
+    is grow past the corner — a box taller than the screen allows keeps its
+    bottom edge where it belongs and is cut off at the top instead, since the
+    rows under the name are the ones worth reading.
     """
     width, height, _, _, _ = info_layout(game, item, source)
-    pad = 12
-    rect = pygame.Rect(0, 0, width + 2 * pad, height + 2 * pad)
-    rect.x = mouse_pos[0] - width // 2
-    rect.y = mouse_pos[1] + GRID_SIZE
-    if rect.right > SCREEN_WIDTH - 8:
-        rect.right = max(8, mouse_pos[0] - 14)
-    rect.bottom = min(rect.bottom, SCREEN_HEIGHT - 8)
-    rect.x = max(rect.x, 8)
-    rect.y = max(rect.y, 8)
+    rect = pygame.Rect(0, 0, width + 2 * INFO_BOX_INSET,
+                       height + 2 * INFO_BOX_INSET)
+    rect.left = INFO_BOX_MARGIN
+    rect.bottom = SCREEN_HEIGHT - INFO_BOX_MARGIN
+    if rect.top < INFO_BOX_MARGIN:
+        rect.top = INFO_BOX_MARGIN
     return rect
 
 
-def draw_item_info(game, item, source, mouse_pos):
-    """Draw a content-sized info box for the given item near the cursor.
+def _info_box_owns_pointer(game, pinned, mouse_pos):
+    """True while the pointer is on a part of the pinned box it can HOVER.
+
+    The box is pinned to a corner now (see info_box_rect), so a pointer inside
+    it is usually also over board the player has built on. The two parts of the
+    box that are READ rather than skimmed — a keyword chip and the group's box
+    (see draw_item_info) — are the ones the box must keep the pointer for, so
+    they are what decide it; everything else about the box is just a panel, and
+    an item under the pointer wins over it.
+    """
+    item, source, rect = pinned
+    for _keyword, _word, chip in keyword_chip_rects(game, item, rect, source):
+        if chip.collidepoint(mouse_pos):
+            return True
+    group = group_badge_rect(game, item, rect)
+    return group is not None and group.collidepoint(mouse_pos)
+
+
+def info_box_hover(game, mouse_pos, item_at):
+    """What the info box shows for the pointer's position.
+
+    Returns (item, source, rect), where ``rect`` is the pinned box's own rect to
+    redraw it in, or None to measure a fresh one; (None, None, None) means
+    nothing is shown and the pin is dropped. ``item_at`` is the caller's own
+    lookup — the game's board/shop/readout one, or the codex cell one.
+
+    Three rules, in this order: a keyword chip or the group's box under the
+    pointer always wins (that is what pinning the box is for); then the ITEM
+    under the pointer, because the box sits in a corner over board the player
+    builds on and would otherwise keep showing whichever item was read first;
+    and only then the pinned box itself, which is what keeps it up while the
+    pointer crosses its blank space on the way to a chip.
+    """
+    pinned = getattr(game, "info_box_pinned", None)
+    on_box = pinned is not None and pinned[2].collidepoint(mouse_pos)
+    item, source = item_at(mouse_pos)
+    if item is not None and not (on_box and _info_box_owns_pointer(game, pinned,
+                                                                  mouse_pos)):
+        # The item under the pointer wins — unless the pointer is on a part of
+        # the pinned box the player is reading, which is what the pin is for.
+        return item, source, None
+    if on_box:
+        return pinned[0], pinned[1], pinned[2]
+    return None, None, None
+
+
+def draw_item_info(game, item, source, mouse_pos, rect=None):
+    """Draw a content-sized info box for the given item in the bottom-left.
 
     The box is a panel like the inventory and the shop, so it is filled with
     the same colour they are (see panel_fill) — the running trial's own tint —
-    and outlined in black.
+    and outlined in black. It always sits in the screen's bottom-left corner
+    (see info_box_rect), so the pointer can stay on the item it is reading.
+
+    Two things in it are READ rather than skimmed. The energy a use costs sits in
+    the box's top-right corner with the number of targets it takes directly to
+    its left (see info_badges), and the item's KEYWORDS are chips the player
+    hovers to read that word's rule (see keyword_chip_layout) instead of every
+    rule being spelled out under them — the group's box under the name works the
+    same way (see draw_group_badge). Its TIER is a tag beside the card face (or
+    under the name when it has none), and the yellow suggestion once drawn at the
+    bottom is gone (user requests for this box's cleanup).
+
+    ``rect`` pins the box where it already was: the caller has seen the pointer
+    move ONTO the box, so it must stay put and stay up long enough to be read
+    (see draw_sidebar).
     """
-    rect = info_box_rect(game, item, source, mouse_pos)
-    _, _, name_lines, desc_lines, hint = info_layout(game, item, source)
+    if rect is None:
+        rect = info_box_rect(game, item, source)
+    # Remember where this box was drawn, so the pointer can come inside it and
+    # read a keyword without the box being taken away (see draw_sidebar).
+    game.info_box_pinned = (item, source, pygame.Rect(rect))
+    _, _, name_lines, _desc_lines, _hint_lines = info_layout(game, item, source)
+    rows = info_description_rows(game, item, rect, source)
     pygame.draw.rect(game.screen, panel_fill(game), rect)
     pygame.draw.rect(game.screen, BLACK, rect, 5)
-    x = rect.x + 12
-    y = rect.y + 12
+    x = rect.x + INFO_BOX_INSET
+    y = rect.y + INFO_BOX_INSET
 
-    # An owned card/action gets a mini face at the top of the box.
-    if getattr(item, "kind", None) in ("card", "action"):
+    # The corner boxes go down first, before the face they sit beside, so
+    # nothing drawn later can cover them (they are in the top-right, so nothing
+    # does — but the order says so).
+    _draw_info_badges(game, item, rect)
+    # ...and the tier's tag, to the right of the face or under the name.
+    _draw_rarity_tag(game, item, rect)
+
+    # Every card in the Cards family gets a mini face at the top of the box: a
+    # whole card, an action and a tool alike (user request: "make all cards
+    # homogenous, and treat them the same way").
+    if info_face_height(item):
         face = pygame.Rect(x, y, 40, 52)
         if getattr(item, "kind", None) == "card":
             draw_card(game.screen, item, face)
-        else:
+        elif getattr(item, "kind", None) == "action":
             draw_action(game.screen, item, face)
+        else:
+            draw_tool(game.screen, item, face, label=False)
+        # ...wearing the tier a golem left it at, like its tile on the board.
+        _draw_modifier_marks(game.screen, face, item)
         y += face.height + 10
+    else:
+        # Without a face the corner boxes are on their own row above the name.
+        y += info_badge_reserved_height(game, item)
 
     # The name can be long (every effect + shape + scorer + trigger limit),
     # so wrap it onto multiple lines to keep it inside the box.
@@ -4067,8 +6581,22 @@ def draw_item_info(game, item, source, mouse_pos):
         game.screen.blit(game.font.render(line, True, (255, 215, 0)), (x, y))
         y += 26
 
-    if hasattr(item, "price"):
-        # Original price (without trigger-limit upgrades).
+    # ...and directly under it, the highlighted box naming the item's GROUP
+    # (user request). It spans the width info_layout measured the text against,
+    # which is the rect less three of its inner margins (see INFO_BOX_INSET).
+    # Only the family's NAME is on it: what the family is for is read by
+    # hovering it (user request: "only show the description of the item's group
+    # on hover").
+    y += info_tier_reserved_height(game, item)
+    group_box = _draw_group_badge(game, item, rect)
+    if group_box is not None:
+        y = group_box.bottom + GROUP_BADGE_GAP
+    group_hover = (group_box if group_box is not None
+                   and group_box.collidepoint(mouse_pos) else None)
+
+    if getattr(item, "price", 0) > 0:
+        # Original price (without trigger-limit upgrades). A FREE item (a
+        # structure) has nothing to pay, so it shows no price at all.
         price = game.small_font.render(f"${item.price}", True, WHITE)
         game.screen.blit(price, (x, y))
         y += 20
@@ -4079,15 +6607,202 @@ def draw_item_info(game, item, source, mouse_pos):
             game.screen.blit(total_text, (x, y))
             y += 20
 
-    for line, kind in desc_lines:
-        color = GREEN if kind == "label" else WHITE
+    hovered = None
+    for line, kind, row_y in rows:
+        if kind == "label" and line == KEYWORD_ROW_LABEL:
+            # The words are CHIPS: each one is its own little box, and the one
+            # the pointer is over has its rule drawn under it.
+            for keyword, word, chip in keyword_chip_rects(game, item, rect,
+                                                          source):
+                _draw_keyword_chip(game, word, chip,
+                                   hover=chip.collidepoint(mouse_pos))
+                if chip.collidepoint(mouse_pos):
+                    hovered = (keyword, word, chip)
+            continue
+        if kind == "label":
+            color = GREEN
+        else:
+            color = WHITE
         indent = 0 if kind == "label" else 8
-        _draw_description_line(game, line, color, x + indent, y)
-        y += 17
+        _draw_description_line(game, line, color, x + indent, row_y)
 
-    if hint:
-        hint_surf = game.small_font.render(hint, True, YELLOW)
-        game.screen.blit(hint_surf, (x, y))
+    # The hover boxes last, so they lie over everything they explain.
+    if hovered is not None:
+        draw_keyword_tooltip(game, hovered[0], hovered[2])
+    _draw_info_hover(game, item, group_hover)
+
+
+def _draw_keyword_chip(game, word, chip, hover=False):
+    """Draw one keyword chip, lit while the pointer is on it."""
+    color = (255, 255, 255) if hover else KEYWORD_CHIP_COLOR
+    fill = shade(KEYWORD_CHIP_COLOR, -0.72 if not hover else -0.55)
+    pygame.draw.rect(game.screen, fill, chip, border_radius=3)
+    pygame.draw.rect(game.screen, color, chip, 1, border_radius=3)
+    label = game.tiny_font.render(word, True, color)
+    game.screen.blit(label, label.get_rect(center=chip.center))
+
+
+def keyword_tooltip_layout(game, keyword, anchor):
+    """Where a hovered keyword's rule is drawn, and what it says.
+
+    Returns (rect, lines): the panel goes under the chip it explains, or above
+    it when there is no room below, and never off the screen — the same rule the
+    info box itself follows (see info_box_rect).
+    """
+    return hover_tooltip_layout(game, Keyword.name(keyword).capitalize(),
+                                Keyword.description(keyword), anchor,
+                                KEYWORD_CHIP_COLOR)
+
+
+def hover_tooltip_layout(game, title_text, body_text, anchor,
+                         color=KEYWORD_CHIP_COLOR):
+    """Where a hovered box's explanation goes, and what it says.
+
+    One reading for every hover in the info box: a keyword chip's rule and an
+    item's group meaning (see draw_keyword_tooltip / _draw_info_hover). The panel
+    goes under the box it explains, or above it when there is no room below, and
+    never off the screen — the same rule the info box itself follows (see
+    info_box_rect).
+    """
+    width = KEYWORD_TOOLTIP_MAX_WIDTH
+    lines = game._wrap_text(body_text, game.tiny_font,
+                            width - 2 * KEYWORD_TOOLTIP_PAD)
+    title = game.tiny_font.render(title_text, True, color)
+    width = min(width, max([title.get_width()]
+                           + [game.tiny_font.size(line)[0] for line in lines])
+                + 2 * KEYWORD_TOOLTIP_PAD)
+    height = (2 * KEYWORD_TOOLTIP_PAD + title.get_height() + 2
+              + len(lines) * KEYWORD_TOOLTIP_LINE)
+    rect = pygame.Rect(anchor.x, anchor.bottom + KEYWORD_TOOLTIP_GAP,
+                       width, height)
+    if rect.bottom > SCREEN_HEIGHT - 8:
+        rect.bottom = anchor.top - KEYWORD_TOOLTIP_GAP
+    rect.right = min(rect.right, SCREEN_WIDTH - 8)
+    rect.left = max(rect.left, 8)
+    rect.top = max(rect.top, 8)
+    return rect, title, lines
+
+
+def draw_keyword_tooltip(game, keyword, anchor):
+    """Draw the rule of the keyword chip the pointer is over."""
+    draw_hover_tooltip(game, Keyword.name(keyword).capitalize(),
+                       Keyword.description(keyword), anchor,
+                       KEYWORD_CHIP_COLOR)
+
+
+def draw_hover_tooltip(game, title_text, body_text, anchor,
+                       color=KEYWORD_CHIP_COLOR):
+    """Draw one hover panel: its title, then the words that explain it."""
+    rect, title, lines = hover_tooltip_layout(game, title_text, body_text,
+                                              anchor, color)
+    pygame.draw.rect(game.screen, panel_fill(game), rect)
+    pygame.draw.rect(game.screen, color, rect, 2)
+    game.screen.blit(title,
+                     (rect.x + KEYWORD_TOOLTIP_PAD, rect.y + KEYWORD_TOOLTIP_PAD))
+    y = rect.y + KEYWORD_TOOLTIP_PAD + title.get_height() + 2
+    for line in lines:
+        game.screen.blit(game.tiny_font.render(line, True, WHITE),
+                         (rect.x + KEYWORD_TOOLTIP_PAD, y))
+        y += KEYWORD_TOOLTIP_LINE
+
+
+def _draw_rarity_tag(game, item, rect):
+    """Draw the item's tier beside its card face, or under its name.
+
+    User request: "put an item's rarity directly to the right of its card ui in
+    the top of the info pop-up, or right under its name." The tag wears the
+    tier's own colour, so it reads like the card's stripe and the codex's tag.
+
+    Returns the tag's rect (None when the item has no tier).
+    """
+    tag = rarity_tag(game, item)
+    box = rarity_tag_rect(game, item, rect)
+    if tag is None or box is None:
+        return None
+    name, color = tag
+    pygame.draw.rect(game.screen, shade(color, -0.78), box, border_radius=3)
+    pygame.draw.rect(game.screen, color, box, 1, border_radius=3)
+    label = game.tiny_font.render(name, True, color)
+    game.screen.blit(label, label.get_rect(center=box.center))
+    return box
+
+
+def _draw_info_hover(game, item, group_anchor):
+    """Draw the meaning of the item's group while its box is hovered.
+
+    User request: "only show the description of the item's group on hover" — the
+    box under the name says which family the item is in, and the sentence saying
+    what that family is FOR is read by hovering it.
+    """
+    group = Group.of(item)
+    if group_anchor is None or group is None:
+        return
+    draw_hover_tooltip(game, Group.name(group).capitalize(),
+                       Group.description(group), group_anchor,
+                       Group.color(group))
+
+
+def _draw_info_badges(game, item, rect):
+    """Draw the corner boxes: the targets, then the energy, rightmost last.
+
+    User request: "put an item's energy cost in the top-right corner of the info
+    pop-up, and its number of targets directly to the left of its energy cost
+    box." Each box is its icon and the number, in the colour the top bar uses
+    for that currency, so the energy box reads like the energy bar it is spent
+    from (see draw_energy_bar).
+    """
+    for kind, text, badge in info_badge_rects(game, item, rect):
+        color = ENERGY_COLOR if kind == "energy" else INFO_TARGETS_COLOR
+        pygame.draw.rect(game.screen, shade(color, -0.78), badge,
+                         border_radius=4)
+        pygame.draw.rect(game.screen, color, badge, 2, border_radius=4)
+        icon = pygame.Rect(badge.x + INFO_BADGE_PAD,
+                           badge.centery - INFO_BADGE_ICON // 2,
+                           INFO_BADGE_ICON, INFO_BADGE_ICON)
+        _draw_info_badge_icon(game, kind, icon, color)
+        label = game.tiny_font.render(text, True, color)
+        game.screen.blit(label, (icon.right + INFO_BADGE_ICON_GAP,
+                                 badge.centery - label.get_height() // 2))
+
+
+def _draw_info_badge_icon(game, kind, rect, color):
+    """Draw a badge's icon: a bolt for energy, a crosshair for targets."""
+    if kind == "energy":
+        # The same bolt shape the energy bar's pip row is named after: a
+        # lightning strike, small enough to sit in the box.
+        points = [(rect.x + 6, rect.y), (rect.x + 1, rect.y + 6),
+                  (rect.x + 4, rect.y + 6), (rect.x + 3, rect.y + 10),
+                  (rect.x + 9, rect.y + 4), (rect.x + 5, rect.y + 4)]
+        pygame.draw.polygon(game.screen, color, points)
+        return
+    # Targets: a ring around a dot, which is what a target looks like.
+    pygame.draw.circle(game.screen, color, rect.center, 4, 1)
+    pygame.draw.circle(game.screen, color, rect.center, 1)
+
+
+def _draw_group_badge(game, item, rect):
+    """Draw the box naming an item's group, under its name.
+
+    User request: "show an item's group in a highlighted box directly under the
+    item's name." The box wears its group's own colour on a dark tint of it (see
+    components.Group) and says the family's NAME; what the family is for is read
+    by hovering the box (user request: "only show the description of the item's
+    group on hover", see _draw_info_hover).
+
+    Returns the box's rect (see group_badge_rect, which places it); an item with
+    no group (the bar's Cash and Energy readouts) gives no box.
+    """
+    box = group_badge_rect(game, item, rect)
+    if box is None:
+        return None
+    group = Group.of(item)
+    color = Group.color(group)
+    pygame.draw.rect(game.screen, shade(color, -0.72), box, border_radius=4)
+    pygame.draw.rect(game.screen, color, box, 2, border_radius=4)
+    name_surf = game.small_font.render(Group.name(group).upper(), True, color)
+    game.screen.blit(name_surf, (box.x + GROUP_BADGE_PAD,
+                                 box.y + GROUP_BADGE_PAD // 2))
+    return box
 
 
 def _deviation_color(word):
@@ -4154,36 +6869,53 @@ def _draw_difficulty_picker(game):
         y += 14
 
 
-def draw_marble_select(game):
-    """Draw the new-save screen: the difficulty picker and the marble types.
+def _draw_marble_camera(game, marble):
+    """Draw a marble where the CAMERA puts it (see Game.camera).
 
-    The player picks this save's difficulty (how many trials a round is played
-    under and how fast the required score grows — see Difficulty) and exactly
-    one marble type; both are persisted with the save. A preview of each marble
-    type sits beside its name and description.
+    The marble's position is world pixels, so the camera offset is applied to it
+    for the length of the call and taken off again straight after: the
+    simulation's idea of where the marble is never changes, only where it is
+    seen.
+    """
+    cam = game.camera
+    if cam == (0, 0):
+        draw_marble(marble, game.screen, fire=game.fire_intensity)
+        return
+    marble.position = marble.position - np.array(cam, dtype=float)
+    try:
+        draw_marble(marble, game.screen, fire=game.fire_intensity)
+    finally:
+        marble.position = marble.position + np.array(cam, dtype=float)
+
+
+def draw_marble_select(game):
+    """Draw the new-save screen: the mode, the difficulty and the upgrade toggle.
+
+    The player picks this save's MODE (Adventure's authored levels or the
+    level-less Endless) and its difficulty (how many trials a round is played
+    under and how fast the required score grows — see Difficulty); both are
+    persisted with the save. The screen used to ask for ONE marble type as well,
+    and a save kept it for the whole game — the tray replaced that (user request:
+    "instead of the player choosing one marble and sticking with it for the
+    entire game"). What is left is the reference the packs are read against: the
+    four marbles and the tier whose pack deals each of them.
     """
     game.screen.fill(BG_COLOR)
-    heading = game.main_title_font.render("CHOOSE YOUR MARBLE", True, (255, 215, 0))
+    heading = game.main_title_font.render("NEW SAVE", True, (255, 215, 0))
     game.screen.blit(heading, heading.get_rect(center=(SCREEN_WIDTH // 2, 90)))
-    sub = game.font.render("Pick a difficulty, then a marble type", True, WHITE)
+    sub = game.font.render("Pick a mode and a difficulty, then press START",
+                           True, WHITE)
     game.screen.blit(sub, sub.get_rect(center=(SCREEN_WIDTH // 2, 150)))
     _draw_difficulty_picker(game)
-    for i, mt in enumerate(MarbleType.ORDER):
-        rect = game.marble_card_rect(i)
-        pygame.draw.rect(game.screen, (30, 32, 46), rect, border_radius=14)
-        pygame.draw.rect(game.screen, (255, 215, 0), rect, 3, border_radius=14)
-        preview = game._marble_preview(mt)
-        preview.position = np.array([rect.left + 62, rect.centery], dtype=float)
-        draw_marble(preview, game.screen)
-        name = game.total_font.render(MarbleType.NAMES[mt], True, WHITE)
-        game.screen.blit(name, (rect.left + 122, rect.top + 20))
-        desc_lines = game._wrap_text(MarbleType.DESCRIPTIONS[mt], game.small_font,
-                                     rect.width - 160)
-        y = rect.top + 62
-        for line in desc_lines:
-            surf = game.small_font.render(line, True, (200, 200, 200))
-            game.screen.blit(surf, (rect.left + 122, y))
-            y += 18
+    _draw_mode_picker(game)
+    _draw_marble_ladder(game)
+    start = MARBLE_START_BUTTON_RECT
+    start_color = ((40, 130, 65) if start.collidepoint(pygame.mouse.get_pos())
+                   else (30, 96, 52))
+    pygame.draw.rect(game.screen, start_color, start, border_radius=12)
+    pygame.draw.rect(game.screen, WHITE, start, 2, border_radius=12)
+    label = game.font.render("START", True, WHITE)
+    game.screen.blit(label, label.get_rect(center=start.center))
     back = MARBLE_BACK_BUTTON_RECT
     pygame.draw.rect(game.screen, (60, 60, 80), back)
     pygame.draw.rect(game.screen, WHITE, back, 2)
@@ -4199,6 +6931,80 @@ def draw_marble_select(game):
         f"UPGRADE EFFECTS: {'ON' if game.upgrades_enabled else 'OFF'}",
         True, WHITE)
     game.screen.blit(label, label.get_rect(center=toggle.center))
+
+
+def _draw_marble_ladder(game):
+    """Draw every marble type and the tier whose pack deals it.
+
+    The reference the new save is played with: every run deals a BALL PACK whose
+    options are marble packs, one per rarity (see components.MARBLE_POOLS), so
+    the screen that used to ask for one marble now says what those packs can hand
+    over instead. It is a GRID rather than a row, because the pools grew to
+    fifteen types (user request: the ten new marbles plus the antigravity ball) —
+    one row of fifteen would not fit on the screen.
+    """
+    marbles = list(MarbleType.ORDER)
+    per_row = 5
+    cell_w, cell_h, gap = 216, 74, 8
+    rows = (len(marbles) + per_row - 1) // per_row
+    total_w = per_row * cell_w + (per_row - 1) * gap
+    x0 = (SCREEN_WIDTH - total_w) // 2
+    bottom = MARBLE_START_BUTTON_RECT.top - 24
+    top = bottom - rows * (cell_h + gap) + gap
+    caption = game.small_font.render(
+        "Each run deals a ball pack: pick a rarity, then a marble from its pack",
+        True, (215, 215, 215))
+    game.screen.blit(caption, caption.get_rect(center=(SCREEN_WIDTH // 2,
+                                                       top - 12)))
+    for index, marble_type in enumerate(marbles):
+        row, column = divmod(index, per_row)
+        rect = pygame.Rect(x0 + column * (cell_w + gap),
+                           top + row * (cell_h + gap), cell_w, cell_h)
+        pygame.draw.rect(game.screen, (30, 32, 46), rect, border_radius=10)
+        pygame.draw.rect(game.screen, Rarity.color(marble_rarity(marble_type)),
+                         rect, 2, border_radius=10)
+        preview = game._marble_preview(marble_type)
+        preview.radius = 18.0
+        preview.position = np.array([rect.x + 34, rect.centery], dtype=float)
+        draw_marble(preview, game.screen)
+        name = game.small_font.render(MarbleType.name(marble_type), True, WHITE)
+        game.screen.blit(name, (rect.x + 62, rect.y + 10))
+        tier = game.tiny_font.render(
+            Rarity.name(marble_rarity(marble_type)), True,
+            Rarity.color(marble_rarity(marble_type)))
+        game.screen.blit(tier, (rect.x + 62, rect.y + 32))
+        copies = game.tiny_font.render(
+            f"{marble_pack_copies(marble_rarity(marble_type))} per pick", True,
+            (190, 190, 200))
+        game.screen.blit(copies, (rect.x + 62, rect.y + 48))
+
+
+def _draw_mode_picker(game):
+    """Draw the new-save screen's GAME MODE picker (see components.Mode).
+
+    Two buttons under the upgrade toggle: Adventure (the authored levels) and
+    Endless (no levels — the board the player unlocked is the board every run,
+    with random structures and random enemies). The chosen one is filled gold and
+    spells its rule out underneath, the way the difficulty picker does, so the
+    choice is legible before the save exists (user request: "make saves have 2
+    different modes").
+    """
+    chosen = getattr(game, "mode", Mode.ADVENTURE)
+    for value, rect in ((Mode.ADVENTURE, MARBLE_MODE_ADVENTURE_RECT),
+                        (Mode.ENDLESS, MARBLE_MODE_ENDLESS_RECT)):
+        picked = value == chosen
+        pygame.draw.rect(game.screen, (255, 215, 0) if picked else (30, 32, 46),
+                         rect, border_radius=10)
+        pygame.draw.rect(game.screen,
+                         (255, 215, 0) if picked else (120, 120, 140),
+                         rect, 3 if picked else 2, border_radius=10)
+        name = game.font.render(Mode.name(value).upper(), True,
+                                (30, 30, 30) if picked else WHITE)
+        game.screen.blit(name, name.get_rect(center=rect.center))
+    caption = game.tiny_font.render(Mode.description(chosen), True,
+                                    (200, 200, 200))
+    game.screen.blit(caption, caption.get_rect(
+        midtop=(SCREEN_WIDTH // 2, MARBLE_MODE_ADVENTURE_RECT.bottom + 4)))
 def draw_upgrades(game):
     """Draw the UPGRADES tab: the dice balance and the three permanent
     run-start upgrades the player can spend dice on (click a card to buy)."""
@@ -4234,7 +7040,8 @@ def draw_upgrades(game):
     game.screen.blit(text, text.get_rect(center=back.center))
 def draw_collection_icon(game, kind, value, rect):
     """Draw an entry's icon (a mini card, a shape outline, an effect icon, a
-    scorer tile, or a trial's or final boss's own tile) into the given rect."""
+    scorer tile, a tool, a passive, a structure, a pack bundle, a marble, or a
+    trial's or final boss's own tile) into the given rect."""
     if kind in _TILE_SOURCES:
         # A trial's or a final boss's icon is its tile: the same square the
         # screen is covered in while that modifier is in play (see _build_tile).
@@ -4244,14 +7051,34 @@ def draw_collection_icon(game, kind, value, rect):
     if kind == "card":
         draw_card(game.screen, CardItem(value, 0), rect)
         return
+    if kind == "pack":
+        # A pack's icon is its sealed bundle, in its type's colour with the
+        # type's glyph: the codex entry is about the TYPE, so no size is drawn
+        # (see draw_pack_bundle).
+        draw_pack_bundle(game.screen, value, rect)
+        return
+    if kind == "marble":
+        # A marble's icon is the sphere the board and the top bar's box draw
+        # (see draw_marble_icon), on a tile of its TIER's colour so each marble
+        # reads apart from its neighbours at a glance.
+        tier = Rarity.COLORS[marble_rarity(value)]
+        pygame.draw.rect(game.screen, _shade(tier, 0.28), rect)
+        pygame.draw.rect(game.screen, tier, rect, 2)
+        draw_marble_icon(game.screen, value, rect.inflate(-6, -6))
+        return
     if kind == "action":
         draw_action(game.screen, ActionItem(value, 0), rect)
         return
-    if kind == "pack":
-        # A pack's codex icon is the bundle the shop sells it as, drawn at the
-        # pack's NORMAL size: the entry is the pack TYPE, and every size wears
-        # the same bundle (only the count under it changes — see draw_pack).
-        draw_pack(game.screen, ItemPack(value, Pack.NORMAL, [], 0), rect)
+    if kind == "tool":
+        # A tool's icon is its tile face: the tool's colour and its own drawing
+        # (see draw_tool), with no label at this size.
+        draw_tool(game.screen, ToolItem(value), rect, label=False)
+        return
+    if kind == "passive":
+        draw_passive(game.screen, PassiveItem(value), rect, label=False)
+        return
+    if kind == "structure":
+        draw_structure(game.screen, StructureItem(value, 0), rect)
         return
     if kind == "match_group":
         # A match group's icon: the mini shape (its first member) or effect its
@@ -4285,9 +7112,12 @@ def draw_collection_icon(game, kind, value, rect):
             pygame.draw.rect(game.screen, WHITE, rect, 2)
             return
         # Other scorers: a square filled with the scorer's color inside a
-        # white border (the same look as the in-game scorer component).
+        # white border (the same look as the in-game scorer component), with the
+        # scorer's mark on it (see _scorer_art).
         pygame.draw.rect(game.screen, Scorer.color(value), rect)
         pygame.draw.rect(game.screen, WHITE, rect, 2)
+        _blit_icon_art(game.screen, _scorer_art(value), rect.center,
+                       int(min(rect.width, rect.height) * 0.66))
         return
     shape = Shape.RECT if kind == "effect" else value
     block = Block(0, 0, shape=shape,
@@ -4308,33 +7138,92 @@ def draw_collection_icon(game, kind, value, rect):
 COLLECTION_CARD_W, COLLECTION_CARD_H = 212, 124
 COLLECTION_DESC_LINES = 5
 COLLECTION_DESC_WIDTH = COLLECTION_CARD_W - 62
+COLLECTION_COLS = 5        # entries per row
+COLLECTION_GAP = 14        # space between cells, both ways
+COLLECTION_TOP = 118       # the top of the first row
+# The bands the page paints over its own cells — the heading at the top and the
+# RETURN button's row at the bottom. A cursor over either reads nothing (see
+# Game.collection_entry_at), because no cell is really showing there.
+COLLECTION_HOVER_TOP = 110
+COLLECTION_HOVER_BOTTOM = 96
+
+
+def collection_entry_rect(index):
+    """The rect of the collection's ``index``th entry cell, before scrolling."""
+    column = index % COLLECTION_COLS
+    row = index // COLLECTION_COLS
+    x0 = (SCREEN_WIDTH - (COLLECTION_COLS * COLLECTION_CARD_W
+                          + (COLLECTION_COLS - 1) * COLLECTION_GAP)) // 2
+    return pygame.Rect(
+        x0 + column * (COLLECTION_CARD_W + COLLECTION_GAP),
+        COLLECTION_TOP + row * (COLLECTION_CARD_H + COLLECTION_GAP),
+        COLLECTION_CARD_W, COLLECTION_CARD_H)
+
+
+# The box naming an entry's GROUP, in the bottom-right corner of its cell (user
+# request: "add a box in each entry of the collection that shows which group
+# that item is in (without the group's description)").
+COLLECTION_GROUP_H = 16       # the box's height
+COLLECTION_GROUP_MARGIN = 4   # pixels between it and the cell's edges
+COLLECTION_GROUP_PAD = 5      # pixels inside it, either side of the name
+
+# Codex entry kinds that are not item kinds (see Game._collection_entries): a
+# match-group entry stands for the cards built on that group, so it belongs to
+# the same family a card does. Every other entry kind is its own kind (a trial
+# included — see Group.TRIAL), so this is the only translation needed.
+COLLECTION_ENTRY_GROUPS = {"match_group": Group.CARDS}
+
+
+def collection_entry_group(kind):
+    """The group a collection ENTRY belongs to, or None for something no
+    family covers (nothing in the codex is: every entry is labelled)."""
+    if kind in COLLECTION_ENTRY_GROUPS:
+        return COLLECTION_ENTRY_GROUPS[kind]
+    return Group.of_kind(kind)
+
+
+def collection_group_rect(game, cell, group):
+    """The box an entry's group name is written in (see draw_collection)."""
+    width = (game.tiny_font.size(Group.name(group).upper())[0]
+             + 2 * COLLECTION_GROUP_PAD)
+    return pygame.Rect(
+        cell.right - COLLECTION_GROUP_MARGIN - width,
+        cell.bottom - COLLECTION_GROUP_MARGIN - COLLECTION_GROUP_H,
+        width, COLLECTION_GROUP_H)
+
+
+def draw_collection_group(game, cell, group, discovered=True):
+    """Draw a codex entry's group as a box in the family's colour, name only.
+
+    The info box's badge (see _draw_group_badge) says the family's NAME too, and
+    hands out what the family is for on hover; a codex cell is no hover target,
+    so this box carries the name alone — the entry's own description is right
+    above it.
+    """
+    box = collection_group_rect(game, cell, group)
+    color = Group.color(group) if discovered else (110, 110, 120)
+    pygame.draw.rect(game.screen, shade(color, -0.72), box, border_radius=4)
+    pygame.draw.rect(game.screen, color, box, 1, border_radius=4)
+    name = game.tiny_font.render(Group.name(group).upper(), True, color)
+    game.screen.blit(name, name.get_rect(center=box.center))
 
 
 def draw_collection(game):
-    """Draw the COLLECTION tab: every card, component, and trial the player can
-    encounter. Entries are revealed only once bought (cards and components) or
-    beaten (trials); the rest show \"???\" with a black question-mark icon.
-    Scrollable with the mouse wheel."""
+    """Draw the COLLECTION tab: every card, component, pack, marble and trial the
+    player can encounter. Entries are revealed only once bought (cards,
+    components and packs), held (marbles) or beaten (trials); the rest show \"???\"
+    with a black question-mark icon. Each cell names the entry's group in a box in
+    its bottom corner (see draw_collection_group). Scrollable with the mouse
+    wheel."""
     game.screen.fill(BG_COLOR)
     entries = game._collection_entries()
-    cols = 5
-    # The cell is sized to its description box: COLLECTION_DESC_LINES lines of
-    # tiny text at 14 px a line (see the description loop below), then the
-    # rarity tag under them.
-    card_w, card_h = COLLECTION_CARD_W, COLLECTION_CARD_H
-    gap_x, gap_y = 14, 14
-    x0 = (SCREEN_WIDTH - (cols * card_w + (cols - 1) * gap_x)) // 2
-    y0 = 118
-    rows = (len(entries) + cols - 1) // cols
-    total_h = y0 + rows * (card_h + gap_y)
+    rows = (len(entries) + COLLECTION_COLS - 1) // COLLECTION_COLS
+    total_h = COLLECTION_TOP + rows * (COLLECTION_CARD_H + COLLECTION_GAP)
     max_scroll = max(0, total_h - (SCREEN_HEIGHT - 96))
     game.collection_scroll = max(0, min(game.collection_scroll, max_scroll))
     for i, (kind, value, name, desc, has_icon, discovered) in enumerate(entries):
-        col = i % cols
-        row = i // cols
-        x = x0 + col * (card_w + gap_x)
-        y = y0 + row * (card_h + gap_y) - game.collection_scroll
-        rect = pygame.Rect(x, y, card_w, card_h)
+        rect = collection_entry_rect(i)
+        rect.y -= game.collection_scroll
         if rect.bottom < 96 or rect.top > SCREEN_HEIGHT - 90:
             continue
         if discovered:
@@ -4366,28 +7255,29 @@ def draw_collection(game):
             _draw_description_line(game, line, desc_color, rect.left + 54, dy,
                                    game.tiny_font)
             dy += 14
-        # A card or match-group entry names its rarity tier under its text, in
-        # the tier's own colour (the same colour the card's face wears — see
-        # draw_card), so the codex is where a player learns what the stripe on a
-        # card means. A match-group entry's value is the GROUP's index, not a
-        # card id, so its tier is read from the group (every card built on a
-        # group is Common — see Card.RARITIES).
-        if discovered and kind == "card":
-            rarity = Card.rarity(value)
-        elif discovered and kind == "match_group":
-            rarity = Rarity.COMMON
-        else:
-            rarity = None
+        # ...and its RARITY tier under the text, in the tier's own colour (the
+        # same colour a card's face wears — see draw_card), so the codex is where
+        # a player learns what the stripe means. Every item has a tier (user
+        # request: "give all items a rarity" — see components.Rarity.of_kind), so
+        # every entry states one: a part, an action, a tool, a pack, a structure,
+        # a passive, a marble and a card alike. A match-group entry's value is the
+        # GROUP's index, not a card id, and every card built on a group is Common.
+        rarity = Rarity.of_kind(kind, value) if discovered else None
         if rarity is not None:
             tag = game.tiny_font.render(
                 Rarity.name(rarity), True, Rarity.color(rarity))
             game.screen.blit(tag, (rect.left + 54, rect.top + 104))
+        # ...and, in the cell's bottom corner, the box naming its GROUP (user
+        # request). Every entry has one — a trial's box says it is a trial.
+        group = collection_entry_group(kind)
+        if group is not None:
+            draw_collection_group(game, rect, group, discovered)
     pygame.draw.rect(game.screen, BG_COLOR, (0, 0, SCREEN_WIDTH, 110))
     pygame.draw.rect(game.screen, BG_COLOR, (0, SCREEN_HEIGHT - 96, SCREEN_WIDTH, 96))
     heading = game.main_title_font.render("COLLECTION", True, (255, 215, 0))
     game.screen.blit(heading, heading.get_rect(center=(SCREEN_WIDTH // 2, 46)))
     hint = game.tiny_font.render(
-        "Buy a card/action/pack/component or beat a run with a trial to reveal it  •  scroll to browse",
+        "Buy a card/action/component/pack, open a structure, hold a marble, or beat a run with a trial to reveal it  •  scroll to browse",
         True, (180, 180, 180))
     game.screen.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, 92)))
     back = COLLECTION_BACK_BUTTON_RECT
@@ -4395,6 +7285,27 @@ def draw_collection(game):
     pygame.draw.rect(game.screen, WHITE, back, 2)
     text = game.font.render("RETURN TO MAIN MENU", True, WHITE)
     game.screen.blit(text, text.get_rect(center=back.center))
+    # Hovering a cell shows the SAME info box the item gets in a game (user
+    # request: "when hovering over an item in the collection, show the same
+    # pop-up info box as when the player hovers over the same item in a real
+    # game"). It is drawn last, so it sits over the page like it sits over the
+    # board, in the same bottom-left corner; a locked cell has no item to
+    # describe, so it shows nothing at all. The box PINS like the game's does, so
+    # a keyword chip can be hovered for its rule here too (see draw_sidebar /
+    # info_box_hover).
+    mouse_pos = pygame.mouse.get_pos()
+
+    def collection_item_at(pos):
+        entry = game.collection_entry_at(pos)
+        if entry is None or not entry[5]:
+            return None, None
+        return game._collection_entry_item(entry), "collection"
+
+    item, source, rect = info_box_hover(game, mouse_pos, collection_item_at)
+    if item is None:
+        game.info_box_pinned = None
+        return
+    game._draw_item_info(item, source, mouse_pos, rect=rect)
 def profile_menu_geometry(names):
     """Rects for the expandable profile list stacked above the PROFILE button.
 
@@ -4424,7 +7335,7 @@ def profile_name_panel_rects():
     entry = pygame.Rect(box.left + 70, box.top + 86, box.width - 140, 46)
     cancel = pygame.Rect(box.right - 160, box.bottom - 52, 130, 38)
     delete = pygame.Rect(box.left + 22, box.bottom - 52, 150, 38)
-    unlock = pygame.Rect(box.left + 186, box.bottom - 52, 210, 38)
+    unlock = pygame.Rect(box.left + 181, box.bottom - 52, 210, 38)
     return box, entry, cancel, delete, unlock
 
 

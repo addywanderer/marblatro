@@ -14,8 +14,10 @@ the rest of the code and the tests call them as before.
 import sys
 
 from components import (
+    MAGNITUDES,
     UNIT_CARD_SCORERS,
     magnitude_payoff,
+    marble_rarity,
     match_group_card_meta,
     match_group_matches_block,
     points_text,
@@ -43,6 +45,7 @@ GRID_SIZE = _card_source.GRID_SIZE
 GRID_WIDTH = _card_source.GRID_WIDTH
 MARBLE_BOX_COORDS = _card_source.MARBLE_BOX_COORDS
 MARBLE_RADIUS = _card_source.MARBLE_RADIUS
+MAX_CARDS = _card_source.MAX_CARDS
 ORANGE = _card_source.ORANGE
 QUICK_SCALE = _card_source.QUICK_SCALE
 RED = _card_source.RED
@@ -70,11 +73,13 @@ def apply_cards(game):
     bonus (the +3 mult a break has banked across the game), then Tesseract's
     reroll bonus, then every owned card whose effect fires at the START of a run
     (Joker's +4 mult, Pillar's fullest column, Banker's cash, Glitch's random
-    mult, Ripped Card, Cozy, Painting, Synthesizer) in card-area order,
+    mult, Ripped Card, Cozy, Painting, Synthesizer, Smelly Socks' two
+    currencies) in card-area order,
     so a card's particle pops on the card that paid. End-of-run and
     fragile-break cards fire elsewhere (see apply_cards_on_finish /
-    on_fragile_broken), and every xMult a run earns is banked for the run's end
-    (see Game._apply_xmult).
+    on_fragile_broken), and an xMult a CARD pays is banked for the run's end
+    (see Game._apply_xmult) — a SCORER's xMult is paid where the marble touches
+    it instead (see Game._apply_xmult_now).
     """
     if _owns_wrecking_ball_card(game):
         _apply_wrecking_bonus(game)
@@ -83,8 +88,33 @@ def apply_cards(game):
         if _card_disabled(game, card):
             continue
         value = effective_card_value(game, i)
-        if value is not None:
-            apply_card_start(game, card, value)
+        if value is None:
+            continue
+        if value == Card.SMELLY_SOCKS:
+            # A card that pays in two currencies at once is read here rather
+            # than through a measured row (see _apply_smelly_socks).
+            _apply_smelly_socks(game, card)
+            continue
+        apply_card_start(game, card, value)
+
+
+def _apply_smelly_socks(game, card):
+    """Smelly Socks pays fixed chips AND mult at the start of every run.
+
+    User request: "+15 chips and +2 mult at start of run". One measured row
+    (Card.NAMED) can only pay one scorer, so a two-currency card is a fixed
+    payoff read where its mechanic lives — the same door Gate's chips and
+    Essence's cash come through, with both numbers in MAGNITUDES so they are
+    typed once. A Blueprint beside the socks copies it (apply_cards reaches here
+    through effective_card_value) and the Card cutter trial stops it, exactly as
+    it stops every other start-of-run card.
+    """
+    chips = MAGNITUDES.SMELLY_SOCKS_CHIPS
+    mult = MAGNITUDES.SMELLY_SOCKS_MULT
+    game.score_chips += chips
+    game.score_mult += mult
+    game._spawn_card_particle(card, game._particle_amount_text(chips), GREEN)
+    game._spawn_card_particle(card, game._particle_amount_text(mult), BLUE)
 
 
 def _owns_wrecking_ball_card(game):
@@ -168,14 +198,20 @@ def _named_card_units(game, measure):
       multiplier already has (see stencil_units), so Stencil alone in a
       five-slot area reads 4 and multiplies the multiplier by 5 (ratio 4.0).
     * plain_rects = the plain walls on the board (see plain_rect_count): a Rect
-      block with no effect at all and no scorer — the block the assembler
-      builds when every part is left out. Claustrophobia pays ratio 0.75 of it,
-      which is +3 mult a wall.
+      block with no effect at all and no scorer — the block S builds when every
+      part is left out. Claustrophobia pays ratio 0.75 of it, which is +3 mult
+      a wall.
     * inside_locked_no_phase = the seconds the marbles spent inside a LOCKED
       board unit while NOT phasing (see Game._count_locked_no_phase_time): the
       same "any point of the marble inside the unit" test as inside_time's
       locked clause, minus every frame the marble was phasing. Matrix pays
       ratio 1.5 of it, which is +45 chips a second.
+    * marbles_spent = the marbles the run has BURNED (see
+      Game.roll_marbles_spent): Attrition pays ratio 0.5 of it, which is +2 mult
+      a marble.
+    * marble_rarities = the rarity tiers the player's marbles cover (see
+      marble_rarity_count): Connoisseur pays ratio 2.0 of it, which is +0.5
+      xMult a tier.
     """
     if measure == "start":
         return 1.0
@@ -195,11 +231,11 @@ def _named_card_units(game, measure):
         # Glitch's 0..6 units come from the RUN's own RNG (see Game.run_rng),
         # so replaying the run pays the same amount instead of rerolling until
         # it lands high.
-        return game.run_rng.uniform(0, 6.0)
+        return game.run_rng.uniform(0, MAGNITUDES.GLITCH_MAX_UNITS)
     if measure == "fragile_breaks":
         return 1.0
     if measure == "few_blocks":
-        return 1.0 if len(game.grid) <= 5 else 0.0
+        return 1.0 if len(game.board_blocks()) <= 5 else 0.0
     if measure == "cozy":
         return 1.0 if len(getattr(game, "unlocked_cells", set())) <= 10 else 0.0
     if measure == "painting":
@@ -225,10 +261,25 @@ def _named_card_units(game, measure):
         return stencil_units(game)
     if measure == "plain_rects":
         return plain_rect_count(game)
+    if measure == "items_discarded":
+        # Counted as the run throws items away (see Game._discard_item), so a
+        # Wasteful pair is 2 and a Lantern burning out is 1. Read at the end,
+        # when the run's discarding is done.
+        return getattr(game, "discarded_items_run", 0)
     if measure == "inside_locked_no_phase":
         # Counted as the run plays, per marble, like every other second-based
-        # measure: a save or a rewind never re-derives it from positions.
+        # measure: a save or a reset roll never re-derives it from positions.
         return getattr(game, "inside_locked_no_phase_time", 0.0)
+    if measure == "marbles_spent":
+        # The marbles the run has BURNED (see Game._spend_roll_marble): the one
+        # record of what a run has spent, so Attrition cannot count a marble that
+        # a reset roll handed back.
+        return len(getattr(game, "roll_marbles_spent", ()))
+    if measure == "marble_rarities":
+        # How many rarity TIERS the player's marbles cover (see
+        # marble_rarity_count): the tray plus the marble loaded in the hole, since
+        # both are theirs.
+        return marble_rarity_count(game)
     return 0.0
 
 
@@ -256,15 +307,15 @@ def _apply_named_card(game, card, value, fx=None, fy=None, units=None):
     # time, Astronaut's black-hole seconds, Explorer's visited units) keeps its
     # fractional payoff: nothing is rounded internally, only the particle text.
     if scorer == Scorer.CHIPS_ADD:
-        gained = int(30 * ratio + 0.5) * units
+        gained = int(MAGNITUDES.CHIPS_PER_UNIT * ratio + 0.5) * units
         text, color = game._particle_amount_text(gained), GREEN
         game.score_chips += gained
     elif scorer == Scorer.MULT_ADD:
-        gained = 4 * ratio * units
+        gained = MAGNITUDES.MULT_PER_UNIT * ratio * units
         text, color = game._particle_amount_text(gained), BLUE
         game.score_mult += gained
     else:  # Scorer.MULT_MUL
-        factor = 1 + 0.25 * ratio * units
+        factor = 1 + MAGNITUDES.XMULT_PER_UNIT * ratio * units
         text, color = game._particle_amount_text(factor), RED
         game._apply_xmult(factor)
     if fx is None:
@@ -366,8 +417,8 @@ def island_group_count(game):
     An island is a group of unlocked units that reach each other through shared
     SIDES (up/down/left/right). Two groups that only touch at a CORNER are
     different islands — the corner between them is water — so a board cut along
-    a diagonal counts as two. The count is of GROUPS, not units: the starter
-    2x3 region is one island, and so is the whole board once it has been
+    a diagonal counts as two. The count is of GROUPS, not units: the starting
+    region is one island, and so is the whole board once it has been
     unlocked into one continent. A board with nothing unlocked has none.
 
     Counted with a flood fill rather than by walking the board in order, so a
@@ -405,8 +456,8 @@ def plain_rect_count(game):
     """Claustrophobia's measure: how many plain walls the board holds.
 
     A "plain rect" is the cheapest thing in the game to field and the one thing
-    the assembler builds out of nothing: a RECT-shaped block with no effect at
-    all and no scorer (press S with nothing assigned and this is what lands).
+    S builds out of nothing: a RECT-shaped block with no effect at all and no
+    scorer (press S with nothing assigned and this is what lands).
     Only blocks ON the board count — the card is about a cramped marble box, so
     a wall waiting in the inventory is not crowding anything — and the locked
     squares' own walls do not count either: the game generates those around the
@@ -414,17 +465,35 @@ def plain_rect_count(game):
     Game.grid at all (see Game._board_wall_blocks). A block with nothing but a
     scorer, or nothing but an effect, is not plain and pays nothing here.
     """
-    return sum(1 for block in game.grid.values()
+    return sum(1 for block in game.board_blocks()
                if block.shape == Shape.RECT
                and block.scorer == Scorer.NONE
                and all(effect == Effect.NONE for effect in block.effects))
 
 
+def marble_rarity_count(game):
+    """Connoisseur's measure: how many marble rarity TIERS the player's marbles cover.
+
+    The tray (Game.marbles_owned) plus the marble loaded in the hole, because both
+    are the player's — a marble sitting in the hole is still owned. Every tier
+    counts ONCE however many marbles the player has of it (see
+    components.marble_rarity), so the card measures the RANGE of the collection
+    to the ladder's five tiers: five tiers read 1..5, which is the x1..x3.5 the
+    card pays at half an xMult a tier.
+    """
+    kinds = list(getattr(game, "marbles_owned", ()) or ())
+    if getattr(game, "hole_marble", None) is not None:
+        kinds.append(game.hole_marble)
+    return len({marble_rarity(kind) for kind in kinds})
+
+
 def stencil_units(game):
     """Stencil's unit count: one per card slot no OTHER card is filling.
 
-    The area's size is Game.max_cards (the Essence card takes a slot away from
-    the whole area, itself included) and a slot counts when the card in it is
+    The area it reads is MAX_CARDS, the FIVE slots its rule was written against —
+    not Game.max_cards, which is unlimited now (user request: "make the player
+    able to have any number of cards"): a Stencil counting an endless area would
+    multiply the score by an endless number. A slot counts when the card in it is
     not a Stencil, so the Stencil's OWN slot is one of them: alone in a
     five-slot area there are five such slots, which is the x5 the card
     promises. TWO Stencils each read the same number, so a second copy
@@ -438,7 +507,7 @@ def stencil_units(game):
     units, no payoff, no particle — exactly what Island does with no groups.
     """
     others = sum(1 for card in game.cards if card.value != Card.STENCIL)
-    return max(0, game.max_cards - others - 1)
+    return max(0, MAX_CARDS - others - 1)
 
 
 def board_sell_total(game):
@@ -452,7 +521,7 @@ def board_sell_total(game):
     (they are free, so they normally add nothing).
     """
     total = 0
-    for block in game.grid.values():
+    for block in game.board_blocks():
         # The block's own stored price; the helper materializes one for a block
         # that never got a stored value (see main.block_resale_price).
         total += max(0, block_resale_price(block))
@@ -477,7 +546,7 @@ def _apply_unit_card(game, card, value, scorer, fx, fy, units=None, amount=None)
     ratio = 1.0
     scale = scorer_magnitude_scale(scorer, amount)
     if scorer == Scorer.CHIPS_ADD:
-        per_unit = int(30 * scale * ratio + 0.5)
+        per_unit = int(MAGNITUDES.CHIPS_PER_UNIT * scale * ratio + 0.5)
         # The per-unit chip count is whole, but a fractional unit count (e.g.
         # air time) keeps its fractional chips: nothing is rounded internally.
         gained = per_unit * units
@@ -487,14 +556,14 @@ def _apply_unit_card(game, card, value, scorer, fx, fy, units=None, amount=None)
         text = game._particle_amount_text(gained)
         color = GREEN
     elif scorer == Scorer.MULT_ADD:
-        gained = 4 * scale * ratio * units
+        gained = MAGNITUDES.MULT_PER_UNIT * scale * ratio * units
         if not gained:
             return
         game.score_mult += gained
         text = game._particle_amount_text(gained)
         color = BLUE
     else:  # Scorer.MULT_MUL
-        factor = 1 + 0.25 * scale * ratio * units
+        factor = 1 + MAGNITUDES.XMULT_PER_UNIT * scale * ratio * units
         if factor == 1.0:
             return
         # Every xMult trigger multiplies, so a card that fires on several
@@ -558,10 +627,11 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         game.parts_run_gain += max(1, int(amount))
         text, color = "Component", ORANGE
     elif scorer == Scorer.FRESH:
-        # Fresh cards grant their own magnitude in free shop rerolls
-        # immediately (no point system).
+        # Fresh cards deal their own magnitude in Reroll cards onto the board
+        # (see Game._spawn_reroll_cards), and the run owes them: a retry takes
+        # them back with the run it is undoing.
         rerolls = max(1, int(amount))
-        game.free_rerolls += rerolls
+        game._spawn_reroll_cards(rerolls, run_granted=True)
         text, color = f"{rerolls}", ORANGE
     elif scorer == Scorer.RANDOM:
         # Random cards pick one of three rewards; the pick is chosen BEFORE
@@ -570,13 +640,15 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         # replays it.
         reward = game._run_random_result(card, Scorer.RANDOM)["reward"]
         if reward == 0:
-            game.score_chips += 35
-            text, color = game._particle_amount_text(35), GREEN
+            game.score_chips += MAGNITUDES.RANDOM_CHIPS
+            text, color = game._particle_amount_text(
+                MAGNITUDES.RANDOM_CHIPS), GREEN
         elif reward == 1:
-            game.score_mult += 5
-            text, color = game._particle_amount_text(5), BLUE
+            game.score_mult += MAGNITUDES.RANDOM_MULT
+            text, color = game._particle_amount_text(
+                MAGNITUDES.RANDOM_MULT), BLUE
         else:
-            factor = 1.3  # +0.3 xMult
+            factor = 1 + MAGNITUDES.RANDOM_XMULT
             text, color = game._particle_amount_text(game._apply_xmult(factor)), RED
     elif scorer == Scorer.VOYAGER:
         # Voyager cards add their own rolled rate per pixel the run's marbles
@@ -601,7 +673,7 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         per_seed = amount
         if game._has_card(Card.GARDEN):
             per_seed *= 2
-        gained = per_seed * sum(1 for b in game.grid.values()
+        gained = per_seed * sum(1 for b in game.board_blocks()
                                 if b.scorer == Scorer.SEED)
         if gained <= 0:
             return
@@ -627,6 +699,13 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         units = max(1, round(amount))
         game.drill_run_units += units
         text, color = game._particle_amount_text(units), ORANGE
+    elif scorer == Scorer.PACKED:
+        # Packed: the inventory gains slots when the card fires, for good (see
+        # Game._grant_inventory_slots). The count this run grants is remembered
+        # so a retry takes back only what the discarded run won.
+        slots = max(1, round(amount))
+        game._grant_inventory_slots(slots)
+        text, color = f"+{slots}", ORANGE
     elif scorer == Scorer.UNDERTAKER:
         # Undertaker: mult for each block destroyed this run.
         gained = amount * game.run_blocks_destroyed
@@ -636,7 +715,7 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         text, color = game._particle_amount_text(gained), BLUE
     elif scorer == Scorer.GILDED:
         # Gilded: 1/6 of the current chips as mult.
-        gained = game.score_chips / 6.0
+        gained = game.score_chips / MAGNITUDES.GILDED_DIVISOR
         if gained <= 0:
             return
         game.score_mult += gained
@@ -652,18 +731,20 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         # chosen before the run like a Lucky block's rolls.
         result = game._run_random_result(card, Scorer.LUCKY)
         if result["chips"]:
-            game.score_chips += 130
-            text, color = game._particle_amount_text(130), GREEN
+            game.score_chips += MAGNITUDES.LUCKY_CHIPS
+            text, color = game._particle_amount_text(
+                MAGNITUDES.LUCKY_CHIPS), GREEN
             if fx is None:
                 game._spawn_card_particle(card, text, color)
             else:
                 game._spawn_score_particle(fx, fy, text, color)
         if result["cash"]:
-            game.card_cash_run_gain += 40
+            game.card_cash_run_gain += MAGNITUDES.LUCKY_CASH
+            cash_text = f"${MAGNITUDES.LUCKY_CASH}"
             if fx is None:
-                game._spawn_card_particle(card, "$40", YELLOW)
+                game._spawn_card_particle(card, cash_text, YELLOW)
             else:
-                game._spawn_score_particle(fx, fy, "$40", YELLOW)
+                game._spawn_score_particle(fx, fy, cash_text, YELLOW)
         return
     else:
         return
@@ -730,7 +811,7 @@ def _fire_block_payoff(game, card, scorer, amount, block, marble=None, air=None,
         _fire_airball(game, card, streak, fx, fy, block=block, amount=amount)
         return
     if scorer == Scorer.POWERLINE:
-        gained = amount * sum(1 for b in game.grid.values() if b.y == block.y)
+        gained = amount * sum(1 for b in game.board_blocks() if b.y == block.y)
         if gained > 0:
             game.score_chips += gained
             _pop(game, card, game._particle_amount_text(gained), GREEN, block, fx, fy)
@@ -749,8 +830,9 @@ def _fire_block_payoff(game, card, scorer, amount, block, marble=None, air=None,
             _pop(game, card, game._particle_amount_text(gained), BLUE, block, fx, fy)
         return
     if scorer == Scorer.CLUSTER:
+        neighbours = {(near.x, near.y) for near in game.board_blocks()}
         adjacent = sum(1 for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
-                       if (block.x + dx, block.y + dy) in game.grid)
+                       if (block.x + dx, block.y + dy) in neighbours)
         gained = amount * adjacent
         if gained > 0:
             game.score_mult += gained
@@ -826,7 +908,7 @@ def _fire_effective(game, card, block, fx=None, fy=None, amount=None):
     """
     if _real_effect_count(block) < 2:
         return
-    factor = amount or 2.0  # +1 xMult at the average
+    factor = amount or Scorer.DEFAULT_AMOUNT.get(Scorer.EFFECTIVE, 0)  # +1 xMult at the average
     text = game._particle_amount_text(game._apply_xmult(factor))
     color = RED
     if fx is None:
@@ -853,7 +935,8 @@ def _fire_summit(game, card, block, fx=None, fy=None, amount=None):
     block (a matching collision hit, a fragile break, the run's first block for
     a Start-condition card, or the run's last block for an End-condition card).
     """
-    gained = (amount or 0.75) * _summit_rows(block)
+    gained = (amount or Scorer.DEFAULT_AMOUNT.get(Scorer.SUMMIT, 0)) \
+        * _summit_rows(block)
     if gained <= 0:
         return
     game.score_mult += gained
@@ -875,7 +958,7 @@ def _fire_airball(game, card, air_streak, fx=None, fy=None, block=None, amount=N
     average). A 0-streak (the marble just touched something else) grants
     nothing and pops no particle.
     """
-    gained = (amount or Scorer.DEFAULT_AMOUNT.get(Scorer.AIRBALL, 8)) \
+    gained = (amount or Scorer.DEFAULT_AMOUNT.get(Scorer.AIRBALL, 0)) \
         * max(0.0, air_streak)
     if gained <= 0:
         return
@@ -989,12 +1072,14 @@ def apply_cards_on_finish(game):
     The named cards whose phase is "end" pay here — Explorer's visited-units
     xMult, Astronaut's black-hole mult, Plane's air-time chips, Skater's
     slippery xMult, Fountain's pipe streaks, Island's groups — because their
-    measures are only final once the marbles have stopped (and, for the xMult ones, because
-    xMult is a run-end calculation: the finish path flushes the whole banked
-    product right after this, see Game._flush_run_xmult). A Blueprint copies the card to its immediate left; a card disabled
-    by the Card cutter or Deal breaker trial is skipped (and can't be copied
-    either). Their popups appear where the run ended (on the finished marble),
-    so they are visible instead of lost at the top-of-screen card area.
+    measures are only final once the marbles have stopped (and, for the xMult
+    ones, because a CARD's xMult is a run-end calculation: the finish path
+    flushes the whole banked product right after this, see
+    Game._flush_run_xmult). A Blueprint copies the card to its immediate left;
+    a card disabled by the Card cutter or Deal breaker trial is skipped (and
+    can't be copied either). Their popups appear where the run ended (on the
+    finished marble), so they are visible instead of lost at the top-of-screen
+    card area.
     """
     fx, fy = run_finish_pos(game)
     for i, card in enumerate(game.cards):
@@ -1043,8 +1128,8 @@ def fullest_column_count(game):
     most blocks in it. The Pillar card grants +1 mult per block there.
     """
     counts = {}
-    for (gx, _) in game.grid:
-        counts[gx] = counts.get(gx, 0) + 1
+    for block in game.board_blocks():
+        counts[block.x] = counts.get(block.x, 0) + 1
     return max(counts.values()) if counts else 0
 
 
@@ -1057,9 +1142,14 @@ def owned_slippery_block_count(game):
     """
     count = 0
     for item in game.toolbox.items:
+        # A block standing on the board is counted below; its item is that same
+        # block and must not be counted twice (several copies of a slippery
+        # block would then pay double their number).
+        if getattr(item, "placed_cell", None) is not None:
+            continue
         if getattr(item, "kind", None) == "block" and item.has_effect(Effect.SLIPPERY):
             count += 1
-    for block in game.grid.values():
+    for block in game.board_blocks():
         if block.has_effect(Effect.SLIPPERY):
             count += 1
     return count

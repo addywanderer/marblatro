@@ -1,0 +1,975 @@
+"""Money and resources: the shelf's rerolls and held cells, the resource points
+the Shreds/Rubble/Ideas/Picky scorers bank, and the rewards those points buy."""
+
+import math
+import random
+from collections import deque
+
+import numpy as np
+import pygame
+
+import achievements
+import cards
+import collection
+import components
+import crt
+import metagame
+import profiles
+import rolling
+from rolling import *
+import save_system
+import sounds
+import ui
+from ui import Popup, ScoreParticle, TrailParticle
+from components import (
+    CARD_SCORERS,
+    COMPONENT_PRICES,
+    DEFAULT_DIFFICULTY,
+    MAGNITUDE_ATAN_LIMIT,
+    MAGNITUDE_MAX_STEPS,
+    MAGNITUDE_SCALE,
+    MAGNITUDE_STEP_DIVISOR,
+    MAGNITUDES,
+    MATCH_GROUPS,
+    PIPE_GROUP_SHAPES,
+    RESOURCE_PACK_FACTOR,
+    RESOURCE_THRESHOLD,
+    Action,
+    Card,
+    Component,
+    Difficulty,
+    Effect,
+    MarbleType,
+    Pack,
+    Rarity,
+    Scorer,
+    Shape,
+    Trial,
+    block_price_for,
+    card_description,
+    card_price_for,
+    card_scorer,
+    effect_component_price,
+    effect_description,
+    effect_magnitude_floor,
+    magnitude_precision,
+    magnitude_step,
+    match_group_card,
+    match_group_card_meta,
+    match_group_label,
+    match_group_trigger,
+    pack_price,
+    paired_shape,
+    points_text,
+    resource_points_for,
+    scorer_component_price,
+    scorer_description,
+    scorer_magnitude_floor,
+    shape_description,
+)
+from config import *
+from blocks import Block
+from items import (
+    CASH_BREAKDOWN,
+    ENERGY_READOUT,
+    ActionItem,
+    BlockItem,
+    CardItem,
+    ItemPack,
+    MarbleItem,
+    ResourceOption,
+    ScorerToken,
+    CashBreakdown,
+    _s,
+    make_card_item,
+    offer_key,
+    resource_point_label,
+)
+from marble import Marble, _configure_marble_type
+from physics import PhysicsEngine
+from shop import Shop
+from toolbox import Toolbox
+
+
+class EconomyMixin:
+    """Money and resources: the shelf's rerolls and held cells, the
+    resource points the scorers bank, and the rewards they buy."""
+
+
+    def _info_target_at(self, pos):
+        """Return (item, source) at a position for the info sidebar, or (None, None).
+
+        The info sidebar is shown for shop items, toolbox items, cards, blocks
+        that are already placed in the marble box, and the shop's "Last run
+        cash gained" readout (which breaks the run's earnings down).
+        """
+        # The DECK overlay owns the hover while it is open: it is the only place
+        # the items that are NOT on the board can be read out (see
+        # Game.deck_item_at / ui.draw_deck_overlay).
+        if self.deck_open():
+            deck_item = self.deck_item_at(pos)
+            if deck_item is not None:
+                return deck_item, "deck"
+        # An OPEN PACK owns the hover as well as the clicks: its options are
+        # what the player is looking at, so the sidebar reads out the option
+        # under the cursor (see _click_pack and ui.draw_pack_overlay).
+        index = self.pack_option_at(pos)
+        if index is not None and index < len(self.open_pack.options):
+            return self.open_pack.options[index], "pack"
+        # The cash readout is not an item, so it is checked first: hovering it
+        # shows where the last run's dollars came from.
+        if ui.last_run_cash_rect(self).collidepoint(pos):
+            return CASH_BREAKDOWN, "cash"
+        # The energy bar is not an item either: hovering it says what the run's
+        # energy is spent on and when it comes back (see ui.draw_energy_bar).
+        if ui.energy_bar_rect(self).collidepoint(pos):
+            return ENERGY_READOUT, "energy"
+        # The marble BOX and its hole are readouts too: hovering a marble says
+        # what it rolls like and what tier deals it (user request: the box is
+        # where the save's marbles live now).
+        box_index = self.marble_at(pos)
+        if box_index is not None and box_index < len(self.marbles_owned):
+            return MarbleItem(self.marbles_owned[box_index]), "tray"
+        if ui.MARBLE_HOLE_RECT.collidepoint(pos) and self.hole_marble is not None:
+            return MarbleItem(self.hole_marble), "tray"
+        item = self.shop.item_at(pos)
+        if item is not None:
+            return item, "shop"
+        # Every owned item stands on the board (see Game.ensure_board_cells), so
+        # one lookup finds a block, a component, a card or an action alike.
+        board_item = self.board_item_at(pos)
+        if getattr(board_item, "is_enemy", False):
+            # Hovering an enemy reads out the enemy (see _describe_item), not an
+            # item the player owns -- it is not one.
+            return board_item, "enemy"
+        if board_item is not None:
+            return board_item, "board"
+        token = self.token_at(pos)
+        if token is not None:
+            return token, "tokens"
+        return None, None
+
+    def _v2_shelf_note(self):
+        """Name any already-upgraded action a fresh shop has just shelved.
+
+        Every action the shop offers is rolled for its version (see
+        random_action_version), so roughly one in a hundred actions arrives
+        already upgraded — a straight saving of ACTION_UPGRADE_COST, and easy to
+        miss among the shop's other tiles. The shelf sells structures, so the
+        actions come inside the action packs on it: a pack's own options are
+        read too, and the tile itself is gold-framed and tagged (see
+        ui.draw_action). This appends the name to the reroll message so a player
+        who does not read the shelves is still told.
+        """
+        upgraded = []
+        for item in self.shop.items:
+            options = getattr(item, "options", None)
+            for option in options if options is not None else [item]:
+                if (getattr(option, "kind", None) == "action"
+                        and getattr(option, "version", 1) >= 2):
+                    upgraded.append(option)
+        if not upgraded:
+            return ""
+        names = ", ".join(self._item_name(i) for i in upgraded)
+        return (f" — {names} already upgraded "
+                f"(a free ${self._inflated(ACTION_UPGRADE_COST)})")
+
+    def _clip_shop_locks(self):
+        """Release hoarded structures past what the player can hoard right now.
+
+        The cap is the Hoard card count, so it falls when a Hoard is sold or
+        cut by the Card cutter; the structure pinned LAST gives way first, so
+        what the player pinned first is what stays hoarded.
+        """
+        cap = self.shop_lock_cap()
+        if len(self.shop.locked) > cap:
+            del self.shop.locked[cap:]
+
+    def _toggle_shop_lock(self, pos):
+        """Hoard: hoard (or release) the structure under the mouse.
+
+        Returns True when the click was this card's business — the structure is
+        now hoarded, or released, or the player is told why it cannot be.
+        Middle-click is this card's alone (user request: right-click BUYS an
+        offer now), so nothing falls through to the board; a middle-click on an
+        EMPTY square simply does nothing. A hoarded structure is the one no card
+        pulls down at random (see Game.is_hoarded / takeable_structures).
+        """
+        item = self.shop.item_at(pos)
+        if item is None:
+            return False
+        self._clip_shop_locks()
+        slot = self.hold_key(item)
+        if slot is None:
+            return False
+        if slot in self.shop.locked:
+            self.shop.locked.remove(slot)
+            self._set_shop_message(
+                f"Released {item.name} — a card may pull it down again")
+            return True
+        cap = self.shop_lock_cap()
+        if cap <= 0:
+            self._set_shop_message(
+                "Hoard pins a structure so no card pulls it down at random — "
+                "you do not own it")
+            return True
+        if len(self.shop.locked) >= cap:
+            self._set_shop_message(
+                f"Hoard is already holding {cap} structure"
+                f"{'' if cap == 1 else 's'} — release one first")
+            return True
+        self.shop.locked.append(slot)
+        self._set_shop_message(
+            f"Hoarding {item.name} ({len(self.shop.locked)}/{cap}) — no card "
+            "will pull it down at random")
+        sounds.play_mech()
+        return True
+
+    def _spawn_reroll_cards(self, count=1, run_granted=False):
+        """Put Reroll cards on the board: what every reroll mechanic hands over.
+
+        User request: "make all reroll mechanics spawn this card on the board
+        when triggered." There is no shop refresh to bank a free reroll for any
+        more (the shelf is the level's own structures and the REFRESH button is
+        gone), so a mechanic that used to grant a reroll grants the card that
+        IS one: it takes a free square like any other action, so the player can
+        aim it at a structure straight away.
+
+        ``run_granted`` marks a card the RUN earned (a Fresh trigger): those are
+        remembered so that retrying or restarting the run deals them back with
+        it (see _take_back_run_rerolls). A card bought with cash (Brainstorm)
+        is the player's whatever happens to the run.
+        """
+        made = []
+        for _ in range(max(0, int(count))):
+            card = ActionItem(Action.REROLL, Action.PRICES[Action.REROLL])
+            self._adopt_action(card)
+            self._discover_action(Action.REROLL)
+            made.append(card)
+        if not made:
+            return made
+        if run_granted:
+            self.reroll_cards_run_gain.extend(made)
+        plural = "" if len(made) == 1 else "s"
+        self._set_shop_message(
+            f"{len(made)} Reroll card{plural} — select one and a structure, "
+            "then press S")
+        sounds.play_coin()
+        return made
+
+    def _take_back_run_rerolls(self):
+        """Undo the Reroll cards a discarded run dealt (see _spawn_reroll_cards).
+
+        A retry or a restart throws the run away, so what its Fresh hits handed
+        over must not outlive it — the same rule the free rerolls it used to
+        bank followed. A card the player has already USED is gone from the
+        board, so only the ones still owned are taken back: spending is never
+        un-spent. A run that was CONTINUE'd clears the ledger without coming
+        here (see _continue_run), so a committed run keeps its cards.
+        """
+        for item in getattr(self, "reroll_cards_run_gain", ()):
+            if not self.owns_item(item):
+                continue
+            if item in self.actions:
+                self.actions.remove(item)
+            self.assigned_toolbox_indexes.pop(item, None)
+            self._forget_item(item)
+        self.reroll_cards_run_gain = []
+
+    def _refresh_shop(self):
+        """Reroll the shelf — the PARKED shop refresh (see draw_shop's note).
+
+        Nothing in the interface calls this any more: a reroll is the REROLL
+        CARD now (see _action_reroll), which Fresh and Brainstorm deal onto the
+        board, and the shelf only ever holds a level's own free structures
+        anyway. It is kept because a save still carries the free_rerolls and
+        reroll_discount it spends, and because a shop REFRESH is still how a
+        test stocks a shelf.
+        """
+        if self.free_rerolls > 0:
+            self.free_rerolls -= 1
+            self.shop.refresh()
+            self._trim_shop_for_trial()
+            left = f" ({self.free_rerolls} left)" if self.free_rerolls else ""
+            self._set_shop_message(f"Free reroll{left}{self._tesseract_reroll_note()}"
+                                   f"{self._v2_shelf_note()}")
+            return
+        cost = self.refresh_cost()
+        if self.cash < cost:
+            self._set_shop_message(f"Need ${cost} to refresh the shop")
+            return
+        self.cash -= cost
+        self.shop.refresh()
+        self._trim_shop_for_trial()
+        self._set_shop_message(f"Refreshed shop (${cost})"
+                               f"{self._tesseract_reroll_note()}"
+                               f"{self._v2_shelf_note()}")
+
+    def refresh_cost(self):
+        """The cash a shelf refresh costs right now.
+
+        The inflation trial inflates it (see _inflated) and a legacy discount
+        (see reroll_discount) scales it, rounded to the nearer dollar and never
+        below $1. Nothing calls this from the interface any more — a reroll is
+        the Reroll card, not a refresh — but a save carries the discount, so
+        the price stays computable.
+        """
+        cost = self._inflated(SHOP_REFRESH_COST) * self.reroll_discount
+        return max(1, int(cost + 0.5))
+
+    def _tesseract_reroll_note(self):
+        """Grow the Tesseract bonus for this reroll; a note for the message.
+
+        Called on every shop refresh (paid or free): while the Tesseract whole
+        card is owned, its permanent xMult bonus grows by
+        TESSERACT_REROLL_XMULT and the reroll message reports the new total so
+        the growth is visible while the player rerolls.
+        """
+        return self._grow_tesseract()
+
+    def _grow_tesseract(self):
+        """One reroll has happened: Tesseract's permanent xMult grows.
+
+        A reroll is the Reroll card now (see _action_reroll), so using one is
+        what a Tesseract counts — the note is appended to the card's message so
+        the growth is visible as it happens. Nothing happens without the card.
+        """
+        if not self._has_card(Card.TESSERACT):
+            return ""
+        self.tesseract_bonus += TESSERACT_REROLL_XMULT
+        return f" — Tesseract x{self.tesseract_bonus:.1f}"
+
+    def _trim_shop_for_trial(self):
+        """Slim pickings: remove two random shop options for this run.
+
+        The shelf deals nothing any more (the level owns the structures and the
+        per-run packs are gone), so there is normally nothing to trim; the rule
+        is kept for a save that still holds offers.
+
+        Called wherever a shop and the run's trial meet: after every shop
+        refresh (so each rerolled shop is two options lighter), when a run
+        advances onto the fresh shop built for it (see _continue_run), when a
+        trial is bought onto the shop already on screen (see
+        _click_trial_display), and once at game start — the game's opening shop
+        is built before that first run's trial is drawn, so an opening Slim
+        pickings run has to shed its options here too (see reset_game). Any
+        other trial (and trials switched off) leaves the shop alone, so all of
+        those places can simply call this.
+        """
+        if self.active_trial != Trial.SLIM_PICKINGS:
+            return
+        # A hoarded offer is left alone, and so is a structure the LEVEL put out:
+        # trimming that one took the run's own structures off the board.
+        free = [item for item in self.shop.items
+                if not self.is_hoarded(item)
+                and not getattr(item, "is_level_structure", False)]
+        if len(free) > 2:
+            for item in random.sample(free, 2):
+                self.shop.items.remove(item)
+
+    def _add_resource_points(self, scorer, amount=1):
+        """Bank resource points for a Shreds/Rubble/Ideas/Picky scorer.
+
+        A trigger banks a FRACTION of a point (1/3 for Shreds, 1/2 for the
+        others at the average magnitude — see components.resource_points_for),
+        because one whole point is what a reward costs. Points earned during a
+        run are held in this run's gain counters. They only move into the
+        permanent bank — and convert into rewards — after a run (see
+        _commit_resource_points); RETRYING a run resets the pending gain and the
+        bank alike (see _retry_run). (Parts banks components separately — they
+        are granted when the run is continued, see _continue_run — and Fresh
+        grants its reroll immediately, so neither is handled here.)
+        """
+        if scorer == Scorer.SHREDS:
+            self.shred_run_gain += amount * self.resource_point_multiplier()
+        elif scorer == Scorer.RUBBLE:
+            self.rubble_run_gain += amount * self.resource_point_multiplier()
+        elif scorer == Scorer.IDEAS:
+            self.idea_run_gain += amount * self.resource_point_multiplier()
+        elif scorer == Scorer.PICKY:
+            self.option_run_gain += amount * self.resource_point_multiplier()
+
+    def _grant_inventory_slots(self, count):
+        """Unlock ``count`` board squares (the Packed scorer's payoff).
+
+        The inventory is the board now (user request: everything the player owns
+        lies on board squares), so "more room" means more board: the squares come
+        off the locked frontier the way a Board Unit does (see
+        _grant_locked_units). What THIS run granted is counted separately, so a
+        retry takes back only the squares the discarded run won (see reset_run /
+        _retry_run), exactly as Fresh's free rerolls work.
+        """
+        granted = self._grant_locked_units(count, announce=False)
+        self.inventory_slots_won += granted
+        self.inventory_slots_run_gain += granted
+        plural = "" if granted == 1 else "s"
+        self._set_shop_message(
+            f"Room for {granted} more item{plural} "
+            f"({len(self.unlocked_cells)} squares unlocked)")
+        sounds.play_coin()
+        return granted
+
+    def resource_point_multiplier(self):
+        """How much a banked resource point is worth right now.
+
+        The product of Mass production's two bonuses: the factor bought for
+        THIS RUN (v1, spent when the run's points are committed) and the
+        permanent one (v2). Neither is applied to anything else — the points
+        are what their scorers bank, multiplied here (see _add_resource_points).
+        """
+        return self.resource_gain_mult * self.resource_gain_bonus
+
+    def _commit_resource_points(self):
+        """Move this run's resource points into the bank and convert them.
+
+        Called after a finished run. The run's points join the permanent bank,
+        then every whole point converts into that scorer's reward (Shreds ->
+        card, Rubble -> block, Ideas -> action, Picky -> shop slot). A trigger
+        banks a fraction of a point, so the leftover below a point stays banked
+        for a future run; if a grant is refused (a full area), its point stays
+        banked too.
+        """
+        self.shred_points += self.shred_run_gain
+        self.shred_run_gain = 0
+        # Mass production's run factor belongs to the run that just finished:
+        # the points it tripled have been folded in above (and the permanent
+        # factor, if any, stays).
+        self.resource_gain_mult = 1.0
+        self.rubble_points += self.rubble_run_gain
+        self.rubble_run_gain = 0
+        self.idea_points += self.idea_run_gain
+        self.idea_run_gain = 0
+        self.option_points += self.option_run_gain
+        self.option_run_gain = 0
+        self._convert_banked_points()
+
+    def _convert_banked_points(self):
+        """Spend every whole banked point on its scorer's reward.
+
+        The one conversion loop, run both when a run's points are committed and
+        when a resource PACK banks points mid-run (see _grant_resource_points),
+        so a pack's points buy exactly what a trigger's points buy. Shreds pay
+        a card, Rubble a block, Ideas an action and Picky a PERMANENT STRUCTURE
+        that every run generates afresh (user request: "make the 'picky' scorer
+        reward a permanent new random structure generated every run instead of a
+        new 'shop slot'"); a refused grant leaves its points banked for next
+        time.
+        """
+        cost = self._resource_cost()
+        while self.shred_points >= cost and self._grant_random_card():
+            self.shred_points -= cost
+        while self.rubble_points >= cost and self._grant_random_block():
+            self.rubble_points -= cost
+        while self.idea_points >= cost and self._grant_random_action():
+            self.idea_points -= cost
+        while self.option_points >= cost:
+            self.option_points -= cost
+            self.bonus_structures += 1
+        # A structure won mid-run joins the run being played as well as every
+        # run after it (see _refresh_bonus_structures).
+        self._refresh_bonus_structures()
+
+    def _grant_resource_points(self, scorer, points):
+        """Bank resource points straight away, and convert what they buy.
+
+        What a resource PACK's option does (see ItemPack): the points go into
+        the PERMANENT bank — not this run's pending gains — and are converted at
+        once, so keeping the option has its effect on the spot rather than at
+        the end of the run. The four banks are the ones the scorers fill (see
+        _add_resource_points), and the conversion is the same loop a finished
+        run uses (see _convert_banked_points).
+        """
+        if scorer == Scorer.SHREDS:
+            self.shred_points += points
+        elif scorer == Scorer.RUBBLE:
+            self.rubble_points += points
+        elif scorer == Scorer.IDEAS:
+            self.idea_points += points
+        elif scorer == Scorer.PICKY:
+            self.option_points += points
+        else:
+            return
+        self._convert_banked_points()
+
+    def _resource_cost(self):
+        """Points needed for one resource conversion, after the Factory card.
+
+        Always ONE point, which is exactly what a trigger banks a fraction of.
+        Factory ("resource conversions halve") needs half a point instead — a
+        real half, since points are fractional now, so a 1/2-point Rubble
+        trigger converts on its own.
+        """
+        if not self._has_card(Card.FACTORY):
+            return RESOURCE_THRESHOLD
+        return RESOURCE_THRESHOLD / 2
+
+    def _grant_random_component(self):
+        """Grant a random shape/effect/scorer component to the toolbox.
+
+        The KIND is drawn flat (a conversion hands over a part, and which of the
+        three it is is the one thing its pool does not tier — the kinds are not
+        items), while the part itself is drawn by its RARITY, exactly as a pack
+        deals one (user request: "make the frequency of everything in the
+        collection change based on its rarity").
+        """
+        kind = random.choice([Component.SHAPE, Component.EFFECT, Component.SCORER])
+        if kind == Component.SHAPE:
+            value = component_choice(Component.SHAPE, Shape.ORDER)
+            item = Component.shape_component(value)
+        elif kind == Component.EFFECT:
+            value = component_choice(Component.EFFECT, Effect.ORDER)
+            item = Component.effect_component(value, magnitude=roll_effect_magnitude(value))
+        else:
+            # Run roles are never handed out as components — the shop sells
+            # them as ready-made Rect blocks, and Parts keeps to that rule.
+            pool = [s for s in Scorer.SHOP_ORDER if s not in (Scorer.START, Scorer.FINISH)]
+            value = component_choice(Component.SCORER, pool)
+            item = Component.scorer_component(value, amount=roll_scorer_amount(value))
+        self.toolbox.add(item)
+        # A conversion hands a part over just as a pack does, so it is revealed
+        # in the collection here too: without this, a part the player only ever
+        # got from Shreds/Rubble/Ideas stayed "???" for good.
+        self._discover_component(kind, value)
+        self._set_shop_message(f"Converted a component: {item.name}")
+        sounds.play_coin()
+        return True
+
+    def _grant_random_card(self):
+        """Grant a random card to the card area (see _draw_random_card_value)."""
+        value = self._draw_random_card_value()
+        if value is None:
+            self._set_shop_message(f"You can only hold {self.max_cards} cards — card withheld")
+            return False
+        self._adopt_card(make_card_item(value))
+        self._discover_owned_card(value)
+        self._set_shop_message(f"Converted a card: {Card.name(value)}")
+        sounds.play_coin()
+        return True
+
+    def _draw_random_card_value(self):
+        """A random card value for a grant, or None when none can be drawn.
+
+        Like the shop's card slots, the draw skips the cards the player already
+        owns (see Shop.owned_cards): a second copy is the Showman card's perk,
+        so without it this hands over a card the player can actually use. If
+        every candidate is somehow owned already, the plain pool is used — a
+        grant is always delivered while the area has a free slot.
+        """
+        if len(self.cards) >= self.max_cards:
+            return None
+        owned = self.shop.owned_cards()
+        pool = [v for v in rolling.prebuilt_card_pool()
+                if v != Card.ERR_404 and v not in owned
+                and len(self.cards) < self._card_capacity_for(v)]
+        if not pool:
+            pool = [v for v in rolling.prebuilt_card_pool()
+                    if v != Card.ERR_404 and len(self.cards) < self._card_capacity_for(v)]
+        if not pool:
+            return None
+        # Drawn by rarity (see Card.RARITIES): the cheap utility cards come up
+        # most and a Legendary is a find, the same rule a card pack follows.
+        return rarity_weighted_choice(pool, Card.rarity)
+
+    def _grant_random_block(self):
+        """Grant a random block (like a shop block) to the toolbox.
+
+        Every part is drawn by its RARITY (see component_choice /
+        effect_sample), so a conversion hands over the same blocks a block pack
+        does.
+        """
+        shape = component_choice(Component.SHAPE, Shape.ORDER)
+        count = random_effect_count()
+        effects = effect_sample(count)
+        scorer = component_choice(Component.SCORER, Scorer.SHOP_ORDER)
+        shape, effects = role_block_parts(scorer, shape, effects)
+        amount = roll_scorer_amount(scorer)
+        amounts = roll_effect_amounts(effects)
+        name = role_block_name(scorer, shape)
+        item = BlockItem(0, 0, shape, Effect.NONE, scorer, amount,
+                         block_price_for(shape, effects, scorer), name,
+                         effects=effects, effect_amounts=amounts)
+        self.toolbox.add(item)
+        self._discover_block(item)
+        self._set_shop_message(f"Converted a block: {name}")
+        sounds.play_coin()
+        return True
+
+    def _grant_random_action(self):
+        """Grant a random action to the action area."""
+        if len(self.actions) >= self.max_actions:
+            self._set_shop_message(f"You can only hold {self.max_actions} actions — action withheld")
+            return False
+        value = rarity_weighted_choice(
+            Action.ORDER, lambda a: Rarity.of_kind("action", a))
+        item = ActionItem(value, Action.PRICES.get(value, 60),
+                          version=rolling.random_action_version(value))
+        self._adopt_action(item)
+        self._discover_action(value)
+        self._set_shop_message(f"Converted an action: {self._item_name(item)}")
+        sounds.play_coin()
+        return True
+
+    def _resource_owned(self, scorer):
+        """True when the player owns the given resource scorer as a component,
+        inside a block (in the toolbox or the marble box), or as the scorer
+        half of an owned card."""
+        for item in self.toolbox.items:
+            if item.kind == Component.SCORER and item.value == scorer:
+                return True
+            if getattr(item, "kind", None) == "block" and item.scorer == scorer:
+                return True
+        if any(block.scorer == scorer for block in self.board_blocks()):
+            return True
+        for card in self.cards:
+            # A match-group card counts when its scorer is the one asked about:
+            # the card pays that scorer, so the player owns it.
+            if card_scorer(card.value) == scorer:
+                return True
+        return False
+
+    def _resource_display(self):
+        """Lines to show under cash: (points_to_next, reward label) for each
+        owned point-banked resource scorer (Shreds/Rubble/Ideas/Picky).
+        Parts banks whole components rather than points — they are granted when
+        the run is continued (see _continue_run) — and Fresh grants its reroll
+        immediately, so neither shows a points line."""
+        lines = []
+        specs = [
+            (Scorer.SHREDS, self.shred_points, self.shred_run_gain, "card"),
+            (Scorer.RUBBLE, self.rubble_points, self.rubble_run_gain, "block"),
+            (Scorer.IDEAS, self.idea_points, self.idea_run_gain, "action"),
+            (Scorer.PICKY, self.option_points, self.option_run_gain,
+             "structure"),
+        ]
+        threshold = self._resource_cost()
+        for scorer, bank, run_gain, label in specs:
+            if self._resource_owned(scorer):
+                # This run's pending points count toward the next conversion
+                # (the reward itself is granted after a run).
+                total = bank + run_gain
+                to_next = threshold - (total % threshold)
+                lines.append((to_next, label))
+        return lines
+
+    def _block_parts(self, block):
+        """The shape, effect(s), and scorer components that make up a block.
+
+        Each piece keeps the magnitude the block was built with (its own rolled
+        strength), so disassembling a block hands back the same goods it was
+        made from rather than a set of average-strength parts.
+        """
+        parts = [Component.shape_component(block.shape),
+                 Component.scorer_component(block.scorer, amount=block.scorer_amount)]
+        for e in block.effects:
+            parts.append(Component.effect_component(
+                e, magnitude=block.effect_magnitude(e)))
+        return parts
+
+    # -----------------------------------------------------------------------
+    # COMMENTED OUT with the conditions (user request: "comment out all the code
+    # for conditions"): splitting a card back into its two halves. A card was a
+    # condition + a scorer, so it could be taken apart for CARD_DISASSEMBLE_COST;
+    # every card is whole and unsplittable now.
+    #
+    # def _disassemble_card(self):
+    #     """Split a selected splittable card back into its halves (for a fee).
+    #
+    #     The card is removed from the card area and its condition + scorer
+    #     components go into the toolbox. Whole cards (ERR 404 / Blueprint /
+    #     Showman) cannot be split.
+    #     """
+    #     item = self.selected_toolbox_item
+    #     if item is None or getattr(item, "kind", None) != "card":
+    #         self._set_shop_message("Select a splittable card to disassemble")
+    #         return
+    #     if item not in self.cards:
+    #         self._set_shop_message("Item is not owned")
+    #         return
+    #     parts = splittable_card_condition_scorer(item.value)
+    #     if parts is None:
+    #         self._set_shop_message("This card cannot be split")
+    #         return
+    #     cost = self._inflated(CARD_DISASSEMBLE_COST)
+    #     if self.cash < cost:
+    #         self._set_shop_message(f"Need ${cost} to disassemble")
+    #         return
+    #     if len(self.toolbox.items) + 2 > self.toolbox.cols * self.toolbox.rows:
+    #         self._set_shop_message("Inventory needs room for the halves")
+    #         return
+    #     condition, scorer = parts
+    #     self.cards.remove(item)
+    #     self.cash -= cost
+    #     self.toolbox.add(Component.condition_component(condition))
+    #     # The scorer half comes back at the magnitude the card carried, so a
+    #     # card and its halves are always worth the same.
+    #     amount = getattr(item, "amount", 0) or Scorer.DEFAULT_AMOUNT.get(scorer, 0)
+    #     self.toolbox.add(Component.scorer_component(scorer, amount=amount))
+    #     self._clear_toolbox_selection()
+    #     self._set_shop_message(f"Disassembled {item.name} (${cost})")
+    #     sounds.play_mech()
+
+    def _disassemble_block(self):
+        """Break the selected block back into its parts (for a fee).
+
+        Works on a toolbox block or a block placed in the marble box, and on the
+        LEVEL's enemies too (user request: "the player should be able to select
+        enemies just like normal blocks and disassemble them or move them at
+        will"). It is reached by the **F** key (see Game.handle_events) and by S
+        when no parts are assigned to the next block. An enemy's parts include
+        the enemy SCORER, which is what lets the player put it back together — and
+        since a level is only cleared
+        by a marble's blow (user request: "you can only win if the enemy is
+        destroyed, not if it is disassembled. this can only happen when a marble
+        deals damage to it"), the level still OWES that kill: the plan entry is
+        marked settled so no layout pass deals it again, and the debt only shrinks
+        when the rebuilt enemy is destroyed (see Game.spent_enemies /
+        enemies_owed).
+        """
+        item = self.selected_toolbox_item
+        if item is None or not isinstance(item, (Block, BlockItem)):
+            self._set_shop_message("Select a block to disassemble")
+            return
+        if self.is_shop_offer(item):
+            # An offer is not the player's block: taking it apart would turn the
+            # shelf's stock into the player's components for a fee (see
+            # _buy_shop_item).
+            self._set_shop_message(
+                f"{self._item_name(item)} is not yours yet — right-click to buy it")
+            return
+        cost = self._inflated(DISASSEMBLE_COST)
+        if self.cash < cost:
+            self._set_shop_message(f"Need ${cost} to disassemble")
+            return
+        parts = self._block_parts(item)
+        in_toolbox = item in self.toolbox.items
+        is_enemy = self.is_enemy_item(item)
+        # Remove the block (from the grid if it was placed, else the toolbox).
+        if isinstance(item, Block):
+            self.grid.pop((item.x, item.y), None)
+            if item.scorer == Scorer.START:
+                self.marbles = [m for m in self.marbles if getattr(m, "start_block", None) is not item]
+            if is_enemy:
+                # The entry this enemy stood for is settled: the parts in the
+                # player's hands are the only way it comes back. It is settled as
+                # STRIPPED rather than merely defeated, so resetting the run does
+                # not deal the foe again behind the parts it just handed over (see
+                # Game._restore_enemy_cast).
+                index = getattr(item, "plan_index", None)
+                if index is not None:
+                    self.spent_enemies.add(index)
+                    self.stripped_enemies.add(index)
+            # The block is parts now, so the item it was built from is gone too
+            # (see _release_block_item) — a block and its item are one existence.
+            self._release_block_item(item)
+        elif in_toolbox:
+            self.toolbox.remove(item)
+        self.cash -= cost
+        for part in parts:
+            self.toolbox.add(part)
+        name = self._item_name(item)
+        # A pairing block can't exist without its partner: disassembling one also
+        # deletes the matching portal / the other half of its key/lock pair.
+        self._delete_pairing_partners(item)
+        # The block is parts now, so its own switch goes off; every other item
+        # keeps the state the player left it in.
+        self._forget_item(item)
+        if is_enemy:
+            owed = self.enemies_owed()
+            self._set_shop_message(
+                f"Disassembled {name} (${cost}) — it must be rebuilt and "
+                f"destroyed: {owed} foe{'' if owed == 1 else 's'} still owed")
+        else:
+            self._set_shop_message(f"Disassembled {name} (${cost})")
+        sounds.play_mech()
+
+    def _discard_item(self, item):
+        """Throw an item away for good: it leaves the player's ownership (Wasteful).
+
+        The same doors selling uses, without the money (see _sell_selected_item):
+        a placed block comes off the board and takes the inventory item it was
+        built from with it, a card leaves the card area, an action the action
+        area and everything else the toolbox — and a Portal or Key/Lock block
+        takes its partner with it, because neither half can exist alone.
+
+        Returns True when the item is gone.
+        """
+        if item is None:
+            return False
+        if self.is_enemy_item(item):
+            # The level's enemies are not the player's items, so nothing that
+            # throws an item away may touch one (user request: "they cannot be
+            # destroyed by cards that can destroy the player's own items").
+            return False
+        if isinstance(item, Block):
+            block = self.grid.pop((item.x, item.y), item)
+            self._forget_item(block)
+            self._release_block_item(block)
+            self._count_discard()
+            return True
+        kind = getattr(item, "kind", None)
+        if kind == "card" and item in self.cards:
+            self.cards.remove(item)
+        elif kind == "action" and item in self.actions:
+            self.actions.remove(item)
+        elif self.toolbox.contains(item):
+            self.toolbox.remove(item)
+            if kind == "block":
+                # A pairing block cannot exist without its partner.
+                self._delete_pairing_partners(item)
+        elif item in self.shop.items:
+            # A free structure the shelf is showing: nothing was paid for it.
+            self.shop.items.remove(item)
+        else:
+            return False
+        self.assigned_toolbox_indexes.pop(item, None)
+        self._forget_item(item)
+        self._count_discard()
+        return True
+
+    def _count_discard(self):
+        """Note one item thrown away this run.
+
+        Every discard goes through _discard_item, so this is the one place the
+        run's count moves: Wasteful throwing its pair, a Lantern burning itself
+        out (see Game._action_lantern), a golem folding one item into another.
+        The Trash Can whole card pays for what this counts.
+        """
+        self.discarded_items_run = getattr(self, "discarded_items_run", 0) + 1
+
+    def _delete_pairing_partners(self, item):
+        """Delete the blocks that pair with a removed block.
+
+        A Portal block and a Key/Lock block are useless without their other
+        half, so removing one block (by disassembling it, selling it, or
+        selling it with an action) removes its partner too — the block sharing
+        its portal or key number, in the toolbox or on the grid.
+        """
+        if item.has_effect(Effect.PORTAL) and getattr(item, "portal_number", 0):
+            self._delete_paired_portal(item.portal_number)
+        if getattr(item, "key_number", 0):
+            self._delete_paired_key(item.key_number)
+
+    def _delete_paired_key(self, number):
+        """Delete every Key/Lock block paired with the given key number.
+
+        A Key and its Lock always come as a pair (two blocks with the same key
+        number). Removing one half deletes the other so a lone, unusable half
+        never lingers. Recognition can leave MORE than two blocks sharing a
+        number (two keys for one door), so every block that shares it goes —
+        removing only the first would leave a half with nothing to pair with
+        (user report: glitches with several copies of one item).
+
+        The paired blocks live either in the toolbox or, if placed, on the grid.
+        """
+        if not number:
+            return
+        # Every owned item is a candidate, not just the ones the panel shows:
+        # the inventory is unbounded (see Toolbox), so the partner may be
+        # stashed — or placed, in which case its item is still in the inventory
+        # and removing it takes the block with it (see _drop_placed_copy).
+        for item in list(self.toolbox.every_item()):
+            if getattr(item, "key_number", 0) == number:
+                self.toolbox.remove(item)
+                self.assigned_toolbox_indexes.pop(item, None)
+                # The partner is gone, so its switch goes off with it: a
+                # selection that outlived the item would be a ghost the player
+                # could still act on (see _forget_item).
+                self._forget_item(item)
+        for key, block in list(self.grid.items()):
+            if getattr(block, "is_level_prop", False):
+                continue
+            if getattr(block, "key_number", 0) == number:
+                self.grid.pop(key, None)
+                if block.scorer == Scorer.START:
+                    self.marbles = [m for m in self.marbles
+                                    if getattr(m, "start_block", None) is not block]
+                self._forget_item(block)
+                self._release_block_item(block)
+
+    def _delete_paired_portal(self, number):
+        """Delete every portal block paired with the given pairing number.
+
+        Portals come in pairs (two blocks with the same number). Removing one
+        portal (via disassembly) deletes the rest so a lone, unusable portal
+        never lingers — every block sharing the number, because Recognition can
+        leave more than two of them (see _delete_paired_key). The paired blocks
+        live either in the toolbox or, if placed, on the grid.
+        """
+        if not number:
+            return
+        # The whole inventory, not just the panel: the partner may be stashed,
+        # or placed (its item is still owned — see _place_block_at).
+        for item in list(self.toolbox.every_item()):
+            if getattr(item, "portal_number", 0) == number:
+                self.toolbox.remove(item)
+                self.assigned_toolbox_indexes.pop(item, None)
+                # Its partner is gone, so the item's switch goes off with it.
+                self._forget_item(item)
+        for key, block in list(self.grid.items()):
+            if getattr(block, "is_level_prop", False):
+                continue
+            if getattr(block, "portal_number", 0) == number:
+                self.grid.pop(key, None)
+                if block.scorer == Scorer.START:
+                    self.marbles = [m for m in self.marbles if getattr(m, "start_block", None) is not block]
+                self._forget_item(block)
+                self._release_block_item(block)
+
+    def _sell_selected_item(self):
+        """Sell the selected item (block, component, card, or action) for half its price."""
+        # A selected action is sold first (actions are selected independently).
+        if self.selected_action is not None:
+            self._sell_selected_action()
+            return
+        item = self.selected_toolbox_item
+        if item is None:
+            return
+        # A spare Start/Finish block is a normal good; the LAST one is not (see
+        # _unsellable). Neither is one of the LEVEL's enemies: it can be taken
+        # apart (F) but never sold, because a sale would leave the level owing a
+        # kill the player no longer has the parts to settle.
+        if self._unsellable(item):
+            if self.is_enemy_item(item):
+                self._set_shop_message(
+                    f"{self._item_name(item)} is one of the level's — "
+                    f"F takes it apart")
+            else:
+                self._set_shop_message("Your last Start or Finish block can't be sold")
+            return
+        # A card sells for a fraction of its original price. Cards live in the
+        # card area (not the toolbox), so they are handled separately here.
+        if getattr(item, "kind", None) == "card":
+            if item not in self.cards:
+                self._set_shop_message("Item is not owned")
+                return
+            sell_price = self._sell_price(item)
+            self.cards.remove(item)
+            self.cash += sell_price
+            self._forget_item(item)
+            self._set_shop_message(self._card_sold_message(
+                item, f"Sold {item.name} for ${sell_price}"))
+            return
+        if item not in self.toolbox.items:
+            self._set_shop_message("Item is not in the inventory")
+            return
+        # Resale value includes any cash paid to raise the trigger limit.
+        sell_price = self._sell_price(item) + getattr(item, "trigger_paid", 0)
+        self.toolbox.remove(item)
+        # COMMENTED OUT with the conditions: selling an assigned condition or
+        # scorer used to cancel the pending card build.
+        #
+        # if item is self.card_condition or item is self.card_scorer:
+        #     self.card_condition = None
+        #     self.card_scorer = None
+        #     self.card_builder_indexes.clear()
+        # If the sold component was assigned to the next block, unassign it:
+        # the cell it was tracked by is stale once the piece is gone.
+        self.assigned_toolbox_indexes.pop(item, None)
+        # A pairing block can't exist without its partner: selling one also
+        # deletes the matching portal / the other half of its key/lock pair.
+        if getattr(item, "kind", None) == "block":
+            self._delete_pairing_partners(item)
+        self.cash += sell_price
+        # The sold item is gone, so its switch goes off — and only its own.
+        self._forget_item(item)
+        self._set_shop_message(f"Sold {item.name} for ${sell_price}")

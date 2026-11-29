@@ -93,7 +93,8 @@ class NewTrialTests(GameTestCase):
         # Every compass direction but down (the default gravity already pulls
         # that way, so "randomised" would mean nothing there).
         self.assertNotIn((0.0, 1.0), main.VERTIGO_DIRECTIONS)
-        self.assertGreater(len(main.VERTIGO_DIRECTIONS), 3)
+        self.assertEqual(set(main.VERTIGO_DIRECTIONS),
+                         {(0.0, -1.0), (-1.0, 0.0), (1.0, 0.0)})
         marble = self._run_under(main.Trial.VERTIGO)
         self.assertEqual(self.game.trial_gravity_dir, main.VERTIGO_DIRECTIONS[0])
         self.assertEqual(marble.base_gravity_dir, main.VERTIGO_DIRECTIONS[0])
@@ -163,7 +164,7 @@ class NewTrialTests(GameTestCase):
 
     def test_deal_breaker_trial_gags_the_board_until_a_card_is_sold(self):
         marble = self._run_under(main.Trial.DEAL_BREAKER)
-        self.assertFalse(self.game.deal_breaker_released)
+        self.assertFalse(self.game.card_sold)
         self.assertTrue(self.game._deal_breaker_gags())
         # Nothing the board does pays out while it is gagged, but the block's
         # trigger is still spent (exactly like a Watch-gated block).
@@ -173,79 +174,92 @@ class NewTrialTests(GameTestCase):
         self.game._handle_block_contacts([spent])
         self.assertEqual(self.game.score_chips, 0)
         self.assertEqual(spent.triggers_left, 0)
-        # Selling a card releases the board for the rest of the run, and the
-        # sale says so.
+        # Selling a card frees the board for the rest of the GAME, and the sale
+        # says so.
         card = main.CardItem(main.Card.COUPON, 40)
         self.game.cards.append(card)
         self.game.selected_toolbox_item = card
         self.game._sell_selected_item()
-        self.assertTrue(self.game.deal_breaker_released)
+        self.assertTrue(self.game.card_sold)
         self.assertFalse(self.game._deal_breaker_gags())
         self.assertIn("Deal breaker", self.game.shop_message)
         paid = main.Block(6, 5, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
         marble.collisions_this_tick = [paid]
         self.game._handle_block_contacts([paid])
         self.assertEqual(self.game.score_chips, 10)
-        # Re-applying the SAME trial arms nothing: a run start, a restart or a
-        # retry must not charge the player a second card for a gag they already
-        # paid off (see _apply_trial).
+        # A new run (a restart, a retry, or the next run's start) applies the
+        # trial again, but the sale is the player's for the rest of the game, so
+        # the board is NOT gagged a second time.
         self.game._apply_trial()
-        self.assertTrue(self.game.deal_breaker_released)
+        self.assertTrue(self.game.card_sold)
         self.assertFalse(self.game._deal_breaker_gags())
-        # A NEW run draws its own trial, and the gag arrives armed with it (see
-        # _choose_trial).
-        with mock.patch("main.random.choice",
-                        return_value=main.Trial.DEAL_BREAKER):
-            self.game._choose_trial(self.game.run_number + 1)
-        self.assertFalse(self.game.deal_breaker_released)
-        self.assertTrue(self.game._deal_breaker_gags())
 
-    def test_deal_breaker_is_paid_off_while_building(self):
-        # The trial is announced BEFORE the run, so the natural way to pay it
-        # off is while building — and when the card area is empty that means
-        # BUYING a card to sell it. The sale has to hold for the run that
-        # follows: re-arming the gag at the run's start charged the player that
-        # card and disabled the board anyway (the reported bug).
-        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+    def test_a_sale_outside_the_trial_still_frees_the_board_for_later_runs(self):
+        # The sale is recorded whatever the trial is (it is a fact about the
+        # player, and only the trial's GAG reads it), so selling a card in an
+        # ordinary run beats every later Deal breaker run.
         self.game.trials_enabled = True
-        self.game.current_trial = main.Trial.DEAL_BREAKER
-        self.game.cash = 1000
-        card = main.CardItem(main.Card.COUPON, 40, col=1,
-                             row=main.SHOP_ITEM_ROW)
-        self.game.shop.items = [card]
-
-        self.game._buy_shop_item(card)
+        self.game.current_trial = None
+        self.game._apply_trial()
+        self.assertFalse(self.game._deal_breaker_gags())
+        card = main.CardItem(main.Card.COUPON, 40)
+        self.game.cards.append(card)
         self.game.selected_toolbox_item = card
         self.game._sell_selected_item()
-
-        self.assertNotIn(card, self.game.cards)          # bought, then sold
-        self.assertTrue(self.game.deal_breaker_released)
-
-        self.game.reset_run(True)                        # the run starts
-
+        self.assertTrue(self.game.card_sold)
+        # No "paid off" note: the trial is not in play, so there is nothing to
+        # pay off yet.
+        self.assertNotIn("Deal breaker", self.game.shop_message)
+        self._run_under(main.Trial.DEAL_BREAKER)
         self.assertFalse(self.game._deal_breaker_gags())
-        self.game.score_chips = 0
-        paid = main.Block(5, 5, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
-        self.game.marbles[0].collisions_this_tick = [paid]
-        self.game._handle_block_contacts([paid])
-        self.assertEqual(self.game.score_chips, 10)
 
-    def test_a_bought_trial_arms_deal_breakers_gag(self):
-        # A trial bought onto the run is one the player has not paid for, so its
-        # gag arrives armed (see _click_trial_display) even though an earlier
-        # trial's gag was paid off.
+    def test_the_release_rides_through_a_continue_and_a_retry(self):
+        # The two paths that rebuild a run's trial state are CONTINUE (the
+        # next run applies its own trial) and RETRY (the finished run is
+        # undone), and neither can take the sale away: it is the player's for
+        # the rest of the game.
+        marble = self._run_under(main.Trial.DEAL_BREAKER)
+        card = main.CardItem(main.Card.COUPON, 40)
+        self.game.cards.append(card)
+        self.game.selected_toolbox_item = card
+        self.game._sell_selected_item()
+        self.assertFalse(self.game._deal_breaker_gags())
+        self.game.run_complete = True
+        self.game.awaiting_after_run = True
+        self.game.run_results.append(True)
+        self.game.runs_cleared = 1
+        self.game.last_run_cash_gained = 0
+        with mock.patch("main.random.random", return_value=0.9):
+            self.game._continue_run()
+        self.assertTrue(self.game.card_sold)
+        # The next run drew its own trial (see _choose_trial), so pin Deal
+        # breaker back on and apply it the way a run start does: still free.
         self.game.trials_enabled = True
-        self.game.current_trial = main.Trial.CRUMBLING
-        self.game.cash = 1000
-        self.game.deal_breaker_released = True
-        with mock.patch.object(self.game, "_trial_half_at", return_value="left"), \
-                mock.patch.object(self.game, "_random_other_trial",
-                                  return_value=main.Trial.DEAL_BREAKER):
-            self.assertTrue(self.game._click_trial_display((0, 0)))
-
-        self.assertEqual(self.game.current_trial, main.Trial.DEAL_BREAKER)
-        self.assertFalse(self.game.deal_breaker_released)
+        self.game.current_trial = main.Trial.DEAL_BREAKER
+        with mock.patch("main.random.randrange", return_value=0):
+            self.game._apply_trial()
+        self.assertFalse(self.game._deal_breaker_gags())
+        self.game.run_complete = True
+        self.game.awaiting_after_run = True
+        with mock.patch("main.random.random", return_value=0.9):
+            self.game._retry_run()
+        self.assertTrue(self.game.card_sold)
+        self.assertFalse(self.game._deal_breaker_gags())
+        # ...and the gag itself is untouched by either path.
+        self.game.card_sold = False
         self.assertTrue(self.game._deal_breaker_gags())
+        self.assertIsNotNone(marble)
+
+    def test_a_game_that_never_sold_a_card_is_gagged_by_every_deal_breaker_run(
+            self):
+        # The other half of the rule: while the record says no card was ever
+        # sold, applying the trial gags the board every time.
+        self.game.trials_enabled = True
+        self.game.current_trial = main.Trial.DEAL_BREAKER
+        for _ in range(3):
+            self.game._apply_trial()
+            self.assertFalse(self.game.card_sold)
+            self.assertTrue(self.game._deal_breaker_gags())
 
 
 class TrialsTests(GameTestCase):
@@ -256,13 +270,13 @@ class TrialsTests(GameTestCase):
         # A game over in defeat awards dice = (run number - 3)^2. A defeat on
         # run 4 (the 3rd loss) gives (4 - 3)^2 = 1 die.
         self.assertEqual(metagame.dice(), 0)
-        self._complete_run(1000000, required=1)
+        self._complete_run(1000000)
         self.game._continue_run()
-        self._complete_run(100, required=1000)
+        self._complete_run(100, cleared=False)
         self.game._continue_run()
-        self._complete_run(100, required=1000)
+        self._complete_run(100, cleared=False)
         self.game._continue_run()
-        self._complete_run(100, required=1000)
+        self._complete_run(100, cleared=False)
         self.game._continue_run()
         self.assertTrue(self.game.game_over)
         self.assertEqual(metagame.dice(), (4 - 3) ** 2)
@@ -273,7 +287,7 @@ class TrialsTests(GameTestCase):
         # Winning all 24 runs ends in a perfect win; no dice are awarded.
         self.assertEqual(metagame.dice(), 0)
         for _ in range(main.TOTAL_RUNS):
-            self._complete_run(1000000, required=1)
+            self._complete_run(1000000)
             self.game._continue_run()
         self.assertTrue(self.game.game_over)
         self.assertTrue(self.game.game_won)
@@ -328,9 +342,27 @@ class TrialsTests(GameTestCase):
         self.assertIn(main.Trial.ELEPHANT, main.Trial.ORDER)
         self.assertIn(main.Trial.SKY_HIGH, main.Trial.ORDER)
         self.assertIn(main.Trial.SINGULARITY, main.Trial.ORDER)
-        # The reworked Deal breaker is a board gag; its description says so.
+        # The reworked Deal breaker is a board gag; its description says so,
+        # and that one sale frees the board for good.
         self.assertEqual(main.Trial.description(main.Trial.DEAL_BREAKER),
-                         "Blocks never score until you sell a card.")
+                         "Blocks never score until you sell a card — one sale "
+                         "is enough.")
+        # The two time trials state the rule the score factors follow: the time
+        # exponent peaks at the ideal time and is penalized past it.
+        self.assertEqual(main.Trial.description(main.Trial.SPEEDRUN),
+                         "Time exponent is penalized after half the normal time.")
+        self.assertEqual(main.Trial.description(main.Trial.LONG_RUN),
+                         "Time exponent is penalized after double the normal time.")
+        # The description still fits the trial display's two lines (see
+        # ui.draw_trial_display, which wraps it into the box and drops any line
+        # that will not fit).
+        box = main.TRIAL_BOX_RECT
+        desc = main.Trial.description(main.Trial.DEAL_BREAKER)
+        lines = self.game._wrap_text(desc, self.game.tiny_font, box.width - 16)
+        self.assertEqual(len(lines), 2)
+        self.assertLessEqual(
+            len(lines) * (self.game.tiny_font.get_height() + 2),
+            box.height - 31)
 
 
     def test_every_trial_has_its_own_tile_of_shapes_and_colours(self):
@@ -603,62 +635,15 @@ class TrialsTests(GameTestCase):
                         self.assertIsNone(trial, f"run {run + 1} is trial-free")
 
 
-    def test_slim_pickings_trims_the_shop_of_the_games_first_run(self):
-        # The game's opening run draws its trial as the Game is built, and the
-        # shop is built BEFORE that draw: an opening Slim pickings run has to
-        # shed its two options after the fact (see reset_game), or the very
-        # first trial of a game would do nothing at all.
-        full = len(self.game.shop.items)  # the setUp game's untrimmed shop
-        self.game.trials_enabled = True
-        with mock.patch("main.random.choice",
-                        side_effect=lambda seq: (main.Trial.SLIM_PICKINGS
-                                                 if seq is main.Trial.ORDER
-                                                 else seq[0])):
-            self.game.reset_game()
-        self.assertEqual(self.game.current_trial, main.Trial.SLIM_PICKINGS)
-        self.assertEqual(len(self.game.shop.items), full - 2)
-
-
     def test_any_other_trial_leaves_the_games_first_shop_full(self):
         full = len(self.game.shop.items)
         self.game.trials_enabled = True
-        with mock.patch("main.random.choice",
-                        side_effect=lambda seq: (main.Trial.HANDS_TIED
-                                                 if seq is main.Trial.ORDER
-                                                 else seq[0])):
+        # The trial is drawn through Game._roll_trial (see it for the rarity
+        # weighting), so forcing one means replacing that roll.
+        with mock.patch.object(main.Game, "_roll_trial",
+                               return_value=main.Trial.HANDS_TIED):
             self.game.reset_game()
         self.assertEqual(self.game.current_trial, main.Trial.HANDS_TIED)
-        self.assertEqual(len(self.game.shop.items), full)
-
-
-    def test_buying_slim_pickings_trims_the_shop_on_screen(self):
-        # The trial display's left half buys a different trial onto the shop
-        # the player is already looking at, so landing on Slim pickings must
-        # bite THAT shop rather than wait for the next reroll.
-        self.game.trials_enabled = True
-        self.game.current_trial = main.Trial.HANDS_TIED
-        self.game.cash = 1000
-        full = len(self.game.shop.items)
-        left = (main.TRIAL_BOX_RECT.left + 5, main.TRIAL_BOX_RECT.centery)
-        with mock.patch.object(main.Game, "_random_other_trial",
-                               return_value=main.Trial.SLIM_PICKINGS):
-            self.assertTrue(self.game._click_trial_display(left))
-        self.assertEqual(self.game.cash, 1000 - main.TRIAL_CHANGE_COST)
-        self.assertEqual(len(self.game.shop.items), full - 2)
-
-
-    def test_a_slim_run_rerolls_the_shop_two_options_short(self):
-        # Every shop a Slim pickings run rerolls into is two options lighter,
-        # and nothing is trimmed at all while the trial system is switched off.
-        self.game.trials_enabled = True
-        self.game.current_trial = main.Trial.SLIM_PICKINGS
-        self.game.cash = 1000
-        full = len(self.game.shop.items)
-        self.game._refresh_shop()
-        self.assertEqual(len(self.game.shop.items), full - 2)
-        self.game.trials_enabled = False
-        self.game.shop.refresh()
-        self.game._trim_shop_for_trial()
         self.assertEqual(len(self.game.shop.items), full)
 
 
@@ -793,37 +778,46 @@ class TrialsTests(GameTestCase):
 
 
     def test_speedrun_trial_halves_ideal_time(self):
-        # With Speedrun the time factor peaks at half the ideal time, so a run
-        # that takes TIME_IDEAL/2 scores the full time contribution while one
-        # taking the normal ideal time scores much less.
+        # With Speedrun the full-credit window is only half as long, so a run
+        # at the normal ideal time pays for its length where a normal run would
+        # still be at full credit.
+        self.game.run_time = main.TIME_IDEAL
+        normal, _, _, _ = self.game._score_factors()
+        self.assertEqual(normal, 1.0)
         self.game.trials_enabled = True
         self.game.current_trial = main.Trial.SPEEDRUN
+        off_peak, _, _, _ = self.game._score_factors()
+        self.assertLess(off_peak, normal)
+        # Half the ideal time is still full credit.
         self.game.run_time = main.TIME_IDEAL / 2
         peak, _, _, _ = self.game._score_factors()
-        self.game.run_time = main.TIME_IDEAL * 2  # well off the halved ideal
-        off_peak, _, _, _ = self.game._score_factors()
-        self.assertGreater(peak, 0.9)
+        self.assertEqual(peak, 1.0)
         self.assertGreater(peak, off_peak)
-        self.assertLess(off_peak, 0.5)
 
 
     def test_trial_change_never_offers_the_trial_already_running(self):
-        # The reroll passes only OTHER trials to random.choice, so the bought
-        # trial is always a different one.
+        # The reroll hands only OTHER trials to the draw (see
+        # Game._random_other_trial), so the bought trial is always a different
+        # one — and the draw is weighted by tier, like every other pool.
         self.game.trials_enabled = True
         self.game.cash = 100000
         seen = {}
 
-        def pick(sequence):
-            seen["candidates"] = list(sequence)
-            return sequence[0]
+        def pick(entries, weights=None, k=1):
+            seen["candidates"] = list(entries)
+            seen["weights"] = list(weights or [])
+            return [entries[0]]
 
         self.game.current_trial = main.Trial.DEAD_ZONE
-        with mock.patch("main.random.choice", side_effect=pick):
+        with mock.patch("main.random.choices", side_effect=pick):
             self.game._click_trial_display(
                 (main.TRIAL_BOX_RECT.left + 5, main.TRIAL_BOX_RECT.centery))
         self.assertNotIn(main.Trial.DEAD_ZONE, seen["candidates"])
         self.assertEqual(len(seen["candidates"]), len(main.Trial.ORDER) - 1)
+        self.assertEqual(
+            seen["weights"],
+            [main.Rarity.weight(main.Trial.rarity(value))
+             for value in seen["candidates"]])
         self.assertNotEqual(self.game.current_trial, main.Trial.DEAD_ZONE)
 
 
@@ -888,13 +882,13 @@ class TrialsTests(GameTestCase):
         # boss run — so nothing about it is special except that it is last.
         for run in range(main.TOTAL_RUNS - 1):
             if run == 5:
-                self._complete_run(100, required=1000)  # 1 prior loss
+                self._complete_run(100, cleared=False)  # 1 prior loss
             else:
-                self._complete_run(1000000, required=1)
+                self._complete_run(1000000)
             self.game._continue_run()
         self.assertFalse(self.game.game_over)
 
-        self._complete_run(100, required=1000)  # fail the 24th (last) run
+        self._complete_run(100, cleared=False)  # fail the 24th (last) run
         self.game._continue_run()
 
         self.assertTrue(self.game.game_over)
@@ -929,13 +923,10 @@ class TrialsTests(GameTestCase):
         # Reaching the last run draws a trial from the ordinary pool, exactly
         # as every other run does (the draw is pinned here so it is checkable),
         # and that run's trial display is live like any other run's.
-        def fake_choice(sequence):
-            return (main.Trial.SKY_HIGH if sequence == main.Trial.ORDER
-                    else sequence[0])
-
-        with mock.patch("main.random.choice", side_effect=fake_choice):
+        with mock.patch.object(main.Game, "_roll_trial",
+                               return_value=main.Trial.SKY_HIGH):
             for _ in range(main.TOTAL_RUNS - 1):
-                self._complete_run(1000000, required=1)
+                self._complete_run(1000000)
                 self.game._continue_run()
         self.assertEqual(self.game.run_number, main.TOTAL_RUNS - 1)
         self.assertEqual(self.game.current_trial, main.Trial.SKY_HIGH)
@@ -1009,7 +1000,7 @@ class TrialsTests(GameTestCase):
 
         # Advancing to the next run hands the target back to the schedule: the
         # forced target belonged to the run it was used on.
-        self._complete_run(1, required=0)
+        self._complete_run(1)
         self.game._continue_run()
         self.assertFalse(self.game.target_forced)
         self.assertGreater(self.game.required_score, 0)
@@ -1021,7 +1012,7 @@ class TrialsTests(GameTestCase):
         # leave anything behind any more).
         self.game.trials_enabled = True
         for _ in range(main.TOTAL_RUNS):
-            self._complete_run(1000000, required=1)
+            self._complete_run(1000000)
             self.game.continue_past_game_over = True  # the player keeps playing
             self.game._continue_run()
 
@@ -1034,11 +1025,11 @@ class TrialsTests(GameTestCase):
         # The two halves of the trial display work again once the boss run is
         # behind the player.
         for _ in range(main.TOTAL_RUNS - 1):
-            self._complete_run(1000000, required=1)
+            self._complete_run(1000000)
             self.game._continue_run()
         self.game.trials_enabled = True
         self.game.continue_past_game_over = True
-        self._complete_run(1000000, required=1)
+        self._complete_run(1000000)
         self.game._continue_run()
         self.assertTrue(self.game.trial_options_available())
 
@@ -1074,7 +1065,7 @@ class TrialsTests(GameTestCase):
                                before + main.SINGULARITY_MASS_GROWTH, places=2)
 
         # The next run plays a different trial, so nothing grows any more.
-        self._complete_run(1000000, required=1)
+        self._complete_run(1000000)
         self.game._continue_run()
         self.game.current_trial = main.Trial.DEAD_ZONE
         self.game._apply_trial()
@@ -1119,7 +1110,10 @@ class TrialsTests(GameTestCase):
                 self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
                 self.assertTrue(self.game.reset_run())
                 self.game.marbles[0].finished = True
-                self.game.required_score = 1
+                # A level clears once its enemies are down and the marble is
+                # home (see components.LEVELS).
+                for enemy in self.game.live_enemies():
+                    self.game._defeat_enemy(enemy)
                 self.game.score_chips = 1
                 self.game.score_mult = 1
                 self.game._handle_block_contacts([])
@@ -1162,6 +1156,106 @@ class TrialsTests(GameTestCase):
         main.ui.draw_run_dots(self.game)
         self.assertEqual(self.game.screen.get_at((cx, cy))[:3], main.RED)
         self.assertEqual(self.game.screen.get_at((nx, ny))[:3], main.RED)
+
+
+class TrialRarityTests(GameTestCase):
+    """Every trial has a tier, and the tier is how often the trial is drawn.
+
+    User request: "give each trial a rarity. make the frequency of everything in
+    the collection change based on its rarity, including in the shop, in the same
+    way that rarity affects frequency in packs today."
+    """
+
+    def _tier_shares(self, trials, draws):
+        """The share of ``draws`` each TIER got, from a list of drawn trials."""
+        counts = {}
+        for value in trials:
+            tier = main.Trial.rarity(value)
+            counts[tier] = counts.get(tier, 0) + 1
+        return {tier: count / draws for tier, count in counts.items()}
+
+    def test_every_trial_has_a_tier(self):
+        self.assertEqual(sorted(main.TRIAL_RARITIES), sorted(main.Trial.ORDER))
+        for value in main.Trial.ORDER:
+            with self.subTest(trial=main.Trial.name(value)):
+                tier = main.Trial.rarity(value)
+                self.assertIn(tier, main.Rarity.ORDER)
+                self.assertEqual(main.Rarity.of_kind("trial", value), tier)
+
+    def test_the_trials_spread_across_the_whole_ladder(self):
+        # A tier nothing sits in would mean a whole frequency band the trial
+        # draw never uses.
+        self.assertEqual({main.Trial.rarity(value) for value in main.Trial.ORDER},
+                         set(main.Rarity.ORDER))
+
+    def test_the_crippling_trials_are_the_rare_ones(self):
+        # The tier follows what the trial COSTS the player (see
+        # components.TRIAL_RARITIES): the two that double the target or set the
+        # marble growing are the rarest, and the mild ones are Common.
+        self.assertEqual(main.Trial.rarity(main.Trial.SKY_HIGH),
+                         main.Rarity.LEGENDARY)
+        self.assertEqual(main.Trial.rarity(main.Trial.SINGULARITY),
+                         main.Rarity.LEGENDARY)
+        for value in (main.Trial.HANDS_TIED, main.Trial.LONG_RUN,
+                      main.Trial.SLIM_PICKINGS, main.Trial.X_RAY):
+            with self.subTest(trial=main.Trial.name(value)):
+                self.assertEqual(main.Trial.rarity(value), main.Rarity.COMMON)
+
+    def test_a_runs_trial_is_drawn_by_its_tier(self):
+        # The draw weighs each trial by its own tier, so a Common trial comes up
+        # five times as often as a Legendary one, item for item.
+        main.random.seed(20241119)
+        draws = 4000
+        picked = [self.game._roll_trial() for _ in range(draws)]
+        shares = self._tier_shares(picked, draws)
+        weights = main.rolling.rarity_weights(main.Trial.ORDER, main.Trial.rarity)
+        total = sum(weights)
+        for tier in main.Rarity.ORDER:
+            expected = sum(weight for value, weight
+                           in zip(main.Trial.ORDER, weights)
+                           if main.Trial.rarity(value) == tier) / total
+            with self.subTest(tier=main.Rarity.name(tier)):
+                self.assertAlmostEqual(shares.get(tier, 0.0), expected, delta=0.03)
+        self.assertGreater(picked.count(main.Trial.HANDS_TIED),
+                           picked.count(main.Trial.SKY_HIGH))
+
+    def test_buying_a_different_trial_is_weighted_by_tier_too(self):
+        # The display's CHANGE half draws from the same weighted pool, and still
+        # never hands back the trial already running.
+        main.random.seed(20241120)
+        self.game.current_trial = main.Trial.HANDS_TIED
+        picks = [self.game._random_other_trial() for _ in range(3000)]
+        self.assertNotIn(main.Trial.HANDS_TIED, picks)
+        self.assertIn(main.Trial.SKY_HIGH, picks)          # every trial can come up
+        self.assertGreater(picks.count(main.Trial.LONG_RUN),
+                           picks.count(main.Trial.SINGULARITY))
+
+    def test_the_trial_display_states_its_tier(self):
+        # The tier is written along the bottom of the trial box in the tier's own
+        # colour (see ui.draw_trial_box), so the player learns how rare the run's
+        # rule is right where the rule is read.
+        self.game.title_screen = False
+        box = main.TRIAL_BOX_RECT
+        for value, tier in ((main.Trial.SKY_HIGH, main.Rarity.LEGENDARY),
+                            (main.Trial.HANDS_TIED, main.Rarity.COMMON)):
+            with self.subTest(trial=main.Trial.name(value)):
+                self.game.current_trial = value
+                self.game.screen.fill((0, 0, 0))
+                main.ui.draw_trial_box(self.game)
+                colour = main.Rarity.color(tier)
+                found = any(
+                    all(abs(a - b) <= 30 for a, b in
+                        zip(tuple(self.game.screen.get_at((px, py)))[:3], colour))
+                    for px in range(box.left + 4, box.right - 4)
+                    for py in range(box.bottom - 22, box.bottom - 2))
+                self.assertTrue(found, "no tier named in the trial box")
+
+    def test_no_second_table_of_odds_is_kept(self):
+        # The tier IS the frequency (see Rarity.WEIGHTS), so there is no
+        # hand-written odds table beside it to drift out of step.
+        self.assertFalse(hasattr(main.Trial, "WEIGHTS"))
+        self.assertEqual(main.Rarity.weight(main.Trial.rarity(main.Trial.X_RAY)),
+                         main.Rarity.WEIGHTS[main.Rarity.COMMON])
 
 
 class ChallengerTests(GameTestCase):

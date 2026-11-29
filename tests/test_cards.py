@@ -74,13 +74,13 @@ class CardsTests(GameTestCase):
         self.game.rubble_points = 3
         self.game.idea_points = 1
         self.game.option_points = 4
-        self.game.bonus_slots = 1  # already converted: not a point any more
+        self.game.bonus_structures = 1  # already converted: not a point any more
         self.game.run_active = True
         block = main.Block(0, 0, scorer=main.Scorer.RUBBLE)
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
         self.game._handle_block_contacts([block])
-        self.assertAlmostEqual(self.game.rubble_run_gain, 0.5)
+        self.assertAlmostEqual(self.game.rubble_run_gain, 1.0)
         self.game.run_complete = True
         self.game.awaiting_after_run = True
         self.game._retry_run()
@@ -93,7 +93,7 @@ class CardsTests(GameTestCase):
         self.assertEqual(self.game.idea_points, 0)
         self.assertEqual(self.game.option_points, 0)
         # A reward the bank already paid for stays (it is no longer a point).
-        self.assertEqual(self.game.bonus_slots, 1)
+        self.assertEqual(self.game.bonus_structures, 1)
         blocks = [i for i in self.game.toolbox.items if getattr(i, "kind", None) == "block"]
         self.assertEqual(blocks, [])
 
@@ -107,8 +107,8 @@ class CardsTests(GameTestCase):
         self.game.run_active = True
         self.game.score_mult = 2
         self.game._handle_block_contacts([touched])
-        # Garden: +6 mult per seed x 2 seeds = +12 mult.
-        self.assertEqual(self.game.score_mult, 14)
+        # Garden: +8 mult per seed (2 x the +4 Seed is worth) x 2 seeds = +16.
+        self.assertEqual(self.game.score_mult, 18)
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -251,7 +251,8 @@ class CardsTests(GameTestCase):
         self.game.run_time = main.TIME_IDEAL
         self.assertEqual(self.game._score_factors()[0], main.TIME_GOOD_MAX)
         # Without the card that same long run is a heavy penalty instead: the
-        # factor goes negative once a run passes ideal + sqrt(TIME_SCALE).
+        # factor goes negative once a run passes
+        # ideal + sqrt(TIME_SCALE / TIME_PENALTY_SHARE).
         self.game.cards = []
         self.game.run_time = 20.0
         self.assertLess(self.game._score_factors()[0], 0)
@@ -431,17 +432,38 @@ class CardsTests(GameTestCase):
         self.assertEqual(self.game.run_first_blocks, [])
 
 
+    def test_two_copies_of_a_card_both_activate(self):
+        # The rule a card's per-copy activation follows: the card area fires
+        # EVERY card in it, so a second copy of an activating card pays a second
+        # time (a second Joker adds its +mult again at the run's start), and a
+        # Blueprint applies the count as well. Procrastination's rewinds are the
+        # same rule with a cap of one activation per copy.
+        def run_mult(values):
+            self.game.cards = [main.CardItem(v, main.Card.PRICES[v]) for v in values]
+            self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+            self.game.upgrades_enabled = False
+            return self._start_run_base()[1]
+
+        plain = run_mult([])
+        one = run_mult([main.Card.JOKER])
+        two = run_mult([main.Card.JOKER, main.Card.JOKER])
+        blueprint = run_mult([main.Card.JOKER, main.Card.BLUEPRINT])
+        self.assertGreater(one, plain)
+        self.assertAlmostEqual(two - plain, 2 * (one - plain))
+        self.assertAlmostEqual(blueprint - plain, 2 * (one - plain))
+
+
     def test_procrastination_rewinds_the_run_instead_of_ending_it(self):
         # The run's FIRST completion rewinds it: the marbles fly their last
         # second again with every block trigger refilled, so the run carries on
         # instead of ending.
         marble, block = self._start_procrastination_run()
         frames = 0
-        while not self.game.procrastination_used and frames < 300:
+        while not self.game.procrastination_rewinds and frames < 300:
             self.game.update()
             frames += 1
 
-        self.assertTrue(self.game.procrastination_used)
+        self.assertEqual(self.game.procrastination_rewinds, 1)
         self.assertTrue(self.game.run_active)          # still going
         self.assertFalse(self.game.run_complete)
         self.assertFalse(self.game.awaiting_after_run)
@@ -471,7 +493,7 @@ class CardsTests(GameTestCase):
             frames += 1
 
         self.assertTrue(self.game.run_complete)
-        self.assertFalse(self.game.procrastination_used)
+        self.assertEqual(self.game.procrastination_rewinds, 0)
 
 
     def test_the_card_cutter_silences_the_rewind(self):
@@ -480,13 +502,109 @@ class CardsTests(GameTestCase):
 
         self.assertFalse(self.game._procrastination_rewind())
 
-        self.assertFalse(self.game.procrastination_used)
+        self.assertEqual(self.game.procrastination_rewinds, 0)
         block.triggers_left = 0
         frames = 0
         while not self.game.run_complete and frames < 300:
             self.game.update()
             frames += 1
         self.assertTrue(self.game.run_complete)  # the run just ended as usual
+
+
+    def test_a_second_copy_rewinds_the_run_a_second_time(self):
+        # Two copies are two activations: the run rewinds, the marble reaches the
+        # finish again, and THAT completion rewinds it once more — then the
+        # copies are spent and the next completion ends the run. The message
+        # counts the copies as they are spent, and each rewind pops its popup on
+        # the copy that paid for it.
+        first = main.CardItem(main.Card.PROCRASTINATION, 46)
+        second = main.CardItem(main.Card.PROCRASTINATION, 46)
+        marble, block = self._start_procrastination_run(cards=[first, second])
+        self.assertEqual(len(self.game._card_activations(main.Card.PROCRASTINATION)), 2)
+
+        messages = []
+        frames = 0
+        while self.game.procrastination_rewinds < 2 and frames < 600:
+            self.game.update()
+            frames += 1
+            message = self.game.shop_message or ""
+            if message.startswith("Procrastination") and message not in messages:
+                messages.append(message)
+
+        self.assertEqual(self.game.procrastination_rewinds, 2)
+        self.assertTrue(self.game.run_active)          # still going after two
+        self.assertFalse(self.game.run_complete)
+        self.assertFalse(marble.finished)              # flying again, again
+        self.assertEqual(block.triggers_left, block.trigger_limit)
+        self.assertEqual(len(messages), 2)
+        self.assertIn("(1 of 2)", messages[0])
+        self.assertIn("(2 of 2)", messages[1])
+        # The second rewind is the SECOND copy paying, so its popup lands on that
+        # copy's slot in the card area (see _spawn_card_particle).
+        popup = [p for p in self.game.score_particles if p.text == "-1s"][-1]
+        self.game.ensure_board_cells()
+        rect = self.game._board_item_rect(*self.game.item_cell(self.game.cards[1]))
+        self.assertEqual((popup.x, popup.y), (rect.centerx, rect.centery))
+
+        # With both copies spent the run ends at the next completion.
+        frames = 0
+        while not self.game.run_complete and frames < 600:
+            self.game.update()
+            frames += 1
+        self.assertTrue(self.game.run_complete)
+        self.assertEqual(self.game.procrastination_rewinds, 2)
+
+        # ...and replaying the run (RETRY) hands both rewinds back.
+        self.game._retry_run()
+        self.assertEqual(self.game.procrastination_rewinds, 0)
+
+
+    def test_a_blueprint_copying_the_card_rewinds_once_more(self):
+        # A Blueprint plays the card to its left, so it ACTIVATES that card
+        # again: a Procrastination with a Blueprint beside it is two rewinds,
+        # exactly like two copies of the card.
+        cards = [main.CardItem(main.Card.PROCRASTINATION, 46),
+                 main.CardItem(main.Card.BLUEPRINT, 46)]
+        self._start_procrastination_run(cards=cards)
+        self.assertEqual(len(self.game._card_activations(main.Card.PROCRASTINATION)), 2)
+
+        self.assertTrue(self.game._procrastination_rewind())
+        self.assertTrue(self.game._procrastination_rewind())
+        self.assertFalse(self.game._procrastination_rewind())   # both spent
+        self.assertEqual(self.game.procrastination_rewinds, 2)
+
+
+    def test_a_blueprint_with_nothing_to_copy_adds_no_rewind(self):
+        self._start_procrastination_run(
+            cards=[main.CardItem(main.Card.BLUEPRINT, 46)])
+        self.assertEqual(len(self.game._card_activations(main.Card.PROCRASTINATION)), 0)
+        self.assertFalse(self.game._procrastination_rewind())
+        self.assertEqual(self.game.procrastination_rewinds, 0)
+
+
+    def test_blueprints_do_not_chain_into_a_second_rewind(self):
+        # [Procrastination][Blueprint][Blueprint]: the second Blueprint would
+        # have to copy a Blueprint, which the game never allows, so it activates
+        # nothing — two cards, two rewinds, not three.
+        cards = [main.CardItem(main.Card.PROCRASTINATION, 46),
+                 main.CardItem(main.Card.BLUEPRINT, 46),
+                 main.CardItem(main.Card.BLUEPRINT, 46)]
+        self._start_procrastination_run(cards=cards)
+        self.assertEqual(len(self.game._card_activations(main.Card.PROCRASTINATION)), 2)
+
+
+    def test_a_cut_copy_takes_its_rewind_with_it(self):
+        # Two copies with one cut by the Card cutter: one rewind left, so the run
+        # ends at its second completion.
+        first = main.CardItem(main.Card.PROCRASTINATION, 46)
+        second = main.CardItem(main.Card.PROCRASTINATION, 46)
+        self._start_procrastination_run(cards=[first, second])
+        self.game.disabled_card = second
+
+        self.assertEqual(len(self.game._card_activations(main.Card.PROCRASTINATION)), 1)
+        self.assertTrue(self.game._procrastination_rewind())
+        self.assertFalse(self.game._procrastination_rewind())
+        self.assertEqual(self.game.procrastination_rewinds, 1)
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -498,46 +616,31 @@ class CardsTests(GameTestCase):
         self.assertIn(main.Card.ESSENCE, main.Card.COLORS)
         self.assertIn(main.Card.ESSENCE, main.Card.GLYPHS)
         description = main.Card.description(main.Card.ESSENCE)
-        for part in ("$10", "card slot", "2", "Spirit token"):
+        for part in ("$10", "every run", "2", "Spirit token"):
             self.assertIn(part, description)
+        # There is no card cap to trade away any more (user request: "make the
+        # player able to have any number of cards").
+        self.assertNotIn("card slot", description)
         # Every whole card is indivisible: no (condition, scorer) rebuilds it.
         self.assertFalse(components.is_splittable_card(main.Card.ESSENCE))
 
 
-    def test_essence_takes_a_card_slot_away(self):
-        # The area holds MAX_CARDS cards; Essence trades one away and its own
-        # slot counts, so it needs room for the SMALLER area to be bought.
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS)
+    def test_the_card_area_holds_any_number_of_cards(self):
+        # User request: "make the player able to have any number of cards" —
+        # Essence used to trade a slot away, and there is no slot to trade now,
+        # so it fits at any time and the area never refuses a card.
+        self.assertEqual(self.game.max_cards, main.CARD_SLOTS_UNLIMITED)
         self.assertEqual(self.game._card_capacity_for(main.Card.ESSENCE),
-                         main.MAX_CARDS - 1)
-        self.game.cash = 1000
-        # At MAX_CARDS - 1 cards there is no room for it at all.
-        self.game.cards = self._card_fillers(main.MAX_CARDS - 1)
+                         main.CARD_SLOTS_UNLIMITED)
+        self.game.cash = 100000
+        self.game.cards = self._card_fillers(main.MAX_CARDS)
         self.game._buy_shop_item(main.CardItem(main.Card.ESSENCE, 48))
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS - 1)
-        self.assertTrue(self.game.shop_message)
-        # One slot free and it fits: the area is now a slot smaller.
-        self.game.cards = self._card_fillers(main.MAX_CARDS - 2)
-        self.game._buy_shop_item(main.CardItem(main.Card.ESSENCE, 48))
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS - 1)
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS - 1)
-        # ...so nothing else fits either, and the missing slot is not clickable.
-        self.game._buy_shop_item(self._card_fillers(1)[0])
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS - 1)
-        self.assertIn(str(main.MAX_CARDS - 1), self.game.shop_message)
-        gone = pygame.Rect(main.CARD_AREA_COORDS[0] + (main.MAX_CARDS - 1) * main.GRID_SIZE,
-                           main.CARD_AREA_COORDS[1], main.GRID_SIZE, main.GRID_SIZE)
-        self.assertIsNone(self.game.card_area_item_at(gone.center))
-        self.assertEqual(self.game.card_area_item_at(
-            pygame.Rect(main.CARD_AREA_COORDS[0], main.CARD_AREA_COORDS[1],
-                        main.GRID_SIZE, main.GRID_SIZE).center),
-            self.game.cards[0])
-        # Selling it gives the slot back.
-        essence = next(c for c in self.game.cards
-                       if c.value == main.Card.ESSENCE)
-        self.game.selected_toolbox_item = essence
-        self.game._sell_selected_item()
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS)
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS + 1)
+        self.assertIn(main.Card.ESSENCE, [c.value for c in self.game.cards])
+        # ...and the area keeps taking cards past the old cap.
+        for _ in range(3):
+            self.assertTrue(self.game._grant_random_card())
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS + 4)
 
 
     def test_essence_pays_ten_at_the_end_of_every_run(self):
@@ -548,6 +651,8 @@ class CardsTests(GameTestCase):
         self.game.cards = [main.CardItem(main.Card.ESSENCE, 48)]
         self.game.cash = 100
         self.game.reset_run()
+        # The run's last roll (see Game._end_roll).
+        self._out_of_marbles()
         frames = 0
         while not self.game.run_complete and frames < 300:
             self.game.update()
@@ -559,15 +664,20 @@ class CardsTests(GameTestCase):
         rows = dict(self.game._cash_breakdown_rows())
         self.assertIn("Essence", rows)
         self.assertIn(f"${main.ESSENCE_RUN_CASH}", rows["Essence"])
-        # 20 base + 10 interest + 10 essence.
-        self.assertEqual(self.game.cash, 100 + 20 + 10 + main.ESSENCE_RUN_CASH)
-        self.assertEqual(self.game.last_run_cash_gained, 20 + 10 + main.ESSENCE_RUN_CASH)
+        # 20 base + 10 interest + 10 essence + whatever the run beat its target
+        # by, which is the breakdown's own "score" part.
+        score_cash = self.game.last_run_cash_breakdown["score"]
+        self.assertEqual(self.game.cash,
+                         100 + 20 + 10 + main.ESSENCE_RUN_CASH + score_cash)
+        self.assertEqual(self.game.last_run_cash_gained,
+                         20 + 10 + main.ESSENCE_RUN_CASH + score_cash)
 
         # Without the card the same run pays no essence line.
         self.game.cards = []
         self.game.awaiting_after_run = False
         self.game.cash = 100
         self.game.reset_run()
+        self._out_of_marbles()
         self.game.run_time = main.TIME_IDEAL
         for _ in range(300):
             self.game.update()
@@ -996,8 +1106,8 @@ class CardsTests(GameTestCase):
         self.assertEqual(main.cards.island_group_count(game), 0)
         game.unlocked_cells = {(0, 0)}
         self.assertEqual(main.cards.island_group_count(game), 1)
-        # A 2x3 starter region (and any rectangular block) is one island.
-        game.unlocked_cells = {(x, y) for x in range(2) for y in range(3)}
+        # A 2x2 starter region (and any rectangular block) is one island.
+        game.unlocked_cells = {(x, y) for x in range(2) for y in range(2)}
         self.assertEqual(main.cards.island_group_count(game), 1)
         # A corner-touching pair is TWO islands...
         game.unlocked_cells = {(0, 0), (1, 1)}
@@ -1184,13 +1294,13 @@ class CardsTests(GameTestCase):
             self.assertIn(value, main.Card.GLYPHS)
             self.assertIn(value, main.Card.COLORS)
         self.assertEqual(main.Card.description(main.Card.SHOWMAN),
-                         "Lets cards you already own show up in the shop again, "
-                         "so you can own more than one of the same card")
+                         "Cards you already own can turn up as pack options "
+                         "again, so you can own more than one of the same card")
         # The three passive whole cards keep their exact descriptions.
         self.assertIn("+6 mult", main.Card.description(main.Card.GARDEN))
         self.assertIn("+xMult 3x more often",
                       main.Card.description(main.Card.RIGGED_CASINO))
-        self.assertIn("4 random locked board squares",
+        self.assertIn("4 Board Units",
                       main.Card.description(main.Card.CONQUISTADOR))
         # The ERR 404 card keeps its exact fake-fatal-error description.
         self.assertEqual(
@@ -2427,9 +2537,8 @@ class CardsTests(GameTestCase):
         self.game.cards.append(main.CardItem(
             _shape_card_value(main.Shape.PIPE, components.Card.SCORE_CHIPS), 12))
         block = main.Block(1, 1, shape=main.Shape.PIPE, scorer=main.Scorer.NONE)
-        marble = main.Marble(300, 300)
+        marble = self._add_marble()
         marble.collisions_this_tick = [block]
-        self.game.marbles.append(marble)
         self.game.run_active = True
         before = self.game.score_chips
         self.game._handle_block_contacts([block])
@@ -2536,16 +2645,14 @@ class CardsTests(GameTestCase):
         self.assertEqual(self.game.score_mult, before + 8)
 
 
-    @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
-    def test_card_area_caps_at_five(self):
-        self.game.cash = 100000
-        # Own Showman so duplicate Jokers can be bought; the card area still
-        # caps at MAX_CARDS.
-        self.game.cards.append(main.CardItem(main.Card.SHOWMAN, 100))
-        for _ in range(main.MAX_CARDS + 2):
-            self.game._buy_shop_item(main.CardItem(main.Card.JOKER, 20))
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS)  # Showman + 4 Jokers
-        self.assertTrue(self.game.shop_message)
+    def test_the_card_area_never_caps(self):
+        # User request: "make the player able to have any number of cards" — the
+        # old five-slot cap is gone, so a grant keeps landing past it.
+        self.game.cards.clear()
+        for _ in range(main.MAX_CARDS + 3):
+            self.assertTrue(self.game._grant_random_card())
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS + 3)
+        self.assertNotIn("only hold", self.game.shop_message)
 
 
     def test_a_granted_card_is_not_one_the_player_already_owns(self):
@@ -2553,7 +2660,7 @@ class CardsTests(GameTestCase):
         # a second copy is the Showman card's perk, so the grant skips the cards
         # the player already has.
         self.game.cards.append(main.CardItem(main.Card.GARDEN, 36))
-        with mock.patch("main.prebuilt_card_pool",
+        with mock.patch("rolling.prebuilt_card_pool",
                         return_value=[main.Card.GARDEN, main.Card.COUPON]):
             self.assertTrue(self.game._grant_random_card())
         self.assertEqual(self.game.cards[-1].value, main.Card.COUPON)
@@ -2566,6 +2673,7 @@ class CardsTests(GameTestCase):
         action = main.ActionItem(main.Action.RECOGNITION, 60, version=2)
         self.game.actions.append(action)
         self.game.cash = 100
+        self.game.selection.append(card)
         self.game.selected_action = action
         self.game.selected_action_subject = card
         self.assertTrue(self.game._apply_action())
@@ -2578,8 +2686,8 @@ class CardsTests(GameTestCase):
         self.game.cards.append(main.CardItem(main.Card.JOKER, 20))
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
-        self.assertEqual(self.game.score_mult, 5)  # 1 + 4
-        self.assertEqual(self.game.score_chips, 1)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4)  # +4
+        self.assertEqual(self.game.score_chips, main.RUN_BASE_CHIPS)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
@@ -2588,7 +2696,7 @@ class CardsTests(GameTestCase):
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run()
         self.game.reset_run()
-        self.assertEqual(self.game.score_mult, 5)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
@@ -2632,7 +2740,7 @@ class CardsTests(GameTestCase):
         self.game.wrecking_bonus[main.Scorer.MULT_ADD] = 6
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run()
-        self.assertEqual(self.game.score_mult, 1 + 6)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 6)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
@@ -2643,7 +2751,7 @@ class CardsTests(GameTestCase):
         self.game.run_active = True
         self.game._on_fragile_broken(block)
         self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 3)
-        self._complete_run(10000, required=100)
+        self._complete_run(10000)
         self.game._retry_run()
         self.assertEqual(self.game.wrecking_bonus[main.Scorer.MULT_ADD], 0)
         self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 0)
@@ -2718,7 +2826,7 @@ class CardsTests(GameTestCase):
         self.game.cards.append(main.CardItem(main.Card.BLUEPRINT, 35))  # copies it
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run()
-        self.assertEqual(self.game.score_mult, 1 + 4 + 4)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4 + 4)
 
 
     def test_blueprint_with_no_left_card_does_nothing(self):
@@ -2726,7 +2834,7 @@ class CardsTests(GameTestCase):
         self.game.cards.append(main.CardItem(main.Card.BLUEPRINT, 35))
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run()
-        self.assertEqual(self.game.score_mult, 1)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
@@ -2755,7 +2863,7 @@ class CardsTests(GameTestCase):
         self.game.cards.append(main.CardItem(main.Card.BLUEPRINT, 35))
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run()
-        self.assertEqual(self.game.score_mult, 1)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
@@ -2811,8 +2919,8 @@ class CardsTests(GameTestCase):
         self.assertIs(self.game.disabled_card, joker)
 
         self.game.reset_run(False)
-        self.assertEqual(self.game.score_mult, 1)  # Joker disabled: no +4
-        self.assertEqual(self.game.score_chips, 1)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT)  # Joker disabled: no +4
+        self.assertEqual(self.game.score_chips, main.RUN_BASE_CHIPS)
 
 
     def test_card_cutter_switches_off_passive_whole_card_effects(self):

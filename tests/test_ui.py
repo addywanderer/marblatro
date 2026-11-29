@@ -39,13 +39,19 @@ class UiTests(GameTestCase):
         block.rect.topleft = (0, 0)
         surface = pygame.Surface([main.GRID_SIZE] * 2)
 
-        block.draw(surface)  # untriggered: white border
-        self.assertEqual(surface.get_at((1, main.GRID_SIZE // 2))[:3], main.WHITE)
+        # The border is a player toggle, so pin it on for this test.
+        prev = main.BLOCK_BORDERS_ON
+        main.BLOCK_BORDERS_ON = True
+        try:
+            block.draw(surface)  # untriggered: white border
+            self.assertEqual(surface.get_at((1, main.GRID_SIZE // 2))[:3], main.WHITE)
 
-        block.triggers_left = 0  # triggered during a run
-        surface.fill((0, 0, 0))
-        block.draw(surface)
-        self.assertEqual(surface.get_at((1, main.GRID_SIZE // 2))[:3], main.RED)
+            block.triggers_left = 0  # triggered during a run
+            surface.fill((0, 0, 0))
+            block.draw(surface)
+            self.assertEqual(surface.get_at((1, main.GRID_SIZE // 2))[:3], main.RED)
+        finally:
+            main.BLOCK_BORDERS_ON = prev
 
 
     def test_no_effect_block_shape_is_scorer_colored(self):
@@ -211,64 +217,33 @@ class UiTests(GameTestCase):
             self.assertFalse(self.game._show_marble_box_title())
 
 
-    def test_inventory_title_hides_when_mouse_over_inventory(self):
-        # The INVENTORY title shows while the mouse is outside the inventory
-        # panel and hides while the mouse is over it.
+
+
+    def test_the_bar_keeps_the_cash_captions(self):
+        # The shop panel is gone, but the two readouts it reported — the purse
+        # and what the last run earned — stay in the top bar (user request).
+        self.game.cash = 321
+        self.game.last_run_cash_gained = 45
+        self.game.shop_message = ""
         with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
-            self.assertTrue(self.game._show_toolbox_title())
-        with mock.patch("main.pygame.mouse.get_pos",
-                        return_value=(main.TOOLBOX_COORDS[0] + 5,
-                                      main.TOOLBOX_COORDS[1] + 5)):
-            self.assertFalse(self.game._show_toolbox_title())
-
-
-    def test_shop_title_hides_when_mouse_over_shop(self):
-        # The SHOP title shows while the mouse is outside the shop panel and
-        # hides while the mouse is over it.
-        with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
-            self.assertTrue(self.game._show_shop_title())
-        with mock.patch("main.pygame.mouse.get_pos",
-                        return_value=(main.SHOP_COORDS[0] + 5,
-                                      main.SHOP_COORDS[1] + 5)):
-            self.assertFalse(self.game._show_shop_title())
-
-
-    def test_titles_render_in_bottom_left_of_their_panels(self):
-        # A fresh frame (mouse outside all three panels): BOARD, INVENTORY,
-        # and SHOP titles all appear at the bottom-left of their panels.
-        with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
+            self.game.screen.fill(main.BLACK)
             self.game.draw()
-        self.assertTrue(self._region_has_white(self._marble_box_title_region()))
-        self.assertTrue(self._region_has_white(self._toolbox_title_region()))
-        self.assertTrue(self._region_has_white(self._shop_title_region()))
+        cash = main.ui.cash_caption_rect(self.game)
+        gained = main.ui.last_run_cash_rect(self.game)
+        self.assertTrue(self._region_has_color(cash, main.WHITE))
+        self.assertTrue(self._region_has_color(gained, main.GREEN))
+        self.assertGreaterEqual(gained.top, cash.bottom)
+        self.assertLessEqual(gained.bottom + 1, main.TOP_BAR_HEIGHT)
+
+    def _region_has_color(self, rect, color):
+        """True when the exact ``color`` appears in the given screen region."""
+        return any(self.game.screen.get_at((x, y))[:3] == color
+                   for x in range(rect.left, rect.right)
+                   for y in range(rect.top, rect.bottom))
 
 
-    def test_panel_titles_hide_when_mouse_over_their_panels(self):
-        # Mousing over a panel hides only that panel's bottom-left title.
-        # Over the board -> the board title hides, the others stay.
-        with mock.patch("main.pygame.mouse.get_pos",
-                        return_value=(main.MARBLE_BOX_COORDS[0] + 5,
-                                      main.MARBLE_BOX_COORDS[1] + 5)):
-            self.game.draw()
-        self.assertFalse(self._region_has_white(self._marble_box_title_region()))
-        self.assertTrue(self._region_has_white(self._toolbox_title_region()))
-        self.assertTrue(self._region_has_white(self._shop_title_region()))
-        # Over the inventory -> the inventory title hides, the others stay.
-        with mock.patch("main.pygame.mouse.get_pos",
-                        return_value=(main.TOOLBOX_COORDS[0] + 5,
-                                      main.TOOLBOX_COORDS[1] + 5)):
-            self.game.draw()
-        self.assertTrue(self._region_has_white(self._marble_box_title_region()))
-        self.assertFalse(self._region_has_white(self._toolbox_title_region()))
-        self.assertTrue(self._region_has_white(self._shop_title_region()))
-        # Over the shop -> the shop title hides, the others stay.
-        with mock.patch("main.pygame.mouse.get_pos",
-                        return_value=(main.SHOP_COORDS[0] + 5,
-                                      main.SHOP_COORDS[1] + 5)):
-            self.game.draw()
-        self.assertTrue(self._region_has_white(self._marble_box_title_region()))
-        self.assertTrue(self._region_has_white(self._toolbox_title_region()))
-        self.assertFalse(self._region_has_white(self._shop_title_region()))
+
+
 
 
     def test_cash_readout_hover_opens_the_breakdown(self):
@@ -300,7 +275,7 @@ class UiTests(GameTestCase):
         self.assertGreater(height, 0)
         self.assertEqual(name_lines, ["Last run cash gained"])
         self.assertTrue(desc_lines)
-        self.assertEqual(hint, "")
+        self.assertEqual(hint, [])   # no suggestion line is laid out for anything
         with mock.patch("main.pygame.mouse.get_pos", return_value=rect.center), \
              mock.patch.object(self.game, "_draw_item_info") as draw:
             self.game.draw_sidebar()
@@ -315,10 +290,10 @@ class UiTests(GameTestCase):
         self.assertEqual(self.game._resource_display(), [])
 
 
-    def test_picky_resource_display_shows_slot_when_owned(self):
+    def test_picky_resource_display_shows_its_structure_when_owned(self):
         self.game.toolbox.add(main.Component.scorer_component(main.Scorer.PICKY, amount=1))
         self.game.option_points = 1
-        self.assertEqual(self.game._resource_display(), [(1, "slot")])
+        self.assertEqual(self.game._resource_display(), [(1, "structure")])
 
 
     def test_resource_display_shows_when_scorer_owned(self):
@@ -451,9 +426,12 @@ class UiTests(GameTestCase):
         # Every scorer's color must be clearly distinct from every other's:
         # each pair has to differ by at least 50 in at least one RGB channel
         # (e.g. two near-identical grays like old Rubble/Drill, or three
-        # same-family blues like +Mult/Random/Summit, would fail this).
+        # same-family blues like +Mult/Random/Summit, would fail this). The
+        # ENEMY scorers count too — they are kept out of the player's catalogue
+        # but they are scorers all the same, and a block wearing one is drawn in
+        # its colour.
         colors = main.Scorer.COLORS
-        scorers = list(main.Scorer.ORDER)
+        scorers = list(main.Scorer.ORDER) + list(main.Scorer.ENEMY_SCORERS)
         worst = None
         worst_gap = 256
         for i, a in enumerate(scorers):
@@ -540,6 +518,77 @@ class UiTests(GameTestCase):
     def test_fire_draws_flames_when_passing(self):
         self.game.fire_intensity = 1.0
         self.game.draw()  # renders the flames along the top edge without raising
+
+
+    def _flames_above_the_board(self):
+        """True when the strip under the board's top edge holds fire pixels.
+
+        The flames rise from the seam between the top bar and the board, so they
+        burn INTO the board (the bar is above them and must stay readable).
+        """
+        x = main.MARBLE_BOX_COORDS[0]
+        width = main.MARBLE_BOX_COORDS[2]
+        y = main.MARBLE_BOX_COORDS[1]
+        return any(_flame_pixel(self.game.screen, x + dx, y + 12, tol=8)
+                   for dx in range(8, width - 8, 8))
+
+
+    def test_the_board_lights_for_a_run_cleared_by_an_end_of_run_payoff(self):
+        # A run can beat its required score only when the xMult it banked lands
+        # as the run settles (Stencil's x5, an end-of-run card's measured
+        # factor) — the very moment the run stops being active, so no frame of
+        # the run itself could have lit the fire. The finish path seeds it for
+        # exactly that case, so the frame the player is left looking at really
+        # paints the flames along the board's top edge.
+        self.game.marbles = []
+        marble = self._add_marble()
+        marble.finished = True
+        self.game.run_active = True
+        self.game.run_complete = False
+        self.game.run_time = main.TIME_IDEAL
+        self.game.score_chips = 30
+        self.game.score_mult = 4
+        playing_total = self.game._compute_total_score()
+        self.game.required_score = int(playing_total) + 1
+        self.game.run_xmult_pending = 5.0        # the xMult Stencil banked
+        self.game.fire_intensity = 0.0
+        self.game.draw()
+        # The run is short of its target while it plays, so nothing burns yet.
+        self.assertFalse(self._flames_above_the_board())
+        self.game._handle_block_contacts([])
+        self.assertTrue(self.game.run_cleared)
+        self.game.draw()
+        self.assertTrue(self._flames_above_the_board())
+
+
+    def test_a_large_fire_stays_inside_the_board(self):
+        # A strong fire's flames are as wide as they are tall, so the ones at
+        # the two ends used to reach past the board's left and right edges and
+        # burn over the background beside it. They are narrowed to the room
+        # they have now, so even a maximal fire paints nothing outside the
+        # board's own width.
+        x, y, w = (main.MARBLE_BOX_COORDS[0], main.MARBLE_BOX_COORDS[1],
+                   main.MARBLE_BOX_COORDS[2])
+        # The flames burn down from the board's top edge, so the strip to watch
+        # is the whole height a flame can reach, just off each side.
+        beside = [(bx, by)
+                  for bx in list(range(max(0, x - 70), x))
+                  + list(range(x + w, min(main.SCREEN_WIDTH, x + w + 70)))
+                  for by in range(max(0, y - 140), y + 140)]
+        self.game.fire_intensity = 0.0
+        self.game.draw()
+        cold = {pos: self.game.screen.get_at(pos)[:3] for pos in beside}
+        self.game.fire_intensity = main.ui.FIRE_VISUAL_CAP  # the biggest fire
+        self.game.draw()
+        # Only pixels the fire itself changed count, so any fire-coloured art
+        # that happens to sit beside the board is not mistaken for flames.
+        burning = [pos for pos in beside
+                   if self.game.screen.get_at(pos)[:3] != cold[pos]]
+        self.assertFalse(
+            burning, f"{len(burning)} fire pixels beside the board, "
+                     f"e.g. {burning[:5]}")
+        # ...and the fire that is that big is still drawn, on the board.
+        self.assertTrue(self._flames_above_the_board())
 
 
     def test_a_burning_trail_particle_burns_where_it_was_laid(self):
@@ -715,44 +764,58 @@ class UiTests(GameTestCase):
         item = main.BlockItem(0, 0, main.Shape.CURVED_SLOPE, main.Effect.GRAVITY,
                               main.Scorer.CHIPS_ADD, 10, 20, "Curved Slope +Chips")
         rows = self.game._describe_item(item)
+        # ...then the group the whole item is in last (see components.Group).
+        # Its TIER is not a row: it is the tag beside the item's name (see
+        # ui.draw_rarity_tag).
         self.assertEqual([label for label, _ in rows],
-                         ["Shape - Curved Slope", "Effect - Gravity", "Scorer - +Chips", "Trigger"])
+                         ["Shape - Curved Slope", "Triggers", "Effect - Gravity",
+                          "Scorer - +Chips", "Trigger", "Group - Block"])
         self.assertIn("arc", main.shape_description(item.shape))
         self.assertIn("gravity", main.effect_description(item.effect).lower())
         self.assertIn("10", main.scorer_description(item.scorer, item.scorer_amount))
 
 
     def test_sidebar_describes_component(self):
+        # A piece's own row, the pair saying when it fires and what it adds, then
+        # the group it belongs to (see components.Group / Trigger); its tier rides
+        # as the tag beside the name.
         shape = main.Component.shape_component(main.Shape.SLOPE)
-        self.assertEqual([label for label, _ in self.game._describe_item(shape)], ["Shape - Slope"])
+        self.assertEqual([label for label, _ in self.game._describe_item(shape)],
+                         ["Shape - Slope", "Triggers", "Group - Part"])
         effect = main.Component.effect_component(main.Effect.BOUNCY)
-        self.assertEqual([label for label, _ in self.game._describe_item(effect)], ["Effect - Bouncy"])
+        self.assertEqual([label for label, _ in self.game._describe_item(effect)],
+                         ["Effect - Bouncy", "Triggers", "Group - Part"])
         scorer = main.Component.scorer_component(main.Scorer.MULT_MUL, amount=3)
-        self.assertEqual([label for label, _ in self.game._describe_item(scorer)], ["Scorer - xMult"])
+        self.assertEqual([label for label, _ in self.game._describe_item(scorer)],
+                         ["Scorer - xMult", "Triggers", "Group - Part"])
 
 
     def test_info_box_targets_hovered_shop_item_without_buying(self):
+        self._stock_shelf(3)
+        # A shop offer is an item lying on the board now, so the info box finds
+        # it by the square it stands on — and hovering never buys it.
         item = self.game.shop.items[0]
         cash_before = self.game.cash
-        pos = (self.game.shop.rect.x + item.col * main.GRID_SIZE + 5,
-               self.game.shop.rect.y + item.row * main.GRID_SIZE + 5)
-        target, source = self.game._info_target_at(pos)
+        target, source = self.game._info_target_at(self._item_pos(item))
         self.assertIs(target, item)
         self.assertEqual(source, "shop")
         self.assertEqual(self.game.cash, cash_before)
 
 
     def test_info_box_layout_describes_item(self):
-        # The hover info box lays out the item's name, price, description
-        # rows, and a per-item action hint.
+        # The hover info box lays out the item's name, price and description
+        # rows. The yellow suggestion it used to lay out at the bottom is gone
+        # (user request: "remove the yellow helper text at the bottom of the
+        # pop-up"), so nothing is measured for one.
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.CHIPS_ADD, 10, 20, "B")
-        width, height, name_lines, desc_lines, hint = self.game._info_layout(block, "toolbox")
+        width, height, name_lines, desc_lines, hints = self.game._info_layout(
+            block, "board")
         self.assertGreater(width, 0)
         self.assertGreater(height, 0)
         self.assertTrue(name_lines)
         self.assertTrue(desc_lines)
-        self.assertTrue(hint)
+        self.assertEqual(hints, [])
 
 
     def test_draw_sidebar_is_noop_without_hovered_item(self):
@@ -765,22 +828,22 @@ class UiTests(GameTestCase):
 
 
     def test_draw_sidebar_renders_hovered_item(self):
-        # Hovering over a toolbox item draws its info box.
+        # Hovering over an owned item (it lies on a board square now) draws its
+        # info box.
         self.game.toolbox.items.clear()
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.CHIPS_ADD, 10, 20, "B")
         self.game.toolbox.add(block)
-        pos = (self.game.toolbox.rect.x + 5, self.game.toolbox.rect.y + 5)
+        pos = self._item_pos(block)
         with mock.patch("main.pygame.mouse.get_pos", return_value=pos), \
              mock.patch.object(self.game, "_draw_item_info") as draw:
             self.game.draw_sidebar()
         draw.assert_called_once()
         self.assertIs(draw.call_args[0][0], block)
-        self.assertEqual(draw.call_args[0][1], "toolbox")
+        self.assertEqual(draw.call_args[0][1], "board")
 
 
     def test_info_box_size_scales_with_description(self):
-        # The box is sized to the description: an item with more effects and
         # more description text produces a taller (and wider) box.
         short = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.CHIPS_ADD, 10, 20, "S")
@@ -789,22 +852,94 @@ class UiTests(GameTestCase):
                               effects=[main.Effect.SLIPPERY, main.Effect.FRAGILE,
                                        main.Effect.GRAVITY, main.Effect.BOUNCY,
                                        main.Effect.ROTATE])
-        w1, h1, *_ = self.game._info_layout(short, "toolbox")
-        w2, h2, *_ = self.game._info_layout(long, "toolbox")
+        w1, h1, *_ = self.game._info_layout(short, "board")
+        w2, h2, *_ = self.game._info_layout(long, "board")
         self.assertGreater(h2, h1)  # more description rows -> taller box
         self.assertGreaterEqual(w2, w1)
 
 
-    def test_info_box_rect_stays_onscreen(self):
-        # A box near a screen edge is clamped so it stays fully on-screen.
+    def test_the_info_box_draws_no_yellow_suggestion(self):
+        # User request: "remove the yellow helper text at the bottom of the
+        # pop-up." The box is still laid out and drawn, and nothing yellow lands
+        # in it — inside it or spilling past its edge.
+        self.game.cards.append(main.CardItem(main.Card.HOARD, 50))
+        item = self._place_shop_offer(main.Component.SHAPE)
+        pos = self._item_pos(item)
+        width, height, _names, _desc, hint_lines = self.game._info_layout(item, "shop")
+        self.assertEqual(hint_lines, [])
+        self.assertGreater(width, 0)
+        self.assertGreater(height, 0)
+        rect = self.game._info_box_rect(item, "shop")
+        self.game.screen.fill((0, 0, 0))
+        self.game._draw_item_info(item, "shop", pos)
+        yellow = [(px, py)
+                  for py in range(max(0, rect.top), min(main.SCREEN_HEIGHT, rect.bottom))
+                  for px in range(max(0, rect.left - 200),
+                                  min(main.SCREEN_WIDTH, rect.right + 200))
+                  if self.game.screen.get_at((px, py))[:3] == main.YELLOW]
+        self.assertFalse(yellow, yellow[:4])
+
+
+    def test_the_box_adds_a_now_row_for_state_dependent_items(self):
+        # A scorer or card that pays for the state of something gets one extra
+        # row saying what it pays with the game as it stands (see
+        # Game._live_payoff_row); a fixed payoff needs none, because its
+        # description already states it.
+        self.game.unlocked_cells = {(x, 0) for x in range(main.GRID_WIDTH)}
+        roomy = main.Component.scorer_component(main.Scorer.ROOMY, amount=2,
+                                                col=1, row=1)
+        self.game.toolbox.items.append(roomy)
+        _w, _h, _names, desc_lines, _hint = self.game._info_layout(roomy, "board")
+        self.assertIn("Now", [text for text, kind in desc_lines if kind == "label"])
+        body = " ".join(text for text, kind in desc_lines if kind == "body")
+        self.assertIn(f"Gives +{2 * len(self.game.unlocked_cells)} chips", body)
+        # A card with a measure of its own (Stencil: the free card slots).
+        card = main.CardItem(main.Card.STENCIL, 46)
+        self.game.cards.append(card)
+        _w, _h, _names, desc_lines, _hint = self.game._info_layout(card, "board")
+        body = " ".join(text for text, kind in desc_lines if kind == "body")
+        self.assertIn("Pays x", body)
+        self.assertIn("free card slot", body)
+        # A fixed scorer has no such row.
+        flat = main.Component.scorer_component(main.Scorer.CHIPS_ADD, amount=30,
+                                               col=1, row=1)
+        self.game.toolbox.items.append(flat)
+        _w, _h, _names, desc_lines, _hint = self.game._info_layout(flat, "board")
+        labels = [text for text, kind in desc_lines if kind == "label"]
+        self.assertNotIn("Now", labels)
+
+
+    def test_the_info_box_sits_in_the_bottom_left_corner(self):
+        # User request: "put the info pop-up in the bottom-left corner with a
+        # 10px margin." Every item's box is measured to its own content but
+        # placed by the same rule, whatever the pointer is doing.
         item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                               main.Scorer.CHIPS_ADD, 10, 20, "B")
-        rect = self.game._info_box_rect(
-            item, "toolbox", (main.SCREEN_WIDTH - 5, main.SCREEN_HEIGHT - 5))
-        self.assertGreaterEqual(rect.left, 0)
-        self.assertGreaterEqual(rect.top, 0)
-        self.assertLessEqual(rect.right, main.SCREEN_WIDTH)
-        self.assertLessEqual(rect.bottom, main.SCREEN_HEIGHT)
+        for source in ("toolbox", "board", "shop", "collection"):
+            with self.subTest(source=source):
+                rect = self.game._info_box_rect(item, source)
+                self.assertEqual(rect.left, main.ui.INFO_BOX_MARGIN)
+                self.assertEqual(rect.bottom,
+                                 main.SCREEN_HEIGHT - main.ui.INFO_BOX_MARGIN)
+                self.assertGreater(rect.width, 0)
+                self.assertGreater(rect.height, 0)
+                self.assertLessEqual(rect.right, main.SCREEN_WIDTH)
+                self.assertGreaterEqual(rect.top, main.ui.INFO_BOX_MARGIN)
+
+    def test_the_corner_box_is_the_same_place_for_every_item(self):
+        # The corner is the corner: a short item and a long one differ in size
+        # only, never in where they are anchored.
+        short = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.CHIPS_ADD, 10, 20, "B")
+        self.game.cards.append(main.CardItem(main.Card.HOARD, 50))
+        long_item = self._place_shop_offer(main.Component.SHAPE)
+
+        first = self.game._info_box_rect(short, "toolbox")
+        second = self.game._info_box_rect(long_item, "shop")
+
+        self.assertEqual(first.left, second.left)
+        self.assertEqual(first.bottom, second.bottom)
+        self.assertLessEqual(first.top, second.top)   # the taller one reaches up
 
 
     def test_the_explorer_paints_the_units_a_marble_has_been_in(self):
@@ -853,7 +988,7 @@ class UiTests(GameTestCase):
         self.game.current_trial = main.Trial.CRUMBLING
         self.game.screen.fill(main.BG_COLOR)
         self.game._draw_item_info(item, "toolbox", pos)
-        rect = self.game._info_box_rect(item, "toolbox", pos)
+        rect = self.game._info_box_rect(item, "toolbox")
         tint = main.ui.panel_fill(self.game)
         self.assertEqual(tint, main.Trial.panel_color(main.Trial.CRUMBLING))
         self.assertNotEqual(tint, main.MARBLE_BOX_COLOR)
@@ -875,7 +1010,11 @@ class UiTests(GameTestCase):
                            scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
         rows = self.game._describe_item(block)
         self.assertEqual([label for label, _ in rows],
-                         ["Shape - Curved Slope", "Effect - Gravity", "Scorer - +Chips", "Trigger"])
+                         ["Shape - Curved Slope", "Triggers", "Effect - Gravity",
+                          "Scorer - +Chips", "Trigger", "Group - Block"])
+        # The pair says when a block pays and what it pays for.
+        self.assertEqual(dict(rows)["Triggers"],
+                         "(collision -> +10 chips, gravity)")
         self.assertIn("arc", main.shape_description(block.shape))
 
 
@@ -937,11 +1076,7 @@ class UiTests(GameTestCase):
             marble.draw(self.game.screen)
 
 
-    def test_sell_overlay_rect_is_bottom_right_toolbox_cell(self):
-        rect = main.SELL_OVERLAY_RECT
-        self.assertEqual(rect.right, self.game.toolbox.rect.right)
-        self.assertEqual(rect.bottom, self.game.toolbox.rect.bottom)
-        self.assertEqual((rect.width, rect.height), (main.GRID_SIZE, main.GRID_SIZE))
+
 
 
     def test_new_shapes_draw_without_raising(self):
@@ -1164,18 +1299,26 @@ class UiTests(GameTestCase):
     def test_every_font_is_the_shared_garet_heavy_one(self):
         # ui's small labels used to build pygame's EMBEDDED default font inline
         # (Font(None, n)), so they were the one part of the game not drawn in
-        # garet-heavy — and one Font per frame.
-        source = inspect.getsource(main)
-        self.assertEqual(source.count("Font(None"), 0)
-        for module in (main.ui, main.cards, main.save_system, main.profiles,
-                       main.achievements, main.collection, main.metagame, main.crt):
-            self.assertEqual(inspect.getsource(module).count("pygame.font"), 0)
+        # garet-heavy — and one Font per frame. Every module the game is split
+        # over is checked: main.py, the drawing/state modules it names, and the
+        # mixins the Game is assembled from (see game.py).
+        parts = {"main": main, "ui": main.ui, "cards": main.cards,
+                 "save_system": main.save_system, "profiles": main.profiles,
+                 "achievements": main.achievements, "collection": main.collection,
+                 "metagame": main.metagame, "crt": main.crt}
+        for cls in type(self.game).__mro__:
+            module = sys.modules.get(cls.__module__)
+            if module is not None and getattr(module, "__file__", None):
+                parts[cls.__name__] = module
+        for name, module in parts.items():
+            source = inspect.getsource(module)
+            self.assertEqual(source.count("Font(None"), 0, name)
+            if name != "CoreMixin":  # the mixin that holds __init__'s font table
+                self.assertEqual(source.count("pygame.font"), 0, name)
         # The only creation sites are the two lines of the table Game.__init__
         # builds (the garet-heavy roles, then the title face).
-        self.assertEqual(source.count("pygame.font.Font"), 2)
-        self.assertEqual(source.count("pygame.font.Font"),
-                         inspect.getsource(main.Game.__init__).count(
-                             "pygame.font.Font"))
+        self.assertEqual(
+            inspect.getsource(main.Game.__init__).count("pygame.font.Font"), 2)
 
         # Every role is bound to a garet-heavy font of the size it asks for...
         for role, size in main.FONT_SIZES.items():
@@ -1256,25 +1399,23 @@ class UiTests(GameTestCase):
         self.assertIs(main.ui.font("tiny"), self.game.tiny_font)
 
 
-    def test_a_rolled_v2_action_shows_up_in_the_shop_and_in_grants(self):
-        # The shelf's kinds are drawn by weight, so they are pinned to actions
-        # here: the test is about the VERSION an action rolls, not about the
-        # shelf's mix (see shelf_offer_weights).
-        with mock.patch("main.random_action_version", return_value=2), \
-             mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.ACTION,)):
-            self.game.shop.refresh()
-            shop_actions = [i for i in self.game.shop.items if i.kind == "action"]
-            self.assertTrue(shop_actions)
-            self.assertTrue(all(a.version == 2 for a in shop_actions))
+    def test_a_rolled_v2_action_shows_up_in_a_pack_and_in_grants(self):
+        with mock.patch("rolling.random_action_version", return_value=2):
+            # Actions come out of action packs now (the shelf sells structures,
+            # see Shop._random_offer), so an action pack's option is the
+            # offer that has to carry the rolled version.
+            offers = [self.game.shop._offer_of(main.Pack.ACTION, 0, 0)
+                      for _ in range(20)]
+            self.assertTrue(all(o.kind == "action" for o in offers))
+            self.assertEqual({o.version for o in offers}, {2})
             self.game.actions.clear()
             self.assertTrue(self.game._grant_random_action())
             self.assertEqual(self.game.actions[-1].version, 2)
 
-        with mock.patch("main.random_action_version", return_value=1), \
-             mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.ACTION,)):
-            self.game.shop.refresh()
-            self.assertTrue(all(a.version == 1 for a in self.game.shop.items
-                                if a.kind == "action"))
+        with mock.patch("rolling.random_action_version", return_value=1):
+            versions = [self.game.shop._offer_of(main.Pack.ACTION, 0, 0).version
+                        for _ in range(20)]
+            self.assertEqual(versions, [1] * len(versions))
 
 
     def test_an_upgraded_action_says_so_in_its_name_and_info_box(self):
@@ -1379,13 +1520,17 @@ class UiTests(GameTestCase):
     def test_joker_card_spawns_blue_particle_at_card_area(self):
         self.game.cards.append(main.CardItem(main.Card.JOKER, 20))
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        # The card is only on the BOARD once it is drawn from the deck, so it is
+        # dealt a square (see Game._on_item_gained) — after the Start block has
+        # its own, so the card cannot be laid out on top of it.
+        self.game._on_item_gained(self.game.cards[0])
         self.game.reset_run()
         p = self.game.score_particles[0]
         self.assertEqual(p.text, "4")
         self.assertEqual(p.color, main.BLUE)
-        expected_x = main.CARD_AREA_COORDS[0] + main.GRID_SIZE // 2
-        expected_y = main.CARD_AREA_COORDS[1] + main.GRID_SIZE // 2
-        self.assertEqual((p.x, p.y), (expected_x, expected_y))
+        self.game.ensure_board_cells()
+        rect = self.game._board_item_rect(*self.game.item_cell(self.game.cards[0]))
+        self.assertEqual((p.x, p.y), (rect.centerx, rect.centery))
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -1470,15 +1615,15 @@ class UiTests(GameTestCase):
         # A run that plays a trial draws it fresh, run by run (exactly as the
         # game always did), while a run that plays no trial draws nothing.
         self.game.difficulty = main.Difficulty.LEVEL_3  # last two runs only
-        with mock.patch("main.random.choice",
-                        return_value=main.Trial.SPEEDRUN) as choice:
+        with mock.patch.object(main.Game, "_roll_trial",
+                               return_value=main.Trial.SPEEDRUN) as roll:
             self.game._choose_trial(0)  # the round's first run: no trial
             self.assertIsNone(self.game.current_trial)
             self.game._choose_trial(1)
             self.assertEqual(self.game.current_trial, main.Trial.SPEEDRUN)
             self.game._choose_trial(2)
             self.assertEqual(self.game.current_trial, main.Trial.SPEEDRUN)
-        self.assertEqual(choice.call_count, 2, "one draw per trial run")
+        self.assertEqual(roll.call_count, 2, "one draw per trial run")
 
 
     def test_the_new_save_screen_picks_the_difficulty(self):
@@ -1571,18 +1716,14 @@ class UiTests(GameTestCase):
                                                main.Trial.ALL_FINISHES))
 
     def test_a_running_trials_panels_take_its_own_colour(self):
-        # The board, the inventory, the shop and BOTH trays (the card area and
-        # the action row) are filled with the running trial's tile colour, a
-        # little lighter, so the play areas take the run's palette instead of the
-        # game's own panel colour.
+        # The board is filled with the running trial's tile colour, a little
+        # lighter, so the play area takes the run's palette instead of the game's
+        # own panel colour. (The shop panel is gone — its offers are items on the
+        # board now — and the inventory and trays went the same way: the board
+        # carries the items, see Game.ensure_board_cells.)
         self.game.trials_enabled = True
         self.game.unlocked_cells = {(x, y) for x in range(main.GRID_WIDTH)
                                     for y in range(main.GRID_HEIGHT)}
-        # One owned card and one owned action: their rounded corners are what
-        # leave the tray's own fill visible (an empty slot is a square-backed
-        # cell and covers its cell completely).
-        self.game.cards = [main.CardItem(main.Card.COUPON, 40)]
-        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)]
         self.game.screen.fill((1, 2, 3))
         self.game.current_trial = main.Trial.SPEEDRUN
         main.ui.draw(self.game)
@@ -1590,30 +1731,12 @@ class UiTests(GameTestCase):
         self.assertEqual(tint, components.shade(main.Trial.COLORS[main.Trial.SPEEDRUN],
                                                 main.Trial.PANEL_LIGHT))
         self.assertNotEqual(tint, main.MARBLE_BOX_COLOR)
-        for label, pos in (("board", (main.MARBLE_BOX_COORDS[0] + 3,
-                                      main.MARBLE_BOX_COORDS[1] + 3)),
-                           ("inventory", (main.TOOLBOX_COORDS[0] + 3,
-                                          main.TOOLBOX_COORDS[1] + 3)),
-                           ("shop", (main.SHOP_COORDS[0] + 3,
-                                     main.SHOP_COORDS[1] + 3)),
-                           ("card tray", (main.CARD_AREA_COORDS[0] + 1,
-                                          main.CARD_AREA_COORDS[1] + 1)),
-                           ("action row", (self.game.action_area_x() + 1,
-                                           main.ACTION_AREA_COORDS[1] + 1))):
-            with self.subTest(panel=label):
-                self.assertEqual(tuple(self.game.screen.get_at(pos))[:3], tint)
-        # A different trial tints them differently, and no trial at all keeps
-        # the game's own panel colour.
-        self.game.current_trial = main.Trial.CRUMBLING
-        main.ui.draw(self.game)
-        self.assertEqual(tuple(self.game.screen.get_at(
-            (main.MARBLE_BOX_COORDS[0] + 3, main.MARBLE_BOX_COORDS[1] + 3)))[:3],
-            main.Trial.panel_color(main.Trial.CRUMBLING))
-        self.game.current_trial = None
-        main.ui.draw(self.game)
-        self.assertEqual(tuple(self.game.screen.get_at(
-            (main.MARBLE_BOX_COORDS[0] + 3, main.MARBLE_BOX_COORDS[1] + 3)))[:3],
-            main.MARBLE_BOX_COLOR)
+        # A square no item stands on, so the board's own fill is what is read.
+        cell = (2, main.GRID_HEIGHT - 3)
+        self.assertIsNone(self.game.item_at_cell(cell))
+        x, y = self.game.cell_to_screen(*cell)
+        pos = (x + main.GRID_SIZE // 2, y + main.GRID_SIZE // 2)
+        self.assertEqual(tuple(self.game.screen.get_at(pos))[:3], tint)
 
     def test_the_panels_stay_readable_under_every_trial(self):
         # The panels carry white text, so no trial may tint them so light that
@@ -1630,25 +1753,20 @@ class UiTests(GameTestCase):
                                     sum(main.Trial.COLORS[trial]) / 3,
                                     "a near-white tile darkens its panels")
 
-    def test_locked_squares_take_a_darker_shade_only_while_a_trial_runs(self):
-        # A locked board square is filled with a darker shade of the same trial
-        # colour (see locked_fill), so it stays in the run's palette while still
-        # reading as unlit. With the trial system switched off it goes back to
-        # the void however the id happens to read — the same gate panel_fill has
-        # (see Game.active_trial).
+    def test_locked_squares_show_the_background_while_a_trial_runs(self):
+        # A locked board square is painted with the BACKGROUND (its pattern while
+        # a trial runs, the flat colour otherwise — see _draw_locked_backdrop),
+        # while an unlocked square takes the trial's panel tint. With the trial
+        # system switched off there is no tint at all (the same gate panel_fill
+        # has: see Game.active_trial).
         self.game.current_trial = main.Trial.SPEEDRUN
         self.game.trials_enabled = False
-        self.assertEqual(main.ui.locked_fill(self.game), main.BG_COLOR)
         self.assertEqual(main.ui.panel_fill(self.game), main.MARBLE_BOX_COLOR)
         self.game.trials_enabled = True
-        locked = main.ui.locked_fill(self.game)
         panel = main.ui.panel_fill(self.game)
-        self.assertEqual(locked, main.Trial.locked_color(main.Trial.SPEEDRUN))
-        self.assertNotEqual(locked, panel)
-        self.assertTrue(all(lo < pa for lo, pa in zip(locked, panel)),
-                        (locked, panel))
+        self.assertEqual(panel, main.Trial.panel_color(main.Trial.SPEEDRUN))
         self.game.current_trial = None
-        self.assertEqual(main.ui.locked_fill(self.game), main.BG_COLOR)
+        self.assertEqual(main.ui.panel_fill(self.game), main.MARBLE_BOX_COLOR)
 
     def test_the_background_is_the_plain_colour_without_a_trial(self):
         # No trial running: the screen keeps the game's flat background colour.
@@ -1716,33 +1834,6 @@ class UiTests(GameTestCase):
         self.assertTrue(entry[4])
         self.assertFalse(entry[5])
 
-    def test_a_discovered_packs_collection_icon_is_its_bundle(self):
-        # The collection shows a pack as the sealed bundle the shop sells it as
-        # (see draw_pack), in the type's own colour...
-        collection.discover_pack(main.Pack.RESOURCE)
-        entries = self.game._collection_entries()
-        entry = next(e for e in entries
-                     if e[0] == "pack" and e[1] == main.Pack.RESOURCE)
-        self.assertTrue(entry[4], "a pack needs an icon in the collection")
-        self.assertTrue(entry[5], "the pack was just discovered")
-
-        self.game.screen.fill(main.BG_COLOR)
-        icon_rect = pygame.Rect(40, 40, 40, 40)
-        main.ui.draw_collection_icon(self.game, "pack", main.Pack.RESOURCE,
-                                     icon_rect)
-        colour = tuple(main.Pack.color(main.Pack.RESOURCE))
-        # The bundle's outline and the band across the middle are the type's
-        # colour (the band's middle pixel is its keep pip, hence the offset).
-        self.assertEqual(tuple(self.game.screen.get_at(icon_rect.topleft))[:3],
-                         colour)
-        self.assertEqual(tuple(self.game.screen.get_at(
-            (icon_rect.left + 8, icon_rect.centery)))[:3], colour)
-        # ...while an undiscovered pack still shows the ??? square.
-        entry = next(e for e in entries
-                     if e[0] == "pack" and e[1] == main.Pack.CARD)
-        self.assertTrue(entry[4])
-        self.assertFalse(entry[5])
-
     def test_trial_box_shows_no_trial_once_it_is_disabled(self):
         # Buying the trial away leaves the display up (showing NO TRIAL) so the
         # player can still click its halves; with trials switched off for the
@@ -1804,34 +1895,40 @@ class UiTests(GameTestCase):
                 self.assertEqual(right.right, main.TRIAL_BOX_RECT.right)
 
 
-    def test_shop_message_sits_between_the_shop_title_and_the_refresh_button(self):
-        # A shop dialog lives in the panel's bottom strip: right of the SHOP
-        # title (bottom-left) and left of the REFRESH button (bottom-right).
-        title_right = (main.SHOP_COORDS[0] + 8
-                       + self.game.font.size("SHOP")[0])
-        lines, rect = main.ui.shop_message_layout(self.game, "Refreshed shop ($20)")
+    def test_shop_message_sits_in_the_top_bar(self):
+        # A shop dialog lives in the top bar now that the panel is gone: under
+        # the cash captions, inside the bar's own left column, and never over the
+        # board below it.
+        bar = main.TOP_BAR_HEIGHT
+        cash = main.ui.cash_caption_rect(self.game)
+        gained = main.ui.last_run_cash_rect(self.game)
+        self.assertGreaterEqual(gained.top, cash.bottom)
+        # The strip the messages share is under the two readouts, so a short
+        # message is a single line...
+        lines, rect = main.ui.shop_message_layout(self.game, "Sold")
         self.assertEqual(len(lines), 1)
-        self.assertGreaterEqual(rect.left, title_right)
-        self.assertLessEqual(rect.right, main.SHOP_REFRESH_BUTTON_RECT.left)
-        self.assertEqual(rect.centery, main.SHOP_REFRESH_BUTTON_RECT.centery)
-        self.assertGreater(rect.top, main.SHOP_COORDS[1] + 4 * main.GRID_SIZE)
-        # A message too long for the gap wraps onto two tiny lines that both
-        # stay inside it.
-        long_lines, long_rect = main.ui.shop_message_layout(
-            self.game, "Disassembled Slippery Fragile Pipe +Chips v2 ($56)")
-        self.assertEqual(len(long_lines), 2)
-        self.assertGreaterEqual(long_rect.left, title_right)
-        self.assertLessEqual(long_rect.right, main.SHOP_REFRESH_BUTTON_RECT.left)
-        self.assertEqual(long_rect.centery, main.SHOP_REFRESH_BUTTON_RECT.centery)
+        self.assertEqual(rect.left, cash.left)
+        self.assertGreater(rect.top, gained.bottom)
+        self.assertLessEqual(rect.right, cash.left + main.BAR_TEXT_WIDTH)
+        self.assertLessEqual(rect.bottom, bar)
+        # ...and a full shop message is laid out there too: one line if it fits,
+        # two tiny ones when it does not, always inside the bar.
+        for message in ("Refreshed shop ($20)",
+                        "Disassembled Slippery Fragile Pipe +Chips v2 ($56)"):
+            long_lines, long_rect = main.ui.shop_message_layout(self.game, message)
+            self.assertIn(len(long_lines), (1, 2))
+            self.assertEqual(long_rect.left, cash.left)
+            self.assertLessEqual(long_rect.right, cash.left + main.BAR_TEXT_WIDTH)
+            self.assertLessEqual(long_rect.bottom, bar)
 
 
-    def test_shop_message_draws_in_the_bottom_strip(self):
-        # Drawing the shop with a message paints it where the layout puts it.
+    def test_shop_message_draws_in_the_top_bar(self):
+        # Drawing the game with a shop message paints it where the layout puts it.
         self.game.shop_message = "Refreshed shop ($20)"
         _lines, rect = main.ui.shop_message_layout(self.game, self.game.shop_message)
         with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
             self.game.screen.fill(main.BLACK)
-            main.ui.draw_shop(self.game)
+            self.game.draw()
         colors = {self.game.screen.get_at((x, y))[:3]
                   for x in range(rect.left, rect.right)
                   for y in range(rect.top, rect.bottom)}
@@ -1839,12 +1936,14 @@ class UiTests(GameTestCase):
 
 
     def test_all_finishes_trial_draws_yellow_marble_box_border(self):
-        # The marble-box outer border is gold (the finish scorer color) while
-        # the all-finishes trial is ACTIVE, and the normal dark gray otherwise.
-        # The thick border sits just above the box (centered at
-        # y - BORD_WIDTH//2), so sample inside it rather than the fill below.
-        border_px = (main.MARBLE_BOX_COORDS[0] + 20,
-                     main.MARBLE_BOX_COORDS[1] - main.BORD_WIDTH // 2)
+        # The board's outer border is gold (the finish scorer color) while the
+        # all-finishes trial is ACTIVE, and the normal dark gray otherwise. The
+        # frame is drawn INSIDE the window's own edge (the top bar is above it),
+        # so sample just inside that edge — on the LEFT edge at mid-height, where
+        # no board item is laid out (items are dealt from the first free square in
+        # reading order, so they start at the top).
+        border_px = (main.MARBLE_BOX_COORDS[0] + main.BORD_WIDTH // 2,
+                     main.MARBLE_BOX_COORDS[1] + main.MARBLE_BOX_COORDS[3] // 2)
         self.game.trials_enabled = True
         self.game.current_trial = main.Trial.ALL_FINISHES
         self.game.draw()
@@ -1861,98 +1960,23 @@ class UiTests(GameTestCase):
         self.assertEqual(self.game.screen.get_at(border_px)[:3], (30, 30, 30))
 
 
-    def test_the_card_and_action_slots_share_one_square_back(self):
-        # An empty action slot shows the very same back as an empty card slot
-        # (they are the same slot in two trays), and a slot is a SQUARE cell of
-        # its tray rather than a rounded card: with rounded corners the tray's
-        # own fill would show through at the slot's corners.
-        self.game.cards.clear()
-        self.game.actions.clear()
-        main.ui.draw(self.game)
-        slot = main.GRID_SIZE
-        card_slot = pygame.Rect(main.CARD_AREA_COORDS[0], main.CARD_AREA_COORDS[1],
-                                slot, slot)
-        action_slot = pygame.Rect(main.ACTION_AREA_COORDS[0],
-                                  main.ACTION_AREA_COORDS[1], slot, slot)
-        for dx in range(slot):
-            for dy in range(slot):
-                self.assertEqual(
-                    tuple(self.game.screen.get_at(
-                        (card_slot.left + dx, card_slot.top + dy)))[:3],
-                    tuple(self.game.screen.get_at(
-                        (action_slot.left + dx, action_slot.top + dy)))[:3],
-                    (dx, dy))
-        # Every corner is the back's own colour (its fill or its 2px border),
-        # never the tray showing through a rounded corner.
-        back = ((70, 60, 100), (130, 120, 170))
-        for px, py in ((0, 0), (slot - 1, 0), (0, slot - 1), (slot - 1, slot - 1)):
-            self.assertIn(tuple(self.game.screen.get_at(
-                (card_slot.left + px, card_slot.top + py)))[:3], back, (px, py))
 
-    def test_the_action_row_pages_when_it_holds_more_than_it_can_show(self):
-        # The row draws ONE PAGE of the actions at a time, with the last slot
-        # spent on a pager rather than an action (see Game.action_row_window) —
-        # which is what keeps an unlimited action area (Foresight v2) usable.
-        # Distinct action values, so a turned page is visibly a different row.
-        values = (main.Action.DEATH, main.Action.RECOGNITION,
-                  main.Action.DEJA_VU, main.Action.EXPANSION,
-                  main.Action.ANOINTMENT, main.Action.STRENGTH,
-                  main.Action.SPIRIT)
-        self.game.actions = [main.ActionItem(value, 24) for value in values]
-        self.game.cards.clear()
-        slots = self.game.action_slots_shown()
-        self.assertGreater(len(self.game.actions), slots)
-        self.game.draw()
 
-        start, count, paging = self.game.action_row_window()
-        self.assertTrue(paging)
-        self.assertEqual(count, slots - 1)
-        # The action slots show the page's actions (they are not empty backs)...
-        first = self.game.action_slot_rect(0)
-        pager = self.game.action_slot_rect(slots - 1)
-        self.assertNotEqual(
-            self._pixel_hash(self.game.screen.subsurface(first).copy()),
-            self._pixel_hash(self.game.screen.subsurface(pager).copy()))
-        # ...and the pager slot is not a bare slot back either: it carries the
-        # forward arrow and the page number.
-        self.assertTrue(self.game.action_area_pager_at(pager.center))
-        page_pixels = {tuple(self.game.screen.get_at((x, y)))[:3]
-                       for x in range(pager.left, pager.right)
-                       for y in range(pager.top, pager.bottom)}
-        self.assertIn(main.YELLOW, page_pixels)
-        # Turning the page swaps which actions those slots hold.
-        before = self._pixel_hash(self.game.screen.subsurface(first).copy())
-        self.game._page_action_row()
-        self.game.draw()
-        self.assertNotEqual(
-            before, self._pixel_hash(self.game.screen.subsurface(first).copy()))
-        self.assertNotEqual(self.game.action_row_window()[0], start)
 
-    def test_an_unlimited_action_row_fills_the_band_the_tray_leaves(self):
-        # A v2 Foresight takes the row's cap away; what it DRAWS is the space
-        # the card tray is not using, and the row stays inside the panel.
-        self.game.action_slots_unlimited = True
-        self.game.draw()
-        self.assertEqual(self.game.action_slots_shown(),
-                         main.SLOT_ROW_SLOTS - self.game.max_cards)
-        self.assertGreater(self.game.action_slots_shown(), main.MAX_ACTIONS)
-        self.assertEqual(self.game.action_area_x()
-                         + self.game.action_slots_shown() * main.GRID_SIZE,
-                         main.ACTION_AREA_COORDS[0] + main.ACTION_AREA_COORDS[2])
-        self.assertGreaterEqual(self.game.action_area_x(),
-                                main.CARD_AREA_COORDS[0])
+
 
     def test_disabled_card_draws_dimmed(self):
         joker = _card_item(main.match_group_for_shape(main.Shape.PIPE),
                            main.Scorer.MULT_ADD)
         self.game.cards.append(joker)
+        self.game._on_item_gained(joker)
         self.game.disabled_card = joker
         self.game.draw()  # renders the dimmed card without raising
 
         # A card disabled by the Card cutter trial is dimmed, so the player can
-        # see which card got cut.
-        rect = main.pygame.Rect(main.CARD_AREA_COORDS[0], main.CARD_AREA_COORDS[1],
-                                main.GRID_SIZE, main.GRID_SIZE)
+        # see which card got cut. The card lies on a board square.
+        cell = self._item_cell(joker)
+        rect = self.game._board_item_rect(*cell)
 
         def brightness():
             return sum(sum(self.game.screen.get_at((x, y))[:3])
@@ -2087,46 +2111,10 @@ class UiTests(GameTestCase):
         self.assertIn("1800 px/s along its surface (+300)", rows["Effect - Piston"])
 
 
-    def test_upgrade_overlay_rect_is_left_of_sell_rect(self):
-        sell = main.SELL_OVERLAY_RECT
-        up = main.UPGRADE_OVERLAY_RECT
-        # Same row and size, sitting directly left of the SELL cell.
-        self.assertEqual(up.top, sell.top)
-        self.assertEqual(up.bottom, sell.bottom)
-        self.assertEqual(up.height, sell.height)
-        self.assertEqual(up.right, sell.left)
 
 
-    def test_clicking_upgrade_overlay_raises_trigger_limit(self):
-        block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE, main.Scorer.CHIPS_ADD,
-                               10, 50, "Rect +Chips")
-        self.game.toolbox.items.clear()
-        self.game.toolbox.add(block)
-        self.game._equip_block(block)
-        self.game.cash = 1000
-        cost = self.game._trigger_upgrade_cost(block)
-
-        self._click(main.UPGRADE_OVERLAY_RECT.center)
-
-        self.assertEqual(block.trigger_limit, 2)
-        self.assertEqual(self.game.cash, 1000 - cost)
-        # Selection is preserved so the player can upgrade again.
-        self.assertIs(self.game.selected_toolbox_item, block)
 
 
-    def test_clicking_upgrade_overlay_with_component_does_nothing(self):
-        # The shelf's kinds are drawn by weight (see shelf_offer_weights), so a
-        # test that needs one particular kind pins it rather than waiting for
-        # the roll to deal one.
-        with mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.SHAPE,)):
-            self.game.shop.refresh()
-        comp = next(i for i in self.game.shop.items if i.kind == main.Component.SHAPE)
-        self.game.selected_toolbox_item = comp
-        self.game.cash = 1000
-
-        self._click(main.UPGRADE_OVERLAY_RECT.center)
-
-        self.assertEqual(self.game.cash, 1000)
 
 
     def test_sidebar_total_price_includes_trigger_upgrade_cash(self):
@@ -2142,7 +2130,7 @@ class UiTests(GameTestCase):
         # The info box renders an upgraded block (price + total) without raising.
         self.game.toolbox.items.clear()
         self.game.toolbox.add(upgraded)
-        pos = (self.game.toolbox.rect.x + 5, self.game.toolbox.rect.y + 5)
+        pos = self._item_pos(upgraded)
         with mock.patch("main.pygame.mouse.get_pos", return_value=pos):
             self.game.draw_sidebar()
 
@@ -2304,37 +2292,71 @@ class UiTests(GameTestCase):
         self.assertNotIn(cable, on_board)
 
 
-    def test_a_held_shop_offer_is_framed_and_padlocked(self):
-        # Hoard's held cell wears a gold frame and a padlock, so the player can
-        # tell at a glance which offers a reroll will leave alone (see
-        # ui._draw_shop_held_marker).
-        self.game.cards.append(main.CardItem(main.Card.HOARD, 36))
-        held = self.game.shop.items[0]
-        rect = pygame.Rect(self.game.shop.rect.x + held.col * main.GRID_SIZE,
-                           self.game.shop.rect.y + held.row * main.GRID_SIZE,
-                           main.GRID_SIZE, main.GRID_SIZE)
+    def test_an_unbought_shop_offer_wears_a_lock_and_chain(self):
+        # The panel that fenced the shelf off is gone, so an unbought offer says
+        # "not yours yet" itself: a dark wash, a chain across the tile and a gold
+        # padlock (see ui.draw_locked_marker). Buying it in place takes the lock
+        # off.
+        offer = main.ActionItem(main.Action.DEATH,
+                                main.Action.PRICES[main.Action.DEATH])
+        self.game.shop.items = [offer]
+        rect = self.game._board_item_rect(*self._item_cell(offer))
 
         def draw():
             with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
                 self.game.screen.fill(main.BLACK)
-                main.ui.draw_shop(self.game)
+                self.game.draw()
 
         draw()
-        plain = self._pixel_hash(self.game.screen.subsurface(rect).copy())
+        locked = self._pixel_hash(self.game.screen.subsurface(rect).copy())
+        # The padlock's gold body sits in the middle of the tile.
+        body = {tuple(self.game.screen.get_at((x, y)))[:3]
+                for x in range(rect.centerx - 8, rect.centerx + 8)
+                for y in range(rect.centery, rect.centery + 5)}
+        self.assertIn((255, 215, 0), body)
 
-        self.game.shop.locked = [self.game.shop.slot_key(held)]
+        self.game.cash = 5000
+        self.game._buy_shop_item(offer)  # an action unlocks where it lies
+        self.assertFalse(self.game.is_shop_offer(offer))
         draw()
-        marked = self._pixel_hash(self.game.screen.subsurface(rect).copy())
+        self.assertNotEqual(
+            self._pixel_hash(self.game.screen.subsurface(rect).copy()), locked)
 
-        self.assertNotEqual(marked, plain)
-        # The frame sits on the cell's own edge, in the game's gold.
-        self.assertEqual(
-            tuple(self.game.screen.get_at((rect.left, rect.centery)))[:3],
-            (255, 215, 0))
-        # The padlock's dark plate and its gold body are both in the corner,
-        # clear of the item's own art in the middle of the cell.
-        corner = {(tuple(self.game.screen.get_at((x, y)))[:3])
-                  for x in range(rect.left + 1, rect.left + 17)
-                  for y in range(rect.top + 1, rect.top + 17)}
-        self.assertIn((20, 20, 28), corner)
-        self.assertIn((255, 215, 0), corner)
+
+    def test_a_structure_on_the_shelf_wears_no_padlock(self):
+        # Structures are free (user request: "make all structures free (no need
+        # to buy them for them to be used)"): a tool opens one where it lies, so
+        # the tile wears no padlock and no price — unlike a pack, which is still
+        # for sale (see test_an_unbought_shop_offer_wears_a_lock_and_chain).
+        structure = main.StructureItem(main.Structure.PIT, 0)
+        self.game.shop.items = [structure]
+        self.game.ensure_board_cells()
+        rect = self.game._board_item_rect(*self._item_cell(structure))
+
+        with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
+            self.game.screen.fill(main.BLACK)
+            self.game.draw()
+
+        body = {tuple(self.game.screen.get_at((x, y)))[:3]
+                for x in range(rect.centerx - 8, rect.centerx + 8)
+                for y in range(rect.centery, rect.centery + 5)}
+        self.assertNotIn((255, 215, 0), body)      # no padlock
+        self.assertIn("Free", self.game._action_hint(structure, "shop"))
+
+    def test_a_hoarded_structure_says_it_is_hoarded(self):
+        self._stock_shelf(3)
+        self.game.ensure_board_cells()
+        # Hoard's pin is the structure no card pulls down at random. Every
+        # unbought offer is padlocked, so the HOARDED state is what the hover
+        # hint adds (see Game._action_hint).
+        self.game.cards.append(main.CardItem(main.Card.HOARD, 36))
+        held = self.game.shop.items[0]
+        before = self.game._action_hint(held, "shop")
+
+        key = self.game.hold_key(held)
+        self.assertIsNotNone(key, "the offer stands on no board square")
+        self.game.shop.locked = [key]
+        after = self.game._action_hint(held, "shop")
+
+        self.assertNotEqual(before, after)
+        self.assertIn("hoarded", after.lower())

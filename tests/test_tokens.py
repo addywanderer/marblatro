@@ -23,21 +23,26 @@ class TokensTests(GameTestCase):
         self.assertNotIn(block, self.game.toolbox.items)
 
 
-    def test_tokens_sit_right_of_the_inventory_and_only_fill_their_own_cells(self):
-        self.game.tokens = [_token(main.Scorer.CASH, 15, runs_left=2)]
-        rect = self.game._token_rect(0)
+    def test_tokens_stand_on_board_squares_like_everything_else(self):
+        # A token is owned, so it lies on a board square of its own (see
+        # Game._on_item_gained), which is where the hit test and the sidebar
+        # find it.
+        self.game.toolbox.items.clear()
+        self.game.tokens = [_token(main.Scorer.CASH, 15, runs_left=2),
+                            _token(main.Scorer.MULT_ADD, 4, runs_left=2)]
+        for token in self.game.tokens:
+            self.game._on_item_gained(token)
+        first = self.game._token_rect(0)
+        second = self.game._token_rect(1)
 
-        self.assertGreater(rect.left,
-                           main.TOOLBOX_COORDS[0] + main.TOOLBOX_COORDS[2])
-        self.assertEqual(rect.size, (main.GRID_SIZE, main.GRID_SIZE))
-        self.assertIs(self.game.token_at(rect.center), self.game.tokens[0])
-        self.assertIsNone(self.game.token_at((rect.centerx, rect.centery + 41)))
-        # The chip and the info sidebar render without raising.
-        self.game.draw()
-        self.assertEqual(self.game._info_target_at(rect.center),
-                         (self.game.tokens[0], "tokens"))
-        self.assertTrue(self.game._describe_item(self.game.tokens[0]))
-        self.assertTrue(self.game._action_hint(self.game.tokens[0], "tokens"))
+        self.assertNotEqual(first.topleft, second.topleft)
+        self.assertEqual(first.size, (main.GRID_SIZE, main.GRID_SIZE))
+        self.assertEqual(first, self.game._board_item_rect(
+            *self.game.item_cell(self.game.tokens[0])))
+        self.assertIs(self.game.token_at(first.center), self.game.tokens[0])
+        self.assertIs(self.game.token_at(second.center), self.game.tokens[1])
+
+
 
 
     def test_tokens_spend_a_run_and_expire(self):
@@ -142,9 +147,10 @@ class TokensTests(GameTestCase):
 
 
     def test_an_xmult_token_fires_when_the_run_ends(self):
-        # A token whose payoff is a MULTIPLIER waits for the run's end, exactly
-        # like the xMult a block on the board banks (see Game._apply_xmult): it
-        # is armed at the run's start and pays as the run settles.
+        # A token whose payoff is a MULTIPLIER waits for the run's end: it is
+        # armed at the run's start and pays as the run settles. Paying it is a
+        # scorer payoff, so its x3 lands with the firing (see _apply_xmult_now)
+        # rather than joining the bank.
         sharp = main.Block(3, 4, scorer=main.Scorer.SHARP, scorer_amount=3,
                            effects=[])
         self.game.grid[(3, 4)] = sharp
@@ -166,10 +172,8 @@ class TokensTests(GameTestCase):
 
         self.assertTrue(token.fired)
         self.assertFalse(token.armed)
-        self.assertEqual(self.game.score_mult, base_mult)   # still banked
-        self.assertAlmostEqual(self.game.run_xmult_pending, 3)
-        self.game._flush_run_xmult()
         self.assertAlmostEqual(self.game.score_mult, base_mult * 3)
+        self.assertEqual(self.game.run_xmult_pending, 1.0)
 
 
     def test_a_mid_run_xmult_token_waits_for_the_next_run(self):
@@ -191,11 +195,13 @@ class TokensTests(GameTestCase):
 
 
     def test_the_token_is_drawn_as_the_block_it_kept(self):
-        # The token column shows the kept block, not a chip: the slot is filled
-        # with the block's scorer colour the way a RECT block is on the board,
-        # and the drawing copy sits in the slot without moving the stored block.
+        # The token's inventory cell shows the kept block, not a chip: the slot
+        # is filled with the block's scorer colour the way a RECT block is on
+        # the board, and the drawing copy sits in the slot without moving the
+        # stored block.
         token = _token(main.Scorer.CASH, 15, x=3, y=4, runs_left=2)
         self.game.tokens = [token]
+        self.game._on_item_gained(token)
         rect = self.game._token_rect(0)
 
         visual = main.ui._token_visual(token, rect)

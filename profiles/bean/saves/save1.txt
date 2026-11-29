@@ -1,34 +1,89 @@
 {
   "version": 1,
-  "cash": 62,
-  "run_number": 1,
+  "cash": 60,
+  "run_number": 0,
   "round_index": 0,
-  "run_in_round": 1,
-  "required_score": 200,
+  "run_in_round": 0,
+  "required_score": 100,
   "target_forced": false,
   "required_scores": [
-    100,
-    200
+    100
   ],
-  "run_results": [
-    true
-  ],
-  "runs_cleared": 1,
+  "run_results": [],
+  "runs_cleared": 0,
   "failed_runs": 0,
-  "current_trial": 9,
+  "current_trial": 8,
   "trial_decision": null,
   "difficulty": 4,
   "cards": [],
   "actions": [],
-  "toolbox": [],
+  "toolbox": [
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 4,
+      "scorer_amount": 0.0,
+      "price": 109,
+      "name": "Start Block",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null,
+      "placed_cell": [
+        5,
+        6
+      ]
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 1,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 5,
+      "scorer_amount": 0.0,
+      "price": 53,
+      "name": "Finish Block",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null,
+      "placed_cell": [
+        5,
+        7
+      ]
+    }
+  ],
+  "toolbox_stash": [],
+  "discards_left": 2,
+  "inventory_slots_bought": 0,
   "grid": [
     {
       "kind": "block",
       "placed": true,
-      "x": 4,
+      "x": 5,
       "y": 6,
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
@@ -47,10 +102,12 @@
     {
       "kind": "block",
       "placed": true,
-      "x": 4,
-      "y": 8,
+      "x": 5,
+      "y": 7,
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 5,
       "scorer_amount": 0.0,
@@ -69,127 +126,213 @@
   ],
   "shop": [
     {
-      "kind": "card",
-      "value": 3090,
-      "price": 50,
-      "amount": 0,
-      "col": 1,
-      "row": 1,
-      "name": "Key/Lock card (Gilded)",
-      "random_rolls": null
-    },
-    {
-      "kind": "action",
-      "value": 8,
-      "price": 25,
-      "version": 1,
-      "col": 2,
-      "row": 1,
-      "name": "Brainstorm"
-    },
-    {
       "kind": "block",
       "placed": false,
-      "col": 3,
+      "col": 1,
       "row": 1,
-      "shape": 21,
+      "shape": 8,
       "effects": [
-        15
+        8
       ],
       "effect_amounts": {},
-      "scorer": 12,
-      "scorer_amount": 1.37,
-      "price": 34,
-      "name": "Lock Ideas",
+      "scorer": 10,
+      "scorer_amount": 0.876,
+      "price": 30,
+      "name": "Pipe Bend Shreds",
       "portal_number": 0,
       "key_number": 0,
       "trigger_limit": 1,
       "trigger_paid": 0,
       "angle": null,
       "triggers_left": null,
-      "random_rolls": null
+      "random_rolls": null,
+      "placed_cell": null
     },
     {
-      "kind": "effect",
-      "value": 1,
-      "amount": 142.8,
-      "price": 28,
-      "name": "Bouncy",
+      "kind": "scorer",
+      "value": 3,
+      "amount": 1.323,
+      "price": 25,
+      "name": "xMult",
+      "col": 2,
+      "row": 1
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 3,
+      "row": 1,
+      "shape": 0,
+      "effects": [
+        2,
+        11
+      ],
+      "effect_amounts": {
+        "2": 10547.0
+      },
+      "scorer": 0,
+      "scorer_amount": 0.0,
+      "price": 45,
+      "name": "Rect None",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null,
+      "placed_cell": null
+    },
+    {
+      "kind": "scorer",
+      "value": 21,
+      "amount": 4.419,
+      "price": 22,
+      "name": "Seed",
       "col": 4,
       "row": 1
     },
     {
-      "kind": "card",
-      "value": 96,
-      "price": 46,
-      "amount": 0,
+      "kind": "block",
+      "placed": false,
       "col": 5,
       "row": 1,
-      "name": "Procrastination",
-      "random_rolls": null
+      "shape": 16,
+      "effects": [
+        13
+      ],
+      "effect_amounts": {
+        "13": 1874.0
+      },
+      "scorer": 0,
+      "scorer_amount": 0.0,
+      "price": 27,
+      "name": "Peg None",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null,
+      "placed_cell": null
     },
     {
       "kind": "pack",
-      "pack_type": 0,
-      "size": 4,
-      "keep": 2,
+      "pack_type": 5,
+      "size": 2,
+      "keep": 1,
       "kept": 0,
-      "price": 30,
+      "price": 26,
       "col": 1,
       "row": 3,
-      "name": "Giga Shape Pack",
+      "name": "Jumbo Card Pack",
       "options": [
         {
-          "kind": "shape",
+          "kind": "card",
+          "value": 20,
+          "price": 38,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Earthquake",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 85,
+          "price": 46,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Doppelganger",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 97,
+          "price": 48,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Essence",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
           "value": 12,
+          "price": 34,
           "amount": 0,
-          "price": 12,
-          "name": "Half Pipe",
+          "col": 0,
+          "row": 0,
+          "name": "Fountain",
+          "random_rolls": null
+        },
+        {
+          "kind": "card",
+          "value": 98,
+          "price": 44,
+          "amount": 0,
+          "col": 0,
+          "row": 0,
+          "name": "Concert",
+          "random_rolls": null
+        }
+      ]
+    },
+    {
+      "kind": "pack",
+      "pack_type": 1,
+      "size": 2,
+      "keep": 1,
+      "kept": 0,
+      "price": 20,
+      "col": 2,
+      "row": 3,
+      "name": "Jumbo Effect Pack",
+      "options": [
+        {
+          "kind": "effect",
+          "value": 13,
+          "amount": 1945.0,
+          "price": 23,
+          "name": "Repulsor",
           "col": 0,
           "row": 0
         },
         {
-          "kind": "shape",
-          "value": 3,
-          "amount": 0,
-          "price": 10,
-          "name": "None",
+          "kind": "effect",
+          "value": 18,
+          "amount": 117.4,
+          "price": 46,
+          "name": "Gondola",
           "col": 0,
           "row": 0
         },
         {
-          "kind": "shape",
-          "value": 6,
-          "amount": 0,
-          "price": 9,
-          "name": "Pipe",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "shape",
+          "kind": "effect",
           "value": 7,
-          "amount": 0,
-          "price": 10,
-          "name": "Drain",
+          "amount": 798.4,
+          "price": 16,
+          "name": "Rotate",
           "col": 0,
           "row": 0
         },
         {
-          "kind": "shape",
-          "value": 14,
+          "kind": "effect",
+          "value": 11,
           "amount": 0,
-          "price": 8,
-          "name": "Platform",
+          "price": 24,
+          "name": "Shrinking",
           "col": 0,
           "row": 0
         },
         {
-          "kind": "shape",
-          "value": 9,
-          "amount": 0,
-          "price": 8,
-          "name": "Convex Slope",
+          "kind": "effect",
+          "value": 5,
+          "amount": 2490.0,
+          "price": 23,
+          "name": "Black Hole",
           "col": 0,
           "row": 0
         }
@@ -197,42 +340,68 @@
     },
     {
       "kind": "pack",
-      "pack_type": 7,
-      "size": 1,
-      "keep": 1,
+      "pack_type": 1,
+      "size": 4,
+      "keep": 2,
       "kept": 0,
-      "price": 51,
-      "col": 2,
+      "price": 36,
+      "col": 3,
       "row": 3,
-      "name": "Big Resource Pack",
+      "name": "Giga Effect Pack",
       "options": [
         {
-          "kind": "resource",
-          "scorer": 11,
-          "amount": 0.77,
-          "points": 0.77,
-          "name": "0.77 rubble points"
+          "kind": "effect",
+          "value": 14,
+          "amount": 251.5,
+          "price": 20,
+          "name": "Conveyor",
+          "col": 0,
+          "row": 0
         },
         {
-          "kind": "resource",
-          "scorer": 16,
-          "amount": 1.012,
-          "points": 1.012,
-          "name": "1.012 option points"
+          "kind": "effect",
+          "value": 17,
+          "amount": 0,
+          "price": 124,
+          "name": "Splitter",
+          "col": 0,
+          "row": 0
         },
         {
-          "kind": "resource",
-          "scorer": 12,
-          "amount": 1.242,
-          "points": 1.242,
-          "name": "1.242 idea points"
+          "kind": "effect",
+          "value": 12,
+          "amount": 0.3373,
+          "price": 22,
+          "name": "Sticky",
+          "col": 0,
+          "row": 0
         },
         {
-          "kind": "resource",
-          "scorer": 10,
-          "amount": 1.368,
-          "points": 0.912,
-          "name": "0.912 shred points"
+          "kind": "effect",
+          "value": 9,
+          "amount": 0,
+          "price": 20,
+          "name": "Fragile",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "effect",
+          "value": 11,
+          "amount": 0,
+          "price": 24,
+          "name": "Shrinking",
+          "col": 0,
+          "row": 0
+        },
+        {
+          "kind": "effect",
+          "value": 2,
+          "amount": 19670.0,
+          "price": 25,
+          "name": "Accelerator",
+          "col": 0,
+          "row": 0
         }
       ]
     }
@@ -265,6 +434,8 @@
   "bonus_slots": 0,
   "inaction_used": 0,
   "card_slots_won": 0,
+  "inventory_slots_won": 0,
+  "card_sold": false,
   "action_slots_won": 0,
   "action_slots_unlimited": false,
   "inaccessible": [],
@@ -280,27 +451,15 @@
   "continue_past_game_over": false,
   "score_chips": 30,
   "score_mult": 4,
-  "last_run_cash_gained": 30,
-  "last_run_cash_breakdown": {
-    "base": 20,
-    "interest": 6,
-    "score": 4,
-    "cards": 0,
-    "scorers": 0,
-    "essence": 0,
-    "debt": false
-  },
+  "last_run_cash_gained": 0,
+  "last_run_cash_breakdown": {},
   "unlocked_cells": [
     [
-      5,
-      8
-    ],
-    [
-      4,
+      6,
       6
     ],
     [
-      5,
+      6,
       7
     ],
     [
@@ -308,11 +467,7 @@
       6
     ],
     [
-      4,
-      8
-    ],
-    [
-      4,
+      5,
       7
     ]
   ],

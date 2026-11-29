@@ -1,34 +1,154 @@
 {
   "version": 1,
-  "cash": 45,
-  "run_number": 1,
-  "round_index": 0,
-  "run_in_round": 1,
-  "required_score": 200,
+  "cash": 489,
+  "run_number": 12,
+  "round_index": 4,
+  "run_in_round": 0,
+  "required_score": 409600,
   "target_forced": false,
   "required_scores": [
     100,
-    200
+    200,
+    400,
+    800,
+    1600,
+    3200,
+    6400,
+    12800,
+    25600,
+    51200,
+    102400,
+    204800,
+    409600
   ],
   "run_results": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
     true
   ],
-  "runs_cleared": 1,
+  "runs_cleared": 12,
   "failed_runs": 0,
-  "current_trial": 13,
+  "current_trial": 0,
   "trial_decision": {
-    "trial": 13
+    "trial": 0,
+    "cells": [
+      [
+        4,
+        7
+      ],
+      [
+        7,
+        10
+      ],
+      [
+        9,
+        10
+      ]
+    ]
   },
   "difficulty": 4,
-  "cards": [],
-  "actions": [],
-  "toolbox": [],
+  "cards": [
+    {
+      "kind": "card",
+      "value": 82,
+      "price": 44,
+      "amount": 0,
+      "col": 1,
+      "row": 1,
+      "name": "Conquistador",
+      "random_rolls": null
+    },
+    {
+      "kind": "card",
+      "value": 87,
+      "price": 46,
+      "amount": 0,
+      "col": 0,
+      "row": 0,
+      "name": "Coupon",
+      "random_rolls": null
+    },
+    {
+      "kind": "card",
+      "value": 95,
+      "price": 42,
+      "amount": 0,
+      "col": 0,
+      "row": 0,
+      "name": "1000-handed",
+      "random_rolls": null
+    },
+    {
+      "kind": "card",
+      "value": 96,
+      "price": 46,
+      "amount": 0,
+      "col": 0,
+      "row": 0,
+      "name": "Procrastination",
+      "random_rolls": null
+    },
+    {
+      "kind": "card",
+      "value": 10,
+      "price": 33,
+      "amount": 0,
+      "col": 1,
+      "row": 1,
+      "name": "Blueprint",
+      "random_rolls": null
+    }
+  ],
+  "actions": [
+    {
+      "kind": "action",
+      "value": 10,
+      "price": 25,
+      "version": 1,
+      "col": 0,
+      "row": 0,
+      "name": "Grace"
+    }
+  ],
+  "toolbox": [
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "shape": 11,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 1,
+      "scorer_amount": 28.28,
+      "price": 18,
+      "name": "Curved Slope Line +Chips",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": 270,
+      "triggers_left": 1,
+      "random_rolls": null
+    }
+  ],
   "grid": [
     {
       "kind": "block",
       "placed": true,
-      "x": 4,
-      "y": 6,
+      "x": 6,
+      "y": 3,
       "shape": 0,
       "effects": [
         0
@@ -51,66 +171,16 @@
     {
       "kind": "block",
       "placed": true,
-      "x": 4,
-      "y": 8,
-      "shape": 0,
-      "effects": [
-        17
-      ],
-      "effect_amounts": {},
-      "scorer": 6,
-      "scorer_amount": 0.0,
-      "angle": 0,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 105,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 5,
-      "y": 8,
-      "shape": 0,
-      "effects": [
-        5
-      ],
-      "effect_amounts": {
-        "5": 3005.0
-      },
-      "scorer": 0,
-      "scorer_amount": 0.0,
-      "angle": 0,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 17,
-      "random_rolls": null
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 5,
-      "y": 6,
+      "x": 7,
+      "y": 7,
       "shape": 0,
       "effects": [
         0
       ],
       "effect_amounts": {},
-      "scorer": 5,
+      "scorer": 0,
       "scorer_amount": 0.0,
-      "angle": 0,
+      "angle": 270,
       "portal_number": 0,
       "key_number": 0,
       "trigger_limit": 1,
@@ -119,55 +189,25 @@
       "triggers_left": 1,
       "portal_uses_left": 0,
       "fragile_shape": null,
-      "resale_price": 53,
+      "resale_price": 4,
       "random_rolls": null
     }
   ],
   "shop": [
     {
-      "kind": "action",
-      "value": 11,
-      "price": 24,
-      "version": 1,
-      "col": 1,
-      "row": 1,
-      "name": "Inaction"
-    },
-    {
-      "kind": "scorer",
-      "value": 6,
-      "amount": 0,
-      "price": 16,
-      "name": "Quick",
-      "col": 2,
-      "row": 1
-    },
-    {
-      "kind": "scorer",
-      "value": 13,
-      "amount": 0,
-      "price": 20,
-      "name": "Random",
-      "col": 3,
-      "row": 1
-    },
-    {
       "kind": "block",
       "placed": false,
-      "col": 4,
+      "col": 1,
       "row": 1,
-      "shape": 12,
+      "shape": 5,
       "effects": [
-        17,
-        12
+        6
       ],
-      "effect_amounts": {
-        "12": 0.3912
-      },
-      "scorer": 8,
-      "scorer_amount": 5.391,
-      "price": 136,
-      "name": "Half Pipe Sharp",
+      "effect_amounts": {},
+      "scorer": 21,
+      "scorer_amount": 3.987,
+      "price": 48,
+      "name": "Curved Slope Seed",
       "portal_number": 0,
       "key_number": 0,
       "trigger_limit": 1,
@@ -178,130 +218,83 @@
     },
     {
       "kind": "action",
-      "value": 12,
-      "price": 90,
+      "value": 9,
+      "price": 36,
       "version": 1,
-      "col": 5,
+      "col": 2,
       "row": 1,
-      "name": "Foresight"
+      "name": "Mass production"
     },
     {
-      "kind": "pack",
-      "pack_type": 1,
-      "size": 3,
-      "keep": 2,
-      "kept": 0,
-      "price": 29,
-      "col": 1,
-      "row": 3,
-      "name": "Mega Effect Pack",
-      "options": [
-        {
-          "kind": "effect",
-          "value": 10,
-          "amount": 0,
-          "price": 24,
-          "name": "Growing",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "effect",
-          "value": 3,
-          "amount": 1792.0,
-          "price": 36,
-          "name": "Piston",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "effect",
-          "value": 14,
-          "amount": 299.2,
-          "price": 20,
-          "name": "Conveyor",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "effect",
-          "value": 5,
-          "amount": 1138.0,
-          "price": 23,
-          "name": "Black Hole",
-          "col": 0,
-          "row": 0
-        },
-        {
-          "kind": "effect",
-          "value": 15,
-          "amount": 0,
-          "price": 22,
-          "name": "Zipper",
-          "col": 0,
-          "row": 0
-        }
-      ]
+      "kind": "scorer",
+      "value": 18,
+      "amount": 4.882,
+      "price": 32,
+      "name": "Satanic",
+      "col": 3,
+      "row": 1
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 4,
+      "row": 1,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 5,
+      "scorer_amount": 0.0,
+      "price": 53,
+      "name": "Finish Block",
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null
     },
     {
       "kind": "pack",
       "pack_type": 5,
-      "size": 2,
+      "size": 0,
       "keep": 1,
       "kept": 0,
-      "price": 26,
-      "col": 2,
+      "price": 15,
+      "col": 1,
       "row": 3,
-      "name": "Jumbo Card Pack",
+      "name": "Normal Card Pack",
       "options": [
         {
           "kind": "card",
-          "value": 83,
-          "price": 44,
+          "value": 6,
+          "price": 27,
           "amount": 0,
           "col": 0,
           "row": 0,
-          "name": "Pedestal",
+          "name": "Wrecking Ball",
           "random_rolls": null
         },
         {
           "kind": "card",
-          "value": 9,
-          "price": 19,
+          "value": 13,
+          "price": 26,
           "amount": 0,
           "col": 0,
           "row": 0,
-          "name": "[ERR 404: CARD NOT FOUND]",
+          "name": "Intangible",
           "random_rolls": null
         },
         {
           "kind": "card",
-          "value": 3089,
-          "price": 42,
-          "amount": 3.37,
-          "col": 0,
-          "row": 0,
-          "name": "Key/Lock card (Frontier)",
-          "random_rolls": null
-        },
-        {
-          "kind": "card",
-          "value": 24,
-          "price": 24,
+          "value": 85,
+          "price": 46,
           "amount": 0,
           "col": 0,
           "row": 0,
-          "name": "Gate",
-          "random_rolls": null
-        },
-        {
-          "kind": "card",
-          "value": 12,
-          "price": 34,
-          "amount": 0,
-          "col": 0,
-          "row": 0,
-          "name": "Fountain",
+          "name": "Doppelganger",
           "random_rolls": null
         }
       ]
@@ -313,17 +306,82 @@
   "component_purchases": [
     [
       "scorer",
+      1,
+      1
+    ],
+    [
+      "shape",
+      11,
+      1
+    ],
+    [
+      "shape",
+      13,
+      1
+    ],
+    [
+      "scorer",
+      30,
+      1
+    ],
+    [
+      "shape",
       6,
       1
     ],
     [
       "effect",
-      17,
+      2,
+      1
+    ],
+    [
+      "scorer",
+      16,
+      1
+    ],
+    [
+      "scorer",
+      21,
+      3
+    ],
+    [
+      "scorer",
+      3,
+      1
+    ],
+    [
+      "scorer",
+      26,
+      1
+    ],
+    [
+      "shape",
+      21,
       1
     ],
     [
       "effect",
+      0,
+      1
+    ],
+    [
+      "scorer",
+      22,
+      1
+    ],
+    [
+      "scorer",
+      24,
+      1
+    ],
+    [
+      "shape",
       5,
+      1
+    ],
+    [
+      "effect",
+      6,
       1
     ]
   ],
@@ -351,6 +409,8 @@
   "bonus_slots": 0,
   "inaction_used": 0,
   "card_slots_won": 0,
+  "inventory_slots_won": 0,
+  "card_sold": true,
   "action_slots_won": 0,
   "action_slots_unlimited": false,
   "inaccessible": [],
@@ -370,16 +430,92 @@
   "last_run_cash_breakdown": {},
   "unlocked_cells": [
     [
-      5,
-      8
+      4,
+      9
     ],
     [
       4,
       6
     ],
     [
+      4,
+      12
+    ],
+    [
+      3,
+      10
+    ],
+    [
       5,
       7
+    ],
+    [
+      3,
+      13
+    ],
+    [
+      5,
+      10
+    ],
+    [
+      8,
+      9
+    ],
+    [
+      10,
+      9
+    ],
+    [
+      9,
+      11
+    ],
+    [
+      1,
+      6
+    ],
+    [
+      0,
+      8
+    ],
+    [
+      2,
+      11
+    ],
+    [
+      1,
+      9
+    ],
+    [
+      2,
+      8
+    ],
+    [
+      7,
+      4
+    ],
+    [
+      7,
+      7
+    ],
+    [
+      6,
+      5
+    ],
+    [
+      7,
+      10
+    ],
+    [
+      6,
+      8
+    ],
+    [
+      4,
+      5
+    ],
+    [
+      3,
+      9
     ],
     [
       5,
@@ -390,8 +526,176 @@
       8
     ],
     [
+      3,
+      6
+    ],
+    [
+      5,
+      9
+    ],
+    [
+      4,
+      11
+    ],
+    [
+      9,
+      7
+    ],
+    [
+      8,
+      11
+    ],
+    [
+      9,
+      10
+    ],
+    [
+      8,
+      8
+    ],
+    [
+      10,
+      11
+    ],
+    [
+      9,
+      13
+    ],
+    [
+      10,
+      8
+    ],
+    [
+      6,
+      4
+    ],
+    [
+      2,
+      13
+    ],
+    [
+      7,
+      9
+    ],
+    [
+      6,
+      7
+    ],
+    [
+      7,
+      6
+    ],
+    [
+      7,
+      12
+    ],
+    [
+      6,
+      10
+    ],
+    [
+      6,
+      3
+    ],
+    [
       4,
       7
+    ],
+    [
+      3,
+      11
+    ],
+    [
+      4,
+      4
+    ],
+    [
+      4,
+      10
+    ],
+    [
+      3,
+      8
+    ],
+    [
+      5,
+      5
+    ],
+    [
+      5,
+      11
+    ],
+    [
+      4,
+      13
+    ],
+    [
+      8,
+      4
+    ],
+    [
+      5,
+      8
+    ],
+    [
+      8,
+      7
+    ],
+    [
+      9,
+      9
+    ],
+    [
+      9,
+      12
+    ],
+    [
+      8,
+      10
+    ],
+    [
+      0,
+      9
+    ],
+    [
+      2,
+      9
+    ],
+    [
+      1,
+      13
+    ],
+    [
+      2,
+      6
+    ],
+    [
+      2,
+      12
+    ],
+    [
+      1,
+      10
+    ],
+    [
+      6,
+      6
+    ],
+    [
+      7,
+      5
+    ],
+    [
+      7,
+      11
+    ],
+    [
+      6,
+      9
+    ],
+    [
+      7,
+      8
     ]
   ],
   "board_units": 0

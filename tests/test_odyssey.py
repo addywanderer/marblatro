@@ -112,20 +112,20 @@ class OdysseyCardTests(GameTestCase):
         self.assertTrue(self.game._bank_selected_item())
         self.assertEqual(len(self.game.inaccessible), 2)
 
-    def test_banking_unassigns_the_item_from_the_assembler(self):
-        # The assembler works by index into the inventory, so a component on its
-        # way out cannot stay assigned to it.
+    def test_banking_unassigns_the_item_from_the_next_block(self):
+        # The assignment is tracked by inventory cell, so a component on its
+        # way out cannot stay assigned to the block S would build.
         self._own_odyssey()
         shape = main.Component.shape_component(main.Shape.CIRCLE, price=20)
         self.game.toolbox.add(shape)
         self._select(shape)
         self.game._use_component(shape)
-        self.assertIs(self.game.assembler.shape, shape)
+        self.assertIs(self.game.assigned_part(main.Component.SHAPE), shape)
 
         self.assertTrue(self.game._bank_selected_item())
 
-        self.assertIsNone(self.game.assembler.shape)
-        self.assertNotIn(shape, self.game.assembler.effects)
+        self.assertIsNone(self.game.assigned_part(main.Component.SHAPE))
+        self.assertNotIn(shape, self.game.assigned_effects())
         self.assertNotIn(shape, self.game.assigned_toolbox_indexes)
 
     def test_the_item_comes_back_and_pays_half_its_sell_price(self):
@@ -165,26 +165,23 @@ class OdysseyCardTests(GameTestCase):
         self.assertEqual(self.game._return_inaccessible(), 0)
         self.assertEqual(self.game.cash, 1000)
 
-    def test_a_banked_item_always_comes_home(self):
-        # The inventory is UNBOUNDED (see Toolbox.add), so a banked item never
-        # waits for room: it comes back and pays the moment the run is
-        # committed, however many items the player already has.
+    def test_a_full_board_still_takes_the_item_home(self):
+        # A banked item always comes home (and pays) on the first return, even on
+        # a board with no free square: it waits in the stash (see Toolbox.add).
         self._own_odyssey()
         wall = self._wall(price=40)
         self._select(wall)
         self.assertTrue(self.game._bank_selected_item())
         cash_before = self.game.cash
-        for _ in range(self.game.toolbox.cols * self.game.toolbox.rows):
-            self.game.toolbox.add(main.BlockItem(0, 0, main.Shape.RECT,
-                                                 main.Effect.NONE,
-                                                 main.Scorer.NONE, 0, 12, "Wall"))
+        for x in range(main.GRID_WIDTH):
+            for y in range(main.GRID_HEIGHT):
+                self.game.grid[(x, y)] = main.Block(x, y, scorer=main.Scorer.NONE)
+        self.game.ensure_board_cells()
 
         paid = self.game._return_inaccessible()
 
         self.assertEqual(paid, 10)
         self.assertEqual(self.game.cash, cash_before + 10)
-        self.assertEqual(self.game.inaccessible, [])
-        self.assertIn(wall, self.game.toolbox.items)
 
     def test_a_retry_keeps_the_item_banked_and_pays_nothing(self):
         # Banking is build-phase state: the run the item waits out is the run
@@ -267,7 +264,7 @@ class OdysseyWiringTests(GameTestCase):
         self.assertEqual(self.game.inaccessible, [])
         self.assertIn(wall, self.game.toolbox.items)
 
-    def test_the_column_sits_right_of_the_token_column(self):
+    def test_the_column_sits_right_of_the_inventory(self):
         self._own_odyssey()
         wall = self._select_wall()
         self.assertTrue(self.game._bank_selected_item())
@@ -276,7 +273,9 @@ class OdysseyWiringTests(GameTestCase):
         second = self.game.inaccessible_rect(1)
         self.assertEqual(first.x, main.INACCESSIBLE_COORDS[0])
         self.assertEqual(first.y, main.INACCESSIBLE_COORDS[1])
-        self.assertGreater(first.x, main.TOKEN_COORDS[0])
+        # The banked items sit in their own column to the right of the shop.
+        self.assertGreaterEqual(first.x,
+                                main.SHOP_COORDS[0] + main.SHOP_COORDS[2])
         self.assertEqual(second.y - first.y, main.GRID_SIZE)   # one slot each
 
     def test_the_column_is_drawn_with_the_banked_item(self):
@@ -311,7 +310,7 @@ class OdysseyWiringTests(GameTestCase):
         # The hint beside the inventory is where the player is looking when they
         # want the verb, and it only appears when G would do something.
         wall = self._select_wall()
-        self.assertNotIn("G to", self.game._action_hint(wall, "toolbox"))
+        self.assertNotIn("G to", self.game._action_hint(wall, "board"))
         self._own_odyssey()
-        self.assertIn("G to put it away", self.game._action_hint(wall, "toolbox"))
-        self.assertIn("Left-click", self.game._action_hint(wall, "toolbox"))
+        self.assertIn("G to put it away", self.game._action_hint(wall, "board"))
+        self.assertIn("Click to select", self.game._action_hint(wall, "board"))

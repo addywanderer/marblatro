@@ -23,6 +23,7 @@ import os
 import random
 import re
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -39,11 +40,13 @@ import main
 import metagame
 import profiles
 import save_system
+import shop
 
 __all__ = [
     "inspect", "itertools", "json", "math", "os", "random", "re", "shutil",
-    "tempfile", "unittest", "mock", "np", "pygame", "achievements",
+    "sys", "tempfile", "unittest", "mock", "np", "pygame", "achievements",
     "collection", "components", "main", "metagame", "profiles", "save_system",
+    "shop",
     "GameTestCase", "CONDITIONS_COMMENTED_OUT", "NAMED_CARDS_GONE",
     "_group_card", "_card_item", "_token",
     "_card_for_block", "_shape_card_value", "_effect_card_value",
@@ -82,6 +85,19 @@ NAMED_CARDS_GONE = ("the named cards (Joker, Explorer, ...) are not defined — 
 def _group_card(group, scorer):
     """The card value for a (match group x scorer) pair."""
     return main.match_group_card(group, scorer)
+
+
+# The shelf kind each offer kind is drawn from (see Shop._offer_of), for tests
+# that need one particular kind of shop offer on the shelf (see
+# GameTestCase._place_shop_offer).
+_SHOP_OFFER_SOURCES = {
+    main.Component.SHAPE: main.Pack.SHAPE,
+    main.Component.EFFECT: main.Pack.EFFECT,
+    main.Component.SCORER: main.Pack.SCORER,
+    "block": main.Pack.BLOCK,
+    "card": main.Pack.CARD,
+    "action": main.Pack.ACTION,
+}
 
 
 def _card_item(group, scorer, amount=None):
@@ -214,8 +230,25 @@ class GameTestCase(unittest.TestCase):
 
     def _add_marble(self, position=(300, 300)):
         marble = main.Marble(*position)
+        # A marble a test puts on the board starts worth the game's current
+        # score, exactly as every marble a run releases starts worth the run's
+        # base (the live score lives on the marble now — see Game.score_chips).
+        marble.chips = self.game._base_chips
+        marble.mult = self.game._base_mult
         self.game.marbles.append(marble)
         return marble
+
+
+    def _out_of_marbles(self):
+        """Empty the tray and the hole: the roll in flight is the run's last.
+
+        A run is rolled once per MARBLE now (user request: "you roll again with
+        another marble ... until the level is cleared or you run out of
+        marbles"), so a test that wants a run to END on its current roll has to
+        leave the player with nothing left to roll.
+        """
+        self.game.marbles_owned = []
+        self.game.hole_marble = None
 
 
     def _start_run_base(self):
@@ -237,6 +270,20 @@ class GameTestCase(unittest.TestCase):
         """A screen point inside the given marble-box grid cell."""
         return (main.MARBLE_BOX_COORDS[0] + gx * main.GRID_SIZE + 5,
                 main.MARBLE_BOX_COORDS[1] + gy * main.GRID_SIZE + 5)
+
+
+    def _item_pos(self, item):
+        """A screen point on the board square the owned item stands on."""
+        self.game.ensure_board_cells()
+        cell = self.game.item_cell(item)
+        self.assertIsNotNone(cell, f"{item!r} has no board square")
+        return self._grid_pos(*cell)
+
+
+    def _item_cell(self, item):
+        """The board square the owned item stands on."""
+        self.game.ensure_board_cells()
+        return self.game.item_cell(item)
 
 
     def _region_has_white(self, rect):
@@ -263,17 +310,16 @@ class GameTestCase(unittest.TestCase):
 
 
     def _toolbox_title_region(self):
-        """The bottom-left region of the inventory (toolbox) where its title sits."""
-        return pygame.Rect(main.TOOLBOX_COORDS[0] + 6,
-                           main.TOOLBOX_COORDS[1] + main.TOOLBOX_COORDS[3] - 28,
-                           220, 26)
+        """The top-left strip of the inventory (toolbox) where its title sits.
 
-
-    def _shop_title_region(self):
-        """The bottom-left region of the shop where its title sits."""
-        return pygame.Rect(main.SHOP_COORDS[0] + 6,
-                           main.SHOP_COORDS[1] + main.SHOP_COORDS[3] - 28,
-                           220, 26)
+        The inventory is labelled the way the card and action areas are (see
+        ui.draw_toolbox): the label sits just ABOVE the panel's top-left
+        corner. The panel's own size follows the inventory (see Toolbox.rect),
+        so the strip follows the rect the game is drawing rather than the
+        full-size coords.
+        """
+        panel = self.game.toolbox.rect
+        return pygame.Rect(panel.x + 6, panel.y - 20, panel.width, 20)
 
 
     def _run_quick_drop(self, effect):
@@ -392,9 +438,15 @@ class GameTestCase(unittest.TestCase):
 
         The patch proves a pre-rolled outcome is being reused: if the block
         rolled now, this value would decide the reward instead.
+
+        One marble flies through every touch: the score lives on the marble
+        (see Game.score_chips), so reusing it is what lets a second touch add to
+        what the first one earned, exactly as a single marble bouncing round
+        the board does.
         """
-        self.game.marbles = []
-        marble = self._add_marble()
+        if not self.game.marbles:
+            self._add_marble()
+        marble = self.game.marbles[0]
         marble.collisions_this_tick = [block]
         self.game.run_active = True
         with mock.patch("main.random.random", return_value=random_value):
@@ -444,13 +496,17 @@ class GameTestCase(unittest.TestCase):
 
     # --- Procrastination: the run's second chance ---------------------------
 
-    def _start_procrastination_run(self, own_card=True):
+    def _start_procrastination_run(self, own_card=True, cards=None):
         """Fly a one-column ladder run (Start -> scoring field -> Finish).
 
         The marble falls the whole height of the box through a no-hitbox field
         block and lands on the Finish block, so the run ends about half a second
         in — short enough that a rewind reaches back to its very first frame.
         Returns (marble, scoring block).
+
+        ``cards`` replaces the card area outright, for the tests that need more
+        than one copy of the card (a second Procrastination, or a Blueprint
+        copying the first); otherwise ``own_card`` puts one copy in the area.
         """
         self.game.grid.clear()
         self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
@@ -458,9 +514,20 @@ class GameTestCase(unittest.TestCase):
             5, 5, shape=main.Shape.NONE, scorer=main.Scorer.CHIPS_ADD,
             scorer_amount=10)
         self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
-        if own_card:
+        if cards is not None:
+            self.game.cards = list(cards)
+        elif own_card:
             self.game.cards = [main.CardItem(main.Card.PROCRASTINATION, 46)]
+        # A card is only on the BOARD while it is drawn from the deck, so the
+        # cards a test is about are dealt squares here (see
+        # Game._on_item_gained).
+        for card in self.game.cards:
+            self.game._on_item_gained(card)
         self.game.reset_run()
+        # The run's LAST roll: a run is rolled once per marble now, so a test
+        # that wants the run to END when this marble comes home has to leave the
+        # player nothing to roll (see Game._end_roll).
+        self._out_of_marbles()
         return self.game.marbles[0], self.game.grid[(5, 5)]
 
 
@@ -485,10 +552,93 @@ class GameTestCase(unittest.TestCase):
         return block
 
 
-    def _click(self, pos):
+    # --- Shop offers: placing one particular kind on the shelf --------------
+
+    def _place_shop_offer(self, kind, cell=1, predicate=None):
+        """Put an offer of ``kind`` on the shelf's item row and return it.
+
+        The shelf deals STRUCTURES now (see Shop._random_offer), while the goods
+        themselves come out of packs, so a test that needs ONE particular kind
+        must place one — drawn by the same roller a pack uses — rather than
+        hunt a rolled shelf for it: hunting made those tests pass or fail on the
+        roll. ``predicate`` narrows it
+        further (a portal block, say, is bought as a pair).
+        """
+        source = _SHOP_OFFER_SOURCES[kind]
+        offer = None
+        for _ in range(main.OFFER_DUPLICATE_TRIES):
+            offer = self.game.shop._offer_of(source, cell, main.SHOP_ITEM_ROW)
+            # A run role sold as a part comes back as a ready-made block (see
+            # Shop._scorer_offer), so a scorer request re-rolls until it is
+            # really a scorer.
+            if getattr(offer, "kind", None) == kind and (
+                    predicate is None or predicate(offer)):
+                break
+        self.game.shop.items = [i for i in self.game.shop.items
+                                if (i.col, i.row) != (cell, main.SHOP_ITEM_ROW)]
+        self.game.shop.items.append(offer)
+        return offer
+
+
+    def _click(self, pos, mod=0):
+        """Click the play screen at ``pos``; ``mod`` is the keyboard modifier mask."""
+        self._click_button(pos, 1, mod)
+
+
+    def _stock_shelf(self, structures=3, packs=0):
+        """Put offers on the shop's shelf by hand.
+
+        The shelf deals NOTHING now (user request: "add structures as part of
+        the level. remove the remaining shop items"): structures belong to the
+        LEVEL, and the packs that used to be generated each run are gone. A test
+        that still exercises the shelf's own machinery -- buying, holding,
+        hovering an offer -- stocks it here with the same rollers a shelf used.
+        """
+        used = set()
+        for index in range(structures):
+            self.game.shop.items.append(
+                self.game.shop._random_offer(
+                    col=1 + index, row=main.SHOP_ITEM_ROW, used=used))
+        for index in range(packs):
+            self.game.shop.items.append(
+                self.game.shop._roll_pack(main.Pack.SHAPE, main.Pack.NORMAL,
+                                          col=main.SHOP_PACK_COL + index,
+                                          row=main.SHOP_PACK_ROW))
+        return self.game.shop.items
+
+    def _buy_pack(self, pack):
+        """Buy a pack from its offer and open it, the way a player does.
+
+        Buying hands over the pack ITEM (user request: "make packs a type of
+        item that open when the player selects one and presses 's'"), so opening
+        is its own step: this is the two clicks a test means by "buying a pack".
+        """
+        self.game._buy_shop_item(pack)
+        if self.game.owns_item(pack):
+            self.game._open_owned_pack(pack)
+        return pack
+
+
+    def _right_click(self, pos):
+        """Right-click the play screen at ``pos`` — the shop's BUY click."""
+        self._click_button(pos, 3)
+
+
+    def _middle_click(self, pos):
+        """Middle-click the play screen at ``pos`` — the Hoard card's hold click."""
+        self._click_button(pos, 2)
+
+
+    def _click_button(self, pos, button, mod=0):
+        """Click the play screen at ``pos`` with the given mouse button."""
         event = mock.Mock()
         event.type = main.pygame.MOUSEBUTTONDOWN
-        event.button = 1
+        event.button = button
+        # A real click always carries its position and a mod mask (0 for a plain
+        # click); the deck overlay's pick reads the position, and the inventory
+        # reads the mask for its ctrl/shift-click discard picks.
+        event.pos = pos
+        event.mod = mod
         with mock.patch("main.pygame.mouse.get_pos", return_value=pos), \
              mock.patch("main.pygame.event.get", return_value=[event]):
             self.game.handle_events()
@@ -501,6 +651,19 @@ class GameTestCase(unittest.TestCase):
         with mock.patch("main.pygame.mouse.get_pos", return_value=(0, 0)), \
              mock.patch("main.pygame.event.get", return_value=[event]):
             self.game.handle_events()
+
+
+    def _roll(self):
+        """Roll the way the game asks for it: a marble dragged into the hole.
+
+        User request: "Make the player actually need to select and drag a marble
+        into the hole for the roll to start." Loading the hole is therefore part
+        of pressing T, not something T does for itself (see Game.start_roll); a
+        test that wants a roll goes through this.
+        """
+        self.game._load_hole_marble(0)
+        self.game.sync_marble_box()
+        return self.game.start_roll()
 
 
     def _play_run(self, score):
@@ -545,7 +708,8 @@ class GameTestCase(unittest.TestCase):
 
     def _new_effects(self):
         return (main.Effect.REPULSOR, main.Effect.CONVEYOR, main.Effect.ZIPPER,
-                main.Effect.PHASE, main.Effect.SPLITTER, main.Effect.GONDOLA)
+                main.Effect.PHASE, main.Effect.SPLITTER, main.Effect.GONDOLA,
+                main.Effect.WASTEFUL, main.Effect.MIME)
 
 
     # COMMENTED OUT with the conditions: assigning a condition + scorer in the
@@ -585,8 +749,14 @@ class GameTestCase(unittest.TestCase):
         return len([i for i in self.game.toolbox.items
                     if getattr(i, "kind", None) in kinds])
 
-    def _complete_run(self, score, required=1000):
-        """Finish a run with the given total score against the given target."""
+    def _complete_run(self, score, cleared=True):
+        """Finish a level with the given score, clearing it or not.
+
+        A level is won by defeating its enemies and getting every marble to the
+        Finish (see components.LEVELS), so ``cleared`` is what decides the
+        result: a run that "fails" simply leaves an enemy standing. ``score``
+        still sets what the run's total is worth (cash, the fire).
+        """
         self.game.marbles = []
         marble = self._add_marble()
         marble.finished = True
@@ -594,7 +764,24 @@ class GameTestCase(unittest.TestCase):
         self.game.run_complete = False
         self.game.score_chips = score
         self.game.score_mult = 1
-        self.game.required_score = required
+        if cleared:
+            # A level is cleared by beating its enemies, so the winning run
+            # kills them before its marble comes home.
+            for enemy in self.game.live_enemies():
+                self.game._defeat_enemy(enemy)
+        else:
+            # A failing run is one that leaves a foe standing, which is a DEBT
+            # the level is still owed (see Game.enemies_owed): a stray enemy on a
+            # level that owes no kill would not fail the run.
+            self.game.level_enemies_required = self.game.enemies_defeated + 1
+            block = main.Enemy(1, 1)
+            self.game.grid[(1, 1)] = block
+            self.addCleanup(lambda: self.game.grid.pop((1, 1), None))
+        # A run is rolled once per MARBLE: "failing" it means running out of
+        # marbles with an enemy still owed (user request: "until the level is
+        # cleared or you run out of marbles"). A run that still has a marble in
+        # the tray simply rolls again (see Game._end_roll).
+        self._out_of_marbles()
         self.game._handle_block_contacts([])
 
 

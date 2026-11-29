@@ -48,7 +48,7 @@ class NamedCardCatalogueTests(GameTestCase):
                           "Ripped Card", "Cozy", "Painting", "Synthesizer",
                           "Island", "Fountain", "Intangible",
                           "Swashbuckler", "Stencil", "Claustrophobia",
-                          "Matrix"])
+                          "Matrix", "Trash Can", "Attrition", "Connoisseur"])
         for value in components.NAMED_CARD_ORDER:
             with self.subTest(card=main.Card.name(value)):
                 # A whole card: in the catalogue (so the shop offers it and the
@@ -71,9 +71,10 @@ class NamedCardCatalogueTests(GameTestCase):
         self.assertEqual(starts, {"Joker", "Pillar", "Banker", "Glitch",
                                   "Ripped Card", "Cozy", "Painting",
                                   "Synthesizer", "Swashbuckler", "Stencil",
-                                  "Claustrophobia"})
+                                  "Claustrophobia", "Connoisseur"})
         self.assertEqual(ends, {"Explorer", "Astronaut", "Plane", "Skater",
-                                "Fountain", "Island", "Intangible", "Matrix"})
+                                "Fountain", "Island", "Intangible", "Matrix",
+                                "Trash Can", "Attrition"})
         self.assertEqual([name for name, phase in phases.items()
                           if phase == "fragile"], ["Wrecking Ball"])
         # A card that is not named has no start/end/fragile phase at all: the
@@ -106,7 +107,7 @@ class NamedCardCatalogueTests(GameTestCase):
             "Cozy": ("start", main.Scorer.CHIPS_ADD, 3.0, "cozy"),
             "Painting": ("start", main.Scorer.CHIPS_ADD, 0.1, "painting"),
             "Synthesizer": ("start", main.Scorer.MULT_ADD, 0.75, "synthesizer"),
-            "Island": ("end", main.Scorer.MULT_MUL, 2.0, "island"),
+            "Island": ("end", main.Scorer.MULT_MUL, 0.5, "island"),
             "Fountain": ("end", main.Scorer.MULT_MUL, 1.0, "pipe_streak"),
             "Intangible": ("end", main.Scorer.MULT_ADD, 0.125, "inside_time"),
             "Swashbuckler": ("start", main.Scorer.MULT_ADD, 1.0 / 20.0,
@@ -116,6 +117,20 @@ class NamedCardCatalogueTests(GameTestCase):
                                "plain_rects"),
             "Matrix": ("end", main.Scorer.CHIPS_ADD, 1.5,
                        "inside_locked_no_phase"),
+            # Trash Can's ratio is its chip magnitude over the standard +30
+            # chip unit (see MAGNITUDES.TRASH_CAN_CHIPS).
+            "Trash Can": ("end", main.Scorer.CHIPS_ADD,
+                          main.MAGNITUDES.TRASH_CAN_CHIPS
+                          / main.MAGNITUDES.CHIPS_PER_UNIT, "items_discarded"),
+            # The two measured cards that reach the MARBLES: Attrition pays its
+            # mult magnitude over the standard +4 mult unit, and Connoisseur its
+            # xMult magnitude over the standard +0.25 xMult unit.
+            "Attrition": ("end", main.Scorer.MULT_ADD,
+                          main.MAGNITUDES.ATTRITION_MULT
+                          / main.MAGNITUDES.MULT_PER_UNIT, "marbles_spent"),
+            "Connoisseur": ("start", main.Scorer.MULT_MUL,
+                            main.MAGNITUDES.CONNOISSEUR_XMULT
+                            / main.MAGNITUDES.XMULT_PER_UNIT, "marble_rarities"),
         }
         for value in components.NAMED_CARD_ORDER:
             meta = components.named_card_meta(value)
@@ -144,12 +159,12 @@ class NamedCardCatalogueTests(GameTestCase):
             else:
                 self.assertEqual(tier, components.Rarity.LEGENDARY,
                                  main.Card.name(value))
-        # Twelve cheap measured cards and the five dear ones: every one of the
-        # cheap cards is a Common or an Unusual. The measured cards' first dear
+        # Thirteen cheap measured cards and the five dear ones: every one of
+        # the cheap cards is a Common or an Unusual. The measured cards' first dear
         # tiers arrive later: Swashbuckler ($42) is Rare, Stencil ($46) is Epic
         # and Claustrophobia ($40) is the second Rare.
-        self.assertEqual(tiers[components.Rarity.COMMON], 12)
-        self.assertEqual(tiers[components.Rarity.UNUSUAL], 5)
+        self.assertEqual(tiers[components.Rarity.COMMON], 13)
+        self.assertEqual(tiers[components.Rarity.UNUSUAL], 6)
         self.assertEqual(tiers[components.Rarity.RARE], 2)
         self.assertEqual({main.Card.rarity(v) for v in
                           (main.Card.EXPLORER, main.Card.SKATER,
@@ -168,7 +183,70 @@ class NamedCardCatalogueTests(GameTestCase):
             self.assertGreater(art.get_bounding_rect().width, 0,
                                main.Card.name(value))
             drawings.add(pygame.image.tobytes(art, "RGBA"))
-        self.assertEqual(len(drawings), 20)
+        self.assertEqual(len(drawings), 23)
+
+class TrashCanTests(GameTestCase):
+    """The Trash Can: +20 chips at the end of the run per item discarded this run.
+
+    User request: "add a card, 'trash can': +20 chips for each item discarded
+    this run", and "make sure ALL numbers are encoded as magnitudes": the card's
+    chips a unit live in MAGNITUDES.TRASH_CAN_CHIPS, and the run's count is the
+    one Game._discard_item keeps.
+    """
+
+    def _finish(self, *values):
+        self.game.cards = _own(*values)
+        self.game._apply_cards_on_finish()
+        self.game._flush_run_xmult()
+
+    def test_the_card_pays_its_magnitude_per_item_discarded(self):
+        per_item = int(main.MAGNITUDES.CHIPS_PER_UNIT
+                       * main.MAGNITUDES.CARD_RATIOS[main.Card.TRASH_CAN] + 0.5)
+        self.assertEqual(per_item, main.MAGNITUDES.TRASH_CAN_CHIPS)
+        self.game.score_chips = 10
+        self.game.discarded_items_run = 3
+
+        self._finish(main.Card.TRASH_CAN)
+
+        self.assertEqual(self.game.score_chips, 10 + 3 * per_item)
+
+    def test_an_empty_bin_pays_nothing(self):
+        self.game.score_chips = 10
+        self.game.discarded_items_run = 0
+
+        self._finish(main.Card.TRASH_CAN)
+
+        self.assertEqual(self.game.score_chips, 10)
+
+    def test_the_bin_counts_what_the_run_threw_away(self):
+        # Every discard goes through _discard_item, so a Wasteful pair is two
+        # items and a Lantern burning itself out is one more.
+        lantern = main.ActionItem(main.Action.LANTERN,
+                                  main.Action.PRICES[main.Action.LANTERN])
+        self.game._adopt_action(lantern)
+        first = main.Component.effect_component(main.Effect.BOUNCY)
+        second = main.Component.shape_component(main.Shape.SLOPE)
+        for item in (first, second):
+            self.game.toolbox.add(item)
+        self.assertEqual(self.game.discarded_items_run, 0)
+
+        self.assertTrue(self.game._discard_item(first))
+        self.assertTrue(self.game._discard_item(lantern))
+
+        self.assertEqual(self.game.discarded_items_run, 2)
+
+    def test_a_fresh_run_starts_with_an_empty_bin(self):
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        self.game.discarded_items_run = 5
+
+        self.assertTrue(self.game.reset_run(False))
+
+        self.assertEqual(self.game.discarded_items_run, 0)
+
+    def test_the_description_states_the_magnitude(self):
+        text = main.Card.description(main.Card.TRASH_CAN)
+        self.assertIn(str(main.MAGNITUDES.TRASH_CAN_CHIPS), text)
+        self.assertIn("discarded", text)
 
     def test_the_shop_pool_holds_the_named_cards(self):
         pool = main.card_offer_entries()
@@ -204,9 +282,10 @@ class NamedCardStartTests(GameTestCase):
         self.game.cards = _own(main.Card.JOKER)
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
-        self.assertEqual(self.game.score_mult, 5)  # 1 + 4
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4)  # +4
         self.assertTrue(self.game.reset_run())
-        self.assertEqual(self.game.score_mult, 5)  # every run, not +4 more
+        self.assertEqual(self.game.score_mult,
+                         main.RUN_BASE_MULT + 4)  # every run, not +4 more
 
     def test_the_banker_pays_a_chip_per_ten_dollars(self):
         self.game.score_chips = 1
@@ -331,20 +410,22 @@ class NamedCardEndTests(GameTestCase):
         self.game._apply_cards_on_finish()
         self.game._flush_run_xmult()
 
-    def test_the_island_multiplies_by_one_point_five_a_group(self):
+    def test_the_island_pays_an_eighth_of_an_xmult_a_group(self):
         # Island is an xMult card, so it fires as the run SETTLES (see the
         # Card.NAMED row): three separated squares are three islands (corners do
         # not connect), and the factor lands with the rest of the xMult bank.
+        # Its magnitude is the +0.25-xMult-a-unit base at the card's 0.5 ratio,
+        # i.e. +0.125 xMult a group — the number its description states.
         self.game.unlocked_cells = {(0, 0), (2, 0), (4, 0)}
         self.game.score_mult = 10
         self._finish(main.Card.ISLAND)
-        self.assertAlmostEqual(self.game.score_mult, 10 * (1 + 0.5 * 3))
+        self.assertAlmostEqual(self.game.score_mult, 10 * (1 + 0.125 * 3))
         # A solid 2x3 block of units is ONE island, however big: the card
         # rewards a fragmented board, not a large one.
         self.game.unlocked_cells = {(x, y) for x in range(3) for y in range(2)}
         self.game.score_mult = 10
         self._finish(main.Card.ISLAND)
-        self.assertAlmostEqual(self.game.score_mult, 10 * 1.5)
+        self.assertAlmostEqual(self.game.score_mult, 10 * 1.125)
 
 
     def test_the_plane_pays_fifteen_chips_an_air_second(self):
@@ -696,8 +777,11 @@ class IntangibleTests(GameTestCase):
         self.game.grid.clear()
         self.game.unlocked_cells = {(x, y) for x in range(6) for y in range(2)}
         self.game._board_walls_dirty = True
+        # A locked square only exists as a WALL where the marble could reach it:
+        # the frontier around the unlocked region (see _board_wall_blocks). The
+        # square under the unlocked block is one of them.
         marble = self._add_marble((main.MARBLE_BOX_COORDS[0] + 5 * main.GRID_SIZE + 20,
-                                   main.MARBLE_BOX_COORDS[1] + 5 * main.GRID_SIZE + 20))
+                                   main.MARBLE_BOX_COORDS[1] + 2 * main.GRID_SIZE + 20))
         self.game._count_inside_time(marble)
         self.assertEqual(self.game.inside_locked_time, main.DT)
         self.assertEqual(self.game.inside_block_time, 0.0)
@@ -858,9 +942,11 @@ class MatrixTests(GameTestCase):
         self.game.upgrades_enabled = False
         self.assertTrue(self.game.reset_run())
         marble = self.game.marbles[0]
+        # The locked unit it is inside is a frontier wall — the only locked
+        # squares the marble can reach (see Game._board_wall_blocks).
         marble.position = np.array(
-            [main.MARBLE_BOX_COORDS[0] + 5 * main.GRID_SIZE + 20,
-             main.MARBLE_BOX_COORDS[1] + 5 * main.GRID_SIZE + 20], dtype=float)
+            [main.MARBLE_BOX_COORDS[0] + 20,
+             main.MARBLE_BOX_COORDS[1] + main.GRID_SIZE + 20], dtype=float)
         self.game.run_active = True
         self.game.update()
         self.assertGreater(self.game.inside_locked_no_phase_time, 0.0)
@@ -885,13 +971,13 @@ class NamedCardFragileTests(GameTestCase):
         self.game.wrecking_bonus[main.Scorer.MULT_ADD] = 6
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
-        self.assertEqual(self.game.score_mult, 1 + 6)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 6)
 
     def test_a_retry_discards_the_gains_the_run_earned(self):
         self.game.cards = _own(main.Card.WRECKING_BALL)
         self.game.run_active = True
         self.game._on_fragile_broken(main.Block(0, 0, effect=main.Effect.FRAGILE))
-        self._complete_run(10000, required=100)
+        self._complete_run(10000)
         self.game._retry_run()
         self.assertEqual(self.game.wrecking_bonus[main.Scorer.MULT_ADD], 0)
         self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 0)
@@ -912,11 +998,11 @@ class NamedCardOwnershipTests(GameTestCase):
         self.game.cards = _own(main.Card.JOKER, main.Card.BLUEPRINT)
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
-        self.assertEqual(self.game.score_mult, 1 + 4 + 4)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4 + 4)
         # A Blueprint in the leftmost slot has nothing to copy.
         self.game.cards = _own(main.Card.BLUEPRINT, main.Card.JOKER)
         self.assertTrue(self.game.reset_run())
-        self.assertEqual(self.game.score_mult, 1 + 4)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4)
 
     def test_a_blueprint_copies_an_end_card(self):
         self.game.cards = _own(main.Card.EXPLORER, main.Card.BLUEPRINT)
@@ -938,8 +1024,8 @@ class NamedCardOwnershipTests(GameTestCase):
         self.game._apply_trial()
         self.assertIs(self.game.disabled_card, joker)
         self.game.reset_run(False)
-        self.assertEqual(self.game.score_mult, 1)   # the Joker was cut
-        self.assertEqual(self.game.score_chips, 1)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT)   # the Joker was cut
+        self.assertEqual(self.game.score_chips, main.RUN_BASE_CHIPS)
 
     def test_a_named_card_does_nothing_on_a_collision(self):
         # A named card fires at its own moment, never on a hit: colliding with a
@@ -1063,10 +1149,73 @@ class StencilTests(GameTestCase):
 
     def test_stencil_alone_in_five_slots_multiplies_by_five(self):
         # The user's example: only the Stencil, five card slots in all, so all
-        # five count (its own slot included) and the multiplier goes x5.
-        self.assertEqual(self.game.max_cards, 5)
+        # five count (its own slot included) and the multiplier goes x5. The five
+        # are MAX_CARDS — the area the card's rule was written against: the
+        # player may hold any number of cards now, so counting the real area
+        # would multiply the score by a near-endless number.
+        self.assertEqual(main.MAX_CARDS, 5)
         self._start(main.Card.STENCIL)
         self.assertEqual(self.game.score_mult, 5)
+
+    def test_its_sidebar_row_says_what_it_pays_with_the_area_as_it_is(self):
+        # The card's description states its rate (+1 xMult an empty slot); the
+        # sidebar row adds what that comes to right now — the user's second
+        # example, a Stencil alone among five slots reading x5.
+        card = main.CardItem(main.Card.STENCIL, 46)
+        self.game.cards = [card]
+        rows = dict(self.game._describe_item(card))
+        self.assertEqual(
+            rows["Now"],
+            "Pays x5 mult at the start of the run (4 free card slots)")
+        # Another card takes a slot: the row drops with it.
+        self.game.cards = [card, main.CardItem(main.Card.COUPON, 40)]
+        rows = dict(self.game._describe_item(card))
+        self.assertEqual(
+            rows["Now"],
+            "Pays x4 mult at the start of the run (3 free card slots)")
+        # A full area leaves it nothing to multiply (its gate is shut), which
+        # the row says rather than reporting x1.
+        self.game.cards = [card] + self._card_fillers(4)
+        rows = dict(self.game._describe_item(card))
+        self.assertEqual(
+            rows["Now"],
+            "Pays nothing at the start of the run (0 free card slots)")
+
+    def test_a_card_with_no_measure_of_its_own_gets_no_now_row(self):
+        # Joker's payoff is a fixed +4 mult and Wrecking Ball's a rate per
+        # break, so neither has a total to report (see _card_payoff_row).
+        for value in (main.Card.JOKER, main.Card.WRECKING_BALL):
+            with self.subTest(card=main.Card.name(value)):
+                item = main.CardItem(value, 30)
+                self.game.cards = [item]
+                labels = [label for label, _ in self.game._describe_item(item)]
+                self.assertNotIn("Now", labels)
+        # A match-group card has no measure either: it pays per collision.
+        item = main.CardItem(main.match_group_card(
+            main.match_group_for_shape(main.Shape.PIPE), main.Scorer.CHIPS_ADD), 30)
+        self.game.cards = [item]
+        labels = [label for label, _ in self.game._describe_item(item)]
+        self.assertNotIn("Now", labels)
+
+    def test_every_measured_cards_row_reports_its_own_measure(self):
+        # Each measured card reads a different thing, so each row names it: the
+        # measure's value in brackets is what the payoff was computed from.
+        self.game.unlocked_cells = {(x, y) for x in range(3) for y in range(3)}
+        cases = (
+            (main.Card.COZY, "unlocked units"),
+            (main.Card.EXPLORER, "of the board visited this run"),
+            (main.Card.SYNTHESIZER, "cards held"),
+            (main.Card.PAINTING, "of board sell value"),
+            (main.Card.ISLAND, "of unlocked units"),
+            (main.Card.PILLAR, "blocks in the fullest column"),
+        )
+        for value, wanted in cases:
+            with self.subTest(card=main.Card.name(value)):
+                row = self.game._card_payoff_row(value)
+                self.assertIsNotNone(row, f"{main.Card.name(value)} has no row")
+                self.assertIn(wanted, row)
+                self.assertIn("Pays ", row)
+                self.assertRegex(row, r"at the (start|end) of the run")
 
     def test_every_other_card_costs_it_a_whole_x_mult(self):
         self._start(main.Card.STENCIL, main.Card.COUPON)
@@ -1081,7 +1230,7 @@ class StencilTests(GameTestCase):
         self.game.cards = _own(main.Card.STENCIL, main.Card.COUPON,
                                main.Card.MARKET, main.Card.MINESHAFT,
                                main.Card.GARDEN)
-        self.assertEqual(len(self.game.cards), self.game.max_cards)
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS)
         self.assertEqual(main.cards.stencil_units(self.game), 0)
         self.game.score_mult = 1
         self.game.score_particles.clear()
@@ -1090,21 +1239,41 @@ class StencilTests(GameTestCase):
         self.assertEqual(self.game.score_mult, 1)
         self.assertEqual(len(self.game.score_particles), 0)
 
-    def test_essence_takes_a_slot_away_from_the_count(self):
-        # Essence shrinks the card area itself (Game.max_cards), so the Stencil
-        # counts one slot fewer: with Essence beside it there are three slots
-        # that no other card is filling, so the multiplier goes x3.
+    def test_essence_no_longer_takes_a_slot_away(self):
+        # Essence used to shrink the card area by one. The player may hold any
+        # number of cards now (user request: "make the player able to have any
+        # number of cards"), so there is no slot to trade: the card's $10 a run
+        # and its two Spirit tokens when sold are all it does, and the Stencil
+        # beside it counts the same fixed five slots either way.
         self.game.cards = _own(main.Card.STENCIL, main.Card.ESSENCE)
-        self.assertEqual(self.game.max_cards, 4)
-        self.assertEqual(main.cards.stencil_units(self.game), 2)
+        self.assertEqual(self.game.max_cards, main.CARD_SLOTS_UNLIMITED)
+        self.assertEqual(main.cards.stencil_units(self.game), 3)
         self.game.score_mult = 1
         self.game._apply_cards()
         self.game._flush_run_xmult()
-        self.assertEqual(self.game.score_mult, 3)
+        self.assertEqual(self.game.score_mult, 4)
+        self.assertNotIn("card slot", main.Card.description(main.Card.ESSENCE))
 
     def test_a_second_stencil_multiplies_by_the_same_number_again(self):
         self._start(main.Card.STENCIL, main.Card.STENCIL)
         self.assertEqual(self.game.score_mult, 25)    # x5 then x5
+
+    def test_the_bank_a_real_run_start_makes_survives_the_reset(self):
+        # The start-of-run cards pay into the run's xMult bank, so the bank has
+        # to be set up BEFORE they fire: setting it afterwards would silently
+        # drop everything they paid (which is what left the Stencil — the one
+        # start-phase xMult card — doing nothing in a real run while the tests
+        # above, calling _apply_cards directly, still passed).
+        self.game.cards = _own(main.Card.STENCIL)
+        self.game.grid[(5, 6)] = main.Block(5, 6, scorer=main.Scorer.START)
+        self.game.grid[(6, 7)] = main.Block(6, 7, scorer=main.Scorer.FINISH)
+
+        self.assertTrue(self.game.reset_run())
+        self.assertEqual(self.game.run_xmult_pending, 5.0)   # Stencil's x5
+
+        started_at = self.game.score_mult
+        self.game._flush_run_xmult()
+        self.assertAlmostEqual(self.game.score_mult, started_at * 5)
 
     def test_a_cut_stencil_does_nothing(self):
         # The Card cutter silences the card's effect, so no xMult lands.

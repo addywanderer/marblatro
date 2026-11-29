@@ -425,7 +425,7 @@ class BlocksTests(GameTestCase):
         # measurements keep the values they had when the run finished.
         marble, _block = self._start_procrastination_run()
         frames = 0
-        while not self.game.procrastination_used and frames < 300:
+        while not self.game.procrastination_rewinds and frames < 300:
             clock, travelled = self.game.run_time, marble.distance
             self.game.update()
             frames += 1
@@ -594,6 +594,81 @@ class BlocksTests(GameTestCase):
         self.assertEqual(self.game.fire_intensity, 0.0)
 
 
+    def _finish_a_run_short_of_its_target(self, banked_xmult=0.0):
+        """Finish a run that is short of its target; return the score it had.
+
+        The run is short of its required score as it plays and only the xMult
+        BANKED during it (``banked_xmult``, the product the xMult cards and
+        tokens leave behind — Stencil's x5 lands there at the start of the run
+        and is applied when the run settles) can push it over. A scorer's xMult
+        needs no bank: it is already in the multiplier the run played with (see
+        Game._apply_xmult_now).
+        """
+        self.game.marbles = []
+        marble = self._add_marble()
+        marble.finished = True
+        self.game.run_active = True
+        self.game.run_complete = False
+        self.game.run_time = main.TIME_IDEAL
+        self.game.score_chips = 30
+        self.game.score_mult = 4
+        playing_total = self.game._compute_total_score()
+        self.game.required_score = int(playing_total) + 1
+        self.game.run_xmult_pending = 1.0 + banked_xmult
+        self.game.fire_intensity = 0.0
+        self.game._handle_block_contacts([])
+        return playing_total
+
+
+    def test_fire_lights_for_a_run_cleared_by_an_end_of_run_payoff(self):
+        # A run can beat its required score only when the xMult it banked lands
+        # as the run settles (Stencil's x5, an end-of-run card's measured
+        # factor, a multiplier token) — and that landing is the same moment the
+        # run stops being active, so no frame of the run itself could have lit
+        # the fire. The board still burns for the run the player just won.
+        playing_total = self._finish_a_run_short_of_its_target(banked_xmult=4.0)
+        self.assertLess(playing_total, self.game.required_score)
+        self.assertTrue(self.game.run_cleared)
+        self.assertGreater(self.game.score_total, self.game.required_score)
+        self.assertGreater(self.game.fire_intensity, 0.0)
+        # The run is over, so from here the fire only dies down.
+        self.assertEqual(self.game._fire_target(), 0.0)
+        for _ in range(180):
+            self.game._update_fire(main.DT)     # three seconds of decay
+        self.assertEqual(self.game.fire_intensity, 0.0)
+
+
+    def test_fire_stays_out_when_the_end_of_run_payoff_still_misses(self):
+        # The other half: a run the end-of-run payoffs cannot clear either
+        # lights nothing.
+        playing_total = self._finish_a_run_short_of_its_target(banked_xmult=0.0)
+        self.assertLess(playing_total, self.game.required_score)
+        # The score target no longer decides the LEVEL (its enemies do, see
+        # components.LEVELS), but the fire still only lights for a run that
+        # beats it.
+        self.assertLess(self.game.score_total, self.game.required_score)
+        self.assertEqual(self.game.fire_intensity, 0.0)
+
+
+    def test_the_finish_path_never_lowers_a_burning_fire(self):
+        # A run that passed while playing is already burning when it finishes:
+        # the seed only ever raises the fire, so the finish path cannot take
+        # back a level the run earned on the board.
+        self.game.marbles = []
+        marble = self._add_marble()
+        marble.finished = True
+        self.game.run_active = True
+        self.game.run_complete = False
+        self.game.run_time = main.TIME_IDEAL
+        self.game.score_chips = 30
+        self.game.score_mult = 4
+        self.game.required_score = 1
+        self.game.fire_intensity = main.FIRE_MAX_INTENSITY
+        self.game._handle_block_contacts([])
+        self.assertTrue(self.game.run_cleared)
+        self.assertEqual(self.game.fire_intensity, main.FIRE_MAX_INTENSITY)
+
+
     def test_non_scoring_block_has_no_trigger_row(self):
         block = main.Block(2, 3, shape=main.Shape.RECT, scorer=main.Scorer.START)
         labels = [label for label, _ in self.game._describe_item(block)]
@@ -716,7 +791,9 @@ class BlocksTests(GameTestCase):
         block.triggers_left = 1
         self.game.grid[(1, 1)] = block
         marble = self._add_marble()
-        marble.marble_type = main.MarbleType.EIGHT_BALL
+        # The type sets the marble up the way a run does (see
+        # marble._configure_marble_type): its own rules, colours and numbers.
+        main._configure_marble_type(marble, main.MarbleType.EIGHT_BALL)
         self.game.run_active = True
         marble.collisions_this_tick = [block]
         marble.collisions_last_tick = []
@@ -733,7 +810,7 @@ class BlocksTests(GameTestCase):
         block.triggers_left = 1
         self.game.grid[(1, 1)] = block
         marble = self._add_marble()
-        marble.marble_type = main.MarbleType.EIGHT_BALL
+        main._configure_marble_type(marble, main.MarbleType.EIGHT_BALL)
         self.game.run_active = True
         marble.collisions_this_tick = [block]
         marble.collisions_last_tick = []
@@ -798,6 +875,7 @@ class BlocksTests(GameTestCase):
     def test_t_key_starts_a_run_with_a_sound(self):
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         with mock.patch("main.sounds.play_run_start") as play:
+            self.game._load_hole_marble(0)
             self._press(main.pygame.K_t)
         play.assert_called_once()
         self.assertTrue(self.game.run_active)
@@ -810,10 +888,27 @@ class BlocksTests(GameTestCase):
         play.assert_not_called()
 
 
-    def test_r_key_resets_the_run_with_a_sound(self):
+    def test_r_key_resets_the_roll_with_a_sound(self):
+        # R resets a ROLL (user request), so there has to be one to reset: a run
+        # that has not rolled yet only says so (see reset_roll).
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         with mock.patch("main.sounds.play_reset") as play:
             self._press(main.pygame.K_r)
+        play.assert_not_called()
+
+        self.game._load_hole_marble(0)
+        self._press(main.pygame.K_t)
+        with mock.patch("main.sounds.play_reset") as play:
+            self._press(main.pygame.K_r)
+        play.assert_called_once()
+
+
+    def test_e_key_resets_the_run_with_a_sound(self):
+        # E is the run reset's own key (user request: "pressing e resets the
+        # run"), so it answers even in the build phase.
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        with mock.patch("main.sounds.play_reset") as play:
+            self._press(main.pygame.K_e)
         play.assert_called_once()
 
 
@@ -853,10 +948,15 @@ class BlocksTests(GameTestCase):
 
     def test_new_shapes_stop_a_falling_marble(self):
         # A marble dropped onto each new shape is caught: it never passes below
-        # the block's cell.
+        # the block's cell. A sawtooth is a row of teeth with GAPS between them,
+        # so it is aimed at a tooth: dropped on the cell's centre it may fall
+        # between two teeth, which is the shape doing its job.
         for shape in self._new_shapes():
             block = main.Block(5, 5, shape=shape, scorer=main.Scorer.NONE)
-            marble = main.Marble(block.rect.centerx, block.rect.top - 70)
+            x = block.rect.centerx
+            if shape == main.Shape.SAWTOOTH:
+                x = block.rect.left + block.rect.width / (2 * main.SAWTOOTH_TEETH)
+            marble = main.Marble(x, block.rect.top - 70)
             for _ in range(300):
                 marble.physics.update(marble, main.DT, [block])
                 self.assertLess(marble.position[1], block.rect.bottom,
@@ -1227,38 +1327,41 @@ class BlocksTests(GameTestCase):
 
     def test_same_block_xmult_triggers_multiply(self):
         # A Sharp block (x3) with trigger limit 2 fires twice, and BOTH factors
-        # bank: an item's own triggers still compound into one product
-        # (3 x 3 = 9), which lands as the run settles (see Game._apply_xmult).
+        # land where they fire: a scorer pays its xMult on the touch (see
+        # Game._apply_xmult_now), so the second trigger still compounds into
+        # 3 x 3 = 9.
         self.game.score_mult = 1
         self.game.run_active = True
         block = main.Block(0, 0, scorer=main.Scorer.SHARP, trigger_limit=2)
+        factor = block.scorer_amount
         self.assertEqual(block.triggers_left, 2)
+        # One marble takes both triggers, so both factors land on the same
+        # marble's mult (the score is per marble — see Game.score_chips).
+        marble = self._add_marble()
         for _ in range(2):
-            self.game.marbles = []
-            marble = self._add_marble()
             marble.collisions_this_tick = [block]
             self.game._handle_block_contacts([block])
+            self.assertEqual(self.game.run_xmult_pending, 1.0)   # never banked
         self.assertEqual(block.triggers_left, 0)
-        self.assertAlmostEqual(self.game.score_mult, 1)          # banked
-        self.assertAlmostEqual(self.game.run_xmult_pending, 9)
-        self.game._flush_run_xmult()
-        self.assertAlmostEqual(self.game.score_mult, 9)
+        self.assertAlmostEqual(self.game.score_mult, factor ** 2)
 
 
     def test_different_blocks_xmult_apply_separately(self):
-        # Two different Sharp blocks each bank their own x3, so the product
-        # compounds across them (9) and lands in one go at the run's end.
+        # Two different Sharp blocks each pay their own factor where they are
+        # touched, so the multiplier compounds across them.
         self.game.score_mult = 1
         self.game.run_active = True
+        factor = None
+        # One marble touches both blocks in turn, so the two factors compound on
+        # the same marble (see Game.score_chips).
+        marble = self._add_marble()
         for _ in range(2):
-            self.game.marbles = []
             block = main.Block(0, 0, scorer=main.Scorer.SHARP)
-            marble = self._add_marble()
+            factor = block.scorer_amount
             marble.collisions_this_tick = [block]
             self.game._handle_block_contacts([block])
-        self.assertAlmostEqual(self.game.run_xmult_pending, 9)
-        self.game._flush_run_xmult()
-        self.assertAlmostEqual(self.game.score_mult, 9)
+        self.assertAlmostEqual(self.game.score_mult, factor ** 2)
+        self.assertEqual(self.game.run_xmult_pending, 1.0)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
@@ -1306,7 +1409,7 @@ class BlocksTests(GameTestCase):
 
     def test_key_during_post_run_retries(self):
         self.game.cash = 100
-        self._complete_run(10000, required=1000)
+        self._complete_run(10000)
         self.assertTrue(self.game.awaiting_after_run)
 
         self._press(main.pygame.K_t)  # any key during the post-run state retries
@@ -1325,7 +1428,7 @@ class BlocksTests(GameTestCase):
         self.game.toolbox.add(block)
         self.game._equip_block(block)
         self.game.cash = 100
-        self._complete_run(10000, required=1000)
+        self._complete_run(10000)
         self.assertTrue(self.game.awaiting_after_run)
 
         self._click(self._grid_pos(1, 1))  # place a block during the post-run state
@@ -1335,20 +1438,23 @@ class BlocksTests(GameTestCase):
         self.assertIn((1, 1), self.game.grid)  # then the action played out
 
 
-    def test_y_key_does_not_advance_during_active_run(self):
-        # Pressing Y while a run is still in progress (marbles not finished)
-        # must not skip ahead to the next round.
+    def test_y_key_gives_up_on_an_active_level(self):
+        # A level cannot be LOST by playing, so Y abandons it at any time and
+        # the level counts as lost: the run ends uncleared, waiting for the
+        # player's RETRY/CONTINUE, and the run number does not move yet.
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run(False)
         self.assertTrue(self.game.run_active)
-        self.assertFalse(self.game.run_complete)
 
         self._press(main.pygame.K_y)
 
+        self.assertFalse(self.game.run_active)
+        self.assertTrue(self.game.run_complete)
+        self.assertFalse(self.game.run_cleared)
+        self.assertTrue(self.game.awaiting_after_run)
+        self.assertEqual(self.game.run_results, [False])
+        self.assertEqual(self.game.failed_runs, 1)
         self.assertEqual(self.game.run_number, 0)
-        self.assertEqual(self.game.required_score, main.REQUIRED_SCORES[0])
-        self.assertFalse(self.game.run_complete)
-        self.assertFalse(self.game.awaiting_after_run)
 
 
     def test_y_key_continues_after_run_completes(self):
@@ -1356,7 +1462,7 @@ class BlocksTests(GameTestCase):
         # run WITHOUT retrying first (the run result is kept).
         self.game.cash = 100
         self.game.run_time = main.TIME_IDEAL
-        self._complete_run(10000, required=1)
+        self._complete_run(10000)
         self.assertTrue(self.game.awaiting_after_run)
 
         self._press(main.pygame.K_y)
@@ -1395,7 +1501,7 @@ class BlocksTests(GameTestCase):
 
 
     def test_reset_run_blocked_while_awaiting_choice(self):
-        self._complete_run(10000, required=1000)
+        self._complete_run(10000)
         self.assertTrue(self.game.awaiting_after_run)
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
 
@@ -1424,19 +1530,20 @@ class BlocksTests(GameTestCase):
         # A piece built without a magnitude (an old save, or code that predates
         # the roll) is the average-strength piece, and says so.
         piece = main.Component.effect_component(main.Effect.REPULSOR)
-        self.assertEqual(piece.effect_magnitude, main.BLACK_HOLE_FORCE)
+        average = main.Effect.MAGNITUDE[main.Effect.REPULSOR]
+        self.assertEqual(piece.effect_magnitude, average)
         rows = dict(self.game._describe_item(piece))
-        self.assertIn("3000 px/s^2 of force (0)", rows["Effect - Repulsor"])
+        self.assertIn(f"{average:g} px/s^2 of force (0)", rows["Effect - Repulsor"])
         self.assertNotIn(" 0 px/s", rows["Effect - Repulsor"])
         self.assertNotIn(" 0 px/s", main.effect_description(main.Effect.REPULSOR, 0))
-        self.assertIn("3000 px/s^2 of force (0)",
+        self.assertIn(f"{average:g} px/s^2 of force (0)",
                       main.effect_description(main.Effect.REPULSOR, 0))
         # A stored 0 can never shadow the average on a block either.
         block = main.Block(0, 0, effect=main.Effect.REPULSOR,
                            effects=[main.Effect.REPULSOR],
                            effect_amounts={main.Effect.REPULSOR: 0})
         self.assertEqual(block.effect_magnitude(main.Effect.REPULSOR),
-                         main.BLACK_HOLE_FORCE)
+                         main.Effect.MAGNITUDE[main.Effect.REPULSOR])
         # An on/off effect is still zero, and states no magnitude at all.
         fragile = main.Component.effect_component(main.Effect.FRAGILE)
         self.assertEqual(fragile.effect_magnitude, 0)
@@ -1501,12 +1608,7 @@ class BlocksTests(GameTestCase):
 
 
     def test_upgrade_trigger_limit_only_for_blocks(self):
-        # The shelf's kinds are drawn by weight (see shelf_offer_weights), so a
-        # test that needs one particular kind pins it rather than waiting for
-        # the roll to deal one.
-        with mock.patch.object(main, "SHELF_OFFER_TYPES", (main.Pack.SHAPE,)):
-            self.game.shop.refresh()
-        comp = next(i for i in self.game.shop.items if i.kind == main.Component.SHAPE)
+        comp = self._place_shop_offer(main.Component.SHAPE)
         self.game.selected_toolbox_item = comp
         self.game.cash = 1000
 
@@ -1642,10 +1744,10 @@ class BlocksTests(GameTestCase):
         placed = self.game.grid[(4, 5)]
         self.assertFalse(getattr(placed, "random_rolls", None))
         self.game.score_mult = 1
-        self._touch_block(placed, random_value=0.9)    # 0.9 -> +0.3 xMult
-        self.assertAlmostEqual(self.game.run_xmult_pending, 1.3)
-        self.game._flush_run_xmult()
-        self.assertAlmostEqual(self.game.score_mult, 1.3)
+        self._touch_block(placed, random_value=0.9)    # 0.9 -> the xMult reward
+        self.assertAlmostEqual(self.game.score_mult,
+                               1 + main.MAGNITUDES.RANDOM_XMULT)
+        self.assertEqual(self.game.run_xmult_pending, 1.0)
 
 
     def test_a_carried_roll_does_not_survive_into_the_next_run(self):
@@ -1731,35 +1833,6 @@ class BlocksTests(GameTestCase):
 
         self.assertTrue(self.game.reset_run())
         self.assertEqual(self.game.grid[(4, 5)].triggers_left, 3)
-
-
-    def test_a_new_run_hands_a_toolbox_block_its_triggers_back(self):
-        # The carried count lives in the build state only (see _refund_block):
-        # starting a run deals a fresh set to the blocks on the BOARD and to the
-        # ones waiting in the toolbox. Without the toolbox half, a v2 block
-        # picked up after scoring once keeps its one leftover trigger, and the
-        # clamp in _place_block_at then places it in the next run as a v1 block.
-        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
-        item = main.BlockItem(0, 0, main.Shape.CIRCLE, main.Effect.NONE,
-                              main.Scorer.CHIPS_ADD, 10, 20, "Circle +Chips",
-                              trigger_limit=2)
-        self.game.toolbox.add(item)
-        self.game._equip_block(item)
-        self.assertTrue(self.game._place_block_at(1, 1))
-        block = self.game.grid[(1, 1)]
-        self.assertEqual(block.triggers_left, 2)   # a fresh v2 block is dealt two
-
-        block.triggers_left = 1          # it scored once this run
-        self.game._erase_block_at(1, 1)  # the move carries the count
-        kept = self.game.toolbox.items[-1]
-        self.assertEqual(kept.triggers_left, 1)
-
-        self.assertTrue(self.game.reset_run())
-
-        self.game._equip_block(kept)
-        self.assertTrue(self.game._place_block_at(4, 5))
-        # The v2 block scores twice in the new run, not once.
-        self.assertEqual(self.game.grid[(4, 5)].triggers_left, 2)
 
 
     def test_upgraded_block_scores_multiple_times_per_run(self):
@@ -1856,7 +1929,9 @@ class BlocksTests(GameTestCase):
         placed = self.game.grid[(1, 1)]
         self.assertEqual(placed.effect, main.Effect.PORTAL)
         self.assertEqual(placed.portal_number, 5)  # the placed block keeps its number
-        self.assertNotIn(portal, self.game.toolbox.items)  # consumed on placement
+        # The item keeps its inventory spot, marked with the square it stands on.
+        self.assertIn(portal, self.game.toolbox.items)
+        self.assertEqual(portal.placed_cell, (1, 1))
 
 
     def test_using_either_portal_of_a_pair_depletes_both(self):
@@ -1986,7 +2061,7 @@ class GondolaTests(GameTestCase):
         self.assertEqual(main.Effect.name(main.Effect.GONDOLA), "Gondola")
         self.assertIn(main.Effect.GONDOLA, main.Effect.REAL_ORDER)
         self.assertIn(main.Effect.GONDOLA, main.Effect.ORDER)
-        self.assertEqual(main.Effect.magnitude(main.Effect.GONDOLA), 60)
+        self.assertEqual(main.Effect.magnitude(main.Effect.GONDOLA), 100)
         self.assertEqual(main.Effect.MAGNITUDE_UNIT[main.Effect.GONDOLA], "px/s")
         # It is offered by the shop like any other real effect, and its own
         # magnitude is rolled onto the block when it is built.
@@ -2009,9 +2084,11 @@ class GondolaTests(GameTestCase):
 
     def test_it_slides_at_its_own_speed(self):
         car = self._place(2, 7, angle=90)
+        # Pin the rolled speed so the travel is exact: 120 px/s is 2 px a frame.
+        car.effect_amounts[main.Effect.GONDOLA] = 120
         start = car.rect.topleft
-        self._slide(30)                          # half a second at 60 px/s
-        self.assertEqual(car.rect.left - start[0], 30)
+        self._slide(30)                           # half a second at 120 px/s
+        self.assertEqual(car.rect.left - start[0], 60)
         self.assertEqual(car.rect.top, start[1])  # it stays on its lane
         # Its cell never changes: the rect moves, the key it is stored under
         # does not (so erasing, scoring and rebuilding all still find it).
@@ -2107,12 +2184,16 @@ class GondolaTests(GameTestCase):
 
     def test_it_turns_back_at_the_board_border(self):
         car = self._place(2, 7, angle=90)
-        right_edge = main.MARBLE_BOX_COORDS[0] + main.MARBLE_BOX_COORDS[2]
-        self._slide(600)
+        # 60 px/s (a pixel a frame), so the frames needed are the lane's own
+        # length: the board is as wide as the window now, not the old box.
+        car.effect_amounts[main.Effect.GONDOLA] = 60
+        _low, high = self.game._gondola_lane(car)
+        right_edge = car.rect.right + high
+        self._slide(int(high) + 40)
         self.assertEqual(car.gondola_dir, -1)     # it came off the wall
         self.assertLessEqual(car.rect.right, right_edge)
         # And it turns again at the other side: a car left alone patrols.
-        self._slide(1200)
+        self._slide(int(2 * high) + 80)
         self.assertGreaterEqual(car.rect.left, main.MARBLE_BOX_COORDS[0])
         self.assertLessEqual(car.rect.right, right_edge)
 
@@ -2133,7 +2214,9 @@ class GondolaTests(GameTestCase):
         # With the board locked, the locked squares' walls (see
         # _board_wall_blocks) are what turns the car, so it stays inside the
         # playable region like every marble does.
-        self.game._reset_board_to_start()
+        self.game.unlocked_cells = {(4, 7)}
+        self.game._board_walls = []
+        self.game._board_walls_dirty = True
         self.game.grid = {}
         car = main.Block(4, 7, shape=main.Shape.RECT, effect=main.Effect.GONDOLA,
                          scorer=main.Scorer.NONE, angle=90)

@@ -11,21 +11,21 @@ class ActionsTests(GameTestCase):
     """The one-shot actions (Death, Recognition, Deja Vu, ...)."""
 
 
-    def test_a_trigger_banks_a_decimal_fraction_of_a_point(self):
-        # A trigger banks a fraction of a point and one point always converts:
-        # a third for Shreds, a half for the rest, scaled by the scorer's
-        # magnitude. The count reads as a decimal, because a rolled magnitude
-        # lands off any small fraction's grid — a Rubble trigger's 0.7 points
-        # would read "2/3", and a Shreds 1.1/3 would read "1 1/6".
+    def test_a_trigger_banks_a_point_per_unit_of_magnitude(self):
+        # A trigger banks its own magnitude in points and one point always
+        # converts: a point a unit for Shreds, Rubble and Ideas, half a point a
+        # unit for Picky. The count reads as a decimal, because a rolled
+        # magnitude lands off any small fraction's grid — a Rubble trigger's
+        # 1.4 points would read "1 2/5", and a Picky 1.1 would read "1/2".
         self.assertEqual(main.points_text(0.5), "0.5")
         self.assertEqual(main.points_text(0.7), "0.7")
         self.assertEqual(main.points_text(1.5), "1.5")
         self.assertEqual(main.points_text(1 / 3), "0.333")
         self.assertEqual(main.points_text(2), "2")
         self.assertEqual(self.game._resource_cost(), 1)
-        for scorer, rate in ((main.Scorer.SHREDS, 1 / 3),
-                             (main.Scorer.RUBBLE, 0.5),
-                             (main.Scorer.IDEAS, 0.5),
+        for scorer, rate in ((main.Scorer.SHREDS, 1),
+                             (main.Scorer.RUBBLE, 1),
+                             (main.Scorer.IDEAS, 1),
                              (main.Scorer.PICKY, 0.5)):
             with self.subTest(scorer=main.Scorer.name(scorer)):
                 self.assertAlmostEqual(components.resource_points_for(scorer, 1),
@@ -34,22 +34,22 @@ class ActionsTests(GameTestCase):
                 self.assertAlmostEqual(components.resource_points_for(scorer, 3),
                                        rate * 3)
         # Parts and Fresh are not point scorers: Parts banks whole components
-        # (see parts_run_gain) and Fresh grants its reroll right away.
+        # (see parts_run_gain) and Fresh deals its Reroll card right away.
         self.assertEqual(components.resource_points_for(main.Scorer.PARTS, 3), 0)
         self.assertEqual(components.resource_points_for(main.Scorer.FRESH, 3), 0)
 
 
-    def test_a_trigger_banks_the_fraction_the_description_states(self):
+    def test_a_trigger_banks_the_points_the_description_states(self):
         # The description and the bank agree: a 1-magnitude Rubble block says
-        # "0.5 rubble point (0)" and banks exactly that.
+        # "1 rubble point (0)" and banks exactly that.
         block = main.Block(0, 0, scorer=main.Scorer.RUBBLE)
-        self.assertIn("0.5 rubble point (0)",
+        self.assertIn("1 rubble point (0)",
                       main.scorer_description(block.scorer, block.scorer_amount))
         self.game.run_active = True
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
         self.game._handle_block_contacts([block])
-        self.assertAlmostEqual(self.game.rubble_run_gain, 0.5)
+        self.assertAlmostEqual(self.game.rubble_run_gain, 1.0)
 
 
     def test_action_data_lives_in_components(self):
@@ -95,7 +95,13 @@ class ActionsTests(GameTestCase):
                           main.Action.CLEANSWEEP, main.Action.EXPANSION,
                           main.Action.BRAINSTORM, main.Action.MASS_PRODUCTION,
                           main.Action.GRACE, main.Action.INACTION,
-                          main.Action.FORESIGHT])
+                          main.Action.FORESIGHT, main.Action.CLEANSING,
+                          main.Action.LANTERN, main.Action.EYEBALL,
+                          main.Action.DEEP_POCKETS, main.Action.NASTY_COCKTAIL,
+                          main.Action.REROLL, main.Action.DYNAMITE,
+                          main.Action.HORSESHOE, main.Action.RECYCLING,
+                          main.Action.STORMCLOUD, main.Action.FLOOR_PLANS,
+                          main.Action.TOAD_JUICE, main.Action.LACQUER])
         # Deja Vu's two versions add triggers: +1, then +100.
         self.assertIn("+1 trigger", main.Action.description(main.Action.DEJA_VU, 1))
         self.assertIn("+100 triggers", main.Action.description(main.Action.DEJA_VU, 2))
@@ -103,13 +109,13 @@ class ActionsTests(GameTestCase):
     def test_the_later_actions_description_their_versions(self):
         # Each of the four later actions says what v1 does and what the upgrade
         # buys, in the shop's and collection's own words.
-        self.assertIn("4 locked board squares",
+        self.assertIn("4 Board Units",
                       main.Action.description(main.Action.EXPANSION, 1))
         self.assertIn("every locked board square",
                       main.Action.description(main.Action.EXPANSION, 2))
-        self.assertIn("2 free shop rerolls",
+        self.assertIn("2 Reroll cards",
                       main.Action.description(main.Action.BRAINSTORM, 1))
-        self.assertIn("Halves the price of every shop reroll",
+        self.assertIn("4 Reroll cards",
                       main.Action.description(main.Action.BRAINSTORM, 2))
         self.assertIn("Triples the resource points",
                       main.Action.description(main.Action.MASS_PRODUCTION, 1))
@@ -201,12 +207,14 @@ class ActionsTests(GameTestCase):
         action = main.ActionItem(main.Action.RECOGNITION, 60)
         self.game.actions.append(action)
         self.game.cash = 100
+        self.game.selection.append(block)
         self.game.selected_action = action
         self.game.selected_action_subject = block
         self.assertTrue(self.game._apply_action())
         # The original stays and a paid copy joins the toolbox.
         self.assertIn(block, self.game.toolbox.items)
-        copies = [i for i in self.game.toolbox.items if i is not block
+        copies = [i for i in self.game.toolbox.items
+                  if i is not block and getattr(i, "kind", None) == "block"
                   and i.shape == block.shape and i.scorer == block.scorer]
         self.assertEqual(len(copies), 1)
         self.assertEqual(self.game.cash, 100 - 50)
@@ -233,8 +241,8 @@ class ActionsTests(GameTestCase):
         self.assertIn("without spending your cash",
                       main.Action.description(main.Action.CLEANSWEEP, 2))
         # It acts on the player, not on a piece, so it needs no target — and so
-        # do the four later actions, which act on the board, the shop, the
-        # resource banks and the run itself.
+        # do the later actions, which act on the board, the shop, the resource
+        # banks, the run itself, the deck and the level's structures.
         for action in main.Action.NO_TARGET:
             self.assertFalse(main.Action.needs_target(action),
                              main.Action.name(action))
@@ -242,7 +250,10 @@ class ActionsTests(GameTestCase):
                          {main.Action.CLEANSWEEP, main.Action.EXPANSION,
                           main.Action.BRAINSTORM, main.Action.MASS_PRODUCTION,
                           main.Action.GRACE, main.Action.INACTION,
-                          main.Action.FORESIGHT})
+                          main.Action.FORESIGHT, main.Action.LANTERN,
+                          main.Action.EYEBALL, main.Action.DEEP_POCKETS,
+                         main.Action.NASTY_COCKTAIL, main.Action.HORSESHOE,
+                         main.Action.FLOOR_PLANS})
         for action in main.Action.ORDER:
             if action not in main.Action.NO_TARGET:
                 self.assertTrue(main.Action.needs_target(action),
@@ -251,11 +262,16 @@ class ActionsTests(GameTestCase):
 
     def test_cleansweep_spends_the_cash_to_fill_every_empty_slot(self):
         # A Cleansweep is paid for with the whole purse and fills every empty
-        # card slot with a random card — no target, so it fires from the bare
-        # selection. The cards are drawn without repeats (the pool skips what
-        # the player owns), so a sweep is never wasted on a duplicate.
+        # slot of the FIVE-SLOT AREA its rule was written against (MAX_CARDS —
+        # the player may hold any number of cards now, so sweeping "every empty
+        # slot" would otherwise be every card left in the pool for one price).
+        # The cards are drawn without repeats (the pool skips what the player
+        # owns), so a sweep is never wasted on a duplicate — hence a card that
+        # does NOT lift the one-copy rule: a Showman in hand would allow the
+        # same card twice (see Shop.owned_cards), which is its own perk and not
+        # what this test is measuring.
         self.game.cash = 250
-        owned = main.CardItem(main.Card.SHOWMAN, 48)
+        owned = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
         self.game.cards.append(owned)
         action = main.ActionItem(main.Action.CLEANSWEEP, 36)
         self.game.actions.append(action)
@@ -265,9 +281,9 @@ class ActionsTests(GameTestCase):
         self.assertTrue(self.game._apply_action())
 
         self.assertEqual(self.game.cash, 0)
-        self.assertEqual(len(self.game.cards), self.game.max_cards)
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS)
         drawn = [c.value for c in self.game.cards if c is not owned]
-        self.assertEqual(len(drawn), self.game.max_cards - 1)
+        self.assertEqual(len(drawn), main.MAX_CARDS - 1)
         self.assertEqual(len(set(drawn)), len(drawn))  # all different
         for value in drawn:
             self.assertTrue(main.Card.name(value))
@@ -285,7 +301,7 @@ class ActionsTests(GameTestCase):
         self.assertTrue(self.game._apply_action())
 
         self.assertEqual(self.game.cash, 250)
-        self.assertEqual(len(self.game.cards), self.game.max_cards)
+        self.assertEqual(len(self.game.cards), main.MAX_CARDS)
         self.assertNotIn("$", self.game.shop_message)
 
 
@@ -298,17 +314,18 @@ class ActionsTests(GameTestCase):
 
         self.game._select_action(cleansweep)
         self.assertIn("press S to use", self.game.shop_message)
-        self.assertIn("no target", self.game._action_hint(cleansweep, "actions"))
+        self.assertIn("no target", self.game._action_hint(cleansweep, "board"))
 
         self.game._select_action(death)
         self.assertIn("click a target block/card", self.game.shop_message)
-        self.assertIn("Click a target", self.game._action_hint(death, "actions"))
+        self.assertIn("Click a target", self.game._action_hint(death, "board"))
 
 
     def test_cleansweep_is_refused_while_the_card_area_is_full(self):
-        # Nothing to sweep: the action is kept and the purse is untouched.
+        # Nothing to sweep: the action is kept and the purse is untouched. "Full"
+        # is the five-slot area the sweep fills, not the unlimited card count.
         self.game.cash = 250
-        for _ in range(self.game.max_cards):
+        for _ in range(main.MAX_CARDS):
             self.game.cards.append(main.CardItem(main.Card.GARDEN, 36))
         action = main.ActionItem(main.Action.CLEANSWEEP, 36)
         self.game.actions.append(action)
@@ -318,7 +335,7 @@ class ActionsTests(GameTestCase):
 
         self.assertEqual(self.game.cash, 250)
         self.assertIn(action, self.game.actions)
-        self.assertIn("full", self.game.shop_message)
+        self.assertIn("only hold", self.game.shop_message)
 
 
     def _use_action(self, value, version=1):
@@ -328,19 +345,40 @@ class ActionsTests(GameTestCase):
         self.game.selected_action = item
         return self.game._apply_action(), item
 
-    def test_expansion_unlocks_four_squares(self):
-        # A brand-new game's board is the centered 2x3 region; the four squares
-        # come off the frontier next to it (see _grant_locked_units).
+    def _reroll_cards(self):
+        """The Reroll cards the player is holding (see _spawn_reroll_cards)."""
+        return [item for item in self.game.actions
+                if getattr(item, "value", None) == main.Action.REROLL]
+
+    def test_expansion_hands_over_four_board_units(self):
+        # User request: "make all items that unlock random board squares give
+        # board squares instead, unless otherwise stated." A v1 hands over 4
+        # Board Units — the player picks the squares they open (see
+        # _grant_board_units) — and unlocks nothing itself.
         self.game._reset_board_to_start()
-        before = len(self.game.unlocked_cells)
+        before_squares = len(self.game.unlocked_cells)
+        before_units = self.game.board_units
         applied, item = self._use_action(main.Action.EXPANSION)
         self.assertTrue(applied)
-        self.assertEqual(len(self.game.unlocked_cells),
-                         before + main.EXPANSION_SQUARES)
+        self.assertEqual(self.game.board_units, before_units + main.EXPANSION_SQUARES)
+        self.assertEqual(len(self.game.unlocked_cells), before_squares,
+                         "the action picked squares itself")
         self.assertNotIn(item, self.game.actions)      # the action is spent
-        self.assertIn("Board expanded", self.game.shop_message)
+        self.assertIn("Board Unit", self.game.shop_message)
+
+    def test_a_board_unit_opens_the_square_the_player_picks(self):
+        # ...and the unit the action handed over does what the button's does.
+        self.game._reset_board_to_start()
+        applied, _item = self._use_action(main.Action.EXPANSION)
+        self.assertTrue(applied)
+        locked = self.game._locked_adjacent_cells()[0]
+        self.game.board_units -= 1
+        self.assertTrue(self.game._unlock_cell(*locked))
+        self.assertIn(locked, self.game.unlocked_cells)
 
     def test_v2_expansion_unlocks_the_whole_board(self):
+        # The UPGRADE is the "otherwise stated" exception: it says it unlocks
+        # the whole board, so it does.
         self.game._reset_board_to_start()
         applied, _item = self._use_action(main.Action.EXPANSION, version=2)
         self.assertTrue(applied)
@@ -359,37 +397,29 @@ class ActionsTests(GameTestCase):
         self.assertIn(item, self.game.actions)
         self.assertIn("already fully unlocked", self.game.shop_message)
 
-    def test_brainstorm_banks_free_rerolls(self):
-        self.assertEqual(self.game.free_rerolls, 0)
+    def test_brainstorm_deals_reroll_cards(self):
+        # User request: "make all reroll mechanics spawn this card on the board
+        # when triggered." Brainstorm used to bank free shop rerolls, which the
+        # shelf's rework left nothing to spend; what it does now is deal the
+        # card that IS a reroll (see Game._spawn_reroll_cards).
+        self.assertEqual(self._reroll_cards(), [])
         applied, _item = self._use_action(main.Action.BRAINSTORM)
         self.assertTrue(applied)
-        self.assertEqual(self.game.free_rerolls, main.BRAINSTORM_REROLLS)
-        # They are BOUGHT, not earned by the run, so they are not in the counter
-        # a retry claws back (see free_rerolls_run_gain).
-        self.assertEqual(self.game.free_rerolls_run_gain, 0)
-        # A refresh spends a banked reroll instead of cash.
-        self.game.cash = 100
-        self.game._refresh_shop()
-        self.assertEqual(self.game.free_rerolls, main.BRAINSTORM_REROLLS - 1)
-        self.assertEqual(self.game.cash, 100)
-        self.assertIn("Free reroll", self.game.shop_message)
+        cards = self._reroll_cards()
+        self.assertEqual(len(cards), main.BRAINSTORM_REROLLS)
+        for card in cards:
+            self.assertIsNotNone(self.game.item_cell(card),
+                                 "a dealt card did not land on the board")
+            self.assertEqual(card.value, main.Action.REROLL)
+        # They are BOUGHT, not earned by the run, so they are not in the ledger
+        # a retry takes back (see reroll_cards_run_gain).
+        self.assertEqual(self.game.reroll_cards_run_gain, [])
 
-    def test_v2_brainstorm_halves_the_reroll_price(self):
-        self.assertEqual(self.game.refresh_cost(), main.SHOP_REFRESH_COST)
+    def test_v2_brainstorm_deals_four_reroll_cards(self):
         applied, _item = self._use_action(main.Action.BRAINSTORM, version=2)
         self.assertTrue(applied)
-        self.assertEqual(self.game.reroll_discount,
-                         main.BRAINSTORM_REROLL_FACTOR)
-        self.assertEqual(self.game.refresh_cost(), main.SHOP_REFRESH_COST // 2)
-        self.game.cash = 100
-        self.game._refresh_shop()
-        self.assertEqual(self.game.cash, 100 - main.SHOP_REFRESH_COST // 2)
-        # The inflation trial still inflates the halved price: the charge in
-        # _refresh_shop and the shop's REFRESH button both read refresh_cost.
-        self.game.trials_enabled = True
-        self.game.current_trial = main.Trial.INFLATION
-        self.assertEqual(self.game.refresh_cost(),
-                         self.game._inflated(main.SHOP_REFRESH_COST) // 2)
+        self.assertEqual(len(self._reroll_cards()),
+                         main.BRAINSTORM_REROLLS_V2)
 
     def test_mass_production_triples_this_runs_resource_points(self):
         applied, _item = self._use_action(main.Action.MASS_PRODUCTION)
@@ -442,7 +472,7 @@ class ActionsTests(GameTestCase):
         self.game._flush_run_xmult()
         self.assertEqual(self.game.score_mult, 10 * 3.0 * 2.0)
         # The bonus belonged to that run: the next one starts without it.
-        self._complete_run(1000000, required=1)
+        self._complete_run(1000000)
         self.game._continue_run()
         self.assertEqual(self.game.run_xmult_bonus, 0.0)
         self.game.reset_run(False)
@@ -456,7 +486,7 @@ class ActionsTests(GameTestCase):
         # A run that scores nothing at all is still cleared (score >= 0), so
         # the run is free but counts as met.
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
-        self._complete_run(0, required=0)
+        self._complete_run(0)
         self.assertTrue(self.game.run_cleared)
         self.assertTrue(self.game.run_results[-1])
 
@@ -503,7 +533,8 @@ class ActionsTests(GameTestCase):
             scalable += [e for e in block.effects if e in main.Effect.MAGNITUDE]
 
         self.assertTrue(scalable)
-        for block in self.game.toolbox.items:
+        for block in [i for i in self.game.toolbox.items
+                      if getattr(i, "effects", None) is not None]:
             for e in block.effects:
                 if e not in main.Effect.MAGNITUDE:
                     self.assertNotIn(e, block.effect_amounts)
@@ -603,6 +634,7 @@ class ActionsTests(GameTestCase):
         self.game.toolbox.add(block)
         action = main.ActionItem(main.Action.DEJA_VU, 56)
         self.game.actions.append(action)
+        self.game.selection.append(block)
         self.game.selected_action = action
         self.game.selected_action_subject = block
         self.game.cash = 100
@@ -678,8 +710,108 @@ class ActionsTests(GameTestCase):
         self.assertEqual(start.scorer_amount, 0)
 
 
+class LanternTests(GameTestCase):
+    """The Lantern: draw its own magnitude in items, then discard itself.
+
+    User request: "add an item, 'lantern': 0 targets, draw 2 items and discard
+    this card", and "make sure ALL numbers are encoded as magnitudes: using a
+    golem on 2 lanterns should create a new lantern that draws 4 items". So the
+    draw count is the item's own amount (MAGNITUDES.ACTIONS), never a constant
+    in the handler.
+    """
+
+    def _deck(self, count=6):
+        """Put ``count`` loose components in the deck (items off the board)."""
+        for _ in range(count):
+            shape = main.Component.shape_component(main.Shape.SLOPE)
+            self.game.toolbox.add(shape)
+            self.game._to_deck(shape)
+        return len(self.game.deck_items())
+
+    def _lantern(self, amount=None):
+        lantern = main.ActionItem(main.Action.LANTERN,
+                                  main.Action.PRICES[main.Action.LANTERN],
+                                  amount=amount)
+        self.game._adopt_action(lantern)
+        self.game.selected_action = lantern
+        return lantern
+
+    def _use(self, lantern):
+        self.game.selected_action = lantern
+        return self.game._apply_action()
+
+    def test_the_lantern_carries_its_draw_count_as_a_magnitude(self):
+        self.assertEqual(main.Action.MAGNITUDE[main.Action.LANTERN],
+                         main.MAGNITUDES.LANTERN_DRAWS)
+        # A fresh Lantern is created already holding that magnitude...
+        self.assertEqual(self._lantern().amount,
+                         main.MAGNITUDES.LANTERN_DRAWS)
+        # ...and states it, so the sidebar cannot drift from what it does.
+        self.assertIn(f"{main.MAGNITUDES.LANTERN_DRAWS:g} items",
+                      main.Action.description(main.Action.LANTERN))
+
+    def test_the_lantern_draws_its_magnitude_and_discards_itself(self):
+        deck = self._deck()
+        lantern = self._lantern()
+
+        self.assertTrue(self._use(lantern))
+
+        self.assertEqual(len(self.game.deck_items()),
+                         deck - main.MAGNITUDES.LANTERN_DRAWS)
+        self.assertFalse(self.game.owns_item(lantern))
+        self.assertEqual(self.game.discarded_items_run, 1)
+        self.assertIn("drew", self.game.shop_message)
+
+    def test_a_merged_lantern_draws_four_items(self):
+        # The golem's answer (see tests/test_structures.py): the magnitude IS
+        # the draw count, so 4 draws 4.
+        deck = self._deck(10)
+        lantern = self._lantern(amount=main.MAGNITUDES.LANTERN_DRAWS * 2)
+
+        self.assertTrue(self._use(lantern))
+
+        self.assertEqual(len(self.game.deck_items()), deck - 4)
+
+    def test_the_lantern_needs_something_to_draw(self):
+        self.assertEqual(self.game.deck_items(), [])
+        lantern = self._lantern()
+
+        self.assertFalse(self._use(lantern))
+
+        self.assertTrue(self.game.owns_item(lantern))
+        self.assertEqual(self.game.discarded_items_run, 0)
+        self.assertIn("deck", self.game.shop_message)
+
+    def test_the_lantern_draws_onto_its_own_square(self):
+        self._deck()
+        lantern = self._lantern()
+        home = self.game.item_cell(lantern)
+        self.assertIsNotNone(home)
+
+        self.assertTrue(self._use(lantern))
+
+        # The first item drawn takes the square the Lantern burned out on, so
+        # the draw appears where the light was.
+        drawn = self.game.item_at_cell(home)
+        self.assertIsNotNone(drawn)
+        self.assertIn(drawn, self.game.owned_items())
+
+    def test_an_upgraded_lantern_draws_twice_as_many(self):
+        deck = self._deck(10)
+        lantern = self._lantern()
+        self.game.cash = 1000
+        self.game.selected_action = lantern
+        self.game._upgrade_action()
+
+        self.assertEqual(lantern.version, 2)
+        self.assertEqual(lantern.amount, main.MAGNITUDES.LANTERN_DRAWS * 2)
+
+        self.assertTrue(self._use(lantern))
+        self.assertEqual(len(self.game.deck_items()), deck - lantern.amount)
+
+
 class InactionTests(GameTestCase):
-    """The Inaction action: it does nothing, five times over."""
+    """The Inaction action: it does nothing, and two of them buy a point of energy."""
 
     def _use(self, version=1):
         """Select a fresh Inaction and use it; return whether it applied."""
@@ -690,12 +822,15 @@ class InactionTests(GameTestCase):
 
     def test_the_action_data(self):
         self.assertEqual(main.Action.name(main.Action.INACTION), "Inaction")
-        # The description is the joke, word for word.
+        # The description is the joke, word for word, plus what it pays.
         self.assertEqual(main.Action.description(main.Action.INACTION, 1),
-                         "...does nothing?")
+                         "...does nothing? Two of them buy a point of run energy.")
         self.assertEqual(main.Action.PRICES[main.Action.INACTION], 24)
         self.assertIn(main.Action.INACTION, main.Action.ORDER)
-        self.assertEqual(main.INACTION_USES_PER_SLOT, 5)
+        # User request: "after using 2 of the 'inaction' card, make the player
+        # gain 1 max energy."
+        self.assertEqual(main.INACTION_USES_PER_ENERGY, 2)
+        self.assertEqual(main.MAGNITUDES.INACTION_ENERGY, 1)
         # It acts on the player, not on a piece: selecting it and pressing S
         # uses it, with no target to pick (see Action.NO_TARGET).
         self.assertFalse(main.Action.needs_target(main.Action.INACTION))
@@ -703,22 +838,25 @@ class InactionTests(GameTestCase):
         self.game._select_action(self.game.actions[-1])
         self.assertIn("press S", self.game.shop_message)
 
-    def test_five_uses_win_a_card_slot(self):
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS)
-        # The first four are a step toward the fifth, not a partial slot.
-        for use in range(1, main.INACTION_USES_PER_SLOT):
-            self.assertTrue(self._use())
-            self.assertEqual(self.game.inaction_used, use)
-            self.assertEqual(self.game.max_cards, main.MAX_CARDS)
-            self.assertIn("for a card slot", self.game.shop_message)
+    def test_two_uses_buy_a_point_of_run_energy(self):
+        base = self.game.max_energy
+        # The first use is a step toward the second, not half a point.
         self.assertTrue(self._use())
-        self.assertEqual(self.game.inaction_used, 5)
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS + 1)
-        self.assertIn("card area grew", self.game.shop_message)
-        # It keeps counting: five more uses is another slot.
-        for _ in range(main.INACTION_USES_PER_SLOT):
-            self.assertTrue(self._use())
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS + 2)
+        self.assertEqual(self.game.inaction_used, 1)
+        self.assertEqual(self.game.max_energy, base)
+        self.assertIn("1 more for a point of energy", self.game.shop_message)
+        self.assertTrue(self._use())
+        self.assertEqual(self.game.inaction_used, 2)
+        self.assertEqual(self.game.max_energy, base + 1)
+        self.assertIn("energy a run now", self.game.shop_message)
+        # It keeps counting: two more uses is another point, and a run started
+        # after them is given the bigger budget.
+        self.assertTrue(self._use())
+        self.assertTrue(self._use())
+        self.assertEqual(self.game.max_energy, base + 2)
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        self.assertTrue(self.game.reset_run(False))
+        self.assertEqual(self.game.energy, base + 2)
 
     def test_each_use_is_consumed_like_any_other_action(self):
         action = main.ActionItem(main.Action.INACTION, 24)
@@ -730,58 +868,42 @@ class InactionTests(GameTestCase):
         self.assertNotIn(action, self.game.actions)
         self.assertIsNone(self.game.selected_action)
 
-    def test_a_v2_inaction_hands_over_a_card_slot(self):
-        # The v2 buys the fifth use outright: one use, one slot.
+    def test_a_v2_inaction_buys_the_point_on_the_spot(self):
+        # The v2 pays the second use itself: one use, one point of energy.
+        base = self.game.max_energy
         self.assertTrue(self._use(version=2))
-        self.assertEqual(self.game.card_slots_won, 1)
-        self.assertEqual(self.game.inaction_used, 0)     # not banked, handed over
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS + 1)
-        self.assertIn("handed over a card slot", self.game.shop_message)
-        # ...and every further v2 is another slot.
-        self.assertTrue(self._use(version=2))
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS + 2)
-        # The v1 counter still works alongside it: five uses, one more slot.
-        for _ in range(main.INACTION_USES_PER_SLOT):
-            self.assertTrue(self._use())
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS + 3)
-        self.assertIn("hands over a card slot",
+        self.assertEqual(self.game.max_energy, base + 1)
+        self.assertEqual(self.game.inaction_used, main.INACTION_USES_PER_ENERGY)
+        self.assertIn("bought a point of energy", self.game.shop_message)
+        # The v1 counter still works alongside it: two more uses, one more point.
+        self.assertTrue(self._use())
+        self.assertTrue(self._use())
+        self.assertEqual(self.game.max_energy, base + 2)
+        self.assertIn("buys the point of energy on the spot",
                       main.Action.description(main.Action.INACTION, 2))
 
-    def test_it_is_refused_when_the_panel_cannot_show_another_slot(self):
-        # The card tray and the action row share one band (SLOT_ROW_SLOTS): with
-        # the tray already as wide as the panel allows, a use that would win a
-        # slot is refused and the action KEPT, rather than spent on a slot that
-        # could not be drawn.
-        for _ in range(3 * main.INACTION_USES_PER_SLOT):
+    def test_the_point_is_never_refused_for_want_of_panel_room(self):
+        # The energy is the player's, not a slot in a panel: the use that
+        # completes the point always lands.
+        base = self.game.max_energy
+        for _ in range(main.INACTION_USES_PER_ENERGY - 1):
             self.assertTrue(self._use())
-        self.assertEqual(self.game.max_cards,
-                         main.SLOT_ROW_SLOTS - self.game.max_actions)
-        self.assertEqual(self.game.card_slot_room(), 0)
-        # Four more uses are just counted (no slot is due yet)...
-        for _ in range(main.INACTION_USES_PER_SLOT - 1):
-            self.assertTrue(self._use())
-        # ...and the one that would have completed a slot is refused.
-        action = main.ActionItem(main.Action.INACTION, 24)
-        self.game.actions.append(action)
-        self.game.selected_action = action
-        self.assertFalse(self.game._apply_action())
-        self.assertIn("as wide as the panel allows", self.game.shop_message)
-        self.assertIn(action, self.game.actions)
-        self.assertEqual(self.game.inaction_used,
-                         4 * main.INACTION_USES_PER_SLOT - 1)
+        self.assertTrue(self._use())
+        self.assertEqual(self.game.inaction_used, main.INACTION_USES_PER_ENERGY)
+        self.assertEqual(self.game.max_energy, base + 1)
 
-    def test_essence_still_takes_its_slot_away(self):
-        # The Essence card's slot is still gone; Inaction's slots are counted on
-        # top of the smaller tray.
-        self.game.cards.append(main.CardItem(main.Card.ESSENCE, 48))
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS - 1)
-        for _ in range(main.INACTION_USES_PER_SLOT):
+    def test_inaction_and_a_battery_both_count_toward_the_budget(self):
+        self.game.cards.append(main.CardItem(main.Card.BATTERY, 60))
+        base = main.MAX_ENERGY + main.MAGNITUDES.BATTERY_ENERGY
+        self.assertEqual(self.game.max_energy, base)
+        for _ in range(main.INACTION_USES_PER_ENERGY):
             self.assertTrue(self._use())
-        self.assertEqual(self.game.max_cards, main.MAX_CARDS)
+        self.assertEqual(self.game.max_energy,
+                         base + main.MAGNITUDES.INACTION_ENERGY)
 
 
 class ForesightTests(GameTestCase):
-    """The Foresight action: a permanent extra action slot."""
+    """The Foresight action: one more item drawn every run, for good."""
 
     def _use(self, version=1):
         action = main.ActionItem(main.Action.FORESIGHT, 90, version=version)
@@ -798,149 +920,254 @@ class ForesightTests(GameTestCase):
         self.assertEqual(main.Action.PRICES[main.Action.FORESIGHT], 90)
         self.assertGreater(main.Action.PRICES[main.Action.FORESIGHT], max(others))
         self.assertFalse(main.Action.needs_target(main.Action.FORESIGHT))
-        self.assertIn("action slot", main.Action.description(main.Action.FORESIGHT, 1))
+        # User request: "after using the card 'foresight', make the player draw 1
+        # extra item each run."
+        self.assertEqual(main.FORESIGHT_EXTRA_DRAWS, 1)
+        self.assertIn("1 extra item every run",
+                      main.Action.description(main.Action.FORESIGHT, 1))
 
-    def test_it_permanently_adds_an_action_slot(self):
-        self.assertEqual(self.game.max_actions, main.MAX_ACTIONS)
-        self.assertEqual(self.game.action_area_x(), main.ACTION_AREA_COORDS[0])
+    def test_it_permanently_widens_every_runs_draw(self):
+        self.assertEqual(self.game.draw_count(), main.DECK_DRAW_SIZE)
 
         self.assertTrue(self._use())
 
-        self.assertEqual(self.game.max_actions, main.MAX_ACTIONS + 1)
-        self.assertEqual(self.game.action_slots_won, 1)
-        self.assertIn("added 1 action slot", self.game.shop_message)
-        # The row is right-aligned with the panel's edge, so the extra slot
-        # moves its LEFT edge instead of growing past the upgrade button.
-        self.assertEqual(self.game.action_area_x(),
-                         main.ACTION_AREA_COORDS[0] + main.ACTION_AREA_COORDS[2]
-                         - self.game.max_actions * main.GRID_SIZE)
-        self.assertEqual(self.game.action_area_x() + self.game.max_actions
-                         * main.GRID_SIZE,
-                         main.ACTION_AREA_COORDS[0] + main.ACTION_AREA_COORDS[2])
+        self.assertEqual(self.game.foresight_draws, 1)
+        self.assertEqual(self.game.draw_count(), main.DECK_DRAW_SIZE + 1)
+        self.assertIn("every run's draw", self.game.shop_message)
+        # ...and a run's hand really is one item wider: deal from a deck with
+        # items to spare and the draw comes out at DECK_DRAW_SIZE + 1.
+        for _ in range(main.DECK_DRAW_SIZE + 2):
+            item = main.CardItem(main.Card.GARDEN, 36)
+            self.game.toolbox.add(item)
+            self.game._to_deck(item)
+        self.assertEqual(len(self.game.draw_deck_hand()), main.DECK_DRAW_SIZE + 1)
 
-    def test_the_extra_slot_really_holds_an_action(self):
-        # Every path that fills the action area asks the GAME for its size, so
-        # the wider row is not just decoration: one more action fits, and the
-        # hit test finds an action in the new slot.
-        self.game.actions = []
-        self.assertTrue(self._use())
-        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)
-                             for _ in range(self.game.max_actions)]
-        self.assertFalse(self.game._grant_random_action())
-        self.assertIn("full", self.game.shop_message)
-        # A click in the leftmost (new) slot selects the action drawn there.
-        rect = pygame.Rect(self.game.action_area_x(), main.ACTION_AREA_COORDS[1],
-                           main.GRID_SIZE, main.GRID_SIZE)
-        self.assertIs(self.game.action_area_item_at(rect.center),
-                      self.game.actions[0])
-
-    def test_a_v2_foresight_removes_the_limit(self):
-        self.assertFalse(self.game.action_slots_unlimited)
-
+    def test_a_v2_foresight_draws_two_extra(self):
         self.assertTrue(self._use(version=2))
 
-        self.assertTrue(self.game.action_slots_unlimited)
-        self.assertEqual(self.game.max_actions, main.ACTION_SLOTS_UNLIMITED)
-        self.assertIn("removed the limit", self.game.shop_message)
-        self.assertIn("no limit at all",
-                      main.Action.description(main.Action.FORESIGHT, 1))
-        # Nothing refuses an action for room any more: fill far past the band
-        # and both the purchase path and the grant path still say yes.
-        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)
-                             for _ in range(main.SLOT_ROW_SLOTS + 4)]
-        self.assertTrue(self.game._grant_random_action())
-        self.assertGreater(len(self.game.actions), main.SLOT_ROW_SLOTS)
-        # A second v2 has nothing left to give, so it is refused and kept.
-        action = main.ActionItem(main.Action.FORESIGHT, 90, version=2)
-        self.game.actions.append(action)
-        self.game.selected_action = action
-        self.assertFalse(self.game._apply_action())
-        self.assertIn("already unlimited", self.game.shop_message)
-        self.assertIn(action, self.game.actions)
+        self.assertEqual(self.game.foresight_draws, 2)
+        self.assertEqual(self.game.draw_count(), main.DECK_DRAW_SIZE + 2)
+        self.assertIn("2 extra", main.Action.description(main.Action.FORESIGHT, 2))
 
-    def test_a_full_row_pages_every_action_into_reach(self):
-        # The band can only SHOW so many slots, so the row pages through the
-        # rest: every held action stays clickable, which is what makes an
-        # unlimited action area usable (see Game.action_row_window).
-        self._use(version=2)
-        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)
-                             for _ in range(9)]
-        slots = self.game.action_slots_shown()
-        per_page = slots - 1
-        pages = -(-len(self.game.actions) // per_page)
+    def test_the_wider_draw_survives_a_save(self):
+        self.assertTrue(self._use())
+        path = self._save_round_trip()
+        self.assertEqual(path.foresight_draws, 1)
+        self.assertEqual(path.draw_count(), main.DECK_DRAW_SIZE + 1)
 
-        start, count, paging = self.game.action_row_window()
+    def _save_round_trip(self):
+        """Save the game to slot 1 and load it into a fresh Game."""
+        self.game.save_slot = 1
+        save_system.save_game(self.game)
+        fresh = main.Game()
+        save_system.load_slot(fresh, 1)
+        return fresh
 
-        self.assertTrue(paging)
-        self.assertEqual((start, count), (0, per_page))
-        # The pager slot is the last one, and holds no action of its own.
-        self.assertTrue(self.game.action_area_pager_at(
-            self.game.action_slot_rect(slots - 1).center))
-        self.assertIsNone(self.game.action_area_item_at(
-            self.game.action_slot_rect(slots - 1).center))
-        # Turning the pages reaches every action, then wraps round again.
-        seen = []
-        for _ in range(2 * pages):
-            start, count, _paging = self.game.action_row_window()
-            self.assertGreater(count, 0)
-            seen.extend(self.game.action_area_item_at(
-                self.game.action_slot_rect(i).center) for i in range(count))
-            self.game._page_action_row()
-        self.assertEqual({id(action) for action in seen},
-                         {id(action) for action in self.game.actions})
-        self.assertEqual(self.game.action_area_page, 2 * pages)
-        self.assertEqual(self.game.action_row_window()[0], 0)   # wrapped round
-
-    def test_a_row_that_fits_does_not_page(self):
-        self._use(version=2)
-        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)]
-
-        start, count, paging = self.game.action_row_window()
-
-        self.assertEqual((start, count), (0, 1))
-        self.assertFalse(paging)
-        self.assertFalse(self.game.action_area_pager_at(
-            self.game.action_slot_rect(self.game.action_slots_shown() - 1).center))
-        # An empty slot past the actions is empty, pager or not.
-        self.assertIsNone(self.game.action_area_item_at(
-            self.game.action_slot_rect(1).center))
-
-    def test_the_pager_says_which_page_is_on_show(self):
-        self._use(version=2)
-        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)
-                             for _ in range(self.game.action_slots_shown() + 1)]
-
-        self.game._page_action_row()
-
-        self.assertEqual(self.game.action_area_page, 1)
-        self.assertIn("Showing actions", self.game.shop_message)
-
-    def test_the_set_pager_exists_only_when_the_row_overflows(self):
-        self._use(version=2)
-        self.game.actions = [main.ActionItem(main.Action.DEATH, 24)
-                             for _ in range(self.game.action_slots_shown() + 1)]
-        slots = self.game.action_slots_shown()
-        self.assertTrue(self.game.action_area_pager_at(
-            self.game.action_slot_rect(slots - 1).center))
-        self.assertFalse(self.game.action_area_pager_at(
-            self.game.action_slot_rect(0).center))
-
-    def test_it_is_refused_when_the_band_has_no_room(self):
-        # The cards-and-actions band holds SLOT_ROW_SLOTS slots in all, so a
-        # Foresight that would push the pair past it is refused and kept. Three
-        # Inaction slots fill the band: 8 cards + 2 actions is all it holds.
-        self.game.inaction_used = (main.SLOT_ROW_SLOTS - main.MAX_ACTIONS
-                                   - main.MAX_CARDS) * main.INACTION_USES_PER_SLOT
-        self.assertEqual(self.game.max_cards + self.game.max_actions,
-                         main.SLOT_ROW_SLOTS)
-        self.assertEqual(self.game.action_slot_room(), 0)
+    def test_it_is_never_refused_for_want_of_room(self):
+        # The cards and actions lie on the board now, so nothing caps how many
+        # slots they may have: a Foresight with no panel to fill always lands.
+        self.assertEqual(self.game.action_slot_room(), 1)
 
         action = main.ActionItem(main.Action.FORESIGHT, 90)
         self.game.actions.append(action)
         self.game.selected_action = action
-        self.assertFalse(self.game._apply_action())
+        self.assertTrue(self.game._apply_action())
 
-        self.assertIn("as wide as the panel allows", self.game.shop_message)
-        self.assertIn(action, self.game.actions)  # kept, not spent
-        self.assertEqual(self.game.max_actions, main.MAX_ACTIONS)
+        self.assertEqual(self.game.draw_count(), main.DECK_DRAW_SIZE + 1)
 
+class ToadJuiceTests(GameTestCase):
+    """Toad juice: destroy one of the player's items, for 1 energy.
+
+    User request: "add a card, 'toad juice': destroy selected item. costs 1
+    energy". It is aimed at any of the player's items (see Action.ANY_TARGET,
+    like Recycling), and what it destroys leaves through the ordinary discard
+    door (see Game._discard_item).
+    """
+
+    def _use(self, subject, version=1):
+        """Select and fire a Toad juice the way the S key does."""
+        action = main.ActionItem(main.Action.TOAD_JUICE,
+                                 main.Action.PRICES[main.Action.TOAD_JUICE],
+                                 version=version)
+        self.game.actions.append(action)
+        self.game.selection.append(subject)
+        self.game.selected_action = action
+        self.game.selected_action_subject = subject
+        return self.game._apply_action(), action
+
+    def _placed_block(self):
+        """One of the player's own blocks on the board, and its item."""
+        item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.CHIPS_ADD, 10, 20, "Rect +Chips")
+        self.game.toolbox.add(item)
+        self.game.ensure_board_cells()
+        cell = self.game.item_cell(item)
+        self.game._equip_block(item)
+        self.assertTrue(self.game._place_block_at(*cell))
+        return self.game.grid[cell], item, cell
+
+    def test_the_card_is_one_energy_and_says_what_it_does(self):
+        self.assertEqual(main.Action.name(main.Action.TOAD_JUICE),
+                         "Toad juice")
+        self.assertEqual(main.Action.energy(main.Action.TOAD_JUICE), 1)
+        self.assertTrue(main.Action.needs_target(main.Action.TOAD_JUICE))
+        self.assertTrue(main.Action.targets_anything(main.Action.TOAD_JUICE))
+        for version in (1, 2):
+            text = main.Action.description(main.Action.TOAD_JUICE, version)
+            self.assertIn("estroy", text)
+            self.assertIn("1 energy", text)
+
+    def test_it_destroys_a_placed_block_and_the_item_behind_it(self):
+        block, item, cell = self._placed_block()
+        energy = self.game.energy
+        discarded = self.game.discarded_items_run
+
+        applied, action = self._use(block)
+
+        self.assertTrue(applied)
+        self.assertNotIn(cell, self.game.grid)
+        self.assertFalse(self.game.owns_item(item))
+        self.assertNotIn(action, self.game.actions)      # the card is spent
+        self.assertEqual(self.game.energy, energy - 1)   # 1 energy
+        # Two discards: the block destroyed, and the card spent to destroy it.
+        self.assertEqual(self.game.discarded_items_run, discarded + 2)
+        self.assertIn("destroyed", self.game.shop_message)
+
+    def test_a_card_with_no_upgrade_wears_no_version_ui(self):
+        # User request: "only show the 'v1' UI on a card if that card can be
+        # upgraded. otherwise, don't show it." Toad juice has one version, so its
+        # card wears no tag, its info box says nothing about versions, the
+        # UPGRADE button is not offered for it, and the upgrade itself is refused
+        # without spending anything.
+        toad = main.ActionItem(main.Action.TOAD_JUICE,
+                               main.Action.PRICES[main.Action.TOAD_JUICE])
+        death = main.ActionItem(main.Action.DEATH,
+                                main.Action.PRICES[main.Action.DEATH])
+        self.assertFalse(main.Action.can_upgrade(main.Action.TOAD_JUICE))
+        self.assertTrue(main.Action.can_upgrade(main.Action.DEATH))
+
+        rect = pygame.Rect(0, 0, main.GRID_SIZE, main.GRID_SIZE)
+        tag = main.ui.action_version_tag_rect(rect)
+
+        def tag_is_gold(item, version=1):
+            """True when the card writes its gold version tag in the corner."""
+            canvas = pygame.Surface((main.GRID_SIZE, main.GRID_SIZE),
+                                    pygame.SRCALPHA)
+            canvas.fill((0, 0, 0, 0))
+            main.ui.draw_action(canvas, main.ActionItem(item.value, item.price,
+                                                       version=version), rect)
+            gold = (255, 215, 0)
+            return any(canvas.get_at((x, y))[:3] == gold
+                       for x in range(tag.left, tag.right)
+                       for y in range(tag.top, tag.bottom))
+
+        # Nothing is written in the corner of a card with no upgrade...
+        self.assertFalse(tag_is_gold(toad))
+        # ...while an upgradeable one still says which version it is.
+        self.assertTrue(tag_is_gold(death))
+
+        self.assertNotIn("Version", dict(self.game._describe_item(toad)))
+
+        self.game.actions.append(toad)
+        self.game.selected_action = toad
+        self.game.cash = 1000
+        self.game._upgrade_action()
+        self.assertEqual(toad.version, 1)
+        self.assertEqual(self.game.cash, 1000)
+        self.assertIn("no upgrade", self.game.shop_message)
+
+    def test_a_card_with_no_upgrade_is_never_rolled_as_v2(self):
+        # A rolled v2 would be a version that changes nothing, so the windfall
+        # skips the cards that only have one version.
+        random.seed(99)
+        rolls = {main.random_action_version(main.Action.TOAD_JUICE)
+                 for _ in range(2000)}
+        self.assertEqual(rolls, {1})
+        self.assertIn(2, {main.random_action_version(main.Action.DEATH)
+                          for _ in range(2000)})
+
+    def test_it_destroys_a_card_out_of_the_hand(self):
+        card = main.CardItem(main.Card.SHOWMAN, 48)
+        self.game.cards.append(card)
+
+        applied, _action = self._use(card)
+
+        self.assertTrue(applied)
+        self.assertNotIn(card, self.game.cards)
+
+    def test_it_destroys_a_component_piece(self):
+        piece = main.Component.effect_component(main.Effect.REPULSOR)
+        self.game.toolbox.add(piece)
+        self.game.ensure_board_cells()
+
+        applied, _action = self._use(piece)
+
+        self.assertTrue(applied)
+        self.assertFalse(self.game.owns_item(piece))
+
+    def test_it_refuses_the_levels_enemy_and_keeps_the_card(self):
+        # The immunity is the same one every destroy door has (user request:
+        # "they cannot be destroyed by cards that can destroy the player's own
+        # items").
+        enemy = main.Enemy(0, 0, main.EnemyType.SLIME)
+        self.game.grid[(0, 0)] = enemy
+        energy = self.game.energy
+
+        applied, action = self._use(enemy)
+
+        self.assertFalse(applied)
+        self.assertIs(self.game.grid.get((0, 0)), enemy)
+        self.assertIn(action, self.game.actions)
+        self.assertEqual(self.game.energy, energy)
+
+    def test_it_refuses_the_last_start_block(self):
+        # Strip the game down to ONE Start block, so it is the player's last.
+        self.game.grid = {cell: block for cell, block in self.game.grid.items()
+                          if getattr(block, "scorer", None) != main.Scorer.START}
+        self.game.toolbox.items = [
+            item for item in self.game.toolbox.items
+            if main.Scorer.START not in (getattr(item, "scorer", None),
+                                         getattr(item, "value", None))]
+        start = main.Block(0, 0, scorer=main.Scorer.START)
+        self.game.grid[(0, 0)] = start
+        self.assertEqual(self.game._role_blocks_owned(main.Scorer.START), 1)
+
+        applied, action = self._use(start)
+
+        self.assertFalse(applied)
+        self.assertIs(self.game.grid.get((0, 0)), start)
+        self.assertIn(action, self.game.actions)
+
+    def test_it_works_through_the_keys(self):
+        # The real path: click the card, click what it should destroy, press S.
+        item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.CHIPS_ADD, 10, 20, "Rect +Chips")
+        self.game.toolbox.add(item)
+        self.game.ensure_board_cells()
+        cell = self.game.item_cell(item)
+        self.game._equip_block(item)
+        self.assertTrue(self.game._place_block_at(*cell))
+        block = self.game.grid[cell]
+        action = main.ActionItem(main.Action.TOAD_JUICE,
+                                 main.Action.PRICES[main.Action.TOAD_JUICE])
+        self.game._adopt_action(action)
+
+        self._click(self._item_pos(action))
+        self._click(self._item_pos(block))
+        self._press(main.pygame.K_s)
+
+        self.assertNotIn(cell, self.game.grid)
+        self.assertFalse(self.game.owns_item(item))
+        self.assertFalse(self.game.owns_item(action))
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
+
+    def test_it_is_not_used_without_the_energy(self):
+        block, _item, cell = self._placed_block()
+        self.game.energy = 0
+
+        applied, action = self._use(block)
+
+        self.assertFalse(applied)
+        self.assertIn(cell, self.game.grid)
+        self.assertIn(action, self.game.actions)
+        self.assertIn("energy", self.game.shop_message)
