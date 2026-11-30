@@ -1847,3 +1847,142 @@ class PackedScorerTests(GameTestCase):
 
         self.assertEqual(self.game.inventory_slots_won,
                          main.Scorer.DEFAULT_AMOUNT[main.Scorer.PACKED])
+
+
+class WhistleScorerTests(GameTestCase):
+    """Whistle: the collision hands its neighbours an extra trigger.
+
+    User request: "add a new scorer, 'whistle': collision -> gives adjacent
+    blocks +1 trigger ... rarity: rare ... does NOT have the reusable keyword,
+    and not having this keyword is the default." A scorer is a block PART, so
+    the whistle has no energy cost and no verb (see Scorer): it pays nothing
+    itself, it makes the blocks beside it score again.
+    """
+
+    def _page(self, cells):
+        """Stand a whistle at (5, 5) with a block on each other given cell."""
+        self.game.grid[(5, 5)] = main.Block(5, 5, scorer=main.Scorer.WHISTLE)
+        placed = {}
+        for cell, scorer in cells.items():
+            block = main.Block(*cell, scorer=scorer)
+            block.triggers_left = 0          # already spent this run
+            self.game.grid[cell] = block
+            placed[cell] = block
+        return self.game.grid[(5, 5)], placed
+
+    def _touch(self, whistle):
+        self._touch_block(whistle)
+        return whistle
+
+    def test_the_scorer_data(self):
+        self.assertEqual(main.Scorer.name(main.Scorer.WHISTLE), "Whistle")
+        self.assertIn(main.Scorer.WHISTLE, main.Scorer.ORDER)
+        self.assertIn(main.Scorer.WHISTLE, main.Scorer.SHOP_ORDER)
+        self.assertIn(main.Scorer.WHISTLE, components.CARD_SCORERS)
+        self.assertIn(main.Scorer.WHISTLE, components.FLAT_CARD_SCORERS)
+        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.WHISTLE], 1)
+        price = main.COMPONENT_PRICES[
+            (main.Component.SCORER, main.Scorer.WHISTLE)]
+        # "rarity: rare" — a part's tier follows its price (see Rarity.BANDS).
+        self.assertEqual(main.Rarity.from_price(price), main.Rarity.RARE)
+        self.assertIn("trigger", main.scorer_description(main.Scorer.WHISTLE))
+
+    def test_the_collision_gives_each_adjacent_block_a_trigger(self):
+        whistle, placed = self._page({(5, 4): main.Scorer.CHIPS_ADD,
+                                      (4, 5): main.Scorer.MULT_ADD,
+                                      (6, 5): main.Scorer.CASH,
+                                      (5, 6): main.Scorer.QUICK})
+
+        self._touch(whistle)
+
+        for cell, block in placed.items():
+            with self.subTest(cell=cell):
+                self.assertEqual(block.triggers_left, 1)
+
+    def test_a_diagonal_neighbour_gains_nothing(self):
+        # Up/down/left/right only, like Cluster's neighbours.
+        whistle, placed = self._page({(4, 4): main.Scorer.CHIPS_ADD,
+                                      (6, 6): main.Scorer.MULT_ADD})
+
+        self._touch(whistle)
+
+        for cell, block in placed.items():
+            with self.subTest(cell=cell):
+                self.assertEqual(block.triggers_left, 0)
+
+    def test_a_role_or_a_bare_block_gains_nothing(self):
+        # A role never spends a trigger and a block with no scorer has nothing to
+        # trigger, so the grant would be wasted (Deja Vu refuses them too).
+        whistle, placed = self._page({(5, 4): main.Scorer.START,
+                                      (4, 5): main.Scorer.FINISH,
+                                      (6, 5): main.Scorer.NONE})
+
+        self._touch(whistle)
+
+        for cell, block in placed.items():
+            with self.subTest(cell=cell):
+                self.assertEqual(block.triggers_left, 0)
+
+    def test_an_enemy_gains_nothing(self):
+        self.game.grid[(5, 5)] = main.Block(5, 5, scorer=main.Scorer.WHISTLE)
+        foe = main.Block(5, 4, scorer=main.Scorer.ENEMY)
+        foe.triggers_left = 0
+        self.game.grid[(5, 4)] = foe
+
+        self._touch(self.game.grid[(5, 5)])
+
+        self.assertEqual(foe.triggers_left, 0)
+
+    def test_the_extra_trigger_is_spent_this_run_only(self):
+        # The block's own limit — what the next run refills to — is left alone,
+        # so a whistle parked in the same place cannot raise it for good.
+        whistle, placed = self._page({(5, 4): main.Scorer.CHIPS_ADD})
+        neighbour = placed[(5, 4)]
+        self.assertEqual(neighbour.trigger_limit, 1)
+
+        self._touch(whistle)
+
+        self.assertEqual(neighbour.triggers_left, 1)
+        self.assertEqual(neighbour.trigger_limit, 1)
+        self.assertEqual(self.game._trigger_limit(neighbour), 1)
+
+    def test_a_taller_magnitude_gives_more_triggers(self):
+        whistle = main.Block(5, 5, scorer=main.Scorer.WHISTLE, scorer_amount=2)
+        self.game.grid[(5, 5)] = whistle
+        neighbour = main.Block(5, 4, scorer=main.Scorer.CHIPS_ADD)
+        neighbour.triggers_left = 0
+        self.game.grid[(5, 4)] = neighbour
+
+        self._touch(whistle)
+
+        self.assertEqual(neighbour.triggers_left, 2)
+
+    def test_the_neighbour_actually_scores_again(self):
+        # What the extra trigger is FOR: a spent neighbour scores once more when
+        # the marble reaches it again.
+        whistle, placed = self._page({(5, 4): main.Scorer.CHIPS_ADD})
+        neighbour = placed[(5, 4)]
+        self.game.score_chips = 0
+
+        self._touch(whistle)
+        self._touch_block(neighbour)
+
+        self.assertEqual(self.game.score_chips, neighbour.scorer_amount)
+        self.assertEqual(neighbour.triggers_left, 0)
+
+    def test_the_card_gives_the_triggers_when_it_fires(self):
+        # The (group x Whistle) card hands the same triggers to the blocks around
+        # the block the marble collided with.
+        pipe = main.match_group_for_shape(main.Shape.PIPE)
+        self.game.cards = [_card_item(pipe, main.Scorer.WHISTLE)]
+        pipe_block = main.Block(5, 5, shape=main.Shape.PIPE,
+                                scorer=main.Scorer.NONE)
+        self.game.grid[(5, 5)] = pipe_block
+        neighbour = main.Block(5, 4, scorer=main.Scorer.CHIPS_ADD)
+        neighbour.triggers_left = 0
+        self.game.grid[(5, 4)] = neighbour
+
+        self._card_fire(pipe_block)
+
+        self.assertEqual(neighbour.triggers_left,
+                         main.Scorer.DEFAULT_AMOUNT[main.Scorer.WHISTLE])

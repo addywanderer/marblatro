@@ -5,7 +5,9 @@ The shop sells STRUCTURES now (user request: "replace shop items with
 TOOL is used on it — select the tool, select the structure, press S — and what
 comes out is either a finished item (an action) or a pack to choose from. The
 player starts with the four tools (shovel, flashlight, screwdriver, hammer), one
-per verb, and never spends one.
+per verb, and using one spends it: a tool buys one opening unless it carries the
+"reusable" keyword (user request: "items that are not reusable should be
+discarded after use").
 """
 
 from tests.game_test_case import *  # noqa: F401,F403
@@ -121,26 +123,37 @@ class ToolCase(GameTestCase):
                               if getattr(item, "kind", None) == "tool"
                               and item.verb == verb))
 
+    def _fresh_tool(self, value):
+        """Seat a NEW tool on the board (a tool is used up by its opening).
+
+        Most tests only care about the OPENING, so they take a fresh tool per
+        opening instead of leaning on one item surviving every use (see
+        components.Tool.CONSUMES).
+        """
+        item = main.ToolItem(value, main.Tool.PRICES[value])
+        self.game.toolbox.add(item)
+        return self._seat(item)
+
     def _structure(self, value, cell=(4, main.SHOP_ITEM_ROW)):
         structure = main.StructureItem(value, main.Structure.PRICES[value],
-                                      col=cell[0], row=cell[1])
+                                     col=cell[0], row=cell[1])
         self.game.toolbox.add(structure)
         self.game.ensure_board_cells()
         self.assertIsNotNone(self._item_cell(structure))
         return structure
 
     def _use_tool(self, verb, structure, tool=None):
-        """Select the tool, then the structure, then press S (the player's way).
+        """Select a tool, then the structure, then press S (the player's way).
 
-        A tool stays armed after it opens something (it is never spent), so it is
-        only clicked when it is not the one in hand already — clicking it again
-        would turn its switch off. A DIFFERENT tool has to be switched off first:
-        the first item selected is always the actor, so a second tool would
-        otherwise become a target of the first (user request: a click never
-        changes another item's switch).
+        A tool is used up by its opening, so a call that names no ``tool`` takes
+        a fresh one of that verb: a test about what a structure hands over is
+        not also a test about how many openings one tool survives. A DIFFERENT
+        tool has to be switched off first: the first item selected is always the
+        actor, so a second tool would otherwise become a target of the first
+        (user request: a click never changes another item's switch).
         """
         if tool is None:
-            tool = self._tool(verb)
+            tool = self._fresh_tool(main.Tool.for_verb(verb))
         armed = self.game.selected_tool
         if armed is not tool:
             if armed is not None:
@@ -191,9 +204,9 @@ class GolemTests(ToolCase):
         self.game.selected_action = None
 
     def _combine(self, verb, golem, *items):
-        """Arm a tool, select the golem and the items, then press S."""
+        """Arm a fresh tool, select the golem and the items, then press S."""
         self._clear_selection()
-        tool = self._tool(verb)
+        tool = self._fresh_tool(main.Tool.for_verb(verb))
         self._click(self._item_pos(tool))
         self._click(self._item_pos(golem))
         for item in items:
@@ -515,12 +528,13 @@ class PackStructureTests(ToolCase):
     # What a structure's pack deals, per pack type (see Shop._roll_pack_option).
     # A SCORER pack may also deal a READY-MADE BLOCK: the run roles (Start,
     # Finish) are not parts, so they come as blocks (see Shop._scorer_offer).
+    # A SHAPE PACK is absent (user request: "make shapes not obtainable through
+    # structures"): a block rolls its own shape when it is created, so no
+    # structure hands one over.
     WARES = {
-        main.Pack.SHAPE: (main.Component.SHAPE,),
         main.Pack.EFFECT: (main.Component.EFFECT,),
         main.Pack.SCORER: (main.Component.SCORER, "block"),
-        main.Pack.PART: (main.Component.SHAPE, main.Component.EFFECT,
-                         main.Component.SCORER),
+        main.Pack.PART: (main.Component.EFFECT, main.Component.SCORER),
         main.Pack.BLOCK: ("block",),
         main.Pack.CARD: ("card",),
         main.Pack.ACTION: ("action",),
@@ -538,6 +552,12 @@ class PackStructureTests(ToolCase):
 
     def test_every_pack_has_a_structure_of_its_own(self):
         for pack_type in main.Pack.ORDER:
+            if pack_type == main.Pack.SHAPE:
+                # The one exception (user request: "make shapes not obtainable
+                # through structures"): a block rolls its own shape, so nothing
+                # hands a shape component over.
+                self.assertIsNone(self._structure_for(pack_type)[0])
+                continue
             with self.subTest(pack=main.Pack.name(pack_type)):
                 structure, verb = self._structure_for(pack_type)
                 self.assertIsNotNone(structure,
@@ -568,6 +588,8 @@ class PackStructureTests(ToolCase):
     def test_opening_each_pack_structure_deals_that_packs_goods(self):
         self.game.energy = 99          # one opening per structure, all in a row
         for pack_type in main.Pack.ORDER:
+            if pack_type == main.Pack.SHAPE:
+                continue               # no structure deals one (see WARES)
             with self.subTest(pack=main.Pack.name(pack_type)):
                 structure, verb = self._structure_for(pack_type)
                 self.game.shop.items = [
@@ -609,14 +631,14 @@ class PackStructureTests(ToolCase):
 
 
 class OneShotToolTests(ToolCase):
-    """The free tools that are spent, and the match that is not (see Tool).
+    """Every tool is spent by its opening; the Reusable modifier is what keeps one.
 
-    User request: add an item "brick" (0 energy): break or dig, consume; and an
-    item "match" (1 energy): reveal, discard this item and draw an item. A tool
-    that charges energy is never used up (user request: "remove the 'consume'
-    keyword from all tools with energy cost that is not equal to 0"), so the
-    match survives its opening and draws on every use; the brick, which is free,
-    is still gone after one.
+    User requests: add an item "brick" (0 energy): break or dig, consume; and an
+    item "match" (1 energy): reveal, discard this item and draw an item — then
+    "items that are not reusable should be discarded after use. this is what the
+    'reusable' keyword does: items with this keyword are not discarded after
+    use", which makes the match a one-shot too: it draws its item on the way out
+    (see Tool.DRAWS).
     """
 
     def _tool_item(self, value):
@@ -657,7 +679,7 @@ class OneShotToolTests(ToolCase):
         self.assertEqual([pack.pack_type for pack in packs], [main.Pack.PART])
         self.assertFalse(self.game.owns_item(brick))
 
-    def test_a_match_reveals_and_draws_but_is_not_used_up(self):
+    def test_a_match_reveals_draws_and_is_used_up(self):
         pool = self._structure(main.Structure.CRYSTAL_POOL)
         match = self._tool_item(main.Tool.MATCH)
         deck = self._deck()
@@ -668,11 +690,12 @@ class OneShotToolTests(ToolCase):
         self.assertEqual(self.game.energy, energy - 1)     # 1 energy
         self.assertEqual([action.value for action in self.game.actions],
                          [main.Action.CLEANSING])
-        # Paying for it is what keeps it: "reusable, draw 1".
-        self.assertTrue(self.game.owns_item(match))
+        # Using it is what spends it — the fuel buys the reveal, not the match —
+        # and it draws its one item on the way out.
+        self.assertFalse(self.game.owns_item(match))
         self.assertEqual(len(self.game.deck_items()), deck - 1)   # draw 1
         self.assertIn("drew", self.game.shop_message)
-        self.assertNotIn("used up", self.game.shop_message)
+        self.assertIn("used up", self.game.shop_message)
 
     def test_a_used_up_tool_counts_as_a_discard(self):
         # It leaves through the ordinary discard door, so the run's count moves
@@ -694,19 +717,20 @@ class OneShotToolTests(ToolCase):
 
         self.assertEqual([action.value for action in self.game.actions],
                          [main.Action.CLEANSING])
-        self.assertTrue(self.game.owns_item(match))
+        # There was nothing to deal, and the match is spent all the same.
+        self.assertFalse(self.game.owns_item(match))
 
-    def test_the_four_starters_are_never_used_up(self):
+    def test_the_four_starters_are_used_up_like_every_other_tool(self):
         for tool in main.Tool.STARTERS:
-            self.assertFalse(main.Tool.consumes(tool))
+            self.assertTrue(main.Tool.consumes(tool))
             self.assertEqual(main.Tool.draws(tool), 0)
             self.assertEqual(main.Tool.energy(tool), 1)
         pit = self._structure(main.Structure.PIT)
         shovel = self._tool(main.Verb.DIG)
 
-        self._use_tool(main.Verb.DIG, pit, shovel)
+        self._use_tool(main.Verb.DIG, pit, tool=shovel)
 
-        self.assertTrue(self.game.owns_item(shovel))
+        self.assertFalse(self.game.owns_item(shovel))
 
     def test_a_pit_revealed_hands_over_a_tool_pack(self):
         # The one-shot tools and the passives come out of a TOOL pack, and a pit
@@ -794,13 +818,15 @@ class StructureToolTests(ToolCase):
         pit = self._structure(main.Structure.PIT)
         shovel = self._tool(main.Verb.DIG)
         self._click(self._item_pos(shovel))
-        self._click(self._item_pos(pit))
-        self.assertTrue(self.game._apply_tool())
-        # ...and with no structure selected there is nothing to open.
+        # With no structure selected there is nothing to open...
         self.assertFalse(self.game._apply_tool())
         self.assertIn("needs 1 structure", self.game.shop_message)
         self.assertEqual(self.game.shop_message,
                          f"{shovel.name} needs 1 structure — 0 selected")
+        # ...and with exactly one it opens it (and is spent doing so).
+        self._click(self._item_pos(pit))
+        self.assertTrue(self.game._apply_tool())
+        self.assertFalse(self.game.owns_item(shovel))
 
     def test_two_structures_are_one_too_many(self):
         pit = self._structure(main.Structure.PIT)
@@ -822,20 +848,39 @@ class StructureToolTests(ToolCase):
         self.assertFalse(self.game._apply_tool())
         self.assertEqual(self.game.shop_message, "Select a tool first")
 
-    def test_a_tool_is_never_spent(self):
+    def test_a_tool_is_used_up_by_its_opening(self):
+        # One tool buys one opening (user request: "items that are not reusable
+        # should be discarded after use"): after the pit it is gone, so a second
+        # structure needs a second tool.
         pit = self._structure(main.Structure.PIT)
         shovel = self._tool(main.Verb.DIG)
 
-        self._use_tool(main.Verb.DIG, pit)
+        self._use_tool(main.Verb.DIG, pit, tool=shovel)
 
-        self.assertTrue(self.game.owns_item(shovel))
-        self.assertIsNotNone(self._item_cell(shovel))
-        # ...so it opens a second structure just as well.
+        self.assertFalse(self.game.owns_item(shovel))
+        self.assertIn("used up", self.game.shop_message)
         pool = self._structure(main.Structure.CRYSTAL_POOL, cell=(5,
                                                                  main.SHOP_ITEM_ROW))
         self._use_tool(main.Verb.REVEAL, pool)
         self.assertEqual([action.value for action in self.game.actions],
                          [main.Action.CLEANSING])
+
+    def test_a_reusable_tool_opens_structure_after_structure(self):
+        # The keyword is the whole of it: the same shovel marked reusable digs
+        # every pit it is aimed at.
+        shovel = self._tool(main.Verb.DIG)
+        main.Modifier.add(shovel, main.Modifier.REUSABLE, 1)
+        pit = self._structure(main.Structure.PIT)
+        pool = self._structure(main.Structure.CRYSTAL_POOL, cell=(5,
+                                                                 main.SHOP_ITEM_ROW))
+
+        self._use_tool(main.Verb.DIG, pit, tool=shovel)
+        self._use_tool(main.Verb.DIG, pool, tool=shovel)
+
+        self.assertTrue(self.game.owns_item(shovel))
+        self.assertEqual([action.value for action in self.game.actions],
+                         [main.Action.CLEANSING])
+        self.assertEqual(len(self._packs()), 1)
 
     def test_the_reward_appears_where_the_structure_stood(self):
         # "remove the structure and put the reward in its place" (user request):
@@ -1172,22 +1217,28 @@ class EnergyTests(ToolCase):
         # gained 1 energy somehow." Every placement is a BOARD EDIT, and an edit
         # resets the ROLL it invalidated — never the run (see
         # _reset_roll_for_edit) — so nudging any item cannot top the bar back up.
+        # A screwdriver is used up by its opening, so the one here is made
+        # reusable: it survives the fix and is the item the report moves.
         self._place_start_block()
-        self._use_tool(main.Verb.FIX, self._structure(main.Structure.MIRROR))
+        screwdriver = self._tool(main.Verb.FIX)
+        main.Modifier.add(screwdriver, main.Modifier.REUSABLE, 1)
+        self._use_tool(main.Verb.FIX, self._structure(main.Structure.MIRROR),
+                       tool=screwdriver)
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
+        self.assertTrue(self.game.owns_item(screwdriver))
 
-        # Putting the tool down somewhere else (the player's own report). A tool
-        # stays armed after it opens something, so it is already in hand: press
-        # and release on a free square, which is a board edit.
-        tool = self._tool(main.Verb.FIX)
-        self.assertIs(self.game.selected_tool, tool)
+        # Putting the tool down somewhere else (the player's own report): it is
+        # still armed after the opening, so press and release on a free square,
+        # which is a board edit.
+        if self.game.selected_tool is not screwdriver:
+            self._click(self._item_pos(screwdriver))
         free = next(cell for cell in sorted(self.game.unlocked_cells)
-                    if self.game.item_cell(tool) != cell
+                    if self.game.item_cell(screwdriver) != cell
                     and self.game.item_at_cell(cell) is None
                     and cell not in self.game.grid)
         self._board_event(main.pygame.MOUSEBUTTONDOWN, self._grid_pos(*free))
         self._board_event(main.pygame.MOUSEBUTTONUP, self._grid_pos(*free))
-        self.assertEqual(self.game.item_cell(tool), free)    # it really moved
+        self.assertEqual(self.game.item_cell(screwdriver), free)  # it really moved
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
         # Unlocking a square is a board edit too, so it takes the same reset

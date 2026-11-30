@@ -52,7 +52,7 @@ Mode = _save_source.Mode
 PassiveItem = _save_source.PassiveItem
 StructureItem = _save_source.StructureItem
 ToolItem = _save_source.ToolItem
-DECK_DRAW_SIZE = _save_source.DECK_DRAW_SIZE
+HAND_SIZE = _save_source.HAND_SIZE
 MAX_ENERGY = _save_source.MAX_ENERGY
 PORTAL_MAX_ACTIVATIONS = _save_source.PORTAL_MAX_ACTIVATIONS
 MARBLE_START_COUNT = _save_source.MARBLE_START_COUNT
@@ -716,7 +716,7 @@ def _save_data(game):
         # The two permanent gifts the "do nothing" actions hand over: Inaction's
         # banked uses (every INACTION_USES_PER_ENERGY of them buys a point of run
         # energy — see Game.max_energy) and the extra items every run's hand
-        # holds (see Game.draw_count). Both are permanent for the game.
+        # holds (see Game.hand_size). Both are permanent for the game.
         "inaction_used": game.inaction_used,
         "foresight_draws": game.foresight_draws,
         "inventory_slots_won": game.inventory_slots_won,
@@ -739,7 +739,7 @@ def _save_data(game):
         "run_xmult_bonus": game.run_xmult_bonus,
         "marble_type": game.marble_type,
         # The marble TRAY (see Game.marbles_owned) and the marble loaded in the
-        # hole, in the order the player got them: a save that did not keep them
+        # slots, in the order the player got them: a save that did not keep them
         # would restock the tray every load — which is exactly the "one marble
         # for the whole game" the tray replaced.
         "marbles_owned": [int(t) for t in getattr(game, "marbles_owned", [])],
@@ -988,7 +988,7 @@ def _load_save_data(game, data, slot):
     game.run_xmult_bonus = data.get("run_xmult_bonus", 0.0)
     # The marble type chosen for this save (one per save).
     game.marble_type = data.get("marble_type", 0)
-    # The marble TRAY, the marble in the hole and what the run's earlier rolls
+    # The marble TRAY, the marble in the front slot and what the run's earlier rolls
     # banked. A save written before the tray existed owns the save's marbles —
     # the one marble the game used to give the whole save (MARBLE_START_COUNT
     # copies of its chosen type) — so an old save keeps playing exactly as it did.
@@ -1006,11 +1006,11 @@ def _load_save_data(game, data, slot):
     game._roll_undo = None
     game._roll_undo_done = False
     game.roll_marble = data.get("roll_marble")
-    # The box is a VIEW of the tray (see Game.sync_marble_box), so it is emptied
-    # and refilled from what the save restored: the marbles drop into the bar
-    # again rather than appearing where the last session left them.
-    game.dragging_marble = None
-    game.sync_marble_box()
+    # The column is a VIEW of the tray (see Game.sync_marble_column), so it is
+    # refilled from what the save restored — and an empty front slot is filled
+    # from the tray, so the marble the save's last roll left waiting is ready for
+    # T again.
+    game.sync_marble_column()
     # The save's difficulty (see Difficulty): how many of a round's runs play a
     # trial and how fast the required score grows. A save written before the
     # difficulty existed reads as the game's original balance.
@@ -1161,10 +1161,10 @@ def _load_save_data(game, data, slot):
     game.ensure_board_cells()
     # The DECK button reports how many items this run DREW (see
     # Game.drawn_items). A save does not record the draw itself, so the loaded
-    # board stands in for it: at most a run's hand (Game.draw_count, which
+    # board stands in for it: at most a run's hand (Game.hand_size, which
     # Foresight widens) of items that are not always on the board.
     game.deck_drawn = [item for item in game.hand_items()
-                       if not game._stays_out_of_the_deck(item)][:game.draw_count()]
+                       if not game._stays_out_of_the_deck(item)][:game.hand_size]
 
 
 def wipe_slot(game, slot):

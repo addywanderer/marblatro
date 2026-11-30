@@ -51,28 +51,36 @@ class CardKeywordTests(GameTestCase):
                 # ...and it has no ability at all, which is what the word means.
                 self.assertIsNone(main.Ability.of(item))
 
-    def test_every_action_is_consumed(self):
-        # User request: "give all cards that used to be actions the keyword
-        # 'consume' because that is how they behave."
+    def test_a_free_action_is_the_one_that_says_consume(self):
+        # User requests: "give all cards that used to be actions the keyword
+        # 'consume' because that is how they behave", then "items that are not
+        # reusable should be discarded after use", then "the ONLY cards that
+        # should have this keyword are cards that were originally actions, and
+        # tools that cost 0 energy". So the word is on the FREE actions — using
+        # one costs the run nothing and spends the card — and a card that charges
+        # energy writes no fate word (see Action.states_fate).
         for value in _actions():
             with self.subTest(action=main.Action.name(value)):
                 item = main.ActionItem(value, main.Action.PRICES.get(value, 24))
+                free = main.Action.energy(value) == 0
+                expected = (main.Keyword.CONSUME,) if free else ()
+                self.assertEqual(main.Keyword.of(item), expected)
+                self.assertEqual(main.Keyword.line(item),
+                                 main.Keyword.text(expected))
+                # ...and the RULE is the modifier's either way: a used card is
+                # discarded unless it is reusable.
+                self.assertFalse(main.Keyword.survives(item))
+                main.Modifier.add(item, main.Modifier.REUSABLE, 1)
+                self.assertTrue(main.Keyword.survives(item))
                 self.assertEqual(main.Keyword.of(item),
-                                 (main.Keyword.CONSUME,))
-                self.assertEqual(main.Keyword.line(item), "consume")
+                                 (main.Keyword.REUSABLE,))
 
-    def test_a_reusable_action_says_reusable_instead(self):
-        # The modifier still wins the argument (see components.Keyword.of): the
-        # two words are opposites and a reusable card is not destroyed.
-        item = main.ActionItem(main.Action.DEATH,
-                               main.Action.PRICES[main.Action.DEATH])
-        main.Modifier.add(item, main.Modifier.REUSABLE, 1)
-        self.assertEqual(main.Keyword.of(item), (main.Keyword.REUSABLE,))
-
-    def test_a_tool_still_reads_its_verbs_and_which_way_it_goes(self):
-        # Every tool's text LEADS with its verbs; the ones that state their fate
-        # add the word, and the silent ones (see Tool.SILENT) say it in their own
-        # description instead.
+    def test_a_tool_reads_its_verbs_then_its_fate(self):
+        # Every tool's text LEADS with its verbs (a lump of Dirt has none and
+        # reads "unplayable"). A FREE tool then says "consume" — a use costs the
+        # run nothing and spends the tool — while one that charges energy says
+        # nothing more (see Tool.states_fate). Either way "reusable" replaces the
+        # fate when the item carries that modifier.
         for value in _tools():
             with self.subTest(tool=main.Tool.name(value)):
                 item = main.ToolItem(value, main.Tool.PRICES.get(value, 0))
@@ -80,13 +88,17 @@ class CardKeywordTests(GameTestCase):
                 verbs = [main.Keyword.for_verb(verb)
                          for verb in main.Tool.verbs(value)]
                 self.assertEqual(list(words[:len(verbs)]), verbs)
-                if not main.Tool.states_fate(value):
-                    self.assertNotIn(main.Keyword.REUSABLE, words)
+                if not verbs and main.Tool.modifies(value) is None:
+                    self.assertEqual(words, (main.Keyword.UNPLAYABLE,))
+                    continue
+                if main.Tool.states_fate(value):
+                    self.assertIn(main.Keyword.CONSUME, words)
+                else:
                     self.assertNotIn(main.Keyword.CONSUME, words)
-                elif main.Tool.opens_structures(value) or main.Tool.modifies(value):
-                    self.assertIn(
-                        main.Keyword.REUSABLE if not main.Tool.consumes(value)
-                        else main.Keyword.CONSUME, words)
+                self.assertNotIn(main.Keyword.REUSABLE, words)
+                main.Modifier.add(item, main.Modifier.REUSABLE, 1)
+                self.assertIn(main.Keyword.REUSABLE, main.Keyword.of(item))
+                self.assertNotIn(main.Keyword.CONSUME, main.Keyword.of(item))
 
     def test_the_unplayable_word_covers_whole_cards_too(self):
         meaning = main.Keyword.description(main.Keyword.UNPLAYABLE).lower()
@@ -103,17 +115,19 @@ class CardInfoBoxTests(GameTestCase):
     def test_every_card_is_labelled_a_card(self):
         # "make all cards homogenous, and treat them the same way": the row that
         # names the item is the same for all three kinds, and what tells them
-        # apart is the keywords below it.
+        # apart is the keywords below it — every one of the three says what
+        # using it does, so every one has a Keywords row.
         cases = [
-            (main.CardItem(main.Card.JOKER, 24), "Joker"),
-            (main.ActionItem(main.Action.EYEBALL, 28), "Eyeball"),
-            (main.ToolItem(main.Tool.SHOVEL, 0), "Shovel"),
+            (main.CardItem(main.Card.JOKER, 24), "Joker", "unplayable"),
+            (main.ActionItem(main.Action.DEATH, 24), "Death", "consume"),
+            (main.ToolItem(main.Tool.BRICK, 0), "Brick", "break, dig, consume"),
         ]
-        for item, name in cases:
+        for item, name, words in cases:
             with self.subTest(name=name):
                 labels = [label for label, _ in self.game._describe_item(item)]
                 self.assertEqual(labels[0], f"Card - {name}")
                 self.assertIn("Keywords", labels)
+                self.assertEqual(self._rows(item)["Keywords"], words)
 
     def test_a_whole_card_states_its_keyword_and_when_it_fires(self):
         item = main.CardItem(main.Card.JOKER, 24)
@@ -153,12 +167,21 @@ class CardInfoBoxTests(GameTestCase):
         self.assertTrue(self._rows(group_card)["Triggers"].startswith("(collision -> "))
 
     def test_an_action_states_what_using_it_costs_it(self):
-        rows = self._rows(main.ActionItem(main.Action.EYEBALL, 28))
+        # A FREE action says "consume": using it costs nothing and spends the
+        # card, which is exactly what the word tells the player (see
+        # Action.states_fate).
+        rows = self._rows(main.ActionItem(main.Action.DEATH, 24))
         self.assertEqual(rows["Keywords"], "consume")
-        # The rule of "consume" is the word's own, shown when the word is
-        # hovered; the box no longer prints it under the row.
-        self.assertNotIn("Consume", rows)
-        self.assertIn("Destroyed", main.Keyword.description(main.Keyword.CONSUME))
+        self.assertFalse(main.Keyword.survives(
+            main.ActionItem(main.Action.DEATH, 24)))
+        # A card that CHARGES energy writes no fate word: its energy says what a
+        # use costs it, and the card is still spent (user request: "the ONLY
+        # cards that should have this keyword are cards that were originally
+        # actions, and tools that cost 0 energy").
+        paid = self._rows(main.ActionItem(main.Action.EYEBALL, 28))
+        self.assertNotIn("Keywords", paid)
+        self.assertFalse(main.Keyword.survives(
+            main.ActionItem(main.Action.EYEBALL, 28)))
         # The row says WHAT S DOES and nothing more: the energy it asks for is
         # the info box's corner box (user request: "remove redundant parts of
         # the info pop-up about the item's energy or targets").
@@ -167,8 +190,13 @@ class CardInfoBoxTests(GameTestCase):
         self.assertNotIn("energy", rows["Ability - Apply"])
 
     def test_a_tool_states_its_keywords_and_what_s_does(self):
-        rows = self._rows(main.ToolItem(main.Tool.SHOVEL, 0))
-        self.assertEqual(rows["Keywords"], "dig, reusable")
+        rows = self._rows(main.ToolItem(main.Tool.BRICK, 0))
+        # A free tool is spent by its opening for nothing, so it says so; its
+        # verbs lead the row.
+        self.assertEqual(rows["Keywords"], "break, dig, consume")
+        # ...and a tool that charges energy says only what it opens.
+        self.assertEqual(
+            self._rows(main.ToolItem(main.Tool.SHOVEL, 0))["Keywords"], "dig")
         # The ENERGY row is what the run has left, not what a use costs: the
         # cost is the corner box (see ui.info_badges).
         self.assertIn("Energy", rows)
@@ -207,7 +235,7 @@ class CardInfoBoxTests(GameTestCase):
         self.assertEqual(main.Ability.usage(main.Ability.APPLY),
                          "Use it on its target with S")
         rows = dict(self.game._describe_item(
-            main.ActionItem(main.Action.EYEBALL, 28)))
+            main.ActionItem(main.Action.DEATH, 24)))
         self.assertNotIn("Needs", rows["Ability - Apply"])
         self.assertNotIn("Costs", rows["Ability - Apply"])
 

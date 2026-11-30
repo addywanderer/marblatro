@@ -443,6 +443,12 @@ class SaveSystemTests(unittest.TestCase):
                              "scorer": main.Scorer.LUCKY,
                              "run": self.game.run_number}
         self.game.cards.append(card)
+        # No trial on the save: a load restores the trial id the run was dealt
+        # and re-enables the trial system (Game.__init__), and several trials
+        # rewrite the payoff measured below (Deal breaker gags every block).
+        # This test is about PRE-ROLLED outcomes, so the trial must not decide
+        # whether they land.
+        self.game.current_trial = None
         save_system.save_game(self.game)
 
         fresh = main.Game()
@@ -1029,7 +1035,7 @@ class SaveSystemTests(unittest.TestCase):
         self.assertFalse(game.marble_selecting)
         self.assertEqual(game.save_slot, 1)
         self.assertEqual(game.run_number, 0)
-        self.assertEqual(len(game.marbles_owned), main.MARBLE_START_COUNT)
+        self.assertEqual(len(game.column_marbles()), main.MARBLE_START_COUNT)
 
     def test_clicking_occupied_slot_confirms_then_loads(self):
         self.game.save_slot = 1
@@ -1106,7 +1112,7 @@ class SaveSystemTests(unittest.TestCase):
         self.assertFalse(game.marble_selecting)
         self.assertEqual(game.save_slot, 1)
         self.assertEqual(
-            game.marbles_owned,
+            game.column_marbles(),
             [main.MarbleType.VANILLA] * main.MARBLE_START_COUNT)
 
     def test_ping_pong_marble_type_saves_and_loads(self):
@@ -1550,10 +1556,13 @@ class SaveSystemTests(unittest.TestCase):
                             for _, _, name, desc, _, d in entries if not d))
         self.assertTrue(any(not d for _, _, _, _, _, d in entries))  # most are hidden
         revealed = [(kind, value) for kind, value, _, _, _, d in entries if d]
+        # The order is the codex's: the CARDS area first — the starters are
+        # tools, so they are in it — then the parts, whose Start and Finish
+        # scorers are the two run roles, then the marble every save is dealt.
         self.assertEqual(revealed,
-                         [("scorer", main.Scorer.START),
-                          ("scorer", main.Scorer.FINISH)]
-                         + [("tool", value) for value in main.Tool.STARTERS]
+                         [("tool", value) for value in main.Tool.STARTERS]
+                         + [("scorer", main.Scorer.START),
+                            ("scorer", main.Scorer.FINISH)]
                          + [("marble", main.MarbleType.VANILLA)])
 
     def test_trial_discovered_on_cleared_run(self):
@@ -2100,7 +2109,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(fresh.foresight_draws, 2)
         self.assertEqual(fresh.max_energy,
                          main.MAX_ENERGY + 2 * main.MAGNITUDES.INACTION_ENERGY)
-        self.assertEqual(fresh.draw_count(), main.DECK_DRAW_SIZE + 2)
+        self.assertEqual(fresh.hand_size, main.HAND_SIZE + 2)
         # The card area is unlimited either way.
         self.assertEqual(fresh.max_cards, main.CARD_SLOTS_UNLIMITED)
         # An old save with none of the keys reads as an untouched game.

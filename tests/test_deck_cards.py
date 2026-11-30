@@ -84,7 +84,9 @@ class EyeballTests(GameTestCase):
 
         self.assertIsNotNone(self.game.item_cell(card), "the card was not drawn")
         self.assertIsNone(self.game.item_cell(other), "another card was drawn")
-        self.assertNotIn(action, self.game.actions, "the action was not spent")
+        # The pick completes the use, which spends the card (see
+        # components.Keyword.survives).
+        self.assertNotIn(action, self.game.actions, "the used action was kept")
         self.assertEqual(self.game.energy, 2)
         self.assertFalse(self.game.deck_open())
 
@@ -103,6 +105,7 @@ class EyeballTests(GameTestCase):
         self._click(self._tile_of(card).center)
 
         self.assertIsNotNone(self.game.item_cell(card))
+        # The completed use spends the card (see components.Keyword.survives).
         self.assertNotIn(action, self.game.actions)
         self.assertEqual(self.game.energy, 2)
 
@@ -164,7 +167,13 @@ class EyeballTests(GameTestCase):
                          f"{main.Ability.usage(main.Ability.APPLY)}.")
         self.assertEqual(dict(main.ui.info_badges(self.game, action))["energy"],
                          f"{main.Action.energy(main.Action.EYEBALL):g}")
-        self.assertEqual(rows["Keywords"], "consume")
+        # ...and, because every used card is discarded unless it is reusable,
+        # the card is still spent (user request: "items that are not reusable
+        # should be discarded after use") — but the WORD is only on the free
+        # cards, so a 1-energy action has no Keywords row at all (see
+        # Action.states_fate); the RULE is Keyword.survives.
+        self.assertNotIn("Keywords", rows)
+        self.assertFalse(main.Keyword.survives(action))
         self.assertEqual(self.game._action_hint(action, "board"),
                          "Press S to pick a card in your deck to draw "
                          "(1 energy)")
@@ -225,6 +234,7 @@ class EyeballTests(GameTestCase):
         self.game._click_deck_pick(self._tile_of(second).center)
 
         self.assertIsNotNone(self.game.item_cell(second))
+        # The second pick completes the use, which spends the card.
         self.assertNotIn(action, self.game.actions)
         self.assertEqual(self.game.energy, 2)
         self.assertFalse(self.game.deck_open())

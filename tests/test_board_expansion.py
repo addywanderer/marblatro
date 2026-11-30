@@ -189,7 +189,10 @@ class ExcavatorRenameTests(GameTestCase):
         self.assertIn("Excavator", names)
 
     def test_the_excavator_still_opens_any_door_for_free(self):
-        # The rename is a rename: same verbs, same 0 energy, same Dirt.
+        # The rename is a rename: same verbs, same 0 energy, same Dirt. It is
+        # used up by its opening like every tool, but it is the one free tool
+        # that does not print "consume" — its own line already says what a use
+        # costs it (user request: "exclude excavator").
         self.assertEqual(main.Tool.verbs(main.Tool.DRILL),
                          (main.Verb.BREAK, main.Verb.FIX, main.Verb.DIG,
                           main.Verb.REVEAL))
@@ -197,7 +200,8 @@ class ExcavatorRenameTests(GameTestCase):
         self.assertEqual(main.Tool.makes(main.Tool.DRILL),
                          (("tool", main.Tool.DIRT), 1))
         self.assertEqual(main.Keyword.line(main.ToolItem(main.Tool.DRILL)),
-                         "break, fix, dig, reveal, reusable")
+                         "break, fix, dig, reveal")
+        self.assertFalse(main.Keyword.survives(main.ToolItem(main.Tool.DRILL)))
 
     def test_the_codex_calls_it_an_excavator_too(self):
         self.game._unlock_entire_collection()
@@ -278,7 +282,10 @@ class DynamiteTests(GameTestCase):
         self.assertEqual(len(self.game.unlocked_cells),
                          before + main.MAGNITUDES.DYNAMITE_SQUARES)
         self.assertEqual(self.game.energy, 1, "its 2 energy was not spent")
-        self.assertFalse(self.game.owns_item(action), "the card was not discarded")
+        # Its 2 energy bought the USE: the card is discarded like every other
+        # action (user request: "items that are not reusable should be discarded
+        # after use"), so the run counts it.
+        self.assertFalse(self.game.owns_item(action), "the used card was kept")
         self.assertEqual(self.game.discarded_items_run, discarded + 1)
         self.assertIn("blew open 10 board squares", self.game.shop_message)
 
@@ -327,6 +334,8 @@ class DynamiteTests(GameTestCase):
                 self.assertNotEqual(getattr(reward, "kind", None), "structure")
                 self.assertIn((structure.value, stood[0], stood[1]),
                               self.game.spent_structures)
+                # The 2 energy bought the use, so the card is spent by it (see
+                # components.Keyword.survives).
                 self.assertFalse(self.game.owns_item(action))
                 self.assertEqual(self.game.energy, 1)
                 self.assertEqual(len(self.game.unlocked_cells), before_units,

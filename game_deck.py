@@ -4,9 +4,14 @@ The deck is what a run is built from (user request: "create a deck ... when a
 new run begins, draw 4 random cards from the deck onto the board, along with the
 shop's offers"). It holds EVERY item the player owns — blocks waiting to be
 built, component pieces, cards, actions — while the board shows only the HAND:
-the DECK_DRAW_SIZE items currently drawn from it. An item is "in the deck" when
+the items currently drawn from it, up to the player's hand size (Game.hand_size,
+HAND_SIZE at the start). An item is "in the deck" when
 it has no board square (see Game.item_cell); drawing it gives it one, and
 returning it takes that square away.
+
+At the end of a run the hand's NON-BLOCKS are put back in the deck and a fresh
+hand is drawn, while the blocks the player BUILT stay standing, so a run is
+played on the machine they have been building (see _return_hand_cards_to_deck).
 
 Two kinds of item never leave the board: the START and FINISH blocks, which stay
 where the player put them so a run can always begin, and the four TOOLS, which
@@ -34,7 +39,7 @@ class DeckMixin:
         and FINISH blocks and the four TOOLS are always there, and everything
         gained during a run (a purchase, a pack's pick, a structure's reward) is
         laid out where it lands. ``deck_drawn`` is the draw itself, at most
-        Game.draw_count() items (DECK_DRAW_SIZE, plus whatever Foresight has
+        Game.hand_size items (HAND_SIZE, plus whatever Foresight has
         won — see draw_deck_hand), which is what the DECK button reports (see
         ui.deck_button_label).
         """
@@ -127,16 +132,17 @@ class DeckMixin:
 
         The hand is what the player can lay out this run, so it is drawn fresh
         from the whole deck; fewer items simply deal a smaller hand. The draw is
-        always AT MOST DECK_DRAW_SIZE items (user request: "make sure that only 4
-        items are drawn from the player's deck each run") PLUS whatever Foresight
-        has won (user request: "after using the card 'foresight', make the player
-        draw 1 extra item each run" — see Game.draw_count), and what it dealt is
-        remembered in ``deck_drawn`` so the DECK button can report it (see
-        ui.deck_button_label). Returns the items drawn.
+        always AT MOST the player's hand size — HAND_SIZE (6) plus whatever
+        Foresight and the Dealer card have won (user requests: "make sure that
+        only 4 items are drawn from the player's deck each run", "make the player
+        draw 6 items instead of 4 each run", and "draw new items equal to the
+        player's hand size, which starts at 6" — see Game.hand_size) — and what
+        it dealt is remembered in ``deck_drawn`` so the DECK button can report it
+        (see ui.deck_button_label). Returns the items drawn.
         """
         self.ensure_board_cells()
         deck = self.drawable_deck_items()
-        drawn = random.sample(deck, min(self.draw_count(), len(deck)))
+        drawn = random.sample(deck, min(self.hand_size, len(deck)))
         dealt = []
         for item in drawn:
             claimed = self.ensure_board_cells()
@@ -412,17 +418,18 @@ class DeckMixin:
         return getattr(item, "scorer", None) in (Scorer.START, Scorer.FINISH)
 
     def _return_hand_to_deck(self, keep=None):
-        """Put the hand back in the deck: everything but the role blocks and the tokens.
+        """Put the whole hand back in the deck: everything but the roles and tokens.
 
-        The one rule for "the board holds a HAND, not the collection": the run
-        that ends hands its hand back (see _cycle_deck), the Horseshoe throws it
-        back mid-run (see _sweep_board_into_deck), and a brand-new game starts
-        with everything it owns in the deck too, so its first hand is a real DRAW
-        of DECK_DRAW_SIZE items rather than a layout of whatever happened to be
-        standing on the board (user request: "make sure the player always draws 4
-        items, besides the start and finish"). The START and FINISH blocks and
-        Spirit tokens stay where they are: a run can always begin, and a token is
-        live for its own run.
+        The rule for "the board holds a HAND, not the collection" at its widest:
+        the Horseshoe throws the hand back mid-run (see _sweep_board_into_deck)
+        and a brand-new game starts with everything it owns in the deck too, so
+        its first hand is a real DRAW of HAND_SIZE items rather than a layout of
+        whatever happened to be standing on the board (user request: "make sure
+        the player always draws 4 items, besides the start and finish"). The run
+        that ends is NARROWER than this: it keeps the blocks the player built
+        (see _return_hand_cards_to_deck). The START and FINISH blocks and Spirit
+        tokens stay where they are: a run can always begin, and a token is live
+        for its own run.
 
         ``keep`` names the one item that stays put whatever it is (the card being
         USED: a Horseshoe throws the hand back, not itself). Returns the items
@@ -450,11 +457,14 @@ class DeckMixin:
         FINISH blocks stay where the player put them and Spirit tokens stay for
         the run they were made in, so a run can always begin.
 
-        Two rules read this: the end of a committed run (see _cycle_deck) and
-        the Horseshoe's discard (see Game._action_horseshoe), so "the board
-        shows a hand" is one behaviour rather than two. ``keep`` is the item
-        being used, which stays on its square. Returns the items it took off the
-        board (see _return_hand_to_deck).
+        Two rules read this: the Horseshoe's discard (see
+        Game._action_horseshoe) and the brand-new game's first deal (see
+        _reset_board_to_start), so "the board shows a hand" is one behaviour
+        rather than two. The run that ENDS does not use it: a committed run puts
+        only the hand's non-blocks away, so the player's build survives into the
+        next run (see _return_hand_cards_to_deck). ``keep`` is the item being
+        used, which stays on its square. Returns the items it took off the board
+        (see _return_hand_to_deck).
         """
         for block in list(self.grid.values()):
             if block.scorer in (Scorer.START, Scorer.FINISH):
@@ -477,23 +487,56 @@ class DeckMixin:
             self.grid.pop((block.x, block.y), None)
         return self._return_hand_to_deck(keep)
 
-    def _cycle_deck(self):
-        """End of a committed run: everything goes back in the deck, then a hand.
+    def _return_hand_cards_to_deck(self):
+        """Put the run's HAND away at the end of a run, keeping the BLOCKS.
 
-        User request: "when the run ends, all items owned by the player (except
-        the start and finish) are returned to the deck and 4 new random items are
-        drawn". Placed blocks come off the board too (their items are what the
-        deck holds), so each run is built from its own hand - but the START and
-        FINISH blocks stay where the player put them and Spirit tokens stay for the
-        run they were made in, so a run can always begin. A TOOL goes back in like
-        everything else: the draw may deal it, and a run that does not draw one
-        opens its structures next time (user request).
+        User request: "after all marbles reach the finish, discard all items that
+        are not blocks and draw new items equal to the player's hand size, which
+        starts at 6". The BUILD is what a run is played on, so every block stays
+        exactly where the player put it — its item keeps the square its block
+        stands on (see BlockItem.placed_cell), and the next run refills its
+        triggers, resets its spin and closes its locks (see reset_run). Everything
+        else the hand was holding — a card, an action, a tool, a part — goes back
+        into the DECK (see _to_deck), where the next draw can deal it again.
+        Nothing is destroyed: the deck IS the player's collection.
+
+        The items that never leave the board are left alone, exactly as the
+        hand-sweeping rule this replaces left them: the START and FINISH blocks,
+        Spirit tokens and the packs a run always needs (see _stays_out_of_the_deck).
+        Returns the items it took OFF the board (the part of the hand it emptied).
+        """
+        moved = []
+        for item in list(self.owned_items()):
+            if self._stays_out_of_the_deck(item):
+                continue
+            if getattr(item, "kind", None) == "block":
+                # A BLOCK is the build, not the hand: the one standing on the
+                # board keeps its square, and one still waiting in the hand keeps
+                # its own until the player builds it.
+                continue
+            if self.item_cell(item) is not None:
+                moved.append(item)
+            self._to_deck(item)
+        return moved
+
+    def _cycle_deck(self):
+        """End of a committed run: the hand is put away, then a fresh one drawn.
+
+        User request: "after all marbles reach the finish, discard all items that
+        are not blocks and draw new items equal to the player's hand size, which
+        starts at 6". So the BLOCKS standing on the board stay where the player
+        built them (see _return_hand_cards_to_deck), while the hand's cards,
+        actions, tools and parts go back into the deck for a fresh draw of
+        Game.hand_size items. A TOOL goes back in like everything else: the draw
+        may deal it, and a run that does not draw one opens its structures next
+        time (user request). A RETRY never comes here, so retrying keeps the board
+        it re-runs.
         """
         self._clear_toolbox_selection()
         # The finished run's marbles belong to the board that is coming apart;
         # the next run releases its own from the Start block it is built with.
         self.marbles = []
-        self._sweep_board_into_deck()
+        self._return_hand_cards_to_deck()
         self.ensure_board_cells()
         self.draw_deck_hand()
 

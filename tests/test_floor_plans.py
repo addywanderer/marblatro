@@ -192,7 +192,10 @@ class FloorPlansUseTests(FloorPlansCase):
         self.assertTrue(self._use(action))
 
         self.assertEqual(self.game.energy, 2)
-        self.assertFalse(self.game.owns_item(action))
+        # The energy buys the use: the card is discarded like every action
+        # (user request: "items that are not reusable should be discarded after
+        # use").
+        self.assertFalse(self.game.owns_item(action), "the used card was kept")
         self.assertEqual(self.game.discarded_items_run, discarded + 1)
 
     def test_a_folded_one_draws_ten(self):
@@ -223,6 +226,7 @@ class FloorPlansUseTests(FloorPlansCase):
         self._click(self._item_pos(action))
         self._press(main.pygame.K_s)
 
+        # The card is spent by its use; the blocks it drew are in the hand.
         self.assertFalse(self.game.owns_item(action))
         self.assertEqual(len(self._drawn(blocks)), 5)
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)

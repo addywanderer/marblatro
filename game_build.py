@@ -772,6 +772,46 @@ class BuildMixin:
             self.selection.append(block)
         self._equip_block(block)
 
+    def _rotation_pending(self, block):
+        """True when ``block`` is the one in hand, but built at another angle now.
+
+        A block standing on the board joins the selection and is held in hand
+        while it is selected (see _select_placed_block), so a second click on it
+        used to mean nothing but "switch it off". A turns the build tool, though,
+        and the block in hand is what that tool builds: when the two disagree the
+        click has something to SET DOWN, and the block is built again where it
+        stands at the new angle (see _place_block_at). That is how a block is
+        turned in place — select it, press A, click it again (user request: "the
+        player should be able to select a block, rotate it, and then place it
+        back down in the same place").
+
+        Only a real rotation counts, so a plain second click is still the plain
+        switch-off, and a block turned a whole turn (back to its own angle) has
+        nothing left to set down.
+        """
+        if not isinstance(block, Block):
+            return False
+        if self.selected_toolbox_item is not block:
+            return False
+        if getattr(block, "is_enemy", False):
+            # A foe is moved as ITSELF and never rebuilt (see _move_enemy), so
+            # there is no rotation of it to set down.
+            return False
+        return int(self.current_block_angle) % 360 != int(block.angle) % 360
+
+    def _announce_rotation(self):
+        """Say what A just did, when the block in hand is standing on the board.
+
+        The ghost under the cursor shows the new angle, but the block itself only
+        turns when it is set down again (see _rotation_pending), so while the
+        cursor is off the board the message is the only sign of it.
+        """
+        if not self._rotation_pending(self.selected_toolbox_item):
+            return
+        self._set_shop_message(
+            f"Turned to {int(self.current_block_angle) % 360} degrees — "
+            f"click the block to set it down again")
+
     # -----------------------------------------------------------------------
     # The inventory has no display of its own any more: every owned item stands
     # on the board (see Game.ensure_board_cells), so there is no page to turn,
@@ -1075,12 +1115,21 @@ class BuildMixin:
         Uses the assigned shape, scorer, and any toggled effect components (all
         highlighted green on the board), then consumes them into the new block,
         which joins the inventory and is equipped. A part that is NOT assigned
-        becomes its free default — the Rect shape, no effect, or no scorer — so
-        any combination of parts (even none at all) assembles: a lone +Chips
-        scorer makes a plain Rect +Chips block, and S with nothing selected makes
-        a plain wall. A Portal effect or a Key/Lock shape assembles a PAIR of
-        blocks (both halves share a fresh pairing number, exactly like a bought
-        pair).
+        becomes its free default — no effect, or no scorer — so any combination
+        of parts (even none at all) assembles: a lone +Chips scorer makes a
+        +Chips block, and S with nothing selected makes a plain wall.
+
+        The SHAPE is not a default any more (user request: "when the player
+        creates a block, that block gets a random shape from among all shapes,
+        with shapes that have a higher rarity being less likely to occur"): a
+        block with no shape piece assigned ROLLS one, by rarity, through the
+        same roller a ready-made block uses (see rolling.roll_shape). A shape
+        piece is only honoured when the player still holds one — no structure
+        hands one out any more (see components.Structure) — and it is consumed
+        like any other piece.
+
+        A Portal effect or a Key/Lock shape assembles a PAIR of blocks (both
+        halves share a fresh pairing number, exactly like a bought pair).
 
         The block is built WHERE the parts were laid out (see
         _assemble_anchor_cell): it takes the square of the shape (or else of the
@@ -1093,14 +1142,16 @@ class BuildMixin:
         effect_pieces = self.assigned_effects()
         consumed = [c for c in (shape_piece, scorer_piece, *effect_pieces)
                     if c is not None]
-        # Missing parts become the free defaults: Rect shape, no effect, no scorer.
+        # Missing parts become the free defaults: no effect, no scorer.
         effects = [e.value for e in effect_pieces]
         # Each effect piece carries its own rolled magnitude (a 1350 px/s piston,
         # a 2100 px/s one): the assembled block keeps it, so what the player
         # bought is what the block does.
         amounts = {e.value: e.amount for e in effect_pieces
                    if getattr(e, "amount", 0)}
-        shape = shape_piece.value if shape_piece is not None else Shape.RECT
+        # No shape piece: the new block rolls its own shape, by rarity.
+        shape = (shape_piece.value if shape_piece is not None
+                 else roll_shape())
         # The other half of a Key/Lock pair (None for every other shape).
         pair_shape = paired_shape(shape)
         scorer = scorer_piece.value if scorer_piece is not None else Scorer.NONE
@@ -1324,8 +1375,8 @@ class BuildMixin:
                 or self.is_level_enemy(block)):
             # Level furniture and the level's OWN cast belong to the LEVEL: they
             # are never handed to the player, whatever path asked (see
-            # _cycle_deck). An enemy the player rebuilt is theirs, so it is
-            # returned like any other block.
+            # _sweep_board_into_deck). An enemy the player rebuilt is theirs, so
+            # it is returned like any other block.
             return
         source = getattr(block, "source_item", None)
         if source is not None and self.toolbox.contains(source):

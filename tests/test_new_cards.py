@@ -158,11 +158,11 @@ class DealerTests(GameTestCase):
 
     def test_the_hand_is_one_item_wider(self):
         self._own_items(12)
-        plain = self.game.draw_count()
+        plain = self.game.hand_size
 
         self.game.cards = _own(main.Card.DEALER)
 
-        self.assertEqual(self.game.draw_count(),
+        self.assertEqual(self.game.hand_size,
                          plain + main.MAGNITUDES.DEALER_DRAWS)
 
     def test_the_draw_really_deals_the_extra_item(self):
@@ -172,15 +172,15 @@ class DealerTests(GameTestCase):
         self.game._cycle_deck()
 
         self.assertEqual(len(self.game.drawn_items()),
-                         main.DECK_DRAW_SIZE + main.MAGNITUDES.DEALER_DRAWS)
+                         main.HAND_SIZE + main.MAGNITUDES.DEALER_DRAWS)
 
     def test_it_stacks_with_foresight(self):
         self._own_items(12)
         self.game.cards = _own(main.Card.DEALER)
         self.game.foresight_draws = 1
 
-        self.assertEqual(self.game.draw_count(),
-                         main.DECK_DRAW_SIZE + 1
+        self.assertEqual(self.game.hand_size,
+                         main.HAND_SIZE + 1
                          + main.MAGNITUDES.DEALER_DRAWS)
 
 
@@ -250,13 +250,15 @@ class MarbleBagTests(GameTestCase):
         self.game.cards = _own(main.Card.MARBLE_BAG)
         self.game.marbles_owned = [main.MarbleType.VANILLA,
                                    main.MarbleType.GLASS_BALL]
+        self.game.hole_marble = None
+        self.game.sync_marble_column()
 
         self._start_level()
 
         copies = main.MAGNITUDES.MARBLE_BAG_COPIES
         self.assertEqual(self.game.marbles_owned.count(main.MarbleType.GLASS_BALL),
                          1 + copies)
-        # The tray, the hole and the spent list still add up.
+        # The tray, the bottom slot and the spent list still add up.
         self.assertEqual(len(self.game.marbles_owned) + (self.game.hole_marble
                                                          is not None),
                          2 + copies)
@@ -277,6 +279,21 @@ class MarbleBagTests(GameTestCase):
         self.assertEqual(self.game.marbles_owned,
                          [main.MarbleType.VANILLA]
                          * main.MAGNITUDES.MARBLE_BAG_COPIES)
+
+    def test_a_full_column_withholds_the_bags_marbles(self):
+        # The column's CAPACITY holds on this door too: a bag that cannot fit is
+        # withheld rather than spilled (user answer: extras are not handed over).
+        self.game.cards = _own(main.Card.MARBLE_BAG)
+        self.game.marbles_owned = ([main.MarbleType.VANILLA]
+                                   * (main.MARBLE_COLUMN_CAPACITY - 1))
+        self.game.hole_marble = main.MarbleType.GLASS_BALL
+        self.game.sync_marble_column()
+
+        self._start_level()
+
+        self.assertEqual(self.game._deal_marble_bag(), [])
+        self.assertEqual(len(self.game.column_marbles()),
+                         main.MARBLE_COLUMN_CAPACITY)
 
     def test_a_retry_or_a_board_edit_does_not_deal_the_bag_again(self):
         # The bag is dealt with the BALL PACK, in the once-per-level block of

@@ -31,8 +31,15 @@ class NewTrialTests(GameTestCase):
         return self.game.marbles[0]
 
     def _fingerprint(self):
-        """A short fingerprint of one drawn frame (see _pixel_hash)."""
-        self.game.draw()
+        """A short fingerprint of one drawn frame (see _pixel_hash).
+
+        The frame is drawn at a FROZEN clock: the bar's marble column turns the
+        marbles it shows with the clock (see marble.display_marble), so two
+        frames taken a few milliseconds apart would differ even when nothing
+        else about them changed.
+        """
+        with mock.patch("main.pygame.time.get_ticks", return_value=1000):
+            self.game.draw()
         return self._pixel_hash(self.game.screen)
 
     def test_x_ray_trial_hides_the_marble_and_its_trail(self):

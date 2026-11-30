@@ -141,7 +141,9 @@ class ActionsTests(GameTestCase):
     def test_an_upgraded_action_is_gold_framed_and_gold_tagged(self):
         # An upgraded action has to be recognisable at a glance on a full shelf:
         # a v2 is drawn with a gold frame and a solid gold tag in its corner,
-        # while a v1 keeps the plain white frame and its small "v1" label.
+        # while a v1 wears the family frame every card in the CARDS group wears
+        # (its RARITY's colour, see ui._draw_card_frame) and its small "v1"
+        # label.
         gold = (255, 215, 0)
         rect = pygame.Rect(0, 0, main.GRID_SIZE, main.GRID_SIZE)
         canvas = pygame.Surface((main.GRID_SIZE, main.GRID_SIZE), pygame.SRCALPHA)
@@ -155,7 +157,10 @@ class ActionsTests(GameTestCase):
                     canvas.get_at((tag.left + 2, tag.centery))[:3])
 
         v1_frame, v1_tag = draw(1)
-        self.assertEqual(v1_frame, main.WHITE)
+        self.assertEqual(v1_frame,
+                         main.Rarity.color(main.Rarity.of_kind(
+                             "action", main.Action.DEATH)))
+        self.assertNotEqual(v1_frame, main.WHITE)
         self.assertNotEqual(v1_tag, gold)  # a small label, not a plate
 
         v2_frame, v2_tag = draw(2)
@@ -927,33 +932,33 @@ class ForesightTests(GameTestCase):
                       main.Action.description(main.Action.FORESIGHT, 1))
 
     def test_it_permanently_widens_every_runs_draw(self):
-        self.assertEqual(self.game.draw_count(), main.DECK_DRAW_SIZE)
+        self.assertEqual(self.game.hand_size, main.HAND_SIZE)
 
         self.assertTrue(self._use())
 
         self.assertEqual(self.game.foresight_draws, 1)
-        self.assertEqual(self.game.draw_count(), main.DECK_DRAW_SIZE + 1)
+        self.assertEqual(self.game.hand_size, main.HAND_SIZE + 1)
         self.assertIn("every run's draw", self.game.shop_message)
         # ...and a run's hand really is one item wider: deal from a deck with
-        # items to spare and the draw comes out at DECK_DRAW_SIZE + 1.
-        for _ in range(main.DECK_DRAW_SIZE + 2):
+        # items to spare and the draw comes out at HAND_SIZE + 1.
+        for _ in range(main.HAND_SIZE + 2):
             item = main.CardItem(main.Card.GARDEN, 36)
             self.game.toolbox.add(item)
             self.game._to_deck(item)
-        self.assertEqual(len(self.game.draw_deck_hand()), main.DECK_DRAW_SIZE + 1)
+        self.assertEqual(len(self.game.draw_deck_hand()), main.HAND_SIZE + 1)
 
     def test_a_v2_foresight_draws_two_extra(self):
         self.assertTrue(self._use(version=2))
 
         self.assertEqual(self.game.foresight_draws, 2)
-        self.assertEqual(self.game.draw_count(), main.DECK_DRAW_SIZE + 2)
+        self.assertEqual(self.game.hand_size, main.HAND_SIZE + 2)
         self.assertIn("2 extra", main.Action.description(main.Action.FORESIGHT, 2))
 
     def test_the_wider_draw_survives_a_save(self):
         self.assertTrue(self._use())
         path = self._save_round_trip()
         self.assertEqual(path.foresight_draws, 1)
-        self.assertEqual(path.draw_count(), main.DECK_DRAW_SIZE + 1)
+        self.assertEqual(path.hand_size, main.HAND_SIZE + 1)
 
     def _save_round_trip(self):
         """Save the game to slot 1 and load it into a fresh Game."""
@@ -973,7 +978,7 @@ class ForesightTests(GameTestCase):
         self.game.selected_action = action
         self.assertTrue(self.game._apply_action())
 
-        self.assertEqual(self.game.draw_count(), main.DECK_DRAW_SIZE + 1)
+        self.assertEqual(self.game.hand_size, main.HAND_SIZE + 1)
 
 class ToadJuiceTests(GameTestCase):
     """Toad juice: destroy one of the player's items, for 1 energy.
@@ -1027,9 +1032,12 @@ class ToadJuiceTests(GameTestCase):
         self.assertTrue(applied)
         self.assertNotIn(cell, self.game.grid)
         self.assertFalse(self.game.owns_item(item))
-        self.assertNotIn(action, self.game.actions)      # the card is spent
+        # The card is spent by its use — every used card is, unless it is
+        # reusable (user request: "items that are not reusable should be
+        # discarded after use").
+        self.assertNotIn(action, self.game.actions)
         self.assertEqual(self.game.energy, energy - 1)   # 1 energy
-        # Two discards: the block destroyed, and the card spent to destroy it.
+        # Two discards: the block it destroyed and the card it spent.
         self.assertEqual(self.game.discarded_items_run, discarded + 2)
         self.assertIn("destroyed", self.game.shop_message)
 
@@ -1158,6 +1166,7 @@ class ToadJuiceTests(GameTestCase):
 
         self.assertNotIn(cell, self.game.grid)
         self.assertFalse(self.game.owns_item(item))
+        # The use spends the card along with the block it destroyed.
         self.assertFalse(self.game.owns_item(action))
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 

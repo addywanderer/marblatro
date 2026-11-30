@@ -690,13 +690,25 @@ class ContactMixin:
             # and not the run (user request: "you roll again with another marble
             # (damage to enemies persists) until the level is cleared or you run
             # out of marbles"). The marble is spent, everything this roll did to
-            # the board stands, and the player loads the next marble into the
-            # hole and presses T — so the run does not settle, no cash is
+            # the board stands, and the marble above it drops into the bottom
+            # slot so T releases it at once (user request: "when the marble
+            # reaches the finish, the player should be able to press t to
+            # release a new marble") — so the run does not settle, no cash is
             # awarded and the result screen waits. The roll that finishes the
             # level's last enemy is the one that ends the run. Running out of
             # marbles with enemies still owed is a LOST run: the level cannot be
             # cleared any more, so it falls through to the end-of-run path below.
-            if self.enemies_owed() > 0 and self._rolls_left():
+            #
+            # An ENDLESS wave owes no foes (see below), so its reason to roll
+            # again is its SCORE: the wave's marbles are its moves, and the run
+            # passes on what all of them added up to (user request: "just add up
+            # the score when all marbles reach the finish") — so it keeps going
+            # while the column still holds one, each roll's payoff added to the
+            # ones before it (see _compute_total_score), and ends when the column
+            # runs dry.
+            still_rolling = self._rolls_left() and (self.is_endless()
+                                                    or self.enemies_owed() > 0)
+            if still_rolling:
                 self._end_roll()
                 return
             self.armed_quick.clear()
@@ -704,20 +716,32 @@ class ContactMixin:
             self.run_complete = True
             # ``bool(...)`` keeps the result a native Python bool (a numpy
             # comparison would store a numpy.bool_ that breaks JSON saves).
-            # The level is WON by clearing its enemies while getting every
-            # marble home -- the score target is gone (user request: "instead of
-            # having a score requirement ... the player can only win a level
-            # when all enemies are defeated and all marbles reach the finish").
-            # An enemy is defeated only by a marble's damage (user request: "you
-            # can only win if the enemy is destroyed, not if it is disassembled.
-            # this can only happen when a marble deals damage to it"), so the
-            # debt is counted in KILLS — see Game.enemies_owed — not in heads
-            # left on the board, which disassembling could empty. A debt still
-            # owed means the level is not won: the foe is either still standing
-            # (kill it) or in the player's hands as parts (rebuild it and kill
-            # that — see _disassemble_block), and the player who does not want
-            # to pay it presses Y, which counts the level as lost.
-            cleared = self.enemies_owed() <= 0
+            # An ENDLESS run has no foes to clear any more (user request: "in
+            # endless mode, remove enemies for now and just add up the score
+            # when all marbles reach the finish: the player passes if that score
+            # exceeds the requirement"), so its marbles settling IS the run's
+            # end — reached once the column has no marble left to release (see
+            # still_rolling above) — and the run passes on the SCORE the settled
+            # marbles added up to (see _compute_total_score, which already sums
+            # every marble's chips x mult) against the run's own required score.
+            #
+            # An ADVENTURE level is WON by clearing its enemies while getting
+            # every marble home -- the score target is gone there (user request:
+            # "instead of having a score requirement ... the player can only win
+            # a level when all enemies are defeated and all marbles reach the
+            # finish"). An enemy is defeated only by a marble's damage (user
+            # request: "you can only win if the enemy is destroyed, not if it is
+            # disassembled. this can only happen when a marble deals damage to
+            # it"), so the debt is counted in KILLS — see Game.enemies_owed — not
+            # in heads left on the board, which disassembling could empty. A debt
+            # still owed means the level is not won: the foe is either still
+            # standing (kill it) or in the player's hands as parts (rebuild it
+            # and kill that — see _disassemble_block), and the player who does
+            # not want to pay it presses Y, which counts the level as lost.
+            if self.is_endless():
+                cleared = bool(self.score_total >= self.required_score)
+            else:
+                cleared = self.enemies_owed() <= 0
             self.run_cleared = cleared
             self.run_results.append(cleared)
             self._award_cash()

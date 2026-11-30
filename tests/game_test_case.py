@@ -644,6 +644,23 @@ class GameTestCase(unittest.TestCase):
             self.game.handle_events()
 
 
+    def _release(self, pos, button=1):
+        """Let the mouse go at ``pos``: the up half of a click.
+
+        A press alone leaves the game with the button still down (``drawing``
+        stays on), which a real click never does — anything that clicks twice in
+        a row calls this in between.
+        """
+        event = mock.Mock()
+        event.type = main.pygame.MOUSEBUTTONUP
+        event.button = button
+        event.pos = pos
+        event.mod = 0
+        with mock.patch("main.pygame.mouse.get_pos", return_value=pos), \
+             mock.patch("main.pygame.event.get", return_value=[event]):
+            self.game.handle_events()
+
+
     def _press(self, key):
         event = mock.Mock()
         event.type = main.pygame.KEYDOWN
@@ -662,7 +679,7 @@ class GameTestCase(unittest.TestCase):
         test that wants a roll goes through this.
         """
         self.game._load_hole_marble(0)
-        self.game.sync_marble_box()
+        self.game.sync_marble_column()
         return self.game.start_roll()
 
 

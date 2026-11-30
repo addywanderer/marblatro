@@ -47,7 +47,11 @@ class CollectionCoverageTests(GameTestCase):
         game.toolbox.add(structure)
         game.ensure_board_cells()
         verb = main.Structure.verbs(value)[0]
-        tool = self._tool(verb)
+        # A tool is used up by its opening, so each call brings its own.
+        tool = main.ToolItem(main.Tool.for_verb(verb),
+                             main.Tool.PRICES[main.Tool.for_verb(verb)])
+        game.toolbox.add(tool)
+        game.ensure_board_cells()
         game._clear_toolbox_selection()
         game.energy = 99
         self._click(self._item_pos(tool))
@@ -225,18 +229,39 @@ class CollectionCoverageTests(GameTestCase):
 
         self.assertTrue(collection.is_action_discovered(value))
 
+    def _assemble_and_capture(self):
+        """Assemble a block and return the item, wherever it ended up.
+
+        ``_finish_assembly`` reveals the block's parts and then PLACES it on the
+        board, so the item is not in the toolbox afterwards: it is captured at
+        the one door the reveal goes through (see Game._discover_block).
+        """
+        built = []
+        discover = self.game._discover_block
+
+        def spy(item):
+            built.append(item)
+            return discover(item)
+
+        with mock.patch.object(self.game, "_discover_block", side_effect=spy):
+            self.game._clear_toolbox_selection()
+            self.game.selection = []
+            self.game._assemble_block()
+        self.assertEqual(len(built), 1)
+        return built[0]
+
     def test_assembling_a_block_reveals_the_parts_it_is_made_of(self):
-        # A wall built with nothing assigned is the free default — a plain Rect
-        # with no scorer — and the player owns it, so its parts are known.
+        # A wall built with nothing assigned is the default block — an
+        # effect-less, scorer-less one whose SHAPE is rolled — and the player
+        # owns it, so the shape it rolled and its (None) scorer are known.
         self.assertFalse(collection.is_component_discovered(
             main.Component.SHAPE, main.Shape.RECT))
 
-        self.game._clear_toolbox_selection()
-        self.game.selection = []
-        self.game._assemble_block()
+        block = self._assemble_and_capture()
 
+        self.assertIn(block.shape, main.Shape.ORDER)
         self.assertTrue(collection.is_component_discovered(
-            main.Component.SHAPE, main.Shape.RECT))
+            main.Component.SHAPE, block.shape))
         self.assertTrue(collection.is_component_discovered(
             main.Component.SCORER, main.Scorer.NONE))
 
@@ -261,9 +286,7 @@ class CollectionCoverageTests(GameTestCase):
             self.game._structure_rewards("pack", main.Pack.PART))
         self.game._adopt_rewards(
             self.game._structure_rewards("action", main.Action.EXPANSION))
-        self.game._clear_toolbox_selection()
-        self.game.selection = []
-        self.game._assemble_block()
+        block = self._assemble_and_capture()
 
         collection.reset()          # the next game reads the file again
 
@@ -271,7 +294,7 @@ class CollectionCoverageTests(GameTestCase):
         self.assertTrue(collection.is_pack_discovered(main.Pack.PART))
         self.assertTrue(collection.is_action_discovered(main.Action.EXPANSION))
         self.assertTrue(collection.is_component_discovered(
-            main.Component.SHAPE, main.Shape.RECT))
+            main.Component.SHAPE, block.shape))
 
     def test_the_unlock_button_reveals_every_item_kind(self):
         self.game._unlock_entire_collection()
@@ -299,7 +322,7 @@ class MarbleCodexTests(GameTestCase):
     User request: "add marbles to the collection." A marble is a pack's
     contents rather than a thing the shelf sells, so it is revealed by HOLDING
     one: every door a marble arrives through (a marble pack, the Marble Bag, a
-    loaded save) ends in Game.sync_marble_box, which is the tray's one writer
+    loaded save) ends in Game.sync_marble_column, which is the tray's one writer
     (see Game._discover_tray_marbles). The three plain Vanillas every save is
     dealt are known from the first game, like a starter tool.
     """
@@ -355,10 +378,10 @@ class MarbleCodexTests(GameTestCase):
 
     def test_a_tray_that_was_loaded_reveals_what_it_holds(self):
         # A save made before marbles were in the codex still reveals them: a
-        # load ends in sync_marble_box (see save_system), the tray's one door.
+        # load ends in sync_marble_column (see save_system), the tray's one door.
         self.game.marbles_owned = [main.MarbleType.GLASS_BALL]
 
-        self.game.sync_marble_box()
+        self.game.sync_marble_column()
 
         self.assertTrue(collection.is_marble_discovered(
             main.MarbleType.GLASS_BALL))
@@ -369,7 +392,7 @@ class MarbleCodexTests(GameTestCase):
         self.game.marbles_owned = []
         self.game.hole_marble = main.MarbleType.GHOST_BALL
 
-        self.game.sync_marble_box()
+        self.game.sync_marble_column()
 
         self.assertTrue(collection.is_marble_discovered(
             main.MarbleType.GHOST_BALL))
@@ -542,6 +565,97 @@ class CollectionGroupBoxTests(GameTestCase):
 
         self.assertEqual(border, (110, 110, 120))
         self.assertNotEqual(border, main.Group.color(main.Group.STRUCTURE))
+
+
+class CardsAreaTests(GameTestCase):
+    """The codex reads one CARDS area, drawn in one style.
+
+    User request: "move the combined group into the same area of the collection,
+    and give them all the same ui style" — the cards, the actions and the tools
+    are one family (components.Group.CARDS), so the codex lists them one after
+    another and a cell of any of the three wears the same card face.
+    """
+
+    def _entries(self):
+        return self.game._collection_entries()
+
+    def test_cards_actions_and_tools_are_one_contiguous_area(self):
+        kinds = [entry[0] for entry in self._entries()]
+        family = [index for index, kind in enumerate(kinds)
+                  if kind in ("card", "match_group", "action", "tool")]
+        self.assertTrue(family, "the cards area is empty")
+        # Nothing else stands between them: the area runs from the first to the
+        # last family entry with no part or item in it.
+        blocked = [kinds[index] for index in range(family[0], family[-1] + 1)
+                   if index not in family]
+        self.assertEqual(blocked, [])
+        # ...and every one of the three kinds is in it.
+        self.assertEqual({kinds[index] for index in family},
+                         {"card", "match_group", "action", "tool"})
+
+    def test_the_cards_area_comes_first(self):
+        # The parts a block is built from follow the family, as they always
+        # have: the codex opens with the cards.
+        kinds = [entry[0] for entry in self._entries()]
+        self.assertIn(kinds[0], ("card", "match_group"))
+
+    def _first_in_tier(self, kind):
+        """The first item of KIND outside the Common tier, as (kind, item)."""
+        prices = {"card": main.Card.PRICES, "action": main.Action.PRICES,
+                  "tool": main.Tool.PRICES}
+        order = {"card": main.Card.ORDER, "action": main.Action.ORDER,
+                 "tool": main.Tool.ORDER}[kind]
+        factory = {"card": main.CardItem, "action": main.ActionItem,
+                   "tool": main.ToolItem}[kind]
+        for value in order:
+            if main.Rarity.of_kind(kind, value) != main.Rarity.COMMON:
+                return kind, factory(value, prices[kind].get(value, 0))
+        return None
+
+    def _common_sample(self, kind):
+        prices = {"card": main.Card.PRICES, "action": main.Action.PRICES,
+                  "tool": main.Tool.PRICES}
+        order = {"card": main.Card.ORDER, "action": main.Action.ORDER,
+                 "tool": main.Tool.ORDER}[kind]
+        factory = {"card": main.CardItem, "action": main.ActionItem,
+                   "tool": main.ToolItem}[kind]
+        for value in order:
+            if main.Rarity.of_kind(kind, value) == main.Rarity.COMMON:
+                return kind, factory(value, prices[kind].get(value, 0))
+        return None
+
+    def test_a_cell_of_each_kind_wears_the_family_frame(self):
+        # A whole card, an action and a tool are drawn with the same rounded
+        # face and the same RARITY frame (see ui._draw_card_frame): the pixel on
+        # the frame's left edge is the item's tier colour for all three, and the
+        # corner is cut round like a card's.
+        rect = pygame.Rect(0, 0, main.GRID_SIZE, main.GRID_SIZE)
+
+        def drawn(kind, item):
+            surface = pygame.Surface(rect.size, pygame.SRCALPHA)
+            main.ui.draw_shop_item(surface, item, surface.get_rect())
+            return (tuple(surface.get_at((rect.left, rect.centery)))[:3],
+                    tuple(surface.get_at((0, 0)))[:3])
+
+        for kind in ("card", "action", "tool"):
+            for sample in (self._common_sample(kind), self._first_in_tier(kind)):
+                if sample is None:
+                    continue
+                with self.subTest(kind=kind, item=sample[1].value):
+                    frame, corner = drawn(*sample)
+                    self.assertEqual(frame, main.Rarity.color(
+                        main.Rarity.of_kind(kind, sample[1].value)))
+                    self.assertEqual(corner, (0, 0, 0))     # a rounded corner
+        # The three kinds read apart by their TIER, not by their kind: the same
+        # tier looks the same on a card, an action and a tool...
+        common = [drawn(*self._common_sample(kind))[0]
+                  for kind in ("card", "action", "tool")]
+        self.assertEqual(len({tuple(colour) for colour in common}), 1)
+        # ...and a rarer one wears its own colour.
+        rare = [drawn(*self._first_in_tier(kind))[0]
+                for kind in ("card", "action", "tool")]
+        self.assertEqual(len({tuple(colour) for colour in rare}), 1)
+        self.assertNotEqual(common[0], rare[0])
 
 
 class ItemIconTests(GameTestCase):

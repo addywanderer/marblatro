@@ -63,11 +63,13 @@ class KeywordChipTests(InfoBoxCase):
         # pairs (see components.Keyword.tokens), so a tile and an info box can
         # never list an item differently.
         for item in (self._tool(), self._tool(main.Tool.MATCH),
-                     self._card(), self._action()):
+                     self._card(), self._action(main.Action.DEATH),
+                     self._action()):
             with self.subTest(item=self.game._item_name(item)):
                 tokens = main.Keyword.tokens(item)
                 self.assertEqual([word for _keyword, word in tokens],
-                                 main.Keyword.line(item).split(", "))
+                                 [word for word
+                                  in main.Keyword.line(item).split(", ") if word])
                 for keyword, word in tokens:
                     self.assertIn(word.split()[0], main.Keyword.name(keyword))
 
@@ -80,7 +82,9 @@ class KeywordChipTests(InfoBoxCase):
     def test_the_info_box_no_longer_spells_the_rules_out(self):
         # User request: the whole description of each keyword is NOT in the box
         # any more; the words are, and a word says its rule when hovered.
-        for item in (self._card(), self._action()):
+        # (An action that charges energy carries no word at all — see
+        # Keyword.of — so the free one is the one with a row to inspect.)
+        for item in (self._card(), self._action(main.Action.DEATH)):
             with self.subTest(item=self.game._item_name(item)):
                 _group, rows = self.game._describe_item_rows(item)
                 labels = [label for label, _text in rows]

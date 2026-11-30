@@ -90,7 +90,7 @@ from items import (
     offer_key,
     resource_point_label,
 )
-from marble import Marble, MarbleBox, _configure_marble_type
+from marble import Marble, MarbleColumn, _configure_marble_type
 import physics
 from physics import PhysicsEngine
 from shop import Shop
@@ -296,24 +296,26 @@ class CoreMixin:
         # Vanilla marbles, and every run deals a BALL PACK whose marble packs add
         # more (see Game._place_ball_pack / _receive_pack_item).
         self.marbles_owned = [MarbleType.VANILLA] * MARBLE_START_COUNT
-        # The BOX those marbles live in (user request: "put the marbles in a box
-        # with gravity and collisions so that the marbles fall to the bottom of
-        # the box"): one body per tray entry, falling and piling up in the bar.
-        # The HOLE is a pit in that box's own floor (see MARBLE_HOLE_RECT), so
-        # the two are one vessel rather than a box and a box beside it.
-        # It is a DISPLAY of `marbles_owned`, never the record of ownership — see
-        # Game.sync_marble_box.
-        self.marble_box = MarbleBox(MARBLE_BOX_RECT, MARBLE_HOLE_RECT)
-        self.marble_box.sync(self.marbles_owned)
-        # The marble being DRAGGED out of the box: ("box", index) while it is in
-        # the box, ("hole", None) while it is the hole's marble, or None. The
-        # player has to carry a marble into the hole for a roll to start (see
-        # Game.begin_marble_drag / end_marble_drag).
-        self.dragging_marble = None
-        # The marble LOADED into the hole, waiting for T. Starting a roll takes
-        # it out of the hole (see Game.start_roll) and the roll CONSUMES it when
-        # it ends; resetting the roll (R) puts it back (see reset_roll).
+        # The COLUMN those marbles stand in (user request: "turn the marble area
+        # into just a column of marbles, where the bottom one is used for the run
+        # and the other marbles drop to fill its space. the column should be 15
+        # marbles high, which is its capacity"): a queue of slots, the run's
+        # marble at the bottom. It is a DISPLAY of `marbles_owned` and the bottom
+        # slot, never the record of ownership — see Game.sync_marble_column.
+        self.marble_column = MarbleColumn(MARBLE_COLUMN_RECT)
+        # The marble at the FRONT of the column, waiting for T. Starting a roll
+        # takes it out (see Game.start_roll) and the roll CONSUMES it when it
+        # ends; the marble above it drops into its place (see
+        # sync_marble_column), which is what keeps T ready for the next roll.
+        # Resetting the roll (R) puts the roll's own marble back here.
         self.hole_marble = None
+        self.sync_marble_column()
+        # The marble being DRAGGED along the column, as a slot index, and
+        # the slot it was picked up from (user request: "make the player able to
+        # change the order that the marbles fall"): see Game.begin_marble_drag.
+        # Transient — a drag never survives a frame boundary, let alone a save.
+        self.marble_drag_slot = None
+        self.marble_drag_from = None
         # The type of the marble the roll in flight is using, or None between
         # rolls. This is what _release_start_marble configures the marble with.
         self.roll_marble = None
@@ -334,7 +336,7 @@ class CoreMixin:
         # The marbles this run has spent, in the order it rolled them: a RETRY
         # hands them all back, because a run that was undone never happened (see
         # Game._retry_run) — and E hands all but the last one back, leaving that
-        # marble in the hole (see Game.restart_run).
+        # marble in the front slot (see Game.restart_run).
         self.roll_marbles_spent = []
         # The wave an endless save's current run plays: its random structures and
         # enemies, as offsets from the board's centre, rolled once per run (see
@@ -541,7 +543,7 @@ class CoreMixin:
         self.inventory_slots_run_gain = 0
         # Foresight: the extra items every run's hand holds, one per use of the
         # action (and two for its v2) — saved with the game, because it is a
-        # permanent widening of the draw (see Game.draw_count).
+        # permanent widening of the draw (see Game.hand_size).
         self.foresight_draws = 0
         # The items the player has toggled ON (see _toggle_item_selection: a
         # click selects an item, a second click unselects it).
@@ -831,9 +833,9 @@ class CoreMixin:
         # The deck overlay (see Game.toggle_deck / ui.draw_deck_overlay) is
         # showing while this is True.
         self.deck_shown = False
-        # The items the current run's draw dealt from the deck — at most
-        # DECK_DRAW_SIZE of them (see Game.draw_deck_hand). The board also shows
-        # the role blocks, the tools and whatever the player gained this run, so
+        # The items the current run's draw dealt from the deck — at most the
+        # player's hand size (Game.hand_size, see Game.draw_deck_hand). The board
+        # also shows the role blocks and whatever the player gained this run, so
         # this is what the DECK button reports as "drawn".
         self.deck_drawn = []
         # An Eyeball pick in progress: the action whose cards are being chosen
@@ -912,7 +914,7 @@ class CoreMixin:
         # does: every item the player starts with (the four TOOLS) is in the deck
         # now (user request: "shovel, flashlight, screwdriver, hammer all count as
         # items, meaning they are part of the condition that only 4 items can be
-        # drawn"), so the board holds DECK_DRAW_SIZE of them plus the START and
+        # drawn"), so the board holds a full hand of them plus the START and
         # FINISH blocks, and the DECK button's count is honest from the first
         # frame.
         self.deck_drawn = []

@@ -346,15 +346,19 @@ class ActionsMixin:
         return applied
 
     def _discard_used_card(self, card):
-        """Throw a card away BECAUSE IT WAS USED — unless it is reusable.
+        """Throw a card away BECAUSE IT WAS USED — unless it survives its use.
 
         The one rule behind every "and discard this card" in the game: a spent
         action (see _consume_action), a Lantern burning out (see _action_lantern)
         and a Reroll turning a structure over (see _action_reroll). User request:
         "when a card is used, discard it unless it has the keyword reusable", so
         the card leaves through the ordinary discard door — the run counts it
-        (the Trash Can card pays for those) — and a card whose keywords include
-        REUSABLE simply stays where it is: it has been used, not used up.
+        (the Trash Can card pays for those) — and a card that SURVIVES simply
+        stays where it is: it has been used, not used up.
+
+        What survives is asked of the card's own state (see Keyword.survives):
+        only an item carrying the Reusable modifier is kept — the tile's word
+        reports that same fact.
 
         An action a PACK handed over never joined the hand, so there is nothing
         of the player's to take off the board: its slot is cleared and the run
@@ -362,7 +366,7 @@ class ActionsMixin:
 
         Returns True when the card left the game.
         """
-        if Keyword.has(card, Keyword.REUSABLE):
+        if Keyword.survives(card):
             return False
         if card is self.pending_pack_action:
             self.pending_pack_action = None
@@ -371,20 +375,35 @@ class ActionsMixin:
         return self._discard_item(card)
 
     def _consume_action(self, action):
-        """Use a card up: it is DISCARDED, unless its keywords say "reusable".
+        """Use a card up: it is DISCARDED, unless it survives the use.
 
         User request: "when a card is used, discard it unless it has the keyword
-        reusable." So a used action goes through the ordinary discard door (see
+        reusable." A used action goes through the ordinary discard door (see
         _discard_used_card) — it leaves the action area and the run counts it as
-        an item it threw away — while a reusable action stays exactly where it
-        was (in the action area, or armed on a pack) and can simply be used
-        again. Either way its energy has already been spent (see _apply_action).
+        an item it threw away — while an action carrying the REUSABLE modifier
+        stays exactly where it was and can simply be used again. Either way its
+        energy has already been spent (see _apply_action).
+
+        The rule is the KEYWORD and nothing else (user request: "items that are
+        not reusable should be discarded after use. this is what the 'reusable'
+        keyword does: items with this keyword are not discarded after use"), so
+        the energy a card charged does not keep it: see Keyword.survives.
 
         Using an action also turns the inventory's selection over (see
         _reshuffle_inventory): the inventory holds everything the player owns,
         and what its panel shows is a random draw from it.
         """
-        self._discard_used_card(action)
+        kept = Keyword.survives(action)
+        if not kept:
+            self._discard_used_card(action)
+        elif action is getattr(self, "pending_pack_action", None):
+            # An action a PACK dealt never joined the hand. One that survives its
+            # use is ADOPTED here — it is the player's card from this use on —
+            # unless the action area is full, in which case it stays armed on the
+            # square the pack gave it (see _keep_action_from_pack).
+            if len(self.actions) < self.max_actions:
+                self.pending_pack_action = None
+                self._adopt_action(action)
         self._clear_action_selection(announce=False)
         self._reshuffle_inventory()
 
@@ -557,8 +576,8 @@ class ActionsMixin:
 
         User request: "after using the card 'foresight', make the player draw 1
         extra item each run". Each use banks FORESIGHT_EXTRA_DRAWS in
-        Game.foresight_draws (saved), which Game.draw_count adds to
-        DECK_DRAW_SIZE, so every hand the deck deals from then on — the one a new
+        Game.foresight_draws (saved), which Game.hand_size adds to HAND_SIZE, so
+        every hand the deck deals from then on — the one a new
         run is built from, and the one a saved game comes back with — is that much
         wider. A v2 hands over TWO uses' worth, so the upgraded card is twice the
         card.
@@ -567,7 +586,7 @@ class ActionsMixin:
         self.foresight_draws += gains
         self._set_shop_message(
             f"{action.name} added {gains} item{'s' if gains != 1 else ''} to "
-            f"every run's draw — {self.draw_count()} a run now")
+            f"every run's draw — {self.hand_size} a run now")
         sounds.play_coin()
         return True
 
@@ -641,10 +660,11 @@ class ActionsMixin:
         packs = max(1, int(getattr(action, "amount", 1) or 1))
         made = []
         for _ in range(packs):
-            # The pack TYPE is drawn by its rarity (see Pack.RARITIES); its SIZE
-            # has no tier and is drawn flat.
+            # The pack TYPE is drawn by its rarity (see Pack.RARITIES) from the
+            # types the game still deals — no Shape Pack (see Pack.DEALABLE);
+            # its SIZE has no tier and is drawn flat.
             pack = self.shop._roll_pack(
-                rarity_weighted_choice(Pack.ORDER, Pack.rarity),
+                rarity_weighted_choice(Pack.DEALABLE, Pack.rarity),
                 random.choice(Pack.SIZE_ORDER))
             self._adopt_pack(pack)
             self._on_item_gained(pack)
@@ -1033,23 +1053,31 @@ class ActionsMixin:
         return int(raised + 0.5) if isinstance(amount, int) else round(raised, 2)
 
     def _action_reroll(self, action, subject):
-        """Reroll: the selected structure becomes another one, where it stands.
+        """Reroll: a structure becomes another one, or what is open is refreshed.
 
         User request: "randomize a selected structure, discard this card, draw a
-        card (0 energy)". The structure keeps its square and its place in the
-        level's plan (see _reroll_structure), so the board never moves about
-        under the player and no later layout pass can undo the reroll. Then the
-        card leaves through the ordinary discard door and what it draws takes
-        the square it gave up, exactly like the Lantern — unless the card is
-        REUSABLE, in which case it stays in hand (see Game._discard_used_card).
+        card (0 energy)" — and then "make the item 'reroll' also able to be used
+        to refresh the shop and packs for free, but destroy the item". So the
+        card has two uses:
+
+        * on a STRUCTURE it turns it into another one where it stands (see
+          _reroll_structure), so the board never moves about under the player and
+          no later layout pass can undo the reroll, then it draws what its
+          magnitude says (the Lantern's own rule);
+        * with NOTHING selected it refreshes whatever the player has OPEN — the
+          SHOP structure's counter, an open pack, or both — for free: no cash and
+          no draw, just the card. Nothing open means nothing happens (the card is
+          kept), because a reroll needs something to reroll.
+
+        Either use spends the card through the ordinary discard door unless it is
+        REUSABLE (see Game._discard_used_card) — the free refresh's own wording
+        is "but destroy the item".
 
         Tesseract pays for a reroll (see Game._grow_tesseract): a reroll is this
         card now, so using one is what the card counts.
         """
         if not self.is_structure(subject):
-            self._set_shop_message(
-                f"{action.name} needs a structure to reroll — kept")
-            return False
+            return self._refresh_what_is_open(action)
         new_value = self._reroll_structure_value(subject)
         if new_value is None:
             self._set_shop_message(
@@ -1074,6 +1102,33 @@ class ActionsMixin:
         self._set_shop_message(
             f"The {was} is now a {self._item_name(subject).lower()}{drew}{note}")
         sounds.play_mech()
+        return True
+
+    def _refresh_what_is_open(self, action):
+        """The Reroll card used bare: refresh the open counter and/or pack, free.
+
+        Returns False (and keeps the card) when the player has nothing open — a
+        reroll needs something to reroll. The card is spent whatever it
+        refreshed, exactly like a structure reroll: the use IS the cost.
+        """
+        refreshed = []
+        if self.open_pack is not None:
+            self._reroll_pack(self.open_pack)
+            refreshed.append(f"the {self.open_pack.name}")
+        if self.shop_open:
+            self._deal_shop_offers()
+            refreshed.append("the counter")
+        if not refreshed:
+            self._set_shop_message(
+                f"{action.name} needs a structure to reroll, or an open shop "
+                f"counter or pack to refresh — kept")
+            return False
+        note = self._grow_tesseract()
+        spent = self._discard_used_card(action)
+        used = "it is used up" if spent else "it stays in hand"
+        self._set_shop_message(
+            f"Rerolled {' and '.join(refreshed)} for free — {used}{note}")
+        sounds.play_coin()
         return True
 
     def _reroll_structure_value(self, structure):
@@ -1425,10 +1480,10 @@ class ActionsMixin:
     def _action_lacquer(self, action, subject):
         """Lacquer: make one of the player's actions or tools reusable, for good.
 
-        User request: a card that turns a one-shot into an engine. The keyword
-        already exists and is already obeyed — a used card is discarded UNLESS
-        it is reusable (see Game._discard_used_card), and a tool is used up
-        unless its keyword says consume (see Game._use_up_tool) — so this card
+        User request: a card that turns a one-shot into an engine. The rule
+        already exists and is already obeyed — a used card is discarded UNLESS it
+        is reusable (see Game._discard_used_card), and a tool is used up unless
+        Keyword.survives says otherwise (see Game._use_up_tool) — so this card
         only has to pour Modifier.REUSABLE on. `Keyword.of` prints the word from
         that same modifier, which is what keeps the card's face and the rule in
         step.
@@ -1694,11 +1749,11 @@ class ActionsMixin:
         answers to none of them is left alone and says so.
 
         An opening spends the TOOL's energy -- 1 for the four the player starts
-        with, 0 for a brick -- and a refused one costs nothing at all. A tool
-        whose keywords say CONSUME is destroyed by the opening, after the reward
-        is in hand; only a free tool carries that word, so a tool that charges
-        energy is reusable. One that says DRAW deals its items either way (see
-        _use_up_tool).
+        with, 0 for a brick -- and a refused one costs nothing at all. The tool
+        is then USED UP by the opening, after the reward is in hand (user
+        request: "items that are not reusable should be discarded after use"),
+        unless it carries the "reusable" keyword. One that says DRAW deals its
+        items on the way out (see _use_up_tool).
 
         Structures are FREE (user request): one the shelf is showing is opened
         where it lies, with nothing to buy first.
@@ -1804,7 +1859,7 @@ class ActionsMixin:
         if swept:
             message += f", and with it {', '.join(swept)}"
         # What the tool leaves behind (a drill's dirt, a pickaxe's spark) joins
-        # the deck, and "consume" destroys the one-shot tools that say so.
+        # the deck, and the tool itself is used up (unless it is reusable).
         message += self._make_tool_leftovers(tool)
         message += self._use_up_tool(tool)
         self._set_shop_message(message)
@@ -1817,9 +1872,9 @@ class ActionsMixin:
         User request: "add a tool, 'vodka': (select 1 card to give 3 stacks of
         'forgotten', consume. costs 1 energy)". The tool is the actor and the
         card is everything selected behind it: exactly one CARD, its own energy,
-        and the stacks its table names (Tool.MODIFIES). It costs energy, so it is
-        never used up (see _use_up_tool and Tool.CONSUMES). A refused pour costs
-        nothing at all.
+        and the stacks its table names (Tool.MODIFIES). It is consumed by the
+        pour like every other tool (see _use_up_tool), unless it has been made
+        reusable. A refused pour costs nothing at all.
         """
         tool = getattr(self, "selected_tool", None)
         if tool is None or not self.owns_item(tool):
@@ -1878,37 +1933,34 @@ class ActionsMixin:
                 f"{', '.join(names)} in your deck)")
 
     def _use_up_tool(self, tool):
-        """Spend a tool whose table says it is spent, and deal what it draws.
+        """Spend the tool that was just used, and deal what it draws.
 
-        Returns the note the opening's message ends with ("" for a tool that is
-        neither spent nor drawn with). The tool leaves through the ordinary
-        discard door, so the run counts it as an item it threw away (the Trash
-        Can card pays for those), and what it draws lands on the square it gave
-        up -- the same courtesy a structure's reward gets.
+        Returns the note the opening's message ends with ("" for a tool that
+        draws nothing). The tool leaves through the ordinary discard door, so the
+        run counts it as an item it threw away (the Trash Can card pays for
+        those), and what it draws lands on the square it gave up -- the same
+        courtesy a structure's reward gets.
 
-        The two are SEPARATE rules, both read from the item's own tables:
+        The two are SEPARATE rules, both read from the item's own state:
 
-        * CONSUME destroys it. Only a tool that costs no energy carries the rule
-          (see components.Tool.CONSUMES), so a tool that charges energy survives
-          its use whatever its table says. A few tools print neither word because
-          their own description already says it (see components.Tool.SILENT), so
-          the question is asked of the TABLE, not of the keyword — the word is a
-          reading of the rule, never the rule itself;
-        * DRAW (see Tool.DRAWS) deals its items on the way through. A tool that
-          survives still draws, because "draw N" is about USING it, not about
+        * CONSUME destroys it — the tile's word for it, printed only by the free
+          tools, and the RULE for all of them. Every tool is spent by its opening
+          (user request: "items that are not reusable should be discarded after
+          use. this is what the 'reusable' keyword does: items with this keyword
+          are not discarded after use"), whatever energy it charged — see
+          components.Tool.consumes — and the one thing that overrides it is the
+          REUSABLE modifier (see components.Keyword.survives), the very word the
+          tool's tile then prints;
+        * DRAW (see Tool.DRAWS) deals its items on the way through. A tool made
+          reusable still draws, because "draw N" is about USING it, not about
           being destroyed -- what it draws then has to find its own square, its
           owner is still standing on the one it has.
-
-        The one word that DOES override the table is a modifier: an item marked
-        REUSABLE survives being used (see components.Keyword.of), which is the
-        same rule every used card follows.
         """
         if not self.owns_item(tool):
             return ""
         notes = []
         home = self.item_cell(tool)
-        spent = (Tool.consumes(tool.value)
-                 and not Keyword.has(tool, Keyword.REUSABLE))
+        spent = not Keyword.survives(tool)
         if spent:
             name = self._item_name(tool)
             self._discard_item(tool)

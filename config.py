@@ -241,11 +241,13 @@ SHOP_BONUS_ROW = 3
 # cannot fill every slot (a player who owns most of the cards) still fills them.
 OFFER_DUPLICATE_TRIES = 8
 # The player's DECK: every item they own. The board shows a HAND of
-# DECK_DRAW_SIZE items drawn from it (see Game._cycle_deck), and the rest wait in
-# the deck until the next run draws them again. The Start and Finish blocks are
+# HAND_SIZE items drawn from it (see Game._cycle_deck), and the rest wait in the
+# deck until the next run draws them again. The Start and Finish blocks are
 # never in the deck — they stay on the board so a run can always be built.
-# Six a run (user request: "make the player draw 6 items instead of 4 each run").
-DECK_DRAW_SIZE = 6
+# This is the STARTING hand size (user request: "draw new items equal to the
+# player's hand size, which starts at 6"); Foresight and the Dealer card widen
+# it, so the number the game asks for is Game.hand_size.
+HAND_SIZE = 6
 SHOP_ACTION_SLOTS = 2
 # --- The SHOP structure's counter (see Structure.SHOP) ------------------------
 # User request: "add a new structure, the 'shop'. when the right tool is used on
@@ -362,8 +364,9 @@ BAR_TEXT_X = 10
 BAR_TEXT_Y = 8
 BAR_TEXT_WIDTH = 380
 # The DECK button: a bar button that opens the deck overlay, showing every item
-# the player owns and which DECK_DRAW_SIZE of them are drawn into the hand for
-# the run (see ui.draw_deck_button / ui.draw_deck_overlay). It sits under the
+# the player owns and how many of them were drawn into the hand for the run
+# (the player's hand size — see Game.hand_size / ui.draw_deck_button /
+# ui.draw_deck_overlay). It sits under the
 # run/round display, and the BOARD UNIT button sits under it, both moved up with
 # the rest of the bar's furniture (user request: "make the top bar more compact").
 DECK_BUTTON_RECT = pygame.Rect(440, 74, 140, 30)
@@ -388,42 +391,36 @@ TRIAL_BOX_RECT = pygame.Rect(TRIAL_BOX_COORDS)
 MAX_ENERGY = 3
 ENERGY_BAR_RECT = pygame.Rect(BAR_TEXT_X, 106, 150, 24)
 ENERGY_COLOR = (110, 205, 255)  # a charged pip; an empty one is dark
-# The marble BOX in the top bar (user request: "instead of making a list of
-# marbles to put into the hole, put the marbles in a box with gravity and
-# collisions so that the marbles fall to the bottom of the box. Make the player
-# actually need to select and drag a marble into the hole for the roll to
-# start"). It is a real box: a floor, walls and marble-against-marble contact,
-# so the player's marbles fall in and pile up at the bottom.
+# The marble COLUMN in the top bar (user request: "turn the marble area into
+# just a column of marbles, where the bottom one is used for the run and the
+# other marbles drop to fill its space. the column should be 15 marbles high,
+# which is its capacity").
 #
-# The HOLE is a real hole IN that box (user request: "make the hole an actual
-# hole that is connected to the marble area"): a drain sunk into the box's own
-# floor at its right end. Its THROAT is exactly one marble across (user request:
-# "the hole should have the diameter of a marble"); its mouth flares out
-# MARBLE_HOLE_FLARE past the throat on each side and its sides curve in from
-# there (user request: "since the hole is exactly the diameter of a marble, the
-# hole's sides should be curved in like the 'drain' shape"), and the bottom is a
-# SEMICIRCLE of the marble's own radius, so it holds the marble perfectly (user
-# request: "make the bottom of the hole the shape of a semicircle that holds the
-# marble perfectly"). So the two are one vessel — the pile's floor line runs to
-# the mouth and stops there — and it is still the drop target a dragged marble
-# has to be let go over before T rolls it, which it then falls into (see
-# marble.MarbleBox.hole_half_width / drop_into_hole and ui.draw_marble_tray).
-MARBLE_BOX_RECT = pygame.Rect(190, 88, 240, 70)
-# Exactly one marble across (2 * MARBLE_RADIUS, which config defines further
-# down with the other marble tunables) and deep enough that the marble sits in
-# it: see tests/test_marbles.test_the_hole_is_a_drain_the_marble_falls_into.
-MARBLE_HOLE_RECT = pygame.Rect(402, 132, 16, 26)
-MARBLE_HOLE_FLARE = 8   # how far the drain's mouth flares past its throat, each side
-MARBLE_TRAY_COLOR = (150, 205, 255)
-MARBLE_HOLE_COLOR = (255, 215, 0)
-# How the box's little simulation behaves. It is a display, not the run: the
-# numbers only have to settle a handful of marbles quickly and read as gravity.
-MARBLE_BOX_GRAVITY = 900.0    # px/s^2 (a marble drops the box's height in ~0.35s)
-MARBLE_BOX_BOUNCE = 0.45      # energy kept off a wall or the floor
-MARBLE_BOX_FRICTION = 0.12    # horizontal speed lost per floor contact
-MARBLE_BOX_DRAG = 0.8         # per-second air drag on the pile
-MARBLE_BOX_REST_SPEED = 14.0  # below this vertical speed a marble stops bouncing
-MARBLE_BOX_PAD = 3            # the wall thickness the marbles clear
+# It replaces the box the marbles used to be piled in (and the drain sunk into
+# that box's floor): the marbles stand in ONE column of 15 SLOTS, the FRONT
+# slot holds the marble the next roll uses, and when that one is spent every
+# marble behind it slides up a slot (see marble.MarbleColumn and
+# Game.sync_marble_column). There is no physics any more — the column is a
+# queue, and T rolls the marble at its front. Its ORDER is the player's: a
+# marble dragged along the row changes which one falls next (see
+# Game.begin_marble_drag).
+#
+# The strip is HORIZONTAL, and its slots are big enough to tell the marbles
+# apart (user request: "make the marble column horizontal and larger so the
+# marbles are more visible"): it runs along the bar's bottom-left, under the
+# cash readouts and the energy pips, with the front marble (the run's) at its
+# LEFT end and the count and the T prompt beside its right end.
+MARBLE_COLUMN_CAPACITY = 15
+MARBLE_COLUMN_SLOT = 24         # px one marble's slot takes, left to right
+MARBLE_COLUMN_PAD = 1           # px between the tube's wall and the slots
+MARBLE_COLUMN_RECT = pygame.Rect(
+    BAR_TEXT_X,
+    TOP_BAR_HEIGHT - MARBLE_COLUMN_SLOT - 2 * MARBLE_COLUMN_PAD - 2,
+    MARBLE_COLUMN_CAPACITY * MARBLE_COLUMN_SLOT + 2 * MARBLE_COLUMN_PAD,
+    MARBLE_COLUMN_SLOT + 2 * MARBLE_COLUMN_PAD)
+MARBLE_TRAY_COLOR = (150, 205, 255)   # the tube's rim and its caption
+MARBLE_COLUMN_COLOR = (12, 14, 20)    # the tube's inside
+MARBLE_LOADED_COLOR = (255, 215, 0)   # the front slot: the marble T rolls
 GAME_OVER_MENU_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 320, 560, 200, 48)
 GAME_OVER_NEW_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 100, 560, 200, 48)
 GAME_OVER_CONTINUE_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 120, 560, 200, 48)
@@ -439,8 +436,8 @@ ACHIEVEMENTS_RETURN_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 110, SCREEN_HE
 MARBLE_BACK_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 90, 620, 180, 40)
 # The new-save screen's START button: everything the screen asks for is a
 # preference (mode, difficulty, upgrades), so one button begins the game. There
-# is no marble to pick — a save is dealt a TRAY of them and a ball pack every run
-# (see config.MARBLE_BOX_RECT and Game._place_ball_pack).
+# is no marble to pick — a save is dealt a COLUMN of them and a ball pack every
+# run (see config.MARBLE_COLUMN_RECT and Game._place_ball_pack).
 MARBLE_START_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 130, 500, 260, 56)
 MARBLE_UPGRADES_TOGGLE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 180, 668, 360, 44)
 # The new-save screen's GAME MODE picker (user request: "make saves have 2

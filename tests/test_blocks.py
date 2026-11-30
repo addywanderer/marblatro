@@ -696,10 +696,14 @@ class BlocksTests(GameTestCase):
         self.game.grid[(2, 3)] = main.Block(2, 3, shape=main.Shape.SLOPE, effect=main.Effect.BOUNCY,
                                             scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
         self._click(self._grid_pos(2, 3))  # select the placed block
+        block = self.game.grid[(2, 3)]
 
         self._click(self._grid_pos(2, 3))  # "move" it onto itself
 
         self.assertIn((2, 3), self.game.grid)
+        # With nothing turned there is nothing to set down, so the second click
+        # is the plain switch-off and the block is not rebuilt at all.
+        self.assertIs(self.game.grid[(2, 3)], block)
         self.assertEqual(self.game.grid[(2, 3)].shape, main.Shape.SLOPE)
         self.assertEqual(len(self.game.toolbox.items), 0)  # nothing refunded
         self.assertFalse(self.game.has_selected)
@@ -747,8 +751,9 @@ class BlocksTests(GameTestCase):
 
 
     def test_a_key_rotates_next_placement_angle_not_placed_block(self):
-        # The A key only rotates the next-placement/ghost angle; it does NOT
-        # rotate a block that is already placed on the grid.
+        # The A key only rotates the next-placement/ghost angle; it does NOT turn
+        # a placed block on its own. The block turns when it is set down again —
+        # a click on it while it is in hand (see _rotation_pending).
         block = main.Block(2, 3, shape=main.Shape.RECT, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
         self.game.grid[(2, 3)] = block
         self._click(self._grid_pos(2, 3))  # select the placed block
@@ -760,6 +765,81 @@ class BlocksTests(GameTestCase):
         self.assertIs(self.game.selected_toolbox_item, block)
 
 
+    def test_a_placed_block_is_turned_by_setting_it_down_again(self):
+        # User request: "the player should be able to select a block, rotate it,
+        # and then place it back down in the same place." While the block is
+        # selected it IS the block in hand, so A turns what the build tool would
+        # build; clicking the block again then sets it down where it already
+        # stands, at the new angle (see _rotation_pending).
+        block = main.Block(2, 3, shape=main.Shape.SLOPE,
+                           scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
+        self.game.grid[(2, 3)] = block
+
+        self._click(self._grid_pos(2, 3))          # select it
+        self._release(self._grid_pos(2, 3))
+        self._press(main.pygame.K_a)               # turn it a quarter
+        self._click(self._grid_pos(2, 3))          # set it down where it is
+        self._release(self._grid_pos(2, 3))
+
+        placed = self.game.grid[(2, 3)]
+        self.assertEqual(placed.angle, 90)
+        self.assertEqual(placed.shape, main.Shape.SLOPE)
+        self.assertEqual(placed.scorer_amount, 10)
+        # A move, not a copy: the block is still in its own square and nowhere
+        # else, and the switch it was selected with is off again.
+        self.assertEqual(sorted(self.game.grid), [(2, 3)])
+        self.assertFalse(self.game.has_selected)
+
+
+    def test_rotating_a_block_in_place_keeps_what_it_has_spent(self):
+        # Setting a block down again is a MOVE, not a fresh placement: the
+        # triggers it has left travel with it, so turning a half-spent block
+        # cannot refill it (see _place_block_at).
+        block = main.Block(2, 3, shape=main.Shape.SLOPE,
+                           scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
+        block.triggers_left = 0
+        self.game.grid[(2, 3)] = block
+
+        self._click(self._grid_pos(2, 3))
+        self._release(self._grid_pos(2, 3))
+        self._press(main.pygame.K_a)
+        self._click(self._grid_pos(2, 3))
+
+        self.assertEqual(self.game.grid[(2, 3)].angle, 90)
+        self.assertEqual(self.game.grid[(2, 3)].triggers_left, 0)
+
+
+    def test_a_full_turn_leaves_nothing_to_set_down(self):
+        # Four quarter turns come back to the block's own angle, so there is
+        # nothing different to set down and the click is the plain switch-off it
+        # always was: the block is not rebuilt for nothing.
+        block = main.Block(2, 3, shape=main.Shape.SLOPE,
+                           scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
+        self.game.grid[(2, 3)] = block
+
+        self._click(self._grid_pos(2, 3))
+        for _ in range(4):
+            self._press(main.pygame.K_a)
+        self._click(self._grid_pos(2, 3))
+
+        self.assertIs(self.game.grid[(2, 3)], block)
+        self.assertEqual(block.angle, 0)
+        self.assertFalse(self.game.has_selected)
+
+
+    def test_the_a_key_says_how_to_set_a_turned_block_down(self):
+        # The block keeps its angle until it is set down, so the message is the
+        # only sign of the turn while the cursor is off the board.
+        self.game.grid[(2, 3)] = main.Block(2, 3, shape=main.Shape.SLOPE,
+                                            scorer=main.Scorer.CHIPS_ADD,
+                                            scorer_amount=10)
+        self._click(self._grid_pos(2, 3))
+        self._press(main.pygame.K_a)
+
+        self.assertIn("90 degrees", self.game.shop_message)
+        self.assertIn("set it down", self.game.shop_message)
+
+
     def test_a_key_rotates_again_accumulates_next_placement_angle(self):
         self._press(main.pygame.K_a)
         self._press(main.pygame.K_a)
@@ -768,9 +848,10 @@ class BlocksTests(GameTestCase):
 
 
     def test_a_key_does_not_rotate_placed_pipe_drain_bend(self):
-        # The A key does not rotate placed pipe/drain/bend blocks in place; it
-        # only rotates the next-placement angle. (The shapes still honor their
-        # base angle when one is set directly.)
+        # A on its own does not turn a placed block — pipe, drain and bend
+        # included; it only rotates the next-placement angle. The block turns
+        # when it is set down again, so the second click is what applies it.
+        # (The shapes still honor their base angle when one is set directly.)
         for shape in (main.Shape.PIPE, main.Shape.DRAIN, main.Shape.PIPE_BEND):
             with self.subTest(shape=main.Shape.name(shape)):
                 block = main.Block(2, 3, shape=shape, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
@@ -780,6 +861,9 @@ class BlocksTests(GameTestCase):
                 self._press(main.pygame.K_a)
                 self.assertEqual(block.angle, 0)
                 self.assertEqual(self.game.current_block_angle, 90)
+                self._click(self._grid_pos(2, 3))  # set it down again
+                self.assertEqual(self.game.grid[(2, 3)].angle, 90)
+                self._release(self._grid_pos(2, 3))
 
 
     def test_8_ball_retriggers_scoring_effect(self):

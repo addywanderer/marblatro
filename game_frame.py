@@ -149,12 +149,11 @@ class FrameMixin:
                 or self.upgrades_open or self.collection_open):
             return
         self._tick_autosave(DT)
-        # The top bar's marble BOX: its marbles fall and pile up every frame, so
-        # the box always reads as the pile the player drags out of (see
-        # marble.MarbleBox). It is a display of the tray, stepped even between
-        # runs and while paused, so a marble dropped into it settles.
-        self.sync_marble_box()
-        self.marble_box.update(DT)
+        # The top bar's marble COLUMN: it is a view of the tray, so it is
+        # re-read every frame — that is also what makes the marbles behind a spent
+        # one DROP into its place (see Game.sync_marble_column) — and there is
+        # nothing to step: a column is a queue, not a pile.
+        self.sync_marble_column()
         # Enemy movement: patrols slide along their row, cowards back away from
         # the marble (see enemies.Enemy.step). It only means anything while a run
         # is in flight, but the tiles animate either way.
@@ -370,7 +369,7 @@ class FrameMixin:
         # The marble the ROLL is using drives the marble's behavior and look:
         # the 8 ball retriggers block scorers, the rubber ball bounces (and
         # wears two random half-colors), the ping-pong ball is very light. It is
-        # the one the player loaded into the hole (see Game.start_roll); a run
+        # the one standing in the front slot (see Game.start_roll); a run
         # begun some other way falls back to the save's own marble type, which is
         # what every run used to use.
         _configure_marble_type(marble, self.roll_marble

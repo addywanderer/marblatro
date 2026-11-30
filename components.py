@@ -253,6 +253,9 @@ class Scorer:
     UNDERTAKER = 33  # +30 mult per block destroyed this run
     DEBT = 34  # +60 chips, but the run pays no interest afterwards
     PACKED = 35  # when touched, +1 inventory slot (permanent, saved)
+    # Numbered past the enemy scorers below because an id is permanent (a save
+    # stores it) and 40 was the next free one when the whistle was added.
+    WHISTLE = 40  # when touched, +1 trigger to each orthogonally adjacent block
     # --- The ENEMY scorers (see ENEMY_SCORERS below) ---------------------
     # An enemy IS a scorer: a block whose scorer is one of these is a thing the
     # level asks the player to DESTROY (user request: "make enemies a scorer"),
@@ -308,6 +311,7 @@ class Scorer:
         UNDERTAKER: "Undertaker",
         DEBT: "Debt",
         PACKED: "Packed",
+        WHISTLE: "Whistle",
         ENEMY: "Foe",
         COWARD: "Coward",
         ARMOURED: "Armoured",
@@ -356,6 +360,7 @@ class Scorer:
         UNDERTAKER: (105, 90, 115),  # dusty violet grey (a grave)
         DEBT: (200, 30, 90),  # deep crimson (owed money)
         PACKED: (30, 60, 140),  # navy (a strapped crate)
+        WHISTLE: (120, 245, 175),  # mint green (a referee's pea whistle)
         # The enemy scorers wear the level's warning reds: they never score for
         # the player, and their tile says so. Each is kept apart from every
         # other scorer's colour, like the rest (see tests/test_ui).
@@ -372,7 +377,8 @@ class Scorer:
                                   RANDOM, EFFECTIVE, FRESH, PICKY, VOYAGER, SATANIC,
                                   SUMMIT, AIRBALL, SEED, DRILL, LUCKY, ROOMY,
                                   RALLY, ECHO, POWERLINE, FRONTIER, GILDED, BOMB,
-                                  CLUSTER, COLOSSUS, UNDERTAKER, DEBT, PACKED]
+                                  CLUSTER, COLOSSUS, UNDERTAKER, DEBT, PACKED,
+                                  WHISTLE]
     # Scorers the shop can offer. START and FINISH are run roles, but they are
     # sold like anything else: the shop offers them as plain Rect blocks (see
     # main.role_block_parts / Shop._scorer_offer) rather than as scorer
@@ -384,7 +390,7 @@ class Scorer:
                                        RANDOM, EFFECTIVE, FRESH, PICKY, VOYAGER,
                                        SATANIC, SUMMIT, AIRBALL, SEED, DRILL, LUCKY, ROOMY,
                                        RALLY, ECHO, POWERLINE, FRONTIER, GILDED, BOMB, CLUSTER,
-                                       COLOSSUS, UNDERTAKER, DEBT, PACKED]
+                                       COLOSSUS, UNDERTAKER, DEBT, PACKED, WHISTLE]
     # The scorers whose magnitude is a MULTIPLIER of the score (xMult, Sharp,
     # Satanic, Effective). Their magnitude is never rolled below 1: a factor
     # under 1 would turn the block into a penalty instead of a weak payoff.
@@ -2199,6 +2205,7 @@ class MAGNITUDES:
         Scorer.UNDERTAKER: 30,  # +30 mult per block destroyed this run
         Scorer.DEBT: 60,  # 60 chips per trigger
         Scorer.PACKED: 1,  # 1 inventory slot per touch
+        Scorer.WHISTLE: 1,  # 1 extra trigger per adjacent block, per touch
         # The enemy scorers have no magnitude: an enemy never pays the player
         # anything, so there is no amount to roll (an enemy's strength is its
         # HEALTH, split from the level's budget — see ENEMY_HP_SHARE).
@@ -3057,8 +3064,12 @@ class Action:
     # The actions that take a structure if there is one, and act on the game
     # itself if there is not (user request: Dynamite unlocks squares "when used
     # with no items selected. or, dig or reveal"). Such an action accepts no
-    # target or exactly one; its own handler decides what either means.
-    OPTIONAL_TARGET: ClassVar[tuple[int, ...]] = (DYNAMITE,)
+    # target or exactly one; its own handler decides what either means. The
+    # Reroll card joined them (user request: "make the item 'reroll' also able to
+    # be used to refresh the shop and packs for free, but destroy the item"): on
+    # a structure it turns it into another one, and with nothing selected it
+    # refreshes whatever the player has open (see Game._action_reroll).
+    OPTIONAL_TARGET: ClassVar[tuple[int, ...]] = (DYNAMITE, REROLL)
     # The actions that may be aimed at ANY of the player's items rather than at a
     # block, a card or a part (see Game.is_action_target): the Recycling takes
     # whatever the player wants to put back in the deck — a tool, a passive, a
@@ -3104,9 +3115,8 @@ class Action:
                        "random structure{s} ({energy} energy)."),
         NASTY_COCKTAIL: ("Gains {amount} energy for each modifier on this "
                          "card ({energy} energy)."),
-        REROLL: ("Turns the selected structure into another random one, "
-                 "discards this card and draws {amount} card{s} "
-                 "({energy} energy)."),
+        REROLL: ("Rerolls a structure (draw {amount} card{s}), or the open shop "
+                 "or pack for free; discards this card ({energy} energy)."),
         DYNAMITE: ("With nothing selected, opens {amount} random board squares. "
                    "Or digs or reveals a structure ({energy} energy)."),
         HORSESHOE: ("Discards every item you own on the board back into the "
@@ -3219,11 +3229,38 @@ class Action:
         """What USING this action costs from the run's energy (0 for most).
 
         Energy is the run's budget (see MAX_ENERGY): the four tools spend it to
-        open structures, and the three newest actions ask for it too (see
+        open structures, and the newer actions ask for it too (see
         Game._apply_action). An action missing from the table costs nothing,
-        which is every action before them: once used, an action is gone.
+        which is every action before them — and a free action is the one that
+        is spent by being used (see consumes).
         """
         return cls.ENERGY.get(action, 0)
+
+    @classmethod
+    def consumes(cls, action):
+        """True when the action is DESTROYED by being used — and it always is.
+
+        User request: "items that are not reusable should be discarded after use.
+        this is what the 'reusable' keyword does: items with this keyword are not
+        discarded after use." So EVERY action is a one-shot: the energy it charges
+        buys the use, not a second one, and the Reusable modifier is the only
+        thing that keeps a card in hand (see Keyword.survives). This is the
+        MECHANIC; whether a tile PRINTS the word is states_fate's question.
+        """
+        return True
+
+    @classmethod
+    def states_fate(cls, action):
+        """True when the action's tile prints "consume" (see Keyword.of).
+
+        User request: "the ONLY cards that should have this keyword are cards
+        that were originally actions, and tools that cost 0 energy." So a FREE
+        action says "consume" — using it costs the run nothing and spends the card
+        — and an action that charges energy says nothing about its fate: its
+        energy already says what a use costs. The fate itself is the Reusable
+        rule, which every used action obeys (see consumes).
+        """
+        return cls.energy(action) == 0
 
     @classmethod
     def can_upgrade(cls, action):
@@ -3296,10 +3333,11 @@ class Pack:
     A pack is a shelf offer like a component or a card, except that what it
     hands over is a CHOICE: buying one opens it, the player is shown the
     options its size deals out (see SIZE_OPTIONS), and keeps SIZE_KEEP of them.
-    A pack's TYPE says what its options are — a shape pack offers shapes, a
-    card pack offers cards, a part pack offers any component part (shape,
-    effect or scorer, the pieces a block is assembled from), and a RANDOM pack
-    offers anything any other pack might, mixed.
+    A pack's TYPE says what its options are — an effect pack offers effects,
+    a card pack offers cards, a part pack offers any component part (an effect
+    or a scorer, the pieces a block is assembled from — a block rolls its own
+    shape, so no pack deals shapes), and a RANDOM pack offers anything any other
+    pack might, mixed.
 
     Two rules cut across the types:
     * an ACTION found in an action pack is USED rather than shelved: the pack
@@ -3343,7 +3381,7 @@ class Pack:
         SHAPE: "A choice of shapes to assemble into blocks.",
         EFFECT: "A choice of effects, each at its own rolled strength.",
         SCORER: "A choice of scorers, each at its own rolled amount.",
-        PART: "A choice of parts: shapes, effects and scorers mixed.",
+        PART: "A choice of parts: effects and scorers mixed.",
         BLOCK: "A choice of ready-made blocks.",
         CARD: "A choice of cards.",
         ACTION: "A choice of actions, used as soon as one is kept (they never "
@@ -3400,6 +3438,15 @@ class Pack:
     }
     ORDER: ClassVar[list[int]] = [SHAPE, EFFECT, SCORER, PART, BLOCK, CARD,
                                   ACTION, RESOURCE, RANDOM, TOOL]
+    # The types a RANDOM PACK TYPE draw may yield — the counter's packs and a
+    # random-pack action's pack both draw from here. The SHAPE pack is left out
+    # (user request: "make shapes not obtainable through structures"): a block
+    # rolls its own shape when it is created (see rolling.roll_shape), so a
+    # shape component is not something the game deals to a player any more. The
+    # type itself stays in ORDER so a save that already holds a Shape Pack can
+    # still open it, and the collection still lists it.
+    DEALABLE: ClassVar[tuple] = (EFFECT, SCORER, PART, BLOCK, CARD,
+                                 ACTION, RESOURCE, RANDOM, TOOL)
     # How rare each pack type is (see Rarity). The tier follows what the type
     # hands over, not the price (which moves with the pack's SIZE): the packs of
     # loose PARTS and points are the ordinary goods, the ones that deal finished
@@ -3415,10 +3462,14 @@ class Pack:
     # The types a RANDOM pack draws from, and the ones a PART pack draws from.
     # A random pack offers anything another pack might, so it includes the
     # resource points; the two "meta" types (part and random) are never an
-    # option's own type.
-    RANDOM_SOURCES: ClassVar[tuple] = (SHAPE, EFFECT, SCORER, BLOCK, CARD,
+    # option's own type. Neither pool holds a SHAPE pack any more (user request:
+    # "make shapes not obtainable through structures"): a block rolls its own
+    # shape when it is created (see rolling.roll_shape), so a shape component is
+    # not something a structure can hand out. The SHAPE pack itself stays in the
+    # catalogue so a save that already holds one still opens.
+    RANDOM_SOURCES: ClassVar[tuple] = (EFFECT, SCORER, BLOCK, CARD,
                                        ACTION, RESOURCE, TOOL)
-    PART_SOURCES: ClassVar[tuple] = (SHAPE, EFFECT, SCORER)
+    PART_SOURCES: ClassVar[tuple] = (EFFECT, SCORER)
 
     @classmethod
     def name(cls, pack_type):
@@ -3469,11 +3520,14 @@ class Pack:
     # from before the game restructure"). Which kind comes up is decided by its
     # RARITY, like everything else that is drawn: the kinds are this counter's
     # pool and each is weighted by its own tier (see Rarity.of_kind -> Pack.rarity
-    # and main.rarity_weighted_choice), so the plain shapes the player can always
-    # use come up most and the rare cards least (user request: "make the
-    # frequency of everything in the collection change based on its rarity,
-    # including in the shop").
-    SHELF_KINDS: ClassVar[tuple] = (CARD, SCORER, BLOCK, ACTION, EFFECT, SHAPE)
+    # and main.rarity_weighted_choice), so the plain blocks and effects the
+    # player can always use come up most and the rare cards least (user request:
+    # "make the frequency of everything in the collection change based on its
+    # rarity, including in the shop"). A SHAPE is not one of them any more: a
+    # block rolls its own shape when it is made, so the counter never sells a
+    # shape component (user request: "make shapes not obtainable through
+    # structures" — the counter is opened through the SHOP structure).
+    SHELF_KINDS: ClassVar[tuple] = (CARD, SCORER, BLOCK, ACTION, EFFECT)
 
     @classmethod
     def color(cls, pack_type):
@@ -3863,6 +3917,8 @@ def scorer_description(scorer, amount=None):
         Scorer.UNDERTAKER: f"Gives +{amount:g} mult{dev} for each block destroyed this run before touching it",
         Scorer.DEBT: f"Gives {amount:.0f} chips{dev} when touched, but the run then pays no interest "
                      "($1 for every $10 you hold is lost after the run).",
+        Scorer.WHISTLE: f"Gives +{amount:g} trigger{_plural(amount)}{dev} to each block adjacent "
+                        "to it (up/down/left/right, not diagonally) when touched",
     }.get(scorer, "Unknown scorer.")
 
 
@@ -4279,8 +4335,8 @@ class Ability:
         DRAW_TOOL: ("nothing", 0),
     }
     # What firing it spends is NOT in this table any more: neither currency has
-    # a second home. A used card is destroyed because it says "consume" (see
-    # Keyword), and the energy is the info box's own corner box (see
+    # a second home. A used card is destroyed by the Reusable rule (see
+    # Keyword.survives), and the energy is the info box's own corner box (see
     # ui.info_energy_cost) — which is why the numbers are not spelled out in the
     # item's rows at all.
     # What pressing S DOES with this ability, in words and with no numbers: the
@@ -4396,11 +4452,18 @@ class Structure:
     structure (user request: "make all items in the game obtainable through
     structures. For example, add a new 'tool pack' that gives tools. for each
     pack, create a new structure."), so each pack type has a structure of its
-    own: QUARRY digs out shapes, SHRINE effects, VAULT scorers, WORKBENCH parts,
+    own: QUARRY digs out blocks, SHRINE effects, VAULT scorers, WORKBENCH parts,
     DEPOT ready-made blocks, LIBRARY cards, CABINET actions, MINT resource
     points, RIFT anything at all, and SHED the one-shot tools and passive items.
     The three first structures and the golem keep their own rewards, so there
     are several ways to the same shelf of goods.
+
+    SHAPES ARE NOT ONE OF THEM (user request: "make shapes not obtainable
+    through structures"): a block rolls its own shape when it is created (see
+    rolling.roll_shape), so no structure hands a shape component over, no pack
+    that a structure can yield deals one (see Pack.PART_SOURCES /
+    Pack.RANDOM_SOURCES) and the shop counter does not sell one (see
+    Pack.SHELF_KINDS).
     """
     PIT = 0
     CRYSTAL_POOL = 1
@@ -4412,7 +4475,10 @@ class Structure:
     # tool because it is a workbench rather than a lock.
     GOLEM = 3
     # --- One per PACK (see Pack): every kind of item has a way out. ----------
-    QUARRY = 4       # Pack.SHAPE    -- a cut face in the rock
+    # A quarry cuts fresh BLOCKS out of the rock (see the "shapes are not
+    # obtainable through structures" note above): every block rolls its own
+    # shape when it is made, so what a door hands over is a block, never a part.
+    QUARRY = 4       # Pack.BLOCK    -- a cut face in the rock
     SHRINE = 5       # Pack.EFFECT   -- something glimmers on the altar
     VAULT = 6        # Pack.SCORER   -- a strongbox of scorers
     WORKBENCH = 7    # Pack.PART     -- parts laid out to take
@@ -4471,7 +4537,7 @@ class Structure:
         # --- One structure per PACK: nothing in the game is out of reach. -----
         # Each opens with a single verb, so a level's board asks for a
         # particular tool; the rift is the exception, and any tool wakes it.
-        QUARRY: {Verb.DIG: ("pack", Pack.SHAPE)},
+        QUARRY: {Verb.DIG: ("pack", Pack.BLOCK)},
         SHRINE: {Verb.FIX: ("pack", Pack.EFFECT)},
         VAULT: {Verb.BREAK: ("pack", Pack.SCORER)},
         WORKBENCH: {Verb.FIX: ("pack", Pack.PART)},
@@ -4490,7 +4556,7 @@ class Structure:
         CRYSTAL_POOL: "Look closer.",
         MIRROR: "Who is that?",
         GOLEM: "Two of a kind, made one.",
-        QUARRY: "Fresh-cut shapes.",
+        QUARRY: "Fresh-cut blocks.",
         SHRINE: "Something glimmers.",
         VAULT: "Locked for a reason.",
         WORKBENCH: "Bits and pieces, laid out.",
@@ -4511,23 +4577,28 @@ class Structure:
     }
     # How rare each structure is (see Rarity). A structure is FREE, so its tier
     # cannot be its price the way an action's or a part's is: it follows what the
-    # structure HANDS OVER instead. The plainest doors — the pit, the pool and
-    # the workbench of loose parts — are Common; a mirror and the single-pack
-    # doors that hand over a finished thing are dearer; and the rift, which can
-    # deal anything any other door can, is the one Epic. A structure's tier IS
-    # how often one is dealt (user request: "make the frequency of everything in
-    # the collection change based on its rarity"): every random draw over
-    # Structure.ORDER weighs by it (see main.rarity_weighted_choice), so pits come
-    # up most and the rift least, with no separate odds table to keep in step.
+    # structure HANDS OVER instead. The plainest doors — the pit, the pool, the
+    # workbench of loose parts and the shop's counter — are Common; a mirror and
+    # the single-pack doors that hand over a finished thing are dearer; and the
+    # rift, which can deal anything any other door can, is the one Epic. A
+    # structure's tier IS how often one is dealt (user request: "make the
+    # frequency of everything in the collection change based on its rarity"):
+    # every random draw over Structure.ORDER weighs by it (see
+    # main.rarity_weighted_choice), so pits come up most and the rift least, with
+    # no separate odds table to keep in step.
     RARITIES: ClassVar[dict[int, int]] = {
         PIT: Rarity.COMMON, CRYSTAL_POOL: Rarity.COMMON,
         QUARRY: Rarity.COMMON, WORKBENCH: Rarity.COMMON, MINT: Rarity.COMMON,
+        # The SHOP's counter is put up as often as the plainest doors (user
+        # request: "make shops have the rarity common"): a door that sells the
+        # goods the other doors hand over is the ordinary way to spend cash, not
+        # a rare find.
+        SHOP: Rarity.COMMON,
         MIRROR: Rarity.UNUSUAL, SHRINE: Rarity.UNUSUAL, VAULT: Rarity.UNUSUAL,
         DEPOT: Rarity.UNUSUAL,
         LIBRARY: Rarity.RARE, CABINET: Rarity.RARE, SHED: Rarity.RARE,
         GOLEM: Rarity.RARE,
         RIFT: Rarity.EPIC,
-        SHOP: Rarity.RARE,
     }
     # Structures are FREE (user request: "make all structures free (no need to
     # buy them for them to be used)"): a shelf slot hands one over as scenery the
@@ -4666,22 +4737,30 @@ class Tool:
     """A verb, carried by an item: what a structure is opened WITH (see Structure).
 
     The four the player starts with (user request: "make the player start with
-    these 4 items") are never spent, so a structure bought later can still be
-    opened. Using one is exactly like using an action: select the tool, select
-    the structure, press S (see Game._apply_tool), and an OPENING spends the
-    tool's own ENERGY, which is 1 for the four and whatever the table says for
-    the rest.
+    these 4 items") each carry one verb. Using one is exactly like using an
+    action: select the tool, select the structure, press S (see Game._apply_tool),
+    and an OPENING spends the tool's own ENERGY, which is 1 for the four and
+    whatever the table says for the rest.
 
-    A tool is an ITEM, though, and the FREE ones are CONSUMED when they are used:
-    a brick breaks or digs for no energy, and a glowstick or a spark lights a
-    structure up for nothing. A tool that charges energy is never spent (user
-    request: "remove the 'consume' keyword from all tools with energy cost that
-    is not equal to 0"), so paying is what buys the tool's permanence. Their
-    whole text is the vocabulary in Keyword, so an item's keywords ARE its rules:
+    A tool is an ITEM, though, and USING one CONSUMES it — whatever energy it
+    charged (user request: "items that are not reusable should be discarded after
+    use. this is what the 'reusable' keyword does: items with this keyword are
+    not discarded after use"). So a tool buys one opening, and the only thing
+    that keeps one is the Reusable modifier — what the Lacquer action pours, and
+    what a tool's own tile then says. Their whole text is the vocabulary in
+    Keyword, so an item's keywords ARE its rules:
 
         Brick     -- break, dig, consume (0 energy)
-        Match     -- reveal, reusable, draw 1 (1 energy)
+        Shovel    -- dig (1 energy)
+        Match     -- reveal, draw 1 (1 energy)
+        Dirt      -- unplayable (it cannot be used at all)
 
+    The word "consume" is on the FREE tools only (user request: "the ONLY cards
+    that should have this keyword are cards that were originally actions, and
+    tools that cost 0 energy") — see states_fate; the fate itself is the Reusable
+    rule, which every used tool obeys.
+
+    A tool carrying the Reusable modifier reads "reusable" instead of "consume".
     A tool that carries several verbs uses the first one its structure answers
     to, so a brick digs a pit and breaks a mirror.
     """
@@ -4741,40 +4820,26 @@ class Tool:
         SHOVEL: 1, FLASHLIGHT: 1, SCREWDRIVER: 1, HAMMER: 1,
         BRICK: 0, MATCH: 1,
         # Breadth is what some of the bigger numbers buy: a tool with two verbs
-        # costs 2 of a run's 3. The multi-tool answers every door there is and is
-        # never spent, but it costs one (user request: "make multitool cost 1
-        # energy") -- what it charges for is the ONE opening it does a run, not
-        # the breadth it picks that opening from.
+        # costs 2 of a run's 3. The multi-tool answers every door there is for
+        # one (user request: "make multitool cost 1 energy") -- what it charges
+        # for is the breadth it picks its ONE opening from.
         GLOWSTICK: 0, PRY_BAR: 2, CHISEL: 1, GILDING_CLOTH: 2,
         WRECKING_BAR: 1, MULTI_TOOL: 1,
         DIRT: 0, DRILL: 0, PICKAXE: 1, SPARK: 0, VODKA: 1,
     }
-    # The tools that are DESTROYED by using them: the "consume" keyword.
+    # Every tool is DESTROYED by using it: the rule behind the "consume" word
+    # (and the word itself is printed only by the free ones — see states_fate).
     #
-    # Only a FREE tool is ever spent (user request: "remove the 'consume'
-    # keyword from all tools with energy cost that is not equal to 0"): a brick,
-    # a glowstick and a spark cost no energy and go up in the opening, while a
-    # tool that charges energy -- the starters, the match, the pry bar, the
-    # chisel, the gilding cloth, the wrecking bar, the multi-tool, the pickaxe
-    # and the vodka -- is reusable. The two other free tools are permanent for
-    # their own reasons: a drill pays in deck space (see MAKES) and a lump of
-    # dirt cannot be used at all.
-    CONSUMES: ClassVar[tuple] = (BRICK, GLOWSTICK, SPARK)
-    # The tools that do NOT print which way they go.
-    #
-    # User request: "make some tools have neither the consume nor reusable
-    # keyword." An item's keywords ARE its rules (see Keyword), so the word is
-    # only worth printing where the player cannot already read the answer: these
-    # five say it in their own line instead — a brick and a glowstick "then it is
-    # used up", a spark burns out, and a match and a pry bar are "never used up"/
-    # "never spent" — so a "consume" or "reusable" chip would only repeat them.
-    # Their RULE is unchanged: the fate lives in the tables below, not in the
-    # word (see consumes / Game._use_up_tool), so a brick is still spent and a
-    # match still survives, whichever words it wears.
-    SILENT: ClassVar[tuple] = (BRICK, MATCH, GLOWSTICK, PRY_BAR, SPARK)
+    # User request: "items that are not reusable should be discarded after use.
+    # this is what the 'reusable' keyword does: items with this keyword are not
+    # discarded after use." So a tool buys ONE opening whatever energy it
+    # charges — paying buys the opening, not the tool — and the one thing that
+    # keeps a tool is the Reusable modifier (see Keyword.survives, and the Lacquer
+    # action that pours it). The tool this never reaches is a lump of DIRT: it
+    # reads "unplayable" because it cannot be used at all.
     # ...and how many items one use draws for the player (0 for a tool that
     # draws nothing): the match's "draw 1". A tool that is spent draws on its way
-    # out (the square it gave up takes the item); one that survives still draws,
+    # out (the square it gave up takes the item); one made reusable still draws,
     # because the word is about USING it, not about being destroyed (see
     # Game._use_up_tool).
     DRAWS: ClassVar[dict[int, int]] = {MATCH: 1}
@@ -4828,9 +4893,9 @@ class Tool:
         SCREWDRIVER: "Fixes: use it on a structure to put it in order.",
         HAMMER: "Breaks: use it on a structure to smash it open.",
         BRICK: "Breaks or digs a structure for no energy, then it is used up.",
-        MATCH: "Reveals a structure and draws an item. It costs 1 energy, but it is never used up.",
+        MATCH: "Reveals a structure and draws an item. It costs 1 energy, then it is used up.",
         GLOWSTICK: "Reveals a structure for no energy, then it is used up.",
-        PRY_BAR: "Digs or breaks a structure. It is never spent, but costs 2 energy.",
+        PRY_BAR: "Digs or breaks a structure. It costs 2 energy, then it is used up.",
         CHISEL: "Fixes a structure and grows its reward: a bigger pack, or an extra copy.",
         GILDING_CLOTH: "Fixes or reveals a structure; the reward arrives a quality tier higher.",
         WRECKING_BAR: "Breaks a structure and every structure next to it.",
@@ -4839,7 +4904,7 @@ class Tool:
         DRILL: "Opens any structure for no energy, but packs a lump of Dirt into your deck.",
         PICKAXE: "Digs a structure open and strikes a Spark into your deck.",
         SPARK: "Reveals a structure for no energy and burns out. It is Temporary: gone after this run.",
-        VODKA: "Pours 3 stacks of forgotten into a card. It costs 1 energy, and the bottle lasts the run.",
+        VODKA: "Pours 3 stacks of forgotten into a card. It costs 1 energy, then the bottle is used up.",
     }
     COMMENTS: ClassVar[dict[int, str]] = {
         SHOVEL: "Down we go.",
@@ -4944,50 +5009,65 @@ class Tool:
 
     @classmethod
     def consumes(cls, tool):
-        """True when the tool is DESTROYED by using it (the "consume" keyword).
+        """True when using the tool destroys it — and it always does.
 
-        Only a tool that costs no energy is spent (see CONSUMES): paying is what
-        keeps a tool in the player's hand.
+        User request: "items that are not reusable should be discarded after use.
+        this is what the 'reusable' keyword does: items with this keyword are not
+        discarded after use." So EVERY tool is spent by its opening, whatever
+        energy it charged; the Reusable modifier is the only thing that keeps one
+        (see Keyword.survives), which is what the Lacquer action is for. This is
+        the MECHANIC; whether a tile PRINTS the word is states_fate's question.
         """
-        return tool in cls.CONSUMES
+        return True
 
     @classmethod
     def draws(cls, tool):
         """How many items one use draws for the player afterwards (0 for none)."""
         return cls.DRAWS.get(tool, 0)
 
+    # The tools whose tile says nothing about their fate even though they are
+    # free. The EXCAVATOR is the one: its own line already says what a use costs
+    # it — it packs a lump of Dirt into the deck — so it does not also claim
+    # "consume" (user request: "exclude excavator").
+    QUIET_FATE: ClassVar[tuple] = (DRILL,)
+
     @classmethod
     def states_fate(cls, tool):
-        """True when the tool prints "consume" or "reusable" (see SILENT).
+        """True when the tool's tile prints "consume" (see keywords).
 
-        A tool whose own description already says whether it survives does not
-        repeat it as a chip (user request: "make some tools have neither the
-        consume nor reusable keyword"); the rule itself never depends on the
-        word — see consumes and Game._use_up_tool.
+        User request: "the ONLY cards that should have this keyword are cards
+        that were originally actions, and tools that cost 0 energy." So the word
+        marks a tool that costs the run NOTHING to use — a free opening spends
+        the tool and nothing else — and a tool that charges energy says nothing
+        about its fate. The MECHANIC is untouched and asked separately: every tool
+        is spent by its opening (see consumes), whatever it charged, and only the
+        Reusable modifier keeps one (see Keyword.survives). The excavator is the
+        one free tool that stays quiet about it (see QUIET_FATE), and a tool with
+        nothing to open — a lump of Dirt — writes "unplayable" instead, because
+        nothing a use does could consume it.
         """
-        return tool not in cls.SILENT
+        if not cls.verbs(tool) and cls.modifies(tool) is None:
+            return False
+        return cls.energy(tool) == 0 and tool not in cls.QUIET_FATE
 
     @classmethod
     def keywords(cls, tool):
         """The tool's text, as keywords (see Keyword).
 
-        A tool that is DESTROYED by using it reads "consume", and one that
-        survives reads "reusable": a used card is discarded unless its keywords
-        say otherwise (see Game._discard_used_card), so the word is never a
-        decoration. Some tools print NEITHER (see SILENT) because their own line
-        already says it — a brick "is used up", a match is "never used up" — and
-        their fate is read from the table rather than from the word. Only the
-        free tools are spent (see CONSUMES), so a tool that charges energy is
-        reusable whether or not it says so. A tool with no verbs and nothing to
-        modify -- a lump of DIRT -- reads "unplayable", because that is exactly
-        what it does: nothing.
+        A free tool reads "consume" (see states_fate) — a use spends it and
+        nothing else — and a tool carrying the Reusable modifier reads "reusable"
+        instead, which is the one word that changes the fate (see Keyword.of /
+        Keyword.survives). A tool that charges energy writes neither: it buys its
+        use with the energy, so the tile says what it DOES and not what its use
+        costs it. A tool that also draws adds "draw N" (the match). A tool with no
+        verbs and nothing to modify -- a lump of DIRT -- reads "unplayable",
+        because that is exactly what it does: nothing.
         """
         words = [Keyword.for_verb(verb) for verb in cls.verbs(tool)]
         if not words and cls.modifies(tool) is None:
             return (Keyword.UNPLAYABLE,)
         if cls.states_fate(tool):
-            words.append(Keyword.CONSUME if cls.consumes(tool)
-                         else Keyword.REUSABLE)
+            words.append(Keyword.CONSUME)
         if cls.draws(tool):
             words.append(Keyword.DRAW)
         return tuple(words)
@@ -5166,20 +5246,30 @@ class Keyword:
     Every CARD is written with these words now (user request: "make all cards
     homogenous, and treat them the same way"). The three kinds of card in the
     Cards family — a whole card, an action and a tool — differ in which words
-    they carry, not in what the words mean:
+    they carry, not in what the words mean (user request: "there should be no
+    functional differences between these groups"):
 
     * a WHOLE CARD is unplayable: it is never used, it pays on its own (Joker,
       Explorer, Inferno, ... just as a passive item does);
-    * an ACTION is consumed by being used, so it says "consume" (or "reusable"
-      when a modifier says otherwise);
-    * a TOOL carries its verbs, then which way it goes, and often "draw".
+    * a FREE ACTION and a FREE TOOL say "consume" (see Action.states_fate /
+      Tool.states_fate): using one costs the run nothing and spends the item, so
+      the tile says what that use costs. A card that charges energy writes no fate
+      word at all (user request: "the ONLY cards that should have this keyword are
+      cards that were originally actions, and tools that cost 0 energy"). The FATE
+      itself is not the word: every used card is discarded, whatever its word, and
+      the Reusable modifier is the one thing that keeps it;
+    * an item carrying the REUSABLE modifier is NOT discarded by being used, and
+      says "reusable" instead — that is the whole of what the word means (user
+      request: "items that are not reusable should be discarded after use. this
+      is what the 'reusable' keyword does: items with this keyword are not
+      discarded after use").
 
-    CONSUME and REUSABLE are opposites, so an item that is used is one or the
-    other: a used card is DISCARDED unless its keywords say "reusable" (user
-    request: "when a card is used, discard it unless it has the keyword
-    reusable" — see Game._discard_used_card). Any item can be made reusable with
-    the modifier of the same name (see Modifier.REUSABLE), which prints the word
-    here.
+    The word and the rule are two facts, not one: Keyword.survives answers "is it
+    thrown away when used?" from the item's own state (the modifier), and
+    Keyword.of prints "reusable" for exactly the items that survive — so a tile
+    can never promise something the game does not do. "consume" is the LABEL a
+    free card wears for the same fact, so a card that keeps neither word is still
+    a one-shot (see Keyword.survives).
 
     Items never spell these rules out a second time: a tool's, a structure's, a
     passive item's, a whole card's and an action's keywords all come from here
@@ -5276,8 +5366,9 @@ class Keyword:
         """An item's keywords as the one line the sidebar shows.
 
         The words come from Keyword.tokens and the numbers from the item itself,
-        so a match reads "reveal, consume, draw 1" and a brick "break, dig,
-        consume": the same rules, in the same words, wherever they are shown.
+        so a brick reads "break, dig, consume", a match "reveal, draw 1" (it
+        charges energy, so it prints no fate) and a shovel "dig": the same rules,
+        in the same words, wherever they are shown.
         """
         return ", ".join(word for _keyword, word in cls.tokens(item))
 
@@ -5285,13 +5376,16 @@ class Keyword:
     def of(cls, item):
         """The keywords an item is described with, in Keyword.ORDER.
 
-        A tool reads its verbs, whether it is consumed or reusable, and what it
-        draws; a passive item and a WHOLE CARD read "unplayable" (neither is ever
-        used: both pay on their own); an ACTION reads "consume", because using
-        one destroys it; a structure reads the verbs it answers to. User request:
-        "make all cards homogenous, and treat them the same way" — a whole card
-        says "unplayable" and an action says "consume" because that is how each
-        one behaves, rather than leaving the kind's name to imply it.
+        A tool reads its verbs, "consume" when it is FREE (see
+        Tool.states_fate) and what it draws; a passive item and a WHOLE CARD read
+        "unplayable" (neither is ever used: both pay on their own); a FREE action
+        reads "consume" and one that charges energy reads no fate word (see
+        Action.states_fate); a structure reads the verbs it answers to. User
+        request: "the ONLY cards that should have this keyword are cards that were
+        originally actions, and tools that cost 0 energy." The word is therefore a
+        LABEL on the cards a use simply throws away for nothing; what actually
+        happens to a used card is the Reusable rule (see survives), which every
+        action and tool obeys.
         """
         kind = getattr(item, "kind", None)
         if kind == "tool":
@@ -5306,9 +5400,13 @@ class Keyword:
             # as a passive item does.
             words = [cls.UNPLAYABLE]
         elif kind == "action":
-            # Using an action destroys it — that IS what "consume" means, and it
-            # is the word the card now wears instead of the kind implying it.
-            words = [cls.CONSUME]
+            # A FREE action is the one that says "consume" (see
+            # Action.states_fate): using it costs the run nothing and spends the
+            # card, which is exactly what the word tells the player. An action
+            # that charges energy says nothing about its fate. Either way the card
+            # IS destroyed by being used unless the Reusable modifier keeps it —
+            # the word is a label, and Keyword.survives is the rule.
+            words = [cls.CONSUME] if Action.states_fate(item.value) else []
         else:
             words = []
         # A modifier can ALSO be a word on the tile: TEMPORARY is one (user
@@ -5330,11 +5428,24 @@ class Keyword:
     def has(cls, item, keyword):
         """True when ``item`` carries ``keyword`` (see Keyword.of).
 
-        This is the question the game asks about a rule: an item is DISCARDED
-        when it is used unless Keyword.has(item, Keyword.REUSABLE) (see
-        Game._discard_used_card), so the word and the rule can never disagree.
+        This asks what the item's TEXT says. The one rule a word decides — "is
+        it thrown away when it is used?" — is asked with Keyword.survives
+        instead, which reads the item's own state rather than its words.
         """
         return keyword in cls.of(item)
+
+    @classmethod
+    def survives(cls, item):
+        """True when USING ``item`` does not destroy it: the "reusable" keyword.
+
+        User request: "items that are not reusable should be discarded after use.
+        this is what the 'reusable' keyword does: items with this keyword are
+        not discarded after use." So the answer is the MODIFIER and nothing else:
+        every used item — an action or a tool — is discarded after its use unless
+        it carries Modifier.REUSABLE. This is the question
+        Game._discard_used_card, _consume_action and _use_up_tool all ask.
+        """
+        return Modifier.has(item, Modifier.REUSABLE)
 
 
 # The label the info box gives an item's keyword row. Its words are drawn as
@@ -5454,7 +5565,12 @@ class Group:
     User request: "join together cards, tools, and actions into one group called
     'cards'." A card, an action and a tool are one family (CARDS): they are the
     things the player KEEPS and plays, differing only in what holding one does —
-    a card pays every run, an action fires once, a tool opens a structure.
+    a card pays every run, an action fires when it is played, a tool opens a
+    structure. The family is one AREA of the codex and one LOOK wherever it is
+    shown (user request: "move the combined group into the same area of the
+    collection, and give them all the same ui style"): Game._collection_entries
+    lists the three kinds one after another, and ui._draw_card_frame is the face
+    they all wear.
 
     The group also sorts items: Group.ORDER is the reading order the deck's
     overlay lists a collection in (see Game.deck_overlay_items), so the deck
@@ -5697,6 +5813,10 @@ COMPONENT_PRICES = {
     (Component.SCORER, Scorer.UNDERTAKER): 26,
     (Component.SCORER, Scorer.DEBT): 24,
     (Component.SCORER, Scorer.PACKED): 24,
+    # The whistle is a support scorer: it pays nothing itself, it hands its
+    # neighbours triggers. $40 puts it in the Rare band (see Rarity.BANDS), so
+    # it comes up less often than the common parts.
+    (Component.SCORER, Scorer.WHISTLE): 40,
     # COMMENTED OUT with the conditions: the condition component prices, which
     # were also the collision conditions' rarity axis. A match group is not a
     # component and is priced by match_group_price instead.
@@ -6390,6 +6510,9 @@ def _generic_effect_phrase(scorer, amount=None, dev="", block_phrase=None):
                 f"next to {block}")
     if scorer == Scorer.CLUSTER:
         return f"{amount:g} mult{dev} for each block adjacent to {block}"
+    if scorer == Scorer.WHISTLE:
+        return (f"{amount:g} extra trigger{_plural(amount)}{dev} to each block "
+                f"next to {block}")
     if scorer == Scorer.COLOSSUS:
         return (f"{amount:g} xMult{dev} for each pixel the marble's radius is "
                 "above its base size (8 px)")
@@ -7153,6 +7276,11 @@ STRUCTURES_PER_RUN = 4
 # an endless save has no level to author one, so the count is rolled between
 # these bounds and every enemy's TYPE and SQUARE are rolled too. The wave gives
 # up LEVEL_ENEMY_CUT of them like every authored level does (see _level_enemies).
+#
+# NOT USED FOR NOW: an endless wave deals no foes (user request: "in endless
+# mode, remove enemies for now and just add up the score when all marbles reach
+# the finish"), so nothing reads these bounds. They are kept, with the roll that
+# uses them, for when the foes come back.
 ENDLESS_ENEMY_COUNT = (2, 4)
 
 # How many foes a level's cast gives up before a run is dealt it (user request:
@@ -7349,14 +7477,16 @@ class EndlessLevel(Level):
     * ``props`` are empty: there is no level to bring walls, bouncers or a
       key/lock;
     * ``structure_spawns`` and ``enemy_spawns`` are ROLLED per run (see
-      Game._roll_endless_plan): random kinds and random types on random free
-      squares of the unlocked board, four structures and 2-4 foes as
-      ENDLESS_ENEMY_COUNT says (less the LEVEL_ENEMY_CUT every cast gives up).
+      Game._roll_endless_plan): random kinds on random free squares of the
+      unlocked board, four structures as STRUCTURES_PER_RUN says. ``enemy_spawns``
+      is empty for now (user request: "in endless mode, remove enemies for now
+      and just add up the score when all marbles reach the finish"), so an
+      endless run is passed on its SCORE rather than by clearing a cast.
 
-    Everything downstream — the health budget split, the tools that open a
-    structure, the debt of enemies owed, the layout that keeps a reroll — reads
-    this exactly as it reads an authored Level, which is why endless needs no
-    second copy of any of it.
+    Everything downstream — the tools that open a structure, the debt of
+    enemies owed (zero, with no foe in the wave), the layout that keeps a
+    reroll — reads this exactly as it reads an authored Level, which is why
+    endless needs no second copy of any of it.
     """
 
     is_endless = True
@@ -7370,9 +7500,10 @@ class EndlessLevel(Level):
         self.structures = self.authored_structures
         self.cells = frozenset(cells)
         # The wave's own plan: (value, dx, dy) per structure, (type, dx, dy) per
-        # enemy, already placed by Game._roll_endless_plan. An endless wave gives
-        # up LEVEL_ENEMY_CUT of its rolled foes exactly like an authored level
-        # (see _level_enemies).
+        # enemy, already placed by Game._roll_endless_plan. An endless wave deals
+        # no foes for now (its plan's enemy list is empty), so this is normally
+        # an empty tuple; the cast a wave does deal still goes through the same
+        # LEVEL_ENEMY_CUT every authored level's does.
         self.structure_spawns = tuple(structures)
         enemies = _level_enemies(enemies, self.cells)
         self.enemy_spawns = tuple(enemies)

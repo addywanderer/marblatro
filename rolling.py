@@ -244,6 +244,23 @@ def component_choice(kind, pool):
     return rarity_weighted_choice(pool, lambda value: Rarity.of_kind(kind, value))
 
 
+def roll_shape():
+    """The shape a newly built block gets: any shape, drawn by its RARITY.
+
+    A block no longer takes its shape from a part the player owns (user
+    request: "when the player creates a block, that block gets a random shape
+    from among all shapes, with shapes that have a higher rarity being less
+    likely to occur"): creating one rolls its shape here, so the plain, cheap
+    shapes come up most and the dearest — a Key or a Lock, the two legendary
+    ones — are a find (see component_weight / Rarity.WEIGHTS).
+
+    The same roller builds a ready-made block the shop or a pack offers (see
+    Shop._random_block_offer), so the two can never disagree about the odds of
+    a shape.
+    """
+    return component_choice(Component.SHAPE, Shape.ORDER)
+
+
 def effect_sample(count):
     """``count`` DISTINCT effects, drawn by tier (see component_weight).
 

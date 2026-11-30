@@ -68,19 +68,26 @@ class ItemKeywordTests(GameTestCase):
         return main.ToolItem(value, main.Tool.PRICES[value])
 
     def test_a_tools_keywords_are_its_rules(self):
-        # A tool's text leads with its verbs, and the ones that state which way
-        # they go say it: "reusable" for a tool that charges energy, "consume"
-        # for a free one (see test_reusable). Some print NEITHER, because their
-        # own description already says it (user request: "make some tools have
-        # neither the consume nor reusable keyword").
-        self.assertEqual(main.Keyword.line(self._tool(main.Tool.SHOVEL)),
-                         "dig, reusable")
-        self.assertEqual(main.Keyword.line(self._tool(main.Tool.VODKA)),
-                         "reusable")
+        # A tool's text leads with its verbs, then the word for its fate: a FREE
+        # tool is spent by its opening (user request: "the ONLY cards that should
+        # have this keyword are cards that were originally actions, and tools that
+        # cost 0 energy"), so it says "consume" — and one carrying the Reusable
+        # modifier says "reusable" instead. A tool that charges energy buys its
+        # opening and writes no fate word at all.
+        self.assertEqual(main.Keyword.line(self._tool(main.Tool.SHOVEL)), "dig")
+        self.assertFalse(main.Keyword.survives(self._tool(main.Tool.SHOVEL)))
+        self.assertEqual(main.Keyword.line(self._tool(main.Tool.VODKA)), "")
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.BRICK)),
-                         "break, dig")
+                         "break, dig, consume")
+        self.assertFalse(main.Keyword.survives(self._tool(main.Tool.BRICK)))
+        self.assertEqual(main.Keyword.line(self._tool(main.Tool.GLOWSTICK)),
+                         "reveal, consume")
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.MATCH)),
                          "reveal, draw 1")
+        reusable = self._tool(main.Tool.SHOVEL)
+        main.Modifier.add(reusable, main.Modifier.REUSABLE, 1)
+        self.assertEqual(main.Keyword.line(reusable), "dig, reusable")
+        self.assertTrue(main.Keyword.survives(reusable))
 
     def test_a_passive_item_is_unplayable(self):
         concrete = main.PassiveItem(main.Passive.CONCRETE,
@@ -101,7 +108,7 @@ class ItemKeywordTests(GameTestCase):
         # A block's behaviour is its own text (a shape, a scorer), so it has no
         # words. Every CARD does have them (user request: "make all cards
         # homogenous, and treat them the same way"): a whole card is unplayable
-        # because it pays on its own, and an action is consumed when used.
+        # because it pays on its own, and a free action is spent by its use.
         self.assertEqual(main.Keyword.of(main.Block(0, 0)), ())
         self.assertEqual(main.Keyword.of(None), ())
         self.assertEqual(main.Keyword.of(main.CardItem(main.Card.JOKER, 24)),
@@ -110,13 +117,20 @@ class ItemKeywordTests(GameTestCase):
             main.Keyword.of(main.ActionItem(main.Action.DEATH,
                                             main.Action.PRICES[main.Action.DEATH])),
             (main.Keyword.CONSUME,))
+        # A card that charges energy says nothing about its fate (see
+        # Action.states_fate), so it has no words at all.
+        self.assertEqual(
+            main.Keyword.of(main.ActionItem(main.Action.EYEBALL,
+                                            main.Action.PRICES[main.Action.EYEBALL])),
+            ())
 
     def test_the_sidebar_prints_the_keywords(self):
         brick = self._tool(main.Tool.BRICK)
         rows = dict(self.game._describe_item(brick))
-        # A brick's own line says it is used up, so the word is not repeated as
-        # a chip (see Tool.SILENT).
-        self.assertEqual(rows["Keywords"], "break, dig")
+        # A brick costs nothing, so using it spends it, and the word says so
+        # (user request: "for all cards that cost 0 energy should have this
+        # keyword").
+        self.assertEqual(rows["Keywords"], "break, dig, consume")
         # The numbers live in the info box's corner boxes, not in the rows (user
         # request: "remove redundant parts of the info pop-up about the item's
         # energy or targets"): the ENERGY row says what the run has left.

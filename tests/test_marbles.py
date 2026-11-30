@@ -503,8 +503,13 @@ class BallPackOnTheBoardTests(GameTestCase):
             main.Rarity.EPIC])
 
     def test_the_tray_starts_with_plain_marbles(self):
-        self.assertEqual(self.game.marbles_owned,
+        # The column holds every starting marble: the bottom one is loaded for
+        # the first roll and the rest stand above it.
+        self.assertEqual(self.game.column_marbles(),
                          [main.MarbleType.VANILLA] * main.MARBLE_START_COUNT)
+        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
+        self.assertEqual(len(self.game.marbles_owned),
+                         main.MARBLE_START_COUNT - 1)
 
 
 class RollLifecycleTests(GameTestCase):
@@ -515,32 +520,40 @@ class RollLifecycleTests(GameTestCase):
         self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
         self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
 
+    def _seat(self, *types):
+        """Fill the column with these marbles, BOTTOM FIRST (slot 0 is loaded)."""
+        self.game.marbles_owned = list(types)
+        self.game.hole_marble = None
+        self.game.sync_marble_column()
+
     def _finish(self):
         for marble in self.game.marbles:
             marble.finished = True
         self.game._handle_block_contacts([])
 
     def _roll(self):
-        """Load a marble in the hole (the player's gesture), then roll it."""
-        self.game._load_hole_marble(0)
+        """The run's next roll: T on the marble at the bottom of the column."""
         return self.game.start_roll()
 
-    def test_a_marble_loads_into_the_hole_from_the_tray(self):
+    def test_a_marble_loads_onto_the_bottom_slot_from_the_tray(self):
+        self.game.hole_marble = None
         self.game.marbles_owned = [main.MarbleType.VANILLA,
                                    main.MarbleType.PING_PONG]
+        self.game.sync_marble_column()
+        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
         self.assertTrue(self.game._load_hole_marble(1))
         self.assertEqual(self.game.hole_marble, main.MarbleType.PING_PONG)
         self.assertEqual(self.game.marbles_owned, [main.MarbleType.VANILLA])
-        # Loading another one hands the first back, so nothing is ever lost.
+        # Loading another one hands the first back to the tray's bottom, so
+        # nothing is ever lost.
         self.assertTrue(self.game._load_hole_marble(0))
         self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
         self.assertEqual(self.game.marbles_owned, [main.MarbleType.PING_PONG])
 
-    def test_the_roll_releases_the_marble_from_the_hole(self):
-        self.game.marbles_owned = [main.MarbleType.VANILLA,
-                                   main.MarbleType.RUBBER_BALL]
+    def test_the_roll_releases_the_marble_from_the_bottom_slot(self):
+        self._seat(main.MarbleType.VANILLA, main.MarbleType.RUBBER_BALL)
         self.game._load_hole_marble(1)
-        self.assertTrue(self.game.start_roll())
+        self.assertTrue(self._roll())
 
         self.assertEqual(len(self.game.marbles), 1)
         self.assertEqual(self.game.marbles[0].marble_type,
@@ -552,8 +565,7 @@ class RollLifecycleTests(GameTestCase):
         # "you roll again with another marble (damage to enemies persists)".
         self.game.grid[(9, 5)] = main.Enemy(9, 5)
         self.game.level_enemies_required = 1
-        self.game.marbles_owned = [main.MarbleType.VANILLA,
-                                   main.MarbleType.VANILLA]
+        self._seat(main.MarbleType.VANILLA, main.MarbleType.VANILLA)
         self.assertTrue(self._roll())
         self._finish()
 
@@ -561,21 +573,20 @@ class RollLifecycleTests(GameTestCase):
         self.assertFalse(self.game.awaiting_after_run)
         self.assertTrue(self.game.run_started)
         self.assertEqual(self.game.marbles, [])
-        # The roll's score is banked, its marble is spent, and the hole is EMPTY:
-        # the next roll needs the player to drag a marble into it.
+        # The roll's score is banked, its marble is spent, and the marble above
+        # it DROPPED INTO ITS PLACE: T is ready for the next roll.
         self.assertEqual(self.game.score_banked, float(self.game.score_total))
         self.assertEqual(self.game.roll_marbles_spent,
                          [main.MarbleType.VANILLA])
-        self.assertIsNone(self.game.hole_marble)
-        self.assertEqual(self.game.marbles_owned, [main.MarbleType.VANILLA])
-        self.assertIn("drag another marble", self.game.shop_message)
+        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
+        self.assertEqual(self.game.marbles_owned, [])
+        self.assertIn("next marble slid into place", self.game.shop_message)
 
     def test_the_damage_a_roll_did_stands_when_it_ends(self):
         enemy = main.Enemy(9, 5)
         self.game.grid[(9, 5)] = enemy
         self.game.level_enemies_required = 1
-        self.game.marbles_owned = [main.MarbleType.VANILLA,
-                                   main.MarbleType.VANILLA]
+        self._seat(main.MarbleType.VANILLA, main.MarbleType.VANILLA)
         self.assertTrue(self._roll())
         enemy.hp = enemy.max_hp / 2
 
@@ -588,7 +599,7 @@ class RollLifecycleTests(GameTestCase):
     def test_running_out_of_marbles_ends_the_run(self):
         self.game.grid[(9, 5)] = main.Enemy(9, 5)
         self.game.level_enemies_required = 1
-        self.game.marbles_owned = [main.MarbleType.VANILLA]
+        self._seat(main.MarbleType.VANILLA)
         self.assertTrue(self._roll())
         self.assertEqual(self.game.marbles_owned, [])
 
@@ -598,16 +609,15 @@ class RollLifecycleTests(GameTestCase):
         self.assertFalse(self.game.run_cleared)
         self.assertTrue(self.game.awaiting_after_run)
 
-    def test_r_resets_the_last_roll_and_keeps_its_marble_in_the_hole(self):
+    def test_r_resets_the_last_roll_and_keeps_its_marble_at_the_bottom(self):
         # User request: "make it so that pressing r resets the roll... when
         # either the run or roll is reset, keep the marble that was used for that
         # roll in the hole."
         self.game.grid[(9, 5)] = main.Enemy(9, 5)
         self.game.level_enemies_required = 1
-        self.game.marbles_owned = [main.MarbleType.VANILLA,
-                                   main.MarbleType.RUBBER_BALL]
+        self._seat(main.MarbleType.VANILLA, main.MarbleType.RUBBER_BALL)
         self.game._load_hole_marble(1)
-        self.assertTrue(self.game.start_roll())
+        self.assertTrue(self._roll())
         enemy = self.game.grid[(9, 5)]
         enemy.hp = 1
         self.game.score_chips = 999
@@ -626,15 +636,14 @@ class RollLifecycleTests(GameTestCase):
     def test_r_puts_the_foes_back_where_the_roll_found_them(self):
         # User request: "when the player presses r, reset the positions of all
         # enemies." A drifter is a foe wearing a cable car (Effect.GONDOLA), so
-        # the roll slides it along its lane — and R puts it back on the pixel it
+        # the roll slides it along its lane ? and R puts it back on the pixel it
         # held when the roll started, along with the damage it took.
         self.game.grid[(9, 5)] = main.Enemy(9, 5)
         self.game.level_enemies_required = 1
         drifter = main.Enemy(4, 4, main.EnemyType.DRIFTER)
         self.assertIn(main.Effect.GONDOLA, drifter.effects)
         self.game.grid[(4, 4)] = drifter
-        self.game.marbles_owned = [main.MarbleType.VANILLA,
-                                   main.MarbleType.RUBBER_BALL]
+        self._seat(main.MarbleType.VANILLA, main.MarbleType.RUBBER_BALL)
         self.assertTrue(self._roll())
         home = self.game._gondola_home_rect(drifter)
         self.assertEqual(drifter.rect, home)
@@ -654,14 +663,13 @@ class RollLifecycleTests(GameTestCase):
     def test_r_puts_a_coward_back_where_it_stood(self):
         # The other way a roll moves a foe is the foe itself: a Coward backs away
         # from the marble (Enemy.step reads float_x/float_y, not the rect), and R
-        # hands it back to the spot it fled from — the roll's ground goes back
+        # hands it back to the spot it fled from ? the roll's ground goes back
         # with the roll's damage.
         self.game.grid[(9, 5)] = main.Enemy(9, 5)
         self.game.level_enemies_required = 1
         coward = main.Enemy(4, 4, main.EnemyType.COWARD)
         self.game.grid[(4, 4)] = coward
-        self.game.marbles_owned = [main.MarbleType.VANILLA,
-                                   main.MarbleType.RUBBER_BALL]
+        self._seat(main.MarbleType.VANILLA, main.MarbleType.RUBBER_BALL)
         self.assertTrue(self._roll())
         start = coward.rect.copy()
 
@@ -682,12 +690,12 @@ class RollLifecycleTests(GameTestCase):
         # A FOE'S ground is the roll's, not the run's: the drift a roll wins is
         # kept when the roll ENDS (the foe stands where it slid to), and only the
         # roll that moved it can take it back. So the next roll starts from where
-        # the first one left the foe — and R hands back just its own ground.
+        # the first one left the foe ? and R hands back just its own ground.
         self.game.grid[(9, 5)] = main.Enemy(9, 5)
         self.game.level_enemies_required = 1
         drifter = main.Enemy(4, 4, main.EnemyType.DRIFTER)
         self.game.grid[(4, 4)] = drifter
-        self.game.marbles_owned = [main.MarbleType.VANILLA] * 2
+        self._seat(main.MarbleType.VANILLA, main.MarbleType.VANILLA)
 
         self.assertTrue(self._roll())
         for _ in range(20):
@@ -697,14 +705,14 @@ class RollLifecycleTests(GameTestCase):
         kept = float(drifter.gondola_travel)
         self.assertGreater(kept, 0.0)
 
-        self.assertTrue(self._roll())            # the run's next marble
+        self.assertTrue(self._roll())            # the next marble is in place
         for _ in range(10):
             self.game.update()
         self.assertGreater(drifter.gondola_travel, kept)
 
         self.assertTrue(self.game.reset_roll())
 
-        # Back to where THIS roll found it — which is where the last one left it.
+        # Back to where THIS roll found it ? which is where the last one left it.
         self.assertEqual(drifter.gondola_travel, kept)
         self.assertEqual(drifter.rect,
                          self.game._gondola_rect(drifter, kept))
@@ -712,20 +720,20 @@ class RollLifecycleTests(GameTestCase):
     def test_a_retry_hands_the_runs_marbles_back(self):
         self.game.grid[(9, 5)] = main.Enemy(9, 5)
         self.game.level_enemies_required = 1
-        self.game.marbles_owned = [main.MarbleType.VANILLA]
+        self._seat(main.MarbleType.VANILLA)
         self.assertTrue(self._roll())
         self._finish()
         self.assertTrue(self.game.awaiting_after_run)
-        self.assertEqual(self.game.marbles_owned, [])
+        self.assertEqual(self.game.column_marbles(), [])
 
         self.game._retry_run()
 
         # The run that was undone never happened, its marbles included.
-        self.assertEqual(self.game.marbles_owned, [main.MarbleType.VANILLA])
+        self.assertEqual(self.game.column_marbles(), [main.MarbleType.VANILLA])
 
 
 class ResetKeysTests(GameTestCase):
-    """R resets the ROLL, E resets the RUN — and an edit resets the roll.
+    """R resets the ROLL, E resets the RUN ? and an edit resets the roll.
 
     User requests: "make it so that pressing r resets the roll, and pressing e
     resets the run. make moving a block reset the roll. when either the run or
@@ -741,14 +749,18 @@ class ResetKeysTests(GameTestCase):
         self.game.grid[(9, 5)] = enemy
         self.enemy = enemy
         self.game.level_enemies_required = 1
-        self.game.marbles_owned = [main.MarbleType.VANILLA,
-                                   main.MarbleType.EIGHT_BALL,
-                                   main.MarbleType.PING_PONG]
-        self.owned = len(self.game.marbles_owned)
+        self._seat(main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
+                   main.MarbleType.PING_PONG)
+
+    def _seat(self, *types):
+        """Fill the column with these marbles, BOTTOM FIRST (slot 0 is loaded)."""
+        self.game.marbles_owned = list(types)
+        self.game.hole_marble = None
+        self.game.sync_marble_column()
+        self.owned = len(types)
 
     def _roll(self):
-        """Roll the way the game asks for it: a marble loaded, then T."""
-        self.game._load_hole_marble(0)
+        """Roll the way the game asks for it: the bottom marble, then T."""
         self.assertTrue(self.game.start_roll())
 
     def _finish_roll(self):
@@ -787,11 +799,9 @@ class ResetKeysTests(GameTestCase):
         self.assertFalse(self.game.run_active)
         self.assertEqual(self.game.marbles, [])
         self.assertEqual(self.enemy.hp, self.enemy.max_hp)   # damage undone
-        # The marble the roll used is back in the HOLE, not the tray...
+        # The marble the roll used is back at the BOTTOM of the column...
         self.assertEqual(self.game.hole_marble, rolled)
-        # ...and drawn resting in it (not left mid-fall from a stale drop).
-        self.assertEqual(self.game.marble_box.hole_draw_center,
-                         self.game.marble_box.hole_center)
+        self.assertEqual(self.game.marble_column.types[0], rolled)
         # ...and the run is still the same run: R did not reset it.
         self.assertTrue(self.game.run_started)
         self.assertEqual(self.game.roll_marbles_spent, [])
@@ -799,7 +809,7 @@ class ResetKeysTests(GameTestCase):
 
     def test_r_puts_every_foe_back_where_the_roll_found_it(self):
         # User request: "when the player presses r, reset the positions of all
-        # enemies." Every foe the ROLL moved goes back — and a foe the PLAYER
+        # enemies." Every foe the ROLL moved goes back ? and a foe the PLAYER
         # placed in the build phase stays exactly where they put it, because a
         # move is a board edit rather than part of the roll.
         drifter = main.Enemy(3, 3, main.EnemyType.DRIFTER)
@@ -828,7 +838,7 @@ class ResetKeysTests(GameTestCase):
         self.assertIs(self.game.grid.get(placed), self.enemy)
         self.assertFalse(self.game.run_active)
 
-    def test_e_resets_the_run_and_keeps_its_last_marble_in_the_hole(self):
+    def test_e_resets_the_run_and_keeps_its_last_marble_at_the_bottom(self):
         self._roll()
         self.enemy.hp = 5
         rolled = self.game.roll_marble
@@ -844,14 +854,14 @@ class ResetKeysTests(GameTestCase):
         self.assertFalse(self.game.run_active)
         self.assertEqual(self.enemy.hp, self.enemy.max_hp)
         self.assertIn("Run reset", self.game.shop_message)
-        # ...its last marble waits in the hole for the next T, and every marble
-        # the run rolled is the player's again.
+        # ...its last marble waits at the bottom of the column for the next T,
+        # and every marble the run rolled is the player's again.
         self.assertEqual(self.game.hole_marble, rolled)
         self.assertEqual(self._counted(), self.owned)
 
     def test_e_starts_the_run_over_from_the_top(self):
         # A run reset goes back through reset_run, so the run's own clock and
-        # counters start again — the run is ready to be rolled from scratch.
+        # counters start again ? the run is ready to be rolled from scratch.
         self._roll()
         self.game.run_time = 5.0
 
@@ -873,12 +883,12 @@ class ResetKeysTests(GameTestCase):
         self._board_event(main.pygame.MOUSEBUTTONDOWN, self._grid_pos(*free))
         self._board_event(main.pygame.MOUSEBUTTONUP, self._grid_pos(*free))
 
-        # The move STICKS — the reset ran before it landed, so it is not undone
+        # The move STICKS ? the reset ran before it landed, so it is not undone
         # with the roll ...
         self.assertIn(free, self.game.grid)
         self.assertNotIn((3, 3), self.game.grid)
         self.assertEqual(self.game.grid[free].scorer_amount, 10)
-        # ...the roll it invalidated is undone, its marble back in the hole ...
+        # ...the roll it invalidated is undone, its marble back at the bottom ...
         self.assertEqual(self.enemy.hp, self.enemy.max_hp)
         self.assertEqual(self.game.hole_marble, rolled)
         self.assertFalse(self.game.run_active)
@@ -887,9 +897,8 @@ class ResetKeysTests(GameTestCase):
         self.assertIn("Board edited", self.game.shop_message)
 
     def test_an_edit_with_nothing_rolled_resets_nothing(self):
-        # A build-phase edit has no roll to reset: the tray, the hole and the run
-        # are left exactly as they are (E is the key that resets a run).
-        self.game._load_hole_marble(0)
+        # A build-phase edit has no roll to reset: the column and the run are left
+        # exactly as they are (E is the key that resets a run).
         loaded = self.game.hole_marble
 
         self.assertFalse(self.game._reset_roll_for_edit())
@@ -903,14 +912,14 @@ class ResetKeysTests(GameTestCase):
         self._press(main.pygame.K_r)
 
         self.assertIn("Nothing to reset", self.game.shop_message)
-        self.assertEqual(self.game.marbles_owned,
+        self.assertEqual(self.game.column_marbles(),
                          [main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
                           main.MarbleType.PING_PONG])
 
     def test_e_after_a_finished_run_leaves_a_fresh_run_ready(self):
         # The RETRY the post-run state asks for comes first (see handle_events),
         # and E then lays the run out as it always does: no roll in flight, no
-        # finished run waiting, and a marble ready in the hole for T.
+        # finished run waiting, and a marble ready at the bottom for T.
         self._roll()
         self.enemy.hp = 0
         self.game.run_complete = True
@@ -935,51 +944,44 @@ class ResetKeysTests(GameTestCase):
 
     def test_r_after_continuing_does_not_refund_the_finished_runs_marble(self):
         # User report: "when I finish a run, then press y, then press r, the
-        # marble I used is refunded even though I used it on the last run." The
-        # committed run's ledger and its do-over snapshot go with it, so the new
-        # run has nothing to hand back.
+        # marble I used is refunded and I can roll it again."
+        rolled = None
         self._finish_the_run()
+        spent = self.owned - self._counted()
 
-        tray = list(self.game.marbles_owned)
-        self._press(main.pygame.K_r)
+        self.assertFalse(self.game.reset_roll())
 
+        # The finished run's marble stays spent: R has no roll to undo.
+        self.assertEqual(self._counted(), self.owned - spent)
         self.assertIn("Nothing to reset", self.game.shop_message)
-        self.assertFalse(self.game.run_active)
-        self.assertIsNone(self.game.hole_marble)       # nothing came back to it
-        self.assertEqual(self.game.marbles_owned, tray)
-        self.assertEqual(self.game.roll_marbles_spent, [])
-        self.assertEqual(self._counted(), self.owned - 1)   # its marble is spent
 
     def test_e_after_continuing_does_not_refund_the_finished_runs_marble(self):
-        # E lays the NEXT run out from the top; it cannot reach back past Y and
-        # make the finished run's spent marble the player's again.
         self._finish_the_run()
+        spent = self.owned - self._counted()
 
-        self._press(main.pygame.K_e)
+        self.game.restart_run()
 
-        self.assertIn("Run reset", self.game.shop_message)
-        self.assertIsNone(self.game.hole_marble)
-        self.assertEqual(len(self.game.marbles_owned), self.owned - 1)
-        self.assertEqual(self.game.roll_marbles_spent, [])
+        self.assertEqual(self._counted(), self.owned - spent)
 
     def test_an_edit_after_continuing_resets_nothing(self):
         # Same door, walked through by an edit: the board-edit reset reads the
         # same snapshot R does, so it is cleared at Y too.
         self._finish_the_run()
+        spent = self.owned - self._counted()
 
         self.assertFalse(self.game._reset_roll_for_edit())
-        self.assertIsNone(self.game.hole_marble)
-        self.assertEqual(len(self.game.marbles_owned), self.owned - 1)
+
+        self.assertEqual(self._counted(), self.owned - spent)
 
 
 class MarbleAccountingTests(GameTestCase):
-    """The marble COUNT never drifts: one marble leaves the tray per roll, once.
+    """The marble COUNT never drifts: one marble leaves the column per roll, once.
 
     User report: "the number of marbles the player owns changes a lot in buggy
     ways. the game sometimes gives the player a lot of marbles when it shouldn't,
     and the player's marbles are not returned to them when the roll is reset."
-    Every marble is in exactly one place — the tray, the hole, or this run's spent
-    list — so the three always add up to what the player owns.
+    Every marble is in exactly one place ? the tray, the column's bottom slot, or
+    this run's spent list ? so the three always add up to what the player owns.
     """
 
     def setUp(self):
@@ -989,10 +991,15 @@ class MarbleAccountingTests(GameTestCase):
         enemy = main.Enemy(9, 5)
         self.game.grid[(9, 5)] = enemy
         self.game.level_enemies_required = 1
-        self.game.marbles_owned = [main.MarbleType.VANILLA,
-                                   main.MarbleType.EIGHT_BALL,
-                                   main.MarbleType.PING_PONG]
-        self.owned = len(self.game.marbles_owned)
+        self._seat(main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
+                   main.MarbleType.PING_PONG)
+
+    def _seat(self, *types):
+        """Fill the column with these marbles, BOTTOM FIRST (slot 0 is loaded)."""
+        self.game.marbles_owned = list(types)
+        self.game.hole_marble = None
+        self.game.sync_marble_column()
+        self.owned = len(types)
 
     def _counted(self):
         """Every marble the player can account for (see the class docstring)."""
@@ -1001,16 +1008,12 @@ class MarbleAccountingTests(GameTestCase):
                 + len(self.game.roll_marbles_spent))
 
     def _roll(self):
-        """Roll the way the game needs it: a marble loaded in the hole, then T.
+        """Roll the way the game needs it: the column's bottom marble, then T.
 
-        A roll only starts from a marble the player put in the hole (user
-        request: "Make the player actually need to select and drag a marble into
-        the hole for the roll to start"), so a loaded hole is part of rolling, not
-        something the roll does for itself. The drag gesture itself is covered by
-        MarbleBoxTests.
+        The bottom marble is the run's (user request: "the bottom one is used for
+        the run"), so a roll is the player pressing T ? nothing is carried into
+        place.
         """
-        self.game._load_hole_marble(0)
-        self.game.sync_marble_box()
         return self.game.start_roll()
 
     def _finish(self):
@@ -1022,28 +1025,33 @@ class MarbleAccountingTests(GameTestCase):
         self.assertTrue(self._roll())
 
         self.assertEqual(self._counted(), self.owned)
-        self.assertEqual(len(self.game.marbles_owned), self.owned - 1)
+        self.assertEqual(self.game.column_marbles(),
+                         [main.MarbleType.EIGHT_BALL,
+                          main.MarbleType.PING_PONG])
         self.assertEqual(self.game.roll_marbles_spent,
                          [main.MarbleType.VANILLA])
 
     def test_a_roll_that_cannot_start_spends_nothing(self):
-        # No START block means nothing can be rolled, and the marble the tray
-        # loaded for it stays the player's.
+        # No START block means nothing can be rolled, and the marble at the
+        # bottom of the column stays the player's.
         self.game.grid.pop((5, 1))
         self.assertFalse(self.game.start_roll())
         self.assertEqual(self._counted(), self.owned)
+        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
 
-    def test_the_roll_ending_spends_its_marble_and_loads_nothing(self):
+    def test_the_roll_ending_spends_its_marble_and_drops_the_next_one_in(self):
         self.assertTrue(self._roll())
         self._finish()
 
-        # The roll ended: its marble is spent, and the HOLE is empty — the next
-        # roll waits for the player to drag one in.
+        # The roll ended: its marble is spent, and the marble above it dropped
+        # into the bottom slot, ready for the next T.
         self.assertEqual(self._counted(), self.owned)
-        self.assertEqual(len(self.game.marbles_owned), self.owned - 1)
-        self.assertIsNone(self.game.hole_marble)
+        self.assertEqual(self.game.roll_marbles_spent,
+                         [main.MarbleType.VANILLA])
+        self.assertEqual(self.game.hole_marble, main.MarbleType.EIGHT_BALL)
+        self.assertEqual(self.game.marbles_owned, [main.MarbleType.PING_PONG])
 
-    def test_resetting_a_roll_returns_its_marble_to_the_hole(self):
+    def test_resetting_a_roll_returns_its_marble_to_the_bottom(self):
         self.assertTrue(self._roll())
         self._finish()
 
@@ -1052,9 +1060,9 @@ class MarbleAccountingTests(GameTestCase):
         self.assertEqual(self._counted(), self.owned)
         self.assertEqual(self.game.roll_marbles_spent, [])
         self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
-        self.assertEqual(sorted(self.game.marbles_owned),
-                         sorted([main.MarbleType.EIGHT_BALL,
-                                 main.MarbleType.PING_PONG]))
+        self.assertEqual(self.game.column_marbles(),
+                         [main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
+                          main.MarbleType.PING_PONG])
 
     def test_resetting_a_roll_over_and_over_neither_mints_nor_burns(self):
         for _ in range(5):
@@ -1062,7 +1070,10 @@ class MarbleAccountingTests(GameTestCase):
             self._finish()
             self.assertTrue(self.game.reset_roll())
             self.assertEqual(self._counted(), self.owned)
-            self.assertEqual(len(self.game.marbles_owned), self.owned - 1)
+            self.assertEqual(self.game.column_marbles(),
+                             [main.MarbleType.VANILLA,
+                              main.MarbleType.EIGHT_BALL,
+                              main.MarbleType.PING_PONG])
 
     def test_pressing_r_twice_does_not_mint_a_marble(self):
         # The report's "gives the player a lot of marbles": a second R used to
@@ -1070,12 +1081,12 @@ class MarbleAccountingTests(GameTestCase):
         self.assertTrue(self._roll())
         self._finish()
         self.assertTrue(self.game.reset_roll())
-        first = sorted(self.game.marbles_owned)
+        first = self.game.column_marbles()
 
         for _ in range(3):
             self.assertTrue(self.game.reset_roll())
             self.assertEqual(self._counted(), self.owned)
-            self.assertEqual(sorted(self.game.marbles_owned), first)
+            self.assertEqual(self.game.column_marbles(), first)
         self.assertIn("already back", self.game.shop_message)
 
     def test_a_retry_hands_back_every_marble_the_run_rolled(self):
@@ -1089,7 +1100,7 @@ class MarbleAccountingTests(GameTestCase):
         self.game._retry_run()
 
         self.assertEqual(self._counted(), self.owned)
-        self.assertEqual(len(self.game.marbles_owned), self.owned)
+        self.assertEqual(len(self.game.column_marbles()), self.owned)
         self.assertEqual(self.game.roll_marbles_spent, [])
 
     def test_a_retry_after_a_reset_keeps_the_count(self):
@@ -1103,21 +1114,21 @@ class MarbleAccountingTests(GameTestCase):
         self.game.awaiting_after_run = True
         self.game._retry_run()
 
-        # The reset roll's marble is still loaded in the hole, where the player
-        # left it: a retry undoes the run, not their hand.
+        # The reset roll's marble is still at the bottom of the column, where the
+        # reset put it: a retry undoes the run, not the roll's own marble.
         self.assertEqual(self._counted(), self.owned)
-        self.assertEqual(sorted(self.game.marbles_owned + [self.game.hole_marble]),
+        self.assertEqual(sorted(self.game.column_marbles()),
                          sorted([main.MarbleType.VANILLA,
                                  main.MarbleType.EIGHT_BALL,
                                  main.MarbleType.PING_PONG]))
         self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
 
-    def test_a_board_edit_resets_the_roll_and_keeps_its_marble_in_the_hole(self):
+    def test_a_board_edit_resets_the_roll_and_keeps_its_marble_at_the_bottom(self):
         # User request: "make moving a block reset the roll." An edit is not a
         # run reset any more, so the run's earlier rolls stay spent and only this
-        # roll's marble comes back — into the HOLE, ready to be rolled again
-        # (user request: "when either the run or roll is reset, keep the marble
-        # that was used for that roll in the hole").
+        # roll's marble comes back ? to the BOTTOM of the column, ready to be
+        # rolled again (user request: "when either the run or roll is reset, keep
+        # the marble that was used for that roll in the hole").
         for _ in range(2):
             self.assertTrue(self._roll())
             self._finish()
@@ -1134,26 +1145,25 @@ class MarbleAccountingTests(GameTestCase):
         # User request: "pressing e resets the run ... when either the run or
         # roll is reset, keep the marble that was used for that roll in the
         # hole." Every marble the run rolled is the player's again, and the last
-        # one waits in the hole for the next T.
+        # one waits at the bottom of the column for the next T.
         for _ in range(2):
             self.assertTrue(self._roll())
             self._finish()
         last = self.game.roll_marbles_spent[-1]
-        self.assertEqual(len(self.game.marbles_owned), self.owned - 2)
+        self.assertEqual(len(self.game.column_marbles()), 1)
 
         self.assertTrue(self.game.restart_run())
 
         self.assertEqual(self._counted(), self.owned)
         self.assertEqual(self.game.hole_marble, last)
         self.assertEqual(self.game.roll_marbles_spent, [])
-        self.assertEqual(len(self.game.marbles_owned), self.owned - 1)
+        self.assertEqual(len(self.game.column_marbles()), self.owned)
         self.assertFalse(self.game.run_active)
         self.assertEqual(self.game.marbles, [])
 
     def test_pressing_e_with_nothing_rolled_leaves_the_loaded_marble_alone(self):
-        # A run that has not rolled yet has no last marble, so the one the player
-        # dragged into the hole stays exactly where they put it.
-        self.game._load_hole_marble(0)
+        # A run that has not rolled yet has no last marble, so the marble at the
+        # bottom of the column stays exactly where it is.
         loaded = self.game.hole_marble
         self.assertIsNotNone(loaded)
 
@@ -1169,7 +1179,7 @@ class MarbleAccountingTests(GameTestCase):
         self.assertEqual(self._counted(), self.owned)
 
         self.game._retry_run()
-        self.assertEqual(len(self.game.marbles_owned), self.owned)
+        self.assertEqual(len(self.game.column_marbles()), self.owned)
 
 
 class MarbleSaveTests(GameTestCase):
@@ -1238,129 +1248,129 @@ class MarbleSaveTests(GameTestCase):
         fresh.title_screen = False
         save_system.load_slot(fresh, 4)
 
-        self.assertEqual(fresh.marbles_owned,
+        self.assertEqual(fresh.column_marbles(),
                          [main.MarbleType.EIGHT_BALL] * main.MARBLE_START_COUNT)
 
 
-class MarbleBoxTests(GameTestCase):
-    """The box in the top bar: the marbles fall, pile up, and are dragged out."""
+class MarbleColumnTests(GameTestCase):
+    """The top bar's COLUMN: 15 slots, the run's marble at the bottom."""
 
-    def test_the_box_holds_one_body_per_marble(self):
+    def test_the_column_stands_the_tray_bottom_first(self):
+        self.game.hole_marble = None
         self.game.marbles_owned = [main.MarbleType.VANILLA,
                                    main.MarbleType.EIGHT_BALL,
                                    main.MarbleType.PING_PONG]
-        self.game.sync_marble_box()
-        self.assertEqual(len(self.game.marble_box.bodies), 3)
-        self.assertEqual([b.marble_type for b in self.game.marble_box.bodies],
-                         list(self.game.marbles_owned))
-        # The box is a VIEW: the tray is what is owned.
+        self.game.sync_marble_column()
+        # The bottom of the tray drops onto the bottom slot (the run's marble),
+        # and the ones behind it stand above it, in order.
+        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
         self.assertEqual(self.game.marbles_owned,
+                         [main.MarbleType.EIGHT_BALL,
+                          main.MarbleType.PING_PONG])
+        self.assertEqual(self.game.marble_column.types,
+                         [main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
+                          main.MarbleType.PING_PONG])
+        # The column is a VIEW: the tray and the bottom slot are what is owned.
+        self.assertEqual(self.game.column_marbles(),
                          [main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
                           main.MarbleType.PING_PONG])
 
-    def test_the_marbles_fall_to_the_floor_of_the_box(self):
-        self.game.marbles_owned = [main.MarbleType.VANILLA] * 3
-        self.game.sync_marble_box()
-        box = self.game.marble_box
-        for marble in box.bodies:
-            marble.position = np.array([float(marble.position[0]),
-                                        float(box.ceiling)])
-            marble.velocity = np.array([0.0, 0.0])
-
-        for _ in range(240):            # four seconds of falling and settling
-            box.update(1 / 60)
-
-        for marble in box.bodies:
-            self.assertAlmostEqual(marble.position[1], box.floor, delta=1.5)
-            self.assertGreaterEqual(marble.position[0], box.left - 2)
-            self.assertLessEqual(marble.position[0], box.right + 2)
-
-    def test_a_pile_settles_side_by_side_on_the_floor(self):
-        self.game.marbles_owned = [main.MarbleType.VANILLA] * 5
-        self.game.sync_marble_box()
-        box = self.game.marble_box
-        for _ in range(400):
-            box.update(1 / 60)
-
-        # No two marbles are left overlapping, and none has escaped the box.
-        for first in range(len(box.bodies)):
-            for second in range(first + 1, len(box.bodies)):
-                gap = np.linalg.norm(box.bodies[first].position
-                                     - box.bodies[second].position)
-                self.assertGreaterEqual(gap, 2 * box.radius - 1.0)
-        for marble in box.bodies:
-            self.assertLessEqual(marble.position[1], box.floor + 1.5)
-            self.assertGreaterEqual(marble.position[0], box.left - 2)
-            self.assertLessEqual(marble.position[0], box.right + 2)
-
-    def test_a_dragged_marble_follows_the_cursor_and_drops_back(self):
-        self.game.marbles_owned = [main.MarbleType.PING_PONG,
-                                   main.MarbleType.VANILLA]
-        self.game.sync_marble_box()
-        box = self.game.marble_box
-        for _ in range(120):
-            box.update(1 / 60)
-        start = self.game.marble_box.bodies[0].position.copy()
-
-        self.assertTrue(self.game.begin_marble_drag((int(start[0]),
-                                                     int(start[1]))))
-        self.assertEqual(self.game.dragging_marble, ("box", 0))
-        self.game.drag_marble_to((600, 40))
-        self.assertEqual(int(box.bodies[0].position[0]), 600)
-        # A drop away from the hole releases the marble: it is still owned and
-        # it falls back into the box.
-        self.game.end_marble_drag((600, 40))
-        self.assertIsNone(self.game.dragging_marble)
-        self.assertEqual(len(self.game.marbles_owned), 2)
-        for _ in range(240):
-            box.update(1 / 60)
-        self.assertLessEqual(box.bodies[0].position[1], box.floor + 1.5)
-        self.assertGreaterEqual(box.bodies[0].position[0], box.left - 2)
-
-    def test_dragging_a_marble_into_the_hole_loads_it(self):
-        self.game.marbles_owned = [main.MarbleType.EIGHT_BALL,
-                                   main.MarbleType.VANILLA]
-        self.game.sync_marble_box()
-        box = self.game.marble_box
-        for _ in range(120):
-            box.update(1 / 60)
-
-        index = 0
-        pos = box.bodies[index].position
-        self.assertTrue(self.game.begin_marble_drag((int(pos[0]), int(pos[1]))))
-        self.game.drag_marble_to(main.MARBLE_HOLE_RECT.center)
-        self.assertTrue(self.game.end_marble_drag(main.MARBLE_HOLE_RECT.center))
-
-        self.assertEqual(self.game.hole_marble, main.MarbleType.EIGHT_BALL)
-        self.assertEqual(self.game.marbles_owned, [main.MarbleType.VANILLA])
-        self.assertEqual(len(box.bodies), 1)
-
-    def test_a_roll_needs_a_marble_dragged_into_the_hole(self):
-        # User request: "Make the player actually need to select and drag a
-        # marble into the hole for the roll to start."
-        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
-        self.game.marbles_owned = [main.MarbleType.VANILLA] * 3
-        self.game.sync_marble_box()
+    def test_the_column_is_fifteen_marbles_wide(self):
+        # User request: "the column should be 15 marbles high, which is its
+        # capacity" — and, once it was turned on its side, "make the marble
+        # column horizontal and larger so the marbles are more visible."
+        self.assertEqual(main.MARBLE_COLUMN_CAPACITY, 15)
+        self.assertEqual(self.game.marble_column.capacity, 15)
         self.game.hole_marble = None
+        self.game.marbles_owned = []
+        self.game.sync_marble_column()
+        column = self.game.marble_column
+        centres = [column.slot_center(index) for index in range(15)]
+        # One slot after another, left to right: 15 distinct columns, the front
+        # one furthest LEFT.
+        self.assertEqual(len({c[0] for c in centres}), 15)
+        self.assertEqual([c[0] for c in centres],
+                         sorted([c[0] for c in centres]))
+        for centre in centres:
+            self.assertTrue(column.rect.collidepoint(centre))
+        # The strip is a ROW, not a stack, and each slot is big enough to see
+        # the marble in it (the old strip was 10px a slot).
+        self.assertGreater(column.rect.width, column.rect.height)
+        self.assertGreaterEqual(main.MARBLE_COLUMN_SLOT, 20)
+        # ...and the whole column lives in the top bar.
+        self.assertLessEqual(column.rect.bottom, main.TOP_BAR_HEIGHT)
+        self.assertEqual(column.free, 15)
 
-        self.assertFalse(self.game.start_roll())
-        self.assertIn("Drag a marble", self.game.shop_message)
-        self.assertEqual(len(self.game.marbles_owned), 3)
+    def test_the_marbles_above_a_spent_one_drop_into_its_place(self):
+        # User request: "the bottom one is used for the run and the other
+        # marbles drop to fill its space."
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.hole_marble = None
+        self.game.marbles_owned = [main.MarbleType.VANILLA,
+                                   main.MarbleType.GUM_BALL,
+                                   main.MarbleType.STEEL_BALL]
+        self.game.sync_marble_column()
+        self.assertEqual(self.game.marble_column.types[0],
+                         main.MarbleType.VANILLA)
 
-        self.game._load_hole_marble(0)
+        # The run spends the bottom marble (start_roll takes it out).
+        self.assertTrue(self.game.start_roll())
+        self.assertIsNone(self.game.hole_marble)
+
+        # The marbles above it drop: the next one is now the run's marble.
+        self.game.sync_marble_column()
+        self.assertEqual(self.game.hole_marble, main.MarbleType.GUM_BALL)
+        self.assertEqual(self.game.marble_column.types,
+                         [main.MarbleType.GUM_BALL,
+                          main.MarbleType.STEEL_BALL])
+
+    def test_a_roll_needs_no_dragging_but_needs_a_marble(self):
+        # The bottom marble is already loaded, so T rolls it without the player
+        # carrying anything anywhere.
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.hole_marble = None
+        self.game.marbles_owned = [main.MarbleType.VANILLA]
+        self.game.sync_marble_column()
         self.assertTrue(self.game.start_roll())
 
-    def test_the_hole_marble_can_be_dragged_back_to_the_box(self):
-        self.game.marbles_owned = [main.MarbleType.VANILLA]
-        self.game.sync_marble_box()
-        self.game._load_hole_marble(0)
-        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
+        # An empty column has nothing left to roll, and says so.
+        self.game.run_active = False
+        self.game.marbles = []
+        self.game.hole_marble = None
+        self.game.marbles_owned = []
+        self.game.sync_marble_column()
+        self.assertFalse(self.game.start_roll())
+        self.assertIn("column is empty", self.game.shop_message)
 
-        self.assertTrue(self.game.begin_marble_drag(main.MARBLE_HOLE_RECT.center))
-        self.game.end_marble_drag(main.MARBLE_BOX_RECT.center)
+    def test_a_full_column_withholds_an_extra_marble(self):
+        self.game.hole_marble = None
+        self.game.marbles_owned = [main.MarbleType.VANILLA] * 15
+        self.game.sync_marble_column()
+        self.assertEqual(self.game.marble_column.used, 15)
+        self.assertEqual(self.game.marble_column_free(), 0)
+        self.assertEqual(self.game.marble_column.free, 0)
 
-        self.assertIsNone(self.game.hole_marble)
-        self.assertEqual(self.game.marbles_owned, [main.MarbleType.VANILLA])
+        taken, message = self.game._receive_pack_item(
+            main.MarbleItem(main.MarbleType.GUM_BALL, 1))
+        self.assertFalse(taken)
+        self.assertIn("column is full", message)
+        self.assertEqual(self.game.marble_column.used, 15)
+
+    def test_a_pick_that_half_fits_keeps_what_fits(self):
+        # User request: "withhold the extra, and ... show how many marbles the
+        # player would lose."
+        self.game.hole_marble = None
+        self.game.marbles_owned = [main.MarbleType.VANILLA] * 14
+        self.game.sync_marble_column()
+        self.assertEqual(self.game.marble_column_free(), 1)
+
+        taken, message = self.game._receive_pack_item(
+            main.MarbleItem(main.MarbleType.GUM_BALL, 3))
+        self.assertTrue(taken)
+        self.assertIn("1 of 3", message)
+        self.assertIn("column is full", message)
+        self.assertEqual(self.game.marble_column.used, 15)
+        self.assertEqual(self.game.marble_column_free(), 0)
 
 
 class MarbleUiTests(GameTestCase):
@@ -1372,12 +1382,13 @@ class MarbleUiTests(GameTestCase):
         pack = main.roll_marble_pack(main.Rarity.EPIC)
         self.assertIn("2 marbles", main.ui.pack_rule_text(pack))
 
-    def test_the_box_and_the_packs_draw_without_raising(self):
+    def test_the_column_and_the_packs_draw_without_raising(self):
+        self.game.hole_marble = None
         self.game.marbles_owned = [main.MarbleType.VANILLA,
                                    main.MarbleType.PING_PONG]
-        self.game.sync_marble_box()
+        self.game.sync_marble_column()
         self.game.screen.fill(main.BLACK)
-        main.ui.draw_marble_tray(self.game)
+        main.ui.draw_marble_column(self.game)
         ball = main.roll_ball_pack()
         rect = pygame.Rect(0, 0, main.GRID_SIZE, main.GRID_SIZE)
         main.ui.draw_pack(self.game.screen, ball, rect)
@@ -1387,217 +1398,87 @@ class MarbleUiTests(GameTestCase):
             main.ui.draw_shop_item(
                 self.game.screen, main.roll_marble_pack(rarity), rect)
 
-    def test_the_hole_is_a_drain_the_marble_falls_into(self):
-        # User requests: "make the hole an actual hole that is connected to the
-        # marble area", "the hole should have the diameter of a marble", "since
-        # the hole is exactly the diameter of a marble, the hole's sides should be
-        # curved in like the 'drain' shape." So the hole is a DRAIN sunk into the
-        # box's own floor at its right end: a mouth that flares out at the pile's
-        # floor line, sides curving in to a throat one marble across, and a bowl
-        # underneath where the marble rests.
-        box_rect = main.MARBLE_BOX_RECT
-        hole = main.MARBLE_HOLE_RECT
-        self.assertTrue(box_rect.contains(hole))
-        self.assertGreaterEqual(hole.bottom, box_rect.bottom - 4)
-        self.assertGreaterEqual(hole.left, box_rect.centerx)   # the far end
-        self.assertLessEqual(box_rect.bottom, main.TOP_BAR_HEIGHT)
-        # The THROAT is one marble across; the mouth is wider than it.
-        self.assertEqual(hole.width, 2 * main.MARBLE_RADIUS)
-        self.assertGreater(hole.height, hole.width)
+    def test_the_column_lives_in_the_bar_and_clears_the_bar_s_buttons(self):
+        rect = main.MARBLE_COLUMN_RECT
+        self.assertGreaterEqual(rect.top, 0)
+        self.assertLessEqual(rect.bottom, main.TOP_BAR_HEIGHT)
+        self.assertLessEqual(rect.right, main.SCREEN_WIDTH)
+        for other in (main.ENERGY_BAR_RECT, main.DECK_BUTTON_RECT,
+                      main.BOARD_UNIT_BUTTON_RECT, main.SCORE_PANEL_RECT,
+                      main.TRIAL_BOX_RECT, main.ACTION_UPGRADE_RECT,
+                      main.RETURN_TO_MENU_BUTTON_RECT):
+            self.assertFalse(rect.colliderect(other))
+        # The strip sits UNDER the bar's readouts in its left column, and its
+        # count and T prompt read in the gap between it and the deck column.
+        self.assertGreaterEqual(rect.top, main.ENERGY_BAR_RECT.bottom)
+        self.assertLess(rect.right + 60, main.DECK_BUTTON_RECT.left)
 
-        box = self.game.marble_box
-        mouth = 2 * box.hole_half_width(box.pit.top)
-        throat = 2 * box.hole_half_width(box.hole_center[1])
-        self.assertGreater(mouth, throat)                     # it flares
-        # The throat is EXACTLY one marble across, and under it the profile is
-        # the marble's own semicircle — user request: "make the bottom of the
-        # hole the shape of a semicircle that holds the marble perfectly."
-        self.assertAlmostEqual(box.hole_half_width(box.hole_center[1]),
-                               box.radius)
-        self.assertEqual(throat, 2 * box.radius)
-        equator = box.hole_center[1]
-        for drop in range(1, int(box.radius) + 1):
-            self.assertAlmostEqual(
-                box.hole_half_width(equator + drop),
-                (box.radius ** 2 - drop ** 2) ** 0.5)
-        # The semicircle is the bottom of the drain, not the bottom of the box:
-        # it is still inside the hole.
-        self.assertLessEqual(equator + box.radius, box.pit.bottom)
-        # The sides curve IN all the way down: narrower at every step, so the
-        # silhouette is a drain and not a slot.
-        widths = [box.hole_half_width(y)
-                  for y in range(box.pit.top, int(box.hole_center[1]) + 1)]
-        self.assertEqual(widths, sorted(widths, reverse=True))
-        self.assertGreater(len(set(widths)), 3)               # curved, not stepped
-        # A marble sitting in the throat is inside the drain at every height it
-        # spans — the sides curve around it rather than through it.
-        centre_y = int(box.hole_center[1])
-        for dy in range(-box.radius, box.radius + 1):
-            marble_half = (box.radius ** 2 - dy ** 2) ** 0.5
-            self.assertGreaterEqual(box.hole_half_width(centre_y + dy) + 0.5,
-                                    marble_half)
-        # The pit's floor is BELOW the pile's, and the pile stops clear of the
-        # mouth — the hole is an opening, not more shelf.
-        self.assertGreater(box.hole_center[1], box.floor)
-        self.assertLess(box.right + box.radius,
-                        box.pit.centerx - mouth // 2 + 1)
-        self.assertGreater(box.right - box.left, 20)           # still a shelf
-        # A marble in the hole sits BELOW the mouth, so it reads as being in it.
-        self.assertGreater(box.hole_center[1] - box.radius, box.pit.top)
-        self.assertTrue(box.pit.collidepoint(int(box.hole_center[0]),
-                                             int(box.hole_center[1])))
-        self.assertEqual(box.hole_center[0], box.pit.centerx)
-        self.assertEqual(box.hole_center[1] + box.radius,
-                         box.pit.bottom - main.MARBLE_BOX_PAD)
-
-        for rect in (box_rect, hole):
-            self.assertGreaterEqual(rect.top, 0)
-            self.assertFalse(rect.colliderect(main.ENERGY_BAR_RECT))
-            self.assertFalse(rect.colliderect(main.DECK_BUTTON_RECT))
-            self.assertFalse(rect.colliderect(main.BOARD_UNIT_BUTTON_RECT))
-            self.assertFalse(rect.colliderect(main.SCORE_PANEL_RECT))
-
-    def test_a_carried_marble_stays_at_the_cursor_all_the_way_into_the_hole(self):
-        # User report: "when dragging a marble into the hole, the marble should
-        # move continuously into the hole, with the marble always being at the
-        # player's cursor." The pile is kept out of the pit, but the marble in the
-        # player's HAND is not: nothing confines it until it is let go, or it
-        # stopped at the hole's lip and never appeared over the hole.
-        self.game.marbles_owned = [main.MarbleType.VANILLA] * 2
+    def test_every_slot_is_drawn_and_the_bottom_one_is_ringed(self):
         self.game.hole_marble = None
-        self.game.sync_marble_box()
-        box = self.game.marble_box
-        for _ in range(120):
-            box.update(1 / 60)
+        self.game.marbles_owned = [main.MarbleType.VANILLA,
+                                   main.MarbleType.GUM_BALL]
+        self.game.sync_marble_column()
+        self.game.screen.fill(main.BLACK)
+        main.ui.draw_marble_column(self.game)
+        column = self.game.marble_column
+        # The filled slots carry their marble (not the empty tube's colour)...
+        for index in range(column.used):
+            centre = column.slot_center(index)
+            self.assertNotEqual(tuple(self.game.screen.get_at(centre))[:3],
+                                main.MARBLE_COLUMN_COLOR)
+        # ...the empty ones are only sockets...
+        empty = column.slot_center(column.used)
+        self.assertEqual(tuple(self.game.screen.get_at(empty))[:3],
+                         main.MARBLE_COLUMN_COLOR)
+        # ...and the BOTTOM one ? the marble the run uses ? wears the loaded
+        # ring.
+        ring = column.slot_rect(0)
+        self.assertEqual(tuple(self.game.screen.get_at(
+            (ring.left, ring.centery)))[:3], main.MARBLE_LOADED_COLOR)
 
-        start = (int(box.bodies[0].position[0]), int(box.bodies[0].position[1]))
-        self.assertTrue(self.game.begin_marble_drag(start))
-        hole = main.MARBLE_HOLE_RECT.center
-        for step in range(1, 9):
-            cursor = (start[0] + (hole[0] - start[0]) * step // 8,
-                      start[1] + (hole[1] - start[1]) * step // 8)
-            self.game.drag_marble_to(cursor)
-            self.game.update()          # the box is stepped every frame
-            body = box.bodies[0].position
-            self.assertEqual((int(body[0]), int(body[1])), cursor)
-        # It is physically over the hole, ready to be let go into it.
-        self.assertTrue(hole[0] - 1 <= int(box.bodies[0].position[0]))
-        self.assertGreaterEqual(int(box.bodies[0].position[1]), box.pit.top)
-
-    def test_a_dropped_marble_falls_into_the_hole_from_the_side_it_was_let_go(self):
-        # User request: "the player should be able to literally drop the marble
-        # into the hole from the marble area" and "when the player drops a marble
-        # over the hole, it should fall into the hole." The drop is loaded where
-        # the player let go — down to the drain's mouth — and the marble falls
-        # from there, rolling in along the curved side into the throat instead of
-        # blinking at the bottom of it.
-        self.game.marbles_owned = [main.MarbleType.VANILLA] * 2
+    def test_hovering_a_slot_reads_out_its_marble(self):
         self.game.hole_marble = None
-        self.game.sync_marble_box()
-        box = self.game.marble_box
-        for _ in range(120):
-            box.update(1 / 60)
-
-        start = (int(box.bodies[0].position[0]), int(box.bodies[0].position[1]))
-        self.assertTrue(self.game.begin_marble_drag(start))
-        # Let go in the mouth's LEFT corner, a marble's width off the throat.
-        drop = (main.MARBLE_HOLE_RECT.left + 2, main.MARBLE_HOLE_RECT.top - 2)
-        self.game.drag_marble_to(drop)
-        self.assertTrue(self.game.end_marble_drag(drop))
-
-        self.assertIsNotNone(self.game.hole_marble)
-        self.assertEqual(len(self.game.marbles_owned), 1)
-        self.assertEqual(len(box.bodies), 1)
-        # It starts exactly where it was let go, on the side it was dropped on...
-        first = box.hole_draw_center
-        self.assertEqual((int(first[0]), int(first[1])), drop)
-        self.assertLess(first[0], main.MARBLE_HOLE_RECT.centerx)
-        # ...and falls, always inside the drain's own profile, into the throat.
-        heights = []
-        for _ in range(60):
-            box.update(1 / 60)
-            x, y = box.hole_draw_center
-            heights.append(y)
-            # The marble's whole ball stays inside the curved walls.
-            self.assertLessEqual(abs(x - box.hole_center[0]) + box.radius,
-                                 box.hole_half_width(y) + 0.5)
-        self.assertGreater(heights[0], first[1])          # it fell
-        self.assertEqual(heights, sorted(heights))        # never bounced back up
-        self.assertEqual(box.hole_draw_center, box.hole_center)  # it landed
-        self.assertIsNone(box.hole_marble_pos)
-
-    def test_a_marble_dropped_straight_above_the_hole_falls_into_it(self):
-        # User report: "when the player drags a marble to the area vertically
-        # above the hole, and then releases the marble, the marble should drop
-        # into the hole instead of being teleported back to the left, into the
-        # marble area." The hole's reach is its whole COLUMN, not just its mouth:
-        # there is no shelf above the drain to land on.
-        self.game.marbles_owned = [main.MarbleType.VANILLA] * 2
-        self.game.hole_marble = None
-        self.game.sync_marble_box()
-        box = self.game.marble_box
-        for _ in range(120):
-            box.update(1 / 60)
-
-        above = (main.MARBLE_HOLE_RECT.centerx, main.MARBLE_BOX_RECT.top + 6)
-        self.assertTrue(self.game._near_hole(above))
-        # ...but just left of that column is the marble area, so a drop there is
-        # a drop back into the pile, not into the hole.
-        self.assertFalse(self.game._near_hole(
-            (main.MARBLE_HOLE_RECT.centerx - main.MARBLE_HOLE_FLARE
-             - main.MARBLE_RADIUS - 6, above[1])))
-
-        start = (int(box.bodies[0].position[0]), int(box.bodies[0].position[1]))
-        self.assertTrue(self.game.begin_marble_drag(start))
-        self.game.drag_marble_to(above)
-        self.assertTrue(self.game.end_marble_drag(above))
-
-        self.assertIsNotNone(self.game.hole_marble)
-        self.assertEqual(len(self.game.marbles_owned), 1)
-        # It falls from the cursor, not from the mouth: no teleport.
-        self.assertEqual(int(box.hole_draw_center[1]), above[1])
-        ys = []
-        for _ in range(120):
-            box.update(1 / 60)
-            ys.append(box.hole_draw_center[1])
-        self.assertEqual(ys, sorted(ys))                       # straight down
-        self.assertEqual(box.hole_draw_center, box.hole_center)  # into the bowl
-
-    def test_the_pile_never_spills_into_the_hole(self):
-        # Only a marble the player CARRIES there goes in: a jostled pile stops at
-        # the pit's lip, so the marble standing in the hole is always the one
-        # that was loaded for the roll.
-        self.game.marbles_owned = [main.MarbleType.VANILLA] * 10
-        self.game.hole_marble = None
-        self.game.sync_marble_box()
-        box = self.game.marble_box
-        # Shove the pile hard at the hole for four seconds.
-        for marble in box.bodies:
-            marble.velocity = np.array([900.0, 0.0])
-        for _ in range(240):
-            box.update(1 / 60)
-            for marble in box.bodies:
-                marble.velocity[0] = 900.0
-
-        for marble in box.bodies:
-            self.assertLessEqual(marble.position[0], box.right + 1.0)
-            self.assertLessEqual(marble.position[1], box.floor + 1.5)
-        self.assertIsNone(self.game.hole_marble)
-        self.assertEqual(len(self.game.marbles_owned), 10)
-
-
-    def test_hovering_a_marble_in_the_box_describes_it(self):
         self.game.marbles_owned = [main.MarbleType.RUBBER_BALL]
-        self.game.sync_marble_box()
-        body = self.game.marble_box.bodies[0]
-        pos = (int(body.position[0]), int(body.position[1]))
+        self.game.sync_marble_column()
+        pos = self.game.marble_column.slot_center(0)
         item, source = self.game._info_target_at(pos)
         self.assertIsNotNone(item)
         self.assertEqual(source, "tray")
-        _group, rows = self.game._describe_item_rows(item)
-        labels = [label for label, _text in rows]
-        self.assertTrue(any("Marble" in label for label in labels), labels)
-        self.assertIn("Tier", labels)
+        self.assertEqual(item.value, main.MarbleType.RUBBER_BALL)
+        # An EMPTY slot has nothing to read out.
+        empty = self.game.marble_column.slot_center(5)
+        self.assertEqual(self.game._info_target_at(empty), (None, None))
+
+    def test_a_marble_pack_says_how_many_the_column_would_lose(self):
+        # User request: "in any marble pack choice that would give less marbles
+        # due to filling the marble column's capacity, show how many marbles the
+        # player would lose."
+        self.game.hole_marble = None
+        self.game.marbles_owned = [main.MarbleType.VANILLA] * 12
+        self.game.sync_marble_column()
+        self.assertEqual(main.ui.marble_pick_loss(
+            self.game, main.MarbleItem(main.MarbleType.GUM_BALL, 1)), 0)
+        self.assertEqual(main.ui.marble_pick_loss(
+            self.game, main.MarbleItem(main.MarbleType.GUM_BALL, 3)), 0)
+        self.assertEqual(main.ui.marble_pick_loss(
+            self.game, main.MarbleItem(main.MarbleType.GUM_BALL, 5)), 2)
+        # Not a marble: the column has nothing to say about it.
+        self.assertEqual(main.ui.marble_pick_loss(
+            self.game, main.CardItem(main.Card.JOKER, 10)), 0)
+
+        # ...and the warning is really painted on the option's cell.
+        pack = main.roll_marble_pack(main.Rarity.EPIC)
+        pack.options = [main.MarbleItem(main.MarbleType.GUM_BALL, 5)]
+        self.game.open_pack = pack
+        self.game.screen.fill(main.BLACK)
+        main.ui.draw_pack_overlay(self.game)
+        cell = main.ui.pack_option_rects(self.game)[0]
+        reds = sum(1 for x in range(cell.left, cell.right)
+                   for y in range(cell.top, cell.bottom)
+                   if tuple(self.game.screen.get_at((x, y)))[:3]
+                   == (240, 120, 120))
+        self.assertGreater(reds, 0, "no capacity warning was drawn")
+        self.game.open_pack = None
 
     def test_a_marker_pack_is_not_mistaken_for_a_shelf_pack(self):
         ball = main.roll_ball_pack()
@@ -1605,3 +1486,112 @@ class MarbleUiTests(GameTestCase):
         text = " ".join(f"{label} {value}" for label, value in rows)
         self.assertIn("Ball pack", text)
         self.assertNotIn("Normal", text)   # no shelf size is claimed
+
+class MarbleReorderTests(GameTestCase):
+    """Drag a marble up or down the column: the order the marbles fall is the player's.
+
+    User request: "make the player able to change the order that the marbles
+    fall." The column is a queue (see marble.MarbleColumn), so its order IS the
+    build phase's one decision: a drag picks a marble up where it stands and
+    drops it wherever it is let go, and the record is reordered with it, so a
+    save keeps the order the player chose.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        self.game.hole_marble = main.MarbleType.EIGHT_BALL
+        self.game.marbles_owned = [main.MarbleType.PING_PONG,
+                                   main.MarbleType.RUBBER_BALL,
+                                   main.MarbleType.VANILLA]
+        self.game.sync_marble_column()
+        self.column = self.game.marble_column
+
+    def _pos(self, index):
+        return self.column.slot_center(index)
+
+    def _drag(self, start, end):
+        """Press on one slot, move a slot at a time, and let go on another."""
+        self.assertTrue(self.game.begin_marble_drag(self._pos(start)))
+        step = 1 if end > start else -1
+        for index in range(start + step, end + step, step):
+            self.assertTrue(self.game.drag_marble_to(self._pos(index)))
+        return self.game.end_marble_drag(self._pos(end))
+
+    def test_dragging_the_bottom_marble_up_changes_the_order(self):
+        self.assertTrue(self._drag(0, 2))
+
+        # The marbles above it move DOWN a slot as it passes them, so the
+        # bottom of the column is now the marble that was second.
+        self.assertEqual(self.game.column_marbles(),
+                         [main.MarbleType.PING_PONG,
+                          main.MarbleType.RUBBER_BALL,
+                          main.MarbleType.EIGHT_BALL,
+                          main.MarbleType.VANILLA])
+        self.assertEqual(self.game.hole_marble, main.MarbleType.PING_PONG)
+        self.assertEqual(self.game.marbles_owned,
+                         [main.MarbleType.RUBBER_BALL,
+                          main.MarbleType.EIGHT_BALL,
+                          main.MarbleType.VANILLA])
+
+    def test_a_marble_dragged_to_the_bottom_is_the_next_roll(self):
+        self.assertTrue(self._drag(3, 0))
+
+        self.assertEqual(self.game.column_marbles()[0], main.MarbleType.VANILLA)
+        self.assertTrue(self.game.start_roll())
+        self.assertEqual(self.game.marbles[0].marble_type,
+                         main.MarbleType.VANILLA)
+
+    def test_a_reorder_creates_and_loses_nothing(self):
+        before = sorted(self.game.column_marbles())
+
+        self.assertTrue(self._drag(1, 3))
+        self.assertTrue(self._drag(3, 0))
+
+        self.assertEqual(sorted(self.game.column_marbles()), before)
+        self.assertEqual(len(self.game.column_marbles()), 4)
+        self.assertEqual(self.game.marble_column_free(),
+                         main.MARBLE_COLUMN_CAPACITY - 4)
+
+    def test_letting_go_outside_the_column_puts_the_marble_back(self):
+        before = self.game.column_marbles()
+        self.assertTrue(self.game.begin_marble_drag(self._pos(0)))
+        self.assertTrue(self.game.drag_marble_to(self._pos(3)))
+        self.assertNotEqual(self.game.column_marbles(), before)
+
+        self.assertFalse(self.game.end_marble_drag((600, 400)))
+
+        self.assertEqual(self.game.column_marbles(), before)
+        self.assertIsNone(self.game.marble_drag_slot)
+
+    def test_a_marble_cannot_be_dragged_while_it_rolls(self):
+        self.assertTrue(self.game.start_roll())
+        # The bottom slot is empty while the marble is in flight, and the run
+        # owns the queue until the roll comes home either way.
+        self.assertFalse(self.game.begin_marble_drag(self._pos(0)))
+        self.assertIsNone(self.game.marble_drag_slot)
+
+    def test_the_mouse_drag_reorders_the_column(self):
+        # The real wiring: a press on a slot, the motions that drag it, and the
+        # release that puts it down (see Game.handle_events).
+        for kind, index in ((main.pygame.MOUSEBUTTONDOWN, 0),
+                            (main.pygame.MOUSEMOTION, 1),
+                            (main.pygame.MOUSEMOTION, 3),
+                            (main.pygame.MOUSEBUTTONUP, 3)):
+            pos = self._pos(index)
+            event = mock.Mock()
+            event.type = kind
+            event.button = 1
+            event.pos = pos
+            event.mod = 0
+            with mock.patch("main.pygame.mouse.get_pos", return_value=pos), \
+                 mock.patch("main.pygame.event.get", return_value=[event]):
+                self.game.handle_events()
+
+        self.assertEqual(self.game.column_marbles(),
+                         [main.MarbleType.PING_PONG,
+                          main.MarbleType.RUBBER_BALL,
+                          main.MarbleType.VANILLA,
+                          main.MarbleType.EIGHT_BALL])
+        self.assertIsNone(self.game.marble_drag_slot)

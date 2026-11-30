@@ -252,11 +252,11 @@ class StructureItem(Modifiable):
 class ToolItem(Modifiable):
     """A tool: the verb(s) a structure is opened with (see Tool).
 
-    The four the player starts with are never spent, so a structure can always
-    be opened. Only a tool that costs no energy is CONSUMED by using it, and the
-    match draws for the player whether or not it survives; a tool's own table
-    says which it is (see Tool.ENERGY / CONSUMES / DRAWS), so this class only
-    carries the values.
+    Every use spends the tool, whatever energy it charged (see
+    components.Tool.consumes) — the Reusable modifier is the one thing that keeps
+    one — and the match draws for the player whether or not it survives. A tool's
+    own tables say what it opens, what it costs and what it draws (Tool.VERBS /
+    ENERGY / DRAWS), so this class only carries the values.
     """
     kind = "tool"
 
@@ -268,8 +268,9 @@ class ToolItem(Modifiable):
         self.board_cell = None
         self.name = Tool.name(value)
         # What it does, in the vocabulary the game uses (see Keyword): the verbs
-        # it applies, then "consume" and "draw N" when they apply. Kept on the
-        # item so the apply code never has to look the tool up twice.
+        # it applies, then "consume" (a free tool only) and "draw N" when they
+        # apply. Kept on the item so the apply code never has to look the tool up
+        # twice.
         self.verbs = Tool.verbs(value)
         self.verb = self.verbs[0] if self.verbs else None
         # The tool's AMOUNT (its magnitude, like every other item's): how many
@@ -296,16 +297,12 @@ class ToolItem(Modifiable):
     def consumes(self):
         """True when using this tool destroys it.
 
-        Read from the tool's own table (see components.Tool.CONSUMES), not from
-        the word it wears: a few tools print neither "consume" nor "reusable"
-        because their description already says which way they go (see
-        components.Tool.SILENT), and their fate is the table's. The one thing
-        that overrides the table is a modifier: a tool marked REUSABLE survives
-        its use (see components.Keyword.of).
+        Every tool is spent by its opening (see components.Tool.consumes), and
+        the one thing that overrides that is the REUSABLE modifier — which is
+        what the word "reusable" means, and what the tile then prints (see
+        components.Keyword.survives / Keyword.of).
         """
-        return (Tool.consumes(self.value)
-                and not components.Keyword.has(self,
-                                               components.Keyword.REUSABLE))
+        return not components.Keyword.survives(self)
 
     @property
     def draws(self):

@@ -137,8 +137,9 @@ class StormcloudUseTests(StormcloudCase):
                                      "the reward did not take the square")
                 self.assertIn((structure.value, stood[0], stood[1]),
                               self.game.spent_structures)
+                # The card is spent by its use (see components.Keyword.survives).
                 self.assertFalse(self.game.owns_item(action),
-                                 "the card was not spent")
+                                 "the used card was kept")
                 self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
     def test_it_reveals_the_structure_it_opened(self):
@@ -216,7 +217,10 @@ class StormcloudUseTests(StormcloudCase):
         self.assertTrue(self._use(action, opened))
 
         self.assertEqual(self.game.energy, 1)
-        self.assertFalse(self.game.owns_item(action))
+        # The energy buys the use: the card is discarded like every other action
+        # (user request: "items that are not reusable should be discarded after
+        # use").
+        self.assertFalse(self.game.owns_item(action), "the used card was kept")
         self.assertEqual(self.game.discarded_items_run, discarded + 1)
 
     def test_it_works_through_the_keys(self):

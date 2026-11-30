@@ -116,8 +116,10 @@ class HorseshoeDiscardTests(GameTestCase):
 
         drawn = thrown + main.MAGNITUDES.HORSESHOE_EXTRA_DRAWS
         # START and FINISH never leave the board, so the hand is those two plus
-        # everything this card dealt.
+        # everything this card dealt. The card ITSELF is spent by the use — it
+        # has no "reusable" keyword (see components.Keyword.survives).
         self.assertEqual(len(self.game.hand_items()), 2 + drawn)
+        self.assertFalse(self.game.owns_item(shoe))
         self.assertEqual(len(self.game.deck_items()), deck_before + thrown - drawn)
         self.assertIn(f"threw {thrown} items back", self.game.shop_message)
         self.assertIn(f"drew {drawn}", self.game.shop_message)
@@ -128,9 +130,14 @@ class HorseshoeDiscardTests(GameTestCase):
 
         self.assertTrue(self._use(shoe))
 
+        # The two role blocks, what it threw back and drew again, and the extra
+        # five it folded in. The card itself is spent.
         self.assertEqual(len(self.game.hand_items()), 2 + thrown + 5)
 
-    def test_only_the_card_itself_leaves_the_game(self):
+    def test_the_card_itself_is_spent_and_nothing_else_leaves_the_game(self):
+        # A discard goes back into the deck, never out of the game (see the
+        # module docstring) — but the card that threw the hand back is a used
+        # item with no "reusable" keyword, so it is (see components.Keyword.of).
         shoe = self._horseshoe()
         owned_before = len(self.game.owned_items())
 
@@ -221,13 +228,16 @@ class HorseshoeDiscardTests(GameTestCase):
         self.assertIs(self.game.grid.get((6, 7)), foe)
         self.assertEqual(self.game.toolbox.stash, [])
 
-    def test_the_card_itself_is_discarded(self):
+    def test_the_card_itself_is_spent_by_the_use(self):
+        # User request: "items that are not reusable should be discarded after
+        # use." Paying 1 energy buys the mulligan, not the card: it is discarded
+        # through the ordinary door, so the run counts it.
         shoe = self._horseshoe()
         discarded = self.game.discarded_items_run
 
         self.assertTrue(self._use(shoe))
 
-        self.assertFalse(self.game.owns_item(shoe), "the card was not spent")
+        self.assertFalse(self.game.owns_item(shoe), "the used card was kept")
         self.assertEqual(self.game.discarded_items_run, discarded + 1)
 
     def test_a_reusable_horseshoe_is_used_not_spent(self):
@@ -311,7 +321,8 @@ class HorseshoeDrawTests(GameTestCase):
 
         self.assertTrue(self._use(shoe))
 
-        # The two role blocks, plus the card's own three.
+        # The two role blocks and the card's own three (the card itself is
+        # spent by the use).
         self.assertEqual(len(self.game.hand_items()),
                          2 + main.MAGNITUDES.HORSESHOE_EXTRA_DRAWS)
 
@@ -369,11 +380,11 @@ class HorseshoeDrawTests(GameTestCase):
         self._click(self._item_pos(shoe))
         self._press(main.pygame.K_s)
 
+        # The card is spent by its own use — it has no "reusable" keyword — and
+        # the hand it threw back came back with the three new items on top.
         self.assertFalse(self.game.owns_item(shoe))
         self.assertEqual(self.game.energy, 2)
-        # The hand it threw back came back with the three new items on top,
-        # less the card that was spent.
-        self.assertEqual(len(self.game.hand_items()), before - 1 + 3)
+        self.assertEqual(len(self.game.hand_items()), before + 3 - 1)
 
     def test_a_pack_uses_it_at_once(self):
         # An action pack's actions are USED rather than shelved, and this one

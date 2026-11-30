@@ -62,10 +62,16 @@ class StructureCase(GameTestCase):
 
         The selection is cleared first, because a click on an armed tool turns it
         OFF (every item has one switch — see Game._toggle_item_selection), so
-        opening two structures in a row needs a clean start.
+        opening two structures in a row needs a clean start. A tool is USED UP by
+        its opening (see components.Tool.CONSUMES), so each call takes a fresh one
+        of the verb this structure wants: what these tests are about is the
+        STRUCTURE staying spent, not how many openings one tool survives.
         """
         verb = verb if verb is not None else main.Structure.verbs(structure.value)[0]
-        tool = self._tool(verb)
+        tool = main.ToolItem(main.Tool.for_verb(verb),
+                             main.Tool.PRICES[main.Tool.for_verb(verb)])
+        self.game.toolbox.add(tool)
+        self.game.ensure_board_cells()
         self.game._clear_toolbox_selection()
         self.game.energy = 99
         self._click(self._item_pos(tool))
@@ -411,15 +417,14 @@ class StructureOpeningTests(StructureCase):
         self.assertEqual(len(packs), 1)
         self.assertEqual(len(self._structures()), main.STRUCTURES_PER_RUN - 1)
 
-    def test_opening_every_structure_does_not_cost_the_player_a_tool(self):
+    def test_each_opening_costs_the_player_the_tool_it_used(self):
+        # User request: "items that are not reusable should be discarded after
+        # use." A tool buys one opening, so the player pays a tool per structure
+        # — and the reward still arrives every time.
         for structure in list(self._structures()):
-            self._open(structure)
-
-        tools = [item for item in self.game.toolbox.items
-                 if getattr(item, "kind", None) == "tool"]
-        self.assertEqual(len(tools), 4)
-        for tool in tools:
-            self.assertIsNotNone(self._item_cell(tool))
+            tool = self._open(structure)
+            self.assertFalse(self.game.owns_item(tool), "the tool survived")
+        self.assertEqual(self._structures(), [])
 
     def test_opening_one_structure_leaves_the_other_three(self):
         first = self._structures()[0]

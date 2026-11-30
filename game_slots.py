@@ -445,22 +445,31 @@ class SlotsMixin:
         """
         return MAX_ACTIONS
 
-    def draw_count(self):
-        """How many items a run draws from the deck (see draw_deck_hand).
+    @property
+    def hand_size(self):
+        """The player's HAND SIZE: how many items a run draws from the deck.
 
-        DECK_DRAW_SIZE, plus one for every Foresight the player has used (two for
-        a v2 use) — user request: "after using the card 'foresight', make the
-        player draw 1 extra item each run" — plus the DEALER card's own extra
-        item (user request: "dealer: draw one more item each run").
+        User request: "draw new items equal to the player's hand size, which
+        starts at 6". It starts at HAND_SIZE and only ever grows: one more item
+        for every Foresight the player has used (two for a v2 use) — user
+        request: "after using the card 'foresight', make the player draw 1 extra
+        item each run" — plus the DEALER card's own extra item (user request:
+        "dealer: draw one more item each run").
+
+        It is DERIVED rather than stored, exactly as max_energy is, so using a
+        Foresight or buying a Dealer takes effect immediately and a save has
+        nothing extra to keep in step. The end-of-run refresh, the saved-hand
+        restore and the DECK button all read this one number (see
+        _cycle_deck / draw_deck_hand).
         """
-        return DECK_DRAW_SIZE + self.foresight_draws + self._dealer_draws()
+        return HAND_SIZE + self.foresight_draws + self._dealer_draws()
 
     def _dealer_draws(self):
         """The extra items the Dealer card draws per run (0 without it).
 
         The one card-side way the hand grows (Foresight is an action), so the
         draw, the saved-hand restore and the DECK button all widen together —
-        they all read draw_count.
+        they all read hand_size.
         """
         return MAGNITUDES.DEALER_DRAWS if self._has_card(Card.DEALER) else 0
 

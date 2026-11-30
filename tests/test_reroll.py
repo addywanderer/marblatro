@@ -77,9 +77,13 @@ class RerollCardTests(GameTestCase):
         self.assertIn(main.Action.REROLL, main.Action.COLORS)
         # User request: "(0 energy)".
         self.assertEqual(main.Action.energy(main.Action.REROLL), 0)
-        # It is the one action aimed at a structure, and it needs exactly one.
+        # It is aimed at a structure and needs none: with nothing selected it
+        # refreshes the open shop or pack (user request: "make the item 'reroll'
+        # also able to be used to refresh the shop and packs for free, but
+        # destroy the item").
         self.assertTrue(main.Action.needs_target(main.Action.REROLL))
         self.assertTrue(main.Action.targets_structures(main.Action.REROLL))
+        self.assertTrue(main.Action.optional_target(main.Action.REROLL))
         for value in main.Action.ORDER:
             if value in (main.Action.REROLL, main.Action.DYNAMITE,
                          main.Action.STORMCLOUD):
@@ -90,6 +94,7 @@ class RerollCardTests(GameTestCase):
         line = main.Action.description(main.Action.REROLL, 1)
         self.assertIn("structure", line)
         self.assertIn("discards this card", line)
+        self.assertIn("shop", line)
         self.assertIn("1 card", line)
         self.assertIn("0 energy", line)
         self.assertIn("2 cards", main.Action.description(main.Action.REROLL, 1, 2))
@@ -172,7 +177,9 @@ class RerollCardTests(GameTestCase):
         self.assertNotEqual(structure.value, was)
         self.assertNotIn(action, self.game.actions)
 
-    def test_it_is_refused_and_kept_without_a_structure(self):
+    def test_it_is_refused_and_kept_without_a_structure_or_an_open_overlay(self):
+        # With a BLOCK selected (not a structure) and nothing open there is
+        # nothing to reroll: nothing happens and the card stays in hand.
         action = self._reroll()
         block = main.Block(0, 0, scorer=main.Scorer.CHIPS_ADD)
         self.game.selection = [action, block]
@@ -181,7 +188,75 @@ class RerollCardTests(GameTestCase):
         self.assertFalse(self.game._apply_action())
 
         self.assertIn(action, self.game.actions, "the card was spent for nothing")
-        self.assertIn("1 target", self.game.shop_message)
+        self.assertIn("needs a structure", self.game.shop_message)
+
+    # --- the free refresh ---------------------------------------------------
+
+    def _use_bare(self, action):
+        """Use the card with nothing selected (see Action.optional_target)."""
+        self.game.selection = [action]
+        self.game._refresh_actor()
+        return self.game._apply_action()
+
+    def _open_pack(self):
+        """Own and open a real pack, the way the S key does."""
+        pack = main.ItemPack(
+            main.Pack.SCORER, main.Pack.NORMAL,
+            self.game.shop._roll_pack(main.Pack.SCORER,
+                                      main.Pack.NORMAL).options, 30, keep=1)
+        self.game._adopt_pack(pack)
+        self.game.selected_toolbox_item = pack
+        self.assertTrue(self.game._open_owned_pack(pack))
+        return pack
+
+    def test_used_bare_it_refreshes_the_open_pack_for_free(self):
+        # User request: "make the item 'reroll' also able to be used to refresh
+        # the shop and packs for free, but destroy the item".
+        pack = self._open_pack()
+        action = self._reroll()
+        first = list(pack.options)
+        cash = self.game.cash
+        discarded = self.game.discarded_items_run
+
+        self.assertTrue(self._use_bare(action))
+
+        self.assertNotEqual(pack.options, first, "the pack was not re-dealt")
+        self.assertIs(self.game.open_pack, pack, "the pack was closed")
+        self.assertEqual(self.game.cash, cash, "the free refresh charged cash")
+        self.assertNotIn(action, self.game.actions)
+        self.assertEqual(self.game.discarded_items_run, discarded + 1)
+        self.assertIn("for free", self.game.shop_message)
+
+    def test_used_bare_it_refreshes_the_open_counter_for_free(self):
+        self.game.open_shop()
+        action = self._reroll()
+        first = [self.game._item_name(o) for o in self.game.shop_offers]
+        cash, credits = self.game.cash, self.game.free_rerolls
+
+        self.assertTrue(self._use_bare(action))
+
+        self.assertEqual(len(self.game.shop_offers), len(first))
+        self.assertNotEqual(
+            first, [self.game._item_name(o) for o in self.game.shop_offers])
+        self.assertTrue(self.game.shop_open, "the counter was closed")
+        self.assertEqual((self.game.cash, self.game.free_rerolls),
+                         (cash, credits), "the free refresh was charged")
+        self.assertNotIn(action, self.game.actions)
+        self.assertIn("the counter", self.game.shop_message)
+
+    def test_a_reusable_reroll_survives_the_free_refresh(self):
+        # The fate rule is the keyword's alone: a REUSABLE Reroll refreshes what
+        # is open and stays in hand (see Keyword.survives).
+        pack = self._open_pack()
+        action = self._reroll()
+        main.Modifier.add(action, main.Modifier.REUSABLE, 1)
+        first = list(pack.options)
+
+        self.assertTrue(self._use_bare(action))
+
+        self.assertNotEqual(pack.options, first)
+        self.assertIn(action, self.game.actions, "a reusable card was destroyed")
+        self.assertIn("stays in hand", self.game.shop_message)
 
     def test_it_is_refused_and_kept_when_there_is_nothing_else_to_roll(self):
         # A catalogue of one structure has nothing to reroll into: nothing
@@ -230,10 +305,13 @@ class RerollCardTests(GameTestCase):
         rows = dict(self.game._describe_item(action))
         self.assertEqual(rows["Ability - Apply"],
                          f"{main.Ability.usage(main.Ability.APPLY)}.")
-        # The count is the corner box, and the hint still names the structure.
+        # The count is the corner box — "0-1", because the card takes a structure
+        # or none (with nothing selected it refreshes the open shop or pack).
         self.assertEqual(dict(main.ui.info_badges(self.game, action))["targets"],
-                         "1")
-        self.assertIn("structure", self.game._action_hint(action, "board"))
+                         "0-1")
+        hint = self.game._action_hint(action, "board")
+        self.assertIn("structure", hint)
+        self.assertIn("for free", hint)
 
     # --- the reroll sticks --------------------------------------------------
 

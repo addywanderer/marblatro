@@ -217,13 +217,16 @@ class ShopTests(GameTestCase):
     def test_the_counters_kinds_follow_their_tiers(self):
         # User request: "make the frequency of everything in the collection
         # change based on its rarity, including in the shop." A loose offer's
-        # KIND is a pack type, so it is drawn by Pack.RARITIES: the Common shapes
+        # KIND is a pack type, so it is drawn by Pack.RARITIES: the Common kinds
         # come up most, the Rare cards and actions least (the mix used to be a
         # hand-written table, SHELF_WEIGHTS). A seeded stream keeps it stable.
+        # A SHAPE is not sold any more (user request: "make shapes not
+        # obtainable through structures" — the counter is opened through the
+        # SHOP structure): a block rolls its own shape when it is created.
         self.assertFalse(hasattr(main.Pack, "SHELF_WEIGHTS"))
         self.assertFalse(hasattr(main.Pack, "shelf_weight"))
         self.assertIn(main.Pack.CARD, main.Pack.SHELF_KINDS)
-        self.assertIn(main.Pack.SHAPE, main.Pack.SHELF_KINDS)
+        self.assertNotIn(main.Pack.SHAPE, main.Pack.SHELF_KINDS)
 
         sources = []
         roll = main.Shop._offer_of
@@ -245,21 +248,24 @@ class ShopTests(GameTestCase):
             share = sources.count(kind) / len(sources)
             with self.subTest(kind=main.Pack.name(kind)):
                 self.assertAlmostEqual(share, weight / total, delta=0.03)
-        self.assertGreater(sources.count(main.Pack.SHAPE),
+        self.assertGreater(sources.count(main.Pack.EFFECT),
                            sources.count(main.Pack.CARD))
 
     def test_the_packs_it_deals_follow_their_tiers(self):
         # ...and so does the TYPE of each pack on the counter (see
         # Pack.RARITIES): the packs of ordinary things come up most and the Epic
         # random pack least. A SIZE is not a collection entry and has no tier, so
-        # the four sizes are still drawn flat.
+        # the four sizes are still drawn flat. A SHAPE pack is never dealt (see
+        # Pack.DEALABLE: a block rolls its own shape now).
         main.random.seed(20241122)
         rolls = 3000
         drawn = [self.game.shop.roll_pack_offer(0, 0) for _ in range(rolls)]
-        self.assertEqual({pack.pack_type for pack in drawn}, set(main.Pack.ORDER))
-        weights = main.rolling.rarity_weights(main.Pack.ORDER, main.Pack.rarity)
+        self.assertNotIn(main.Pack.SHAPE, main.Pack.DEALABLE)
+        self.assertEqual({pack.pack_type for pack in drawn},
+                         set(main.Pack.DEALABLE))
+        weights = main.rolling.rarity_weights(main.Pack.DEALABLE, main.Pack.rarity)
         total = sum(weights)
-        for value, weight in zip(main.Pack.ORDER, weights):
+        for value, weight in zip(main.Pack.DEALABLE, weights):
             share = sum(1 for pack in drawn if pack.pack_type == value) / rolls
             with self.subTest(pack=main.Pack.name(value)):
                 self.assertAlmostEqual(share, weight / total, delta=0.03)
@@ -1516,9 +1522,12 @@ class ShopTests(GameTestCase):
         self.assertIn("Need $", self.game.shop_message)
 
 
-    def test_assembling_only_a_scorer_defaults_shape_and_effect(self):
-        # A lone +Chips scorer assembles a plain Rect +Chips block (the shape
-        # defaults to Rect and the effect to None).
+    def test_assembling_only_a_scorer_rolls_a_shape(self):
+        # A lone +Chips scorer assembles a +Chips block: the effect defaults to
+        # None, and the SHAPE is ROLLED from the whole catalogue by rarity (user
+        # request: "when the player creates a block, that block gets a random
+        # shape from among all shapes, with shapes that have a higher rarity
+        # being less likely to occur").
         self.game.toolbox.items.clear()
         scorer = main.Component.scorer_component(main.Scorer.CHIPS_ADD, 10, 0, "+Chips")
         self.game.toolbox.add(scorer)
@@ -1528,20 +1537,34 @@ class ShopTests(GameTestCase):
 
         blocks = [i for i in self.game.toolbox.items if i.kind == "block"]
         self.assertEqual(len(blocks), 1)
-        self.assertEqual(blocks[0].shape, main.Shape.RECT)   # default shape
+        self.assertIn(blocks[0].shape, main.Shape.ORDER)      # rolled shape
         self.assertEqual(blocks[0].effect, main.Effect.NONE)  # default effect
         self.assertEqual(blocks[0].scorer, main.Scorer.CHIPS_ADD)
         self.assertEqual(blocks[0].scorer_amount, 10)
         self.assertNotIn(scorer, self.game.toolbox.items)  # consumed
         # The block is worth 75% of its parts, and the +Chips piece is priced
         # for its OWN magnitude (10 chips, well below the 30 average, is a
-        # cheap scorer).
+        # cheap scorer). The rolled shape is not a part the player paid for.
         self.assertEqual(
             blocks[0].price, int(main.scorer_component_price(main.Scorer.CHIPS_ADD) * 0.75))
 
+    def test_a_rolled_shape_comes_from_the_whole_catalogue(self):
+        # The roll covers every shape (Rect included) and is weighted by tier,
+        # so a board's worth of builds turns up more than one shape and the plain
+        # ones come up more often than a Key or a Lock.
+        main.random.seed(424242)
+        counts = {shape: 0 for shape in main.Shape.ORDER}
+        for _ in range(2000):
+            counts[main.rolling.roll_shape()] += 1
+        self.assertEqual(set(counts), set(main.Shape.ORDER))
+        self.assertTrue(all(counts.values()), "a shape never came up")
+        self.assertGreater(counts[main.Shape.RECT], counts[main.Shape.KEY])
+        self.assertGreater(counts[main.Shape.RECT], counts[main.Shape.LOCK])
+
 
     def test_assembling_partial_parts_defaults_the_rest(self):
-        # A lone effect makes a Rect block with that effect and no scorer.
+        # A lone effect makes a block with that effect and no scorer; its shape
+        # is rolled (see _assemble_block).
         self.game.toolbox.items.clear()
         eff = main.Component.effect_component(main.Effect.BOUNCY)
         self.game.toolbox.add(eff)
@@ -1549,7 +1572,7 @@ class ShopTests(GameTestCase):
         self.game._assemble_block()
         blocks = [i for i in self.game.toolbox.items if i.kind == "block"]
         self.assertEqual(len(blocks), 1)
-        self.assertEqual(blocks[0].shape, main.Shape.RECT)   # default shape
+        self.assertIn(blocks[0].shape, main.Shape.ORDER)      # rolled shape
         self.assertEqual(blocks[0].effect, main.Effect.BOUNCY)
         self.assertEqual(blocks[0].scorer, main.Scorer.NONE)  # default scorer
 
@@ -1602,9 +1625,11 @@ class ShopTests(GameTestCase):
         self.assertEqual(len([i for i in self.game.toolbox.items if i.kind != "block"]), 3)
 
 
-    def test_s_key_with_nothing_assembles_plain_wall(self):
+    def test_s_key_with_nothing_assembles_a_rolled_wall(self):
         # Pressing S with no parts assigned and nothing selected builds the
-        # plain default block: a Rect wall with no effect and no scorer.
+        # default block: an effect-less, scorer-less wall whose SHAPE is rolled
+        # (user request: "when the player creates a block, that block gets a
+        # random shape from among all shapes").
         self.game.toolbox.items.clear()
         self.game.selected_toolbox_item = None
         self.game._clear_assigned_parts()
@@ -1613,7 +1638,7 @@ class ShopTests(GameTestCase):
 
         blocks = [i for i in self.game.toolbox.items if i.kind == "block"]
         self.assertEqual(len(blocks), 1)
-        self.assertEqual(blocks[0].shape, main.Shape.RECT)
+        self.assertIn(blocks[0].shape, main.Shape.ORDER)
         self.assertEqual(blocks[0].effect, main.Effect.NONE)
         self.assertEqual(blocks[0].scorer, main.Scorer.NONE)
         self.assertEqual(blocks[0].price, 0)  # free defaults are worth nothing

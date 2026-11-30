@@ -8,8 +8,10 @@ all enemies are random."
 Adventure is what the game has always been (the authored LEVELS, each with its
 own shape of board, furniture, structures and cast). Endless has no level at
 all: the squares the player unlocked are the board, unchanged from run to run,
-and every run rolls a fresh wave of random structures and random enemies onto
-it (see components.Mode / components.EndlessLevel / Game._roll_endless_plan).
+and every run rolls a fresh wave of random structures onto it (see
+components.Mode / components.EndlessLevel / Game._roll_endless_plan). An
+endless wave deals no enemies for now: its run is passed on SCORE, once every
+marble is home, rather than by clearing a cast (see Game._handle_block_contacts).
 Everything else — the trial, the score target, the three-loss defeat and the
 win at the last run — plays exactly as it does in adventure.
 """
@@ -145,7 +147,7 @@ class EndlessSaveTests(GameTestCase):
         self.assertEqual(self.game.unlocked_cells, unlocked)
         self.assertIn(next(iter(self._offsets({cell}))), self._level().cells)
 
-    # --- random structures and enemies -------------------------------------
+    # --- random structures, and no foes for now ----------------------------
 
     def test_every_run_lays_four_random_structures(self):
         structures = self.game.level_structures()
@@ -157,27 +159,39 @@ class EndlessSaveTests(GameTestCase):
                               self.game.unlocked_cells)
         self.assertEqual(len(self._structure_cells()), len(structures))
 
-    def test_every_run_lays_random_enemies(self):
-        enemies = self.game.live_enemies()
-        low, high = main.ENDLESS_ENEMY_COUNT
-        # The wave rolls between those bounds and gives up LEVEL_ENEMY_CUT of
-        # them, exactly as an authored level does (user request: "remove 1 enemy
-        # from each level for both adventure and endless"). A wave that rolls the
-        # lowest count still keeps a foe.
-        self.assertGreaterEqual(len(enemies), max(1, low - main.LEVEL_ENEMY_CUT))
-        self.assertLessEqual(len(enemies), high - main.LEVEL_ENEMY_CUT)
-        for enemy in enemies:
-            self.assertIn(enemy.enemy_type, main.EnemyType.ORDER)
-            self.assertIn((enemy.x, enemy.y), self.game.unlocked_cells)
-        # The debt is the cast the wave laid out, so killing them all clears it.
-        self.assertEqual(self.game.level_enemies_required, len(enemies))
-        self.assertEqual(self.game.enemies_owed(), len(enemies))
+    def test_an_endless_wave_lays_no_enemies(self):
+        # User request: "in endless mode, remove enemies for now and just add up
+        # the score when all marbles reach the finish." The wave rolls none, so
+        # nothing is owed a kill and the run is passed on its score.
+        self.assertEqual(self.game.live_enemies(), [])
+        self.assertEqual(self.game.current_level().enemy_spawns, ())
+        self.assertEqual(self.game.current_level().enemies, ())
+        self.assertEqual(self.game.level_enemies_required, 0)
+        self.assertEqual(self.game.enemies_owed(), 0)
+        self.assertEqual(self.game.endless_plan["enemies"], [])
+
+    def test_a_saved_wave_with_a_cast_plays_without_foes(self):
+        # A save written while waves still dealt foes still carries them in its
+        # plan; the plan read back strips the cast and keeps the structures, so
+        # an old save plays the same foe-free wave a new one does.
+        plan = dict(self.game.endless_plan)
+        plan["enemies"] = [[main.EnemyType.SLIME, 0, 0]]
+        self.game.endless_plan = plan
+        self.game._endless_level_cache = None
+
+        level = self.game.current_level()
+
+        self.assertEqual(level.enemy_spawns, ())
+        self.assertEqual(self.game.endless_plan["enemies"], [])
+        self.assertEqual(len(level.structure_spawns),
+                         len(plan["structures"]))
 
     def test_the_wave_lands_on_free_ground(self):
-        # Structures and enemies never share a square.
-        cells = set(self._structure_cells())
-        for enemy in self.game.live_enemies():
-            self.assertNotIn((enemy.x, enemy.y), cells)
+        # Structures never share a square.
+        cells = self._structure_cells()
+        self.assertEqual(len(cells), len(self.game.level_structures()))
+        for cell in cells:
+            self.assertIn(cell, self.game.unlocked_cells)
 
     def test_a_new_run_rolls_a_new_wave(self):
         first = self._plan()
@@ -185,25 +199,134 @@ class EndlessSaveTests(GameTestCase):
         self.assertNotEqual(self._plan(), first)
         self.assertEqual(self.game.level_number, self.game.run_number)
 
-    def test_a_foe_whose_square_is_taken_moves_instead_of_vanishing(self):
-        # A run is owed a kill for every foe the wave rolled, so a foe whose
-        # square the player built on steps to the nearest free square rather
-        # than being dropped (a dropped foe would make the run unwinnable).
-        self.game.ensure_board_cells()
-        enemies = self.game.live_enemies()
-        self.assertTrue(enemies)
-        cell = (enemies[0].x, enemies[0].y)
-        del self.game.grid[cell]
-        self.game.grid[cell] = main.Block(cell[0], cell[1],
-                                          scorer=main.Scorer.CHIPS_ADD)
+    # --- the run is passed on score ---------------------------------------
 
-        self.game._begin_level()          # the layout pass, as a load runs it
-        self.game.ensure_board_cells()
+    def _settle_run(self, score):
+        """Settle a run the way its LAST marble coming home does, at this score.
 
-        self.assertEqual(len(self.game.live_enemies()), len(enemies))
-        self.assertEqual(self.game.enemies_owed(), len(enemies))
-        for enemy in self.game.live_enemies():
-            self.assertIn((enemy.x, enemy.y), self.game.unlocked_cells)
+        The run's moves are its marbles (see Game._rolls_left), so the run only
+        settles once the column holds none: the last marble is spent here and
+        the run settles on the score.
+        """
+        self.game.marbles_owned = []
+        self.game.hole_marble = None
+        self.game.sync_marble_column()
+        self.game.marbles = []
+        marble = self._add_marble()
+        marble.finished = True
+        self.game.run_active = True
+        self.game.run_complete = False
+        self.game.score_chips = score
+        self.game.score_mult = 1
+        self.game.run_time = main.TIME_IDEAL
+        self.game._handle_block_contacts([])
+
+    def test_a_run_that_beats_its_target_passes(self):
+        # Exactly ON the target passes: the rule is "reaches the requirement"
+        # (score_total >= required_score), the same one _fire_target uses.
+        target = self.game.required_score
+        self._settle_run(target)
+        self.assertTrue(self.game.run_complete)
+        self.assertTrue(self.game.run_cleared)
+        self.assertEqual(self.game.run_results[-1], True)
+
+    def test_a_run_that_misses_its_target_fails(self):
+        target = self.game.required_score
+        self._settle_run(1)
+        self.assertTrue(self.game.run_complete)
+        self.assertFalse(self.game.run_cleared)
+        self.assertLess(self.game.score_total, target)
+        self.assertEqual(self.game.run_results[-1], False)
+
+    def test_the_run_ends_when_the_column_runs_out(self):
+        # The wave's marbles are its moves: with none left the run settles on
+        # the score it has, instead of continuing to another marble.
+        self.game.required_score = 1
+        self._settle_run(10_000)
+        self.assertFalse(self.game.run_active)
+        self.assertTrue(self.game.awaiting_after_run)
+
+    def test_a_roll_that_comes_home_passes_the_run_on_its_score(self):
+        # End to end through the real run: a Start block releases the marble,
+        # the Finish sends it home, and the score the settled marbles add up to
+        # is what passes the run — no foe is involved anywhere.
+        self.game.unlocked_cells = set()
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        self.game.grid[(0, 10)] = main.Block(0, 10, scorer=main.Scorer.FINISH)
+        self.game.marbles_owned = []
+        self.game.hole_marble = main.MarbleType.VANILLA
+        self.assertEqual(self.game.live_enemies(), [])
+        self.game.required_score = 1
+        self.assertTrue(self.game.start_roll())
+        marble = self.game.marbles[0]
+        marble.chips, marble.mult = 40, 2      # 80 worth, over the target of 1
+        marble.finished = True
+
+        self.game._handle_block_contacts([])
+
+        self.assertGreaterEqual(self.game.score_total, self.game.required_score)
+        self.assertTrue(self.game.run_complete)
+        self.assertTrue(self.game.run_cleared)
+
+    # --- one run, many marbles --------------------------------------------
+
+    def _roll_and_score(self, chips, mult):
+        """Roll the column's bottom marble and bring it home at this worth."""
+        self.assertTrue(self.game.start_roll())
+        marble = self.game.marbles[0]
+        marble.chips, marble.mult = chips, mult
+        marble.finished = True
+        self.game._handle_block_contacts([])
+
+    def _endless_board(self, *marbles):
+        """A wave with a Start and a Finish, and these marbles in the column."""
+        self.game.unlocked_cells = set()
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        self.game.grid[(0, 10)] = main.Block(0, 10, scorer=main.Scorer.FINISH)
+        self.game.marbles_owned = list(marbles[1:])
+        self.game.hole_marble = marbles[0]
+        self.game.required_score = 10 ** 9      # the run cannot pass early
+
+    def test_the_next_marble_can_be_released_at_the_finish(self):
+        # User request: "when the marble reaches the finish, the player should
+        # be able to press t to release a new marble." A wave owes no foes, so a
+        # roll that comes home leaves the run running and the marble above it in
+        # the bottom slot — T is ready at once.
+        self._endless_board(main.MarbleType.EIGHT_BALL, main.MarbleType.VANILLA)
+
+        self._roll_and_score(10, 1)
+
+        self.assertFalse(self.game.run_complete)
+        self.assertFalse(self.game.awaiting_after_run)
+        self.assertFalse(self.game.run_active)
+        # The spent marble's place is taken by the one above it, so the next T
+        # releases it without the player doing anything.
+        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
+        self.assertTrue(self.game.start_roll())
+        self.assertEqual(self.game.marbles[0].marble_type,
+                         main.MarbleType.VANILLA)
+
+    def test_each_marble_adds_its_score_to_the_runs(self):
+        # User request: "preserve the score of the previous marbles: if one
+        # scores 100 pts and this one scores 200, the total score should be 300."
+        self._endless_board(main.MarbleType.VANILLA, main.MarbleType.VANILLA,
+                            main.MarbleType.VANILLA)
+        # A flat exponent of 1 makes a marble worth exactly its chips x mult, so
+        # 100 and 200 are what the two rolls are worth.
+        with mock.patch.object(main.Game, "_score_factors",
+                               return_value=(1 / 3, 1 / 3, 1 / 3, 0.0)):
+            self._roll_and_score(100, 1)
+            first = self.game.score_total
+            self.assertAlmostEqual(first, 100.0)
+            self.assertEqual(self.game.score_banked, first)
+
+            self._roll_and_score(200, 1)
+
+        self.assertAlmostEqual(self.game.score_total, 300.0)
+        self.assertAlmostEqual(self.game.score_banked, 300.0)
+        # The run is not over: the third marble is still in the column.
+        self.assertFalse(self.game.run_complete)
+        self.assertEqual(self.game.column_marbles(), [main.MarbleType.VANILLA])
 
     # --- the wave is kept ------------------------------------------------
 
@@ -221,7 +344,6 @@ class EndlessSaveTests(GameTestCase):
         plan = self._plan()
         cells = set(self.game.unlocked_cells)
         structures = len(self.game.level_structures())
-        enemies = len(self.game.live_enemies())
         save_system.save_game(self.game, announce=False)
 
         fresh = main.Game()
@@ -233,8 +355,8 @@ class EndlessSaveTests(GameTestCase):
         self.assertEqual(json.dumps(fresh.endless_plan, sort_keys=True), plan)
         self.assertEqual(fresh.unlocked_cells, cells)
         self.assertEqual(len(fresh.level_structures()), structures)
-        self.assertEqual(len(fresh.live_enemies()), enemies)
-        self.assertEqual(fresh.enemies_owed(), enemies)
+        self.assertEqual(fresh.live_enemies(), [])
+        self.assertEqual(fresh.enemies_owed(), 0)
 
     def test_a_save_from_before_the_modes_reads_as_adventure(self):
         save_system.save_game(self.game, announce=False)

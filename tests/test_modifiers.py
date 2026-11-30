@@ -214,14 +214,17 @@ class NewModifierToolTests(GameTestCase):
     # --- drill --------------------------------------------------------------
 
     def test_a_drill_opens_any_door_for_free_and_packs_dirt(self):
-        drill = self._tool(main.Tool.DRILL)
+        # The drill answers every verb, so one door is all it is good for — and
+        # it is used up like every other tool, leaving its Dirt behind (see
+        # Tool.MAKES and Tool.CONSUMES).
         for value in (main.Structure.QUARRY, main.Structure.SHRINE,
                       main.Structure.VAULT, main.Structure.LIBRARY):
             with self.subTest(structure=main.Structure.name(value)):
+                drill = self._tool(main.Tool.DRILL)
                 structure = self._structure(value)
                 self._use(drill, structure, energy=0)
                 self.assertEqual(self.game.energy, 0)
-                self.assertTrue(self.game.owns_item(drill))
+                self.assertFalse(self.game.owns_item(drill))
         self.assertEqual(len(self._deck_tools(main.Tool.DIRT)), 4)
 
     def test_the_dirt_a_drill_leaves_cannot_be_used(self):
@@ -239,16 +242,17 @@ class NewModifierToolTests(GameTestCase):
         self._use(pickaxe, pit, energy=1)
 
         self.assertEqual(self.game.energy, 0)
-        self.assertTrue(self.game.owns_item(pickaxe))
+        # The pickaxe is used up by the swing; the spark it struck is in the deck.
+        self.assertFalse(self.game.owns_item(pickaxe))
         sparks = self._deck_tools(main.Tool.SPARK)
         self.assertEqual(len(sparks), 1)
         self.assertTrue(main.Modifier.has(sparks[0], main.Modifier.TEMPORARY))
 
     def test_a_spark_reveals_for_free_and_is_temporary(self):
         spark = self._tool(main.Tool.SPARK)
-        # Its own text says it burns out, so it wears no fate word — only what
-        # the run's end will do to it (see Tool.SILENT).
-        self.assertEqual(main.Keyword.line(spark), "reveal, temporary")
+        # It costs nothing, so using it spends it: the words are what is left
+        # from the run's end (see Tool.CONSUMES and Keyword.of).
+        self.assertEqual(main.Keyword.line(spark), "reveal, consume, temporary")
         library = self._structure(main.Structure.LIBRARY)
 
         self._use(spark, library, energy=0)
@@ -266,7 +270,7 @@ class NewModifierToolTests(GameTestCase):
 
     # --- vodka and forgotten ------------------------------------------------
 
-    def test_vodka_pours_three_forgotten_into_a_card_and_is_kept(self):
+    def test_vodka_pours_three_forgotten_into_a_card_and_is_used_up(self):
         vodka = self._tool(main.Tool.VODKA)
         card = main.CardItem(main.Card.JOKER, 24)
         self.game.cards.append(card)
@@ -277,8 +281,8 @@ class NewModifierToolTests(GameTestCase):
 
         self.assertEqual(main.Modifier.stacks(card, main.Modifier.FORGOTTEN),
                          main.MAGNITUDES.VODKA_FORGOTTEN)
-        # It charges 1 energy, and only a free tool is spent (see Tool.CONSUMES).
-        self.assertTrue(self.game.owns_item(vodka))
+        # The pour costs 1 energy and the bottle with it (see Tool.CONSUMES).
+        self.assertFalse(self.game.owns_item(vodka))
         self.assertEqual(self.game.energy, 0)
 
     def test_a_forgotten_card_cannot_be_drawn(self):

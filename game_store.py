@@ -86,6 +86,7 @@ from items import (
     offer_key,
     resource_point_label,
     roll_ball_pack,
+    roll_marble_pack,
 )
 from marble import Marble, _configure_marble_type
 from physics import PhysicsEngine
@@ -444,11 +445,24 @@ class StoreMixin:
     def _click_pack(self, pos):
         """Handle a click while a pack is open (see handle_events).
 
-        Clicking an option keeps it, clicking SKIP takes nothing more and
-        closes the pack (a click that is not on the panel does the same). The
-        pack is closed from here only once nothing is left to pick: a mega pack
-        stays open for its second choice.
+        Clicking an option keeps it, clicking REROLL deals its options again
+        (paid, or free with a banked reroll) and clicking REROLL (CARD) does the
+        same by spending a Reroll card the player holds (user request: "add
+        rerolls to packs for the same price as in the shop"). Clicking SKIP takes
+        nothing more and closes the pack (a click that is not on the panel does
+        the same). The pack is closed from here only once nothing is left to
+        pick: a mega pack stays open for its second choice.
         """
+        if ui.pack_reroll_rect(self).collidepoint(pos):
+            self._reroll_open_pack()
+            return
+        card_rect = ui.pack_reroll_card_rect(self)
+        if card_rect is not None and card_rect.collidepoint(pos):
+            self._reroll_open_pack_with_card()
+            return
+        if ui.pack_skip_rect(self).collidepoint(pos):
+            self._close_pack()
+            return
         index = self.pack_option_at(pos)
         if index is not None:
             if index < len(self.open_pack.options):
@@ -656,7 +670,7 @@ class StoreMixin:
     def _deal_shop_offers(self):
         """Deal the counter: SHOP_STRUCTURE_OFFERS offers, fresh ones every time.
 
-        SHOP_STRUCTURE_ITEMS loose offers (a shape, effect, scorer, block, card or
+        SHOP_STRUCTURE_ITEMS loose offers (an effect, scorer, block, card or
         action, its kind drawn by that pack type's RARITY: see
         Pack.SHELF_KINDS) and
         SHOP_STRUCTURE_PACKS item packs, in that order, which is the order the
@@ -694,7 +708,9 @@ class StoreMixin:
         A click on an offer buys it (the purchase path is the shelf's own — see
         _buy_shop_item, so prices, discounts, duplicates and refusals all behave
         exactly as they did), a click on REROLL deals ten fresh offers for the
-        cash, and a click anywhere else closes the counter.
+        cash (or a banked free reroll), a click on REROLL (CARD) does the same by
+        spending a Reroll card the player holds, and a click anywhere else closes
+        the counter.
         """
         index = self.shop_offer_at(pos)
         if index is not None:
@@ -702,6 +718,10 @@ class StoreMixin:
             return
         if ui.shop_reroll_rect(self).collidepoint(pos):
             self._reroll_shop_overlay()
+            return
+        card_rect = ui.shop_reroll_card_rect(self)
+        if card_rect is not None and card_rect.collidepoint(pos):
+            self._reroll_shop_with_card()
             return
         self.close_shop()
 
@@ -718,24 +738,139 @@ class StoreMixin:
         return bought
 
     def _reroll_shop_overlay(self):
-        """REROLL: ten fresh offers for the cash fee (or a free reroll)."""
+        """REROLL: ten fresh offers for the counter's price (or a free credit)."""
+        if not self._pay_for_reroll("the counter"):
+            return False
+        self._deal_shop_offers()
+        return True
+
+    def _reroll_shop_with_card(self):
+        """REROLL with a Reroll card: the counter refreshes for free, card spent."""
+        return self._reroll_with_card("the counter", self._deal_shop_offers)
+
+    # --- Rerolls ------------------------------------------------------------
+    # User request: "add rerolls to packs for the same price as in the shop. make
+    # the item 'reroll' also able to be used to refresh the shop and packs for
+    # free, but destroy the item." So a reroll is ONE price and ONE word wherever
+    # it happens: the counter and an open pack both deal their options fresh for
+    # Game.refresh_cost() (or a banked free reroll), and both can be refreshed
+    # for nothing by spending a REROLL CARD the player has in hand.
+    def reroll_price_label(self):
+        """The words on a reroll button: free when a reroll credit is banked."""
+        if self.free_rerolls > 0:
+            return "REROLL (FREE)"
+        return f"REROLL ${self.refresh_cost()}"
+
+    def reroll_card_item(self):
+        """The REROLL card a free refresh would spend, or None.
+
+        Only a card IN HAND counts: an action still waiting in the deck is not
+        something the player can use (see Game.hand_items), so it is never spent
+        behind their back.
+        """
+        for item in self.actions:
+            if getattr(item, "value", None) != Action.REROLL:
+                continue
+            if self.item_cell(item) is not None:
+                return item
+        return None
+
+    def can_reroll_with_card(self):
+        """True when the player holds a REROLL card they could spend on a reroll."""
+        return self.reroll_card_item() is not None
+
+    def _pay_for_reroll(self, what):
+        """Charge for rerolling ``what``: a banked free reroll first, then cash.
+
+        The one price for the counter and for packs (user request: "for the same
+        price as in the shop"), so a Fresh reroll or the Shopkeeper's free one is
+        spent the same way in either place, and the Tesseract's growth is noted
+        on the message (see _grow_tesseract). Returns True when it was paid.
+        """
         if self.free_rerolls > 0:
             self.free_rerolls -= 1
-            self._deal_shop_offers()
             self._set_shop_message(
-                f"Rerolled the counter{self._tesseract_reroll_note()}")
+                f"Rerolled {what}{self._tesseract_reroll_note()}")
             sounds.play_coin()
             return True
         cost = self.refresh_cost()
         if self.cash < cost:
-            self._set_shop_message(f"Need ${cost} to reroll the counter")
+            self._set_shop_message(f"Need ${cost} to reroll {what}")
             return False
         self.cash -= cost
-        self._deal_shop_offers()
         self._set_shop_message(
-            f"Rerolled the counter (${cost}){self._tesseract_reroll_note()}")
+            f"Rerolled {what} (${cost}){self._tesseract_reroll_note()}")
         sounds.play_coin()
         return True
+
+    def _reroll_with_card(self, what, refresh):
+        """Spend a REROLL card to reroll ``what`` for FREE, then run ``refresh``.
+
+        User request: "make the item 'reroll' also able to be used to refresh the
+        shop and packs for free, but destroy the item." The card leaves through
+        the ordinary discard door — it is spent, not saved — unless it carries
+        the REUSABLE modifier (see Game._discard_used_card), and nothing is
+        charged: no cash, no free credit.
+        """
+        card = self.reroll_card_item()
+        if card is None:
+            self._set_shop_message("You have no Reroll card to spend")
+            return False
+        note = self._tesseract_reroll_note()
+        refresh()
+        spent = self._discard_used_card(card)
+        used = "it is used up" if spent else "it stays in hand"
+        self._set_shop_message(
+            f"Rerolled {what} for free — {used}{note}")
+        sounds.play_coin()
+        return True
+
+    def _reroll_pack(self, pack):
+        """Deal a pack's options again, at its own type and size.
+
+        The pack keeps everything that identifies it — its type, its size, its
+        name and its price — and only its OPTIONS change, exactly as if it had
+        been dealt fresh (see _upgrade_pack_size, which re-deals the same way at
+        a bigger size). The picks the player has already made stand: a reroll
+        replaces what is still on the table, not what was taken from it.
+        """
+        if getattr(pack, "pack_type", None) == "ball":
+            fresh = roll_ball_pack(getattr(pack, "size", BALL_PACK_BASE_SIZE))
+            pack.options = fresh.options
+            pack.keep = fresh.keep
+        elif getattr(pack, "pack_type", None) == "marble":
+            # A marble pack re-deals its OWN tier's pool at the option count and
+            # pick count it was dealt with, so the rung of a ball pack's ladder it
+            # came from is kept (see items.roll_marble_pack).
+            fresh = roll_marble_pack(pack.rarity,
+                                     options=getattr(pack, "size", None),
+                                     keep=getattr(pack, "keep", None))
+            pack.options = fresh.options
+            pack.keep = fresh.keep
+            pack.size = fresh.size
+        else:
+            dealt = self.shop._roll_pack(pack.pack_type,
+                                         getattr(pack, "size", Pack.NORMAL))
+            pack.options = dealt.options
+        return pack
+
+    def _reroll_open_pack(self):
+        """The open pack's REROLL button: fresh options for the counter's price."""
+        pack = self.open_pack
+        if pack is None:
+            return False
+        if not self._pay_for_reroll(f"the {pack.name}"):
+            return False
+        self._reroll_pack(pack)
+        return True
+
+    def _reroll_open_pack_with_card(self):
+        """REROLL with a Reroll card: the open pack refreshes for free."""
+        pack = self.open_pack
+        if pack is None:
+            return False
+        return self._reroll_with_card(f"the {pack.name}",
+                                      lambda: self._reroll_pack(pack))
 
     def close_shop(self):
         """Close the counter, leaving its offers (they die with the structure)."""
@@ -820,15 +955,31 @@ class StoreMixin:
             return True, f"Kept {option.name} — select it and press S to open it"
         if kind == "marble":
             # The marbles themselves: they join the run's supply (see
-            # Game.marbles_owned), not the inventory, and are DROPPED into the
-            # top bar's box (see Game.sync_marble_box). One ROLL burns one marble
+            # Game.marbles_owned), not the inventory, and stand in the top bar's
+            # COLUMN (see Game.sync_marble_column). One ROLL burns one marble
             # (see Game._spend_roll_marble), so the copies a pack deals are the
             # rolls it is worth. This is the only place the tray GROWS.
+            #
+            # The column holds MARBLE_COLUMN_CAPACITY marbles (user request: "the
+            # column should be 15 marbles high, which is its capacity") and the
+            # extra is WITHHELD, so a pick that cannot fit is refused outright
+            # (the pack keeps the choice) and one that half fits keeps only what
+            # fits — the overlay warns how many would be lost before the pick is
+            # made (see ui.draw_pack_overlay).
             copies = max(1, int(option.amount))
-            self.marbles_owned.extend([option.value] * copies)
-            self.sync_marble_box()
-            return True, (f"Kept {copies}× {option.name} — drag one into the "
-                          f"hole to roll it")
+            free = self.marble_column_free()
+            if free <= 0:
+                return False, ("The marble column is full — 15 marbles is all "
+                               "it holds")
+            taken = min(copies, free)
+            self.marbles_owned.extend([option.value] * taken)
+            self.sync_marble_column()
+            lost = copies - taken
+            if lost:
+                return True, (f"Kept {taken} of {copies}× {option.name} — the "
+                              f"column is full ({lost} lost)")
+            return True, (f"Kept {taken}× {option.name} at the bottom of the "
+                          f"column — press T to roll it")
         # A component part (shape, effect or scorer): into the inventory.
         self.toolbox.add(option)
         self._record_component_purchases(option)
@@ -897,11 +1048,11 @@ class StoreMixin:
     def _discover_tray_marbles(self):
         """Discover the marble types the player is holding; pop up the new ones.
 
-        The tray is what the player OWNS, and the marble sitting in the hole has
-        left the tray for this roll, so both are the player's marbles. Every way
-        a marble arrives -- a marble pack, the Marble Bag, a loaded save -- ends
-        in sync_marble_box (see game_runs), which calls this, so holding one is
-        the single door that reveals a marble in the codex.
+        The tray is what the player OWNS, and the marble at the bottom of the
+        column has left the tray for this roll, so both are the player's marbles.
+        Every way a marble arrives -- a marble pack, the Marble Bag, a loaded
+        save -- ends in sync_marble_column (see game_runs), which calls this, so
+        holding one is the single door that reveals a marble in the codex.
         """
         for value in list(self.marbles_owned) + [self.hole_marble]:
             if value is None or not collection.discover_marble(value):

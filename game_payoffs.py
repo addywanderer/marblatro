@@ -46,6 +46,7 @@ from components import (
     Scorer,
     Shape,
     Trial,
+    _plural,
     block_price_for,
     card_description,
     card_price_for,
@@ -762,7 +763,47 @@ class PayoffsMixin:
                 self._spawn_block_particle(
                     block, self._particle_amount_text(amount), RED)
             return True
+        if block.scorer == Scorer.WHISTLE:
+            # Whistle: the collision hands each ORTHOGONALLY adjacent block an
+            # extra trigger to SPEND (up/down/left/right; diagonals and its own
+            # cell do not count, exactly like Cluster's neighbours). The extra
+            # triggers belong to THIS run, so the block's own limit — what the
+            # next run refills to — is left alone: a whistle can be parked next
+            # to the same blocks every run, and a limit raised here would grow
+            # without bound (a permanent upgrade is what Deja Vu and the paid
+            # trigger upgrade are for). Roles and a bare block are skipped:
+            # neither has a payoff to trigger again.
+            gained = max(1, round(block.scorer_amount))
+            given = self._whistle_neighbours(block)
+            for other in given:
+                other.triggers_left += gained
+            if given:
+                self._spawn_block_particle(
+                    block, f"+{gained} trigger{_plural(gained)}", ORANGE)
+            return True
         return False
+
+    def _whistle_neighbours(self, block):
+        """The orthogonally adjacent blocks a Whistle trigger hands triggers to.
+
+        Only BLOCKS with a payoff of their own are neighbours: a component lying
+        on a square is part of the workbench (see Game.ensure_board_cells), and a
+        run role or a bare block has nothing to trigger, so an extra trigger on
+        one would be silently wasted (the same refusal Deja Vu makes). An ENEMY
+        is never a neighbour either: an enemy scorer pays the player nothing.
+        """
+        neighbours = {(near.x, near.y): near for near in self.board_blocks()}
+        given = []
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            other = neighbours.get((block.x + dx, block.y + dy))
+            if other is None or other is block:
+                continue
+            if other.scorer in (Scorer.NONE, Scorer.START, Scorer.FINISH):
+                continue
+            if Scorer.is_enemy(other.scorer):
+                continue
+            given.append(other)
+        return given
 
     def _mime_draw_block(self, block):
         """Mime: a block the marble hits draws a block out of the deck.

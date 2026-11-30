@@ -1,6 +1,7 @@
 """The DECK: every item the player owns, and the hand drawn from it.
 
-The board shows a HAND of DECK_DRAW_SIZE items drawn from the deck (user
+The board shows a HAND of the player's hand size (`Game.hand_size`, HAND_SIZE at
+the start) drawn from the deck (user
 request: "create a deck ... when a new run begins, draw 4 random cards from the
 deck onto the board, along with the shop's offers"), so what the player owns is
 split in two: the items lying on board squares, and the deck behind them. These
@@ -32,7 +33,7 @@ class DeckTests(GameTestCase):
 
     def test_a_new_game_draws_a_full_hand(self):
         # User request: "make sure the player always draws 4 items, besides the
-        # start and finish" (six a run now — see DECK_DRAW_SIZE). A brand-new
+        # start and finish" (six a run now — see HAND_SIZE). A brand-new
         # game used to keep the four tools on the squares they were built on,
         # which left the deck empty and dealt a hand of nothing: the tools go
         # into the deck first now, and the opening hand is a real draw. A new
@@ -42,7 +43,7 @@ class DeckTests(GameTestCase):
         drawn = self.game.drawn_items()
         playable = [item for item in self.game.owned_items()
                     if not self.game._stays_out_of_the_deck(item)]
-        self.assertEqual(len(drawn), min(main.DECK_DRAW_SIZE, len(playable)))
+        self.assertEqual(len(drawn), min(main.HAND_SIZE, len(playable)))
         self.assertEqual(len([item for item in drawn
                               if self.game.item_cell(item) is not None]),
                          len(drawn))
@@ -57,7 +58,7 @@ class DeckTests(GameTestCase):
 
     def test_every_run_opens_with_a_full_hand(self):
         # The end-of-run cycle hands everything back and deals a fresh hand of
-        # DECK_DRAW_SIZE: what the player owns is split into exactly that many
+        # HAND_SIZE: what the player owns is split into exactly that many
         # items on the board and the rest waiting in the deck.
         self._own(12)
         playable = [item for item in self.game.owned_items()
@@ -65,9 +66,9 @@ class DeckTests(GameTestCase):
 
         self.game._cycle_deck()
 
-        self.assertEqual(len(self.game.drawn_items()), main.DECK_DRAW_SIZE)
+        self.assertEqual(len(self.game.drawn_items()), main.HAND_SIZE)
         self.assertEqual(len(self.game.deck_items()),
-                         len(playable) - main.DECK_DRAW_SIZE)
+                         len(playable) - main.HAND_SIZE)
 
     def test_a_new_game_has_the_two_role_blocks_on_the_board_and_an_empty_deck(self):
         # The Start and Finish blocks are what a run is built around, so they are
@@ -129,10 +130,11 @@ class DeckTests(GameTestCase):
         self.assertEqual(len(stuck), 2)   # the 2 role blocks
         self.assertEqual(len(self.game.deck_items()), 10)   # 6 owned + 4 tools
 
-    def test_the_end_of_a_run_returns_everything_and_draws_four(self):
-        # "When the run ends, all items owned by the player (except the start and
-        # finish) are returned to the deck and 4 new random items are drawn." The
-        # four TOOLS go back in too, and the draw may deal one of them.
+    def test_the_end_of_a_run_puts_the_hand_away_and_draws_a_full_hand(self):
+        # "After all marbles reach the finish, discard all items that are not
+        # blocks and draw new items equal to the player's hand size." The four
+        # TOOLS are non-blocks, so they go back in too, and the draw may deal one
+        # of them again.
         items = self._own(8)
         self.game.cash = 100000
         owned = len(self.game.owned_items())
@@ -142,13 +144,13 @@ class DeckTests(GameTestCase):
         self.assertEqual(len(self.game.owned_items()), owned)   # nothing lost
         hand = self.game.hand_items()
         # + the two role blocks, which never leave the board.
-        self.assertEqual(len(hand), main.DECK_DRAW_SIZE + 2)
+        self.assertEqual(len(hand), main.HAND_SIZE + 2)
         roles = [item for item in hand
                  if getattr(item, "scorer", None) in (main.Scorer.START,
                                                       main.Scorer.FINISH)]
         self.assertEqual(len(roles), 2)
         drawn = [item for item in hand if item not in roles]
-        self.assertEqual(len(drawn), main.DECK_DRAW_SIZE)
+        self.assertEqual(len(drawn), main.HAND_SIZE)
         self.assertEqual(sorted(self.game.drawn_items(), key=id),
                          sorted(drawn, key=id))
         # Every drawn item had a board square dealt to it, and the rest waited.
@@ -157,14 +159,17 @@ class DeckTests(GameTestCase):
                                          if getattr(i, "kind", None) == "tool"])
             self.assertIsNotNone(self.game.item_cell(item))
         self.assertEqual(len(self.game.deck_items()),
-                         owned - 2 - main.DECK_DRAW_SIZE)
+                         owned - 2 - main.HAND_SIZE)
         # No two items share a square.
         cells = [self.game.item_cell(item) for item in hand]
         self.assertEqual(len(cells), len(set(cells)))
 
-    def test_a_placed_block_comes_off_the_board_when_the_run_is_continued(self):
-        # "Everything comes off — placed blocks too — so each run is rebuilt from
-        # the 4 drawn items" (user request), except the Start block the run needs.
+    def test_a_placed_block_stays_on_the_board_when_the_run_is_continued(self):
+        # User request: "after all marbles reach the finish, discard all items
+        # that are not blocks and draw new items equal to the player's hand
+        # size, which starts at 6". The build is not part of the hand, so a wall
+        # the player put down stays exactly where they put it — and so does the
+        # Start block — while only the hand's non-blocks are put away.
         self.game.cash = 100000
         self._own(4)
         start = self._start_block_item()
@@ -175,16 +180,59 @@ class DeckTests(GameTestCase):
         self.game.toolbox.add(wall)
         self.game._equip_block(wall)
         self.game._place_block_at(5, 5)
-        self.assertIn((3, 3), self.game.grid)
-        self.assertIn((5, 5), self.game.grid)
+        placed_wall = self.game.grid[(5, 5)]
 
         self.game._cycle_deck()
 
-        self.assertEqual([cell for cell, block in self.game.grid.items()
-                          if getattr(block, "scorer", None) == main.Scorer.START],
-                         [(3, 3)])
-        self.assertEqual(len(self.game.grid), 1)        # the wall came off
-        self.assertIn(wall, self.game.deck_items() + self.game.hand_items())
+        # Both blocks are still standing on the squares they were built on.
+        self.assertEqual(self.game.grid[(3, 3)].scorer, main.Scorer.START)
+        self.assertIs(self.game.grid[(5, 5)], placed_wall)
+        # The block's ITEM still stands for that block: it is not in the deck and
+        # it is not a second copy in the hand.
+        self.assertEqual(self.game.item_cell(wall), (5, 5))
+        self.assertNotIn(wall, self.game.deck_items())
+        self.assertNotIn(wall, self.game.drawn_items())
+
+    def test_the_run_end_discards_the_hands_non_blocks_into_the_deck(self):
+        # The other half of the same request: the cards, actions, tools and parts
+        # the hand was holding are put away — back into the DECK, where the next
+        # draw can deal them again, not destroyed.
+        hand_card = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
+        self.game._adopt_card(hand_card)
+        hand_tool = main.ToolItem(main.Tool.SHOVEL, 0)
+        self.game.toolbox.add(hand_tool)
+        parts = self._own(2)
+        self.game.ensure_board_cells()
+        self.game._equip_block(self._start_block_item())
+        self.game._place_block_at(3, 3)
+
+        moved = self.game._return_hand_cards_to_deck()
+
+        for item in (hand_card, hand_tool) + tuple(parts):
+            with self.subTest(item=self.game._item_name(item)):
+                self.assertTrue(self.game.owns_item(item))          # not destroyed
+                self.assertIsNone(self.game.item_cell(item))        # back in the deck
+                self.assertIn(item, self.game.deck_items())
+                self.assertIn(item, moved)
+        # The block standing on the board is not part of the hand: it is not
+        # moved, and neither is its item.
+        block = self.game.grid[(3, 3)]
+        self.assertNotIn(block.source_item, moved)
+        self.assertEqual(self.game.item_cell(block.source_item), (3, 3))
+
+    def test_the_run_end_draws_the_players_hand_size(self):
+        # "draw new items equal to the player's hand size, which starts at 6":
+        # the draw is the hand size, and the hand size is a number the game reads
+        # (HAND_SIZE, widened by Foresight and the Dealer card).
+        self._own(12)
+        self.assertEqual(self.game.hand_size, main.HAND_SIZE)
+
+        self.game._cycle_deck()
+
+        self.assertEqual(len(self.game.drawn_items()), self.game.hand_size)
+        self.game.foresight_draws = 2
+        self.game._cycle_deck()
+        self.assertEqual(len(self.game.drawn_items()), main.HAND_SIZE + 2)
 
     def test_a_run_that_is_retried_keeps_its_hand(self):
         # A retry undoes the run, so the board it re-runs is the one the player
@@ -260,7 +308,7 @@ class DeckTests(GameTestCase):
         for run in range(3):
             self.game._cycle_deck()
             drawn = self.game.drawn_items()
-            self.assertEqual(len(drawn), main.DECK_DRAW_SIZE, run)
+            self.assertEqual(len(drawn), main.HAND_SIZE, run)
             # Everything else on the board is an item that never leaves it.
             for item in self.game.hand_items():
                 if item not in drawn:
@@ -270,14 +318,14 @@ class DeckTests(GameTestCase):
                 len(drawn) + len(self.game.deck_items()),
                 len([item for item in self.game.owned_items()
                      if not self.game._stays_out_of_the_deck(item)]))
-        self.assertIn(f"{main.DECK_DRAW_SIZE} drawn",
+        self.assertIn(f"{main.HAND_SIZE} drawn",
                       main.ui.deck_button_label(self.game))
 
     def test_a_new_game_draws_all_four_of_its_starting_items(self):
         # The four TOOLS are items like any other (user request: "shovel,
         # flashlight, screwdriver, hammer all count as items, meaning they are
         # part of the condition that only 4 items can be drawn"), so a brand-new
-        # game deals them through the same DECK_DRAW_SIZE draw a run uses — all
+        # game deals them through the same HAND_SIZE draw a run uses — all
         # four, because four is all it owns (the draw is six a run now).
         save_system.start_new_game_in_slot(self.game, 1)
 
@@ -301,7 +349,7 @@ class DeckTests(GameTestCase):
         self._own(8)
         for _ in range(12):
             self.game._cycle_deck()
-            self.assertLessEqual(len(self.game.drawn_items()), main.DECK_DRAW_SIZE)
+            self.assertLessEqual(len(self.game.drawn_items()), main.HAND_SIZE)
             self.assertEqual(
                 len(self.game.deck_items()),
                 len(self.game.owned_items()) - 2 - len(self.game.drawn_items()))

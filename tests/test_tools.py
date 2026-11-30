@@ -3,19 +3,19 @@
 User request: "add all 6 tools." They are the six the design conversation picked,
 one per gap in the catalogue (see components.Tool):
 
-    Glowstick      -- reveal, 0 energy, consumed: the free one-shot
-    Pry Bar        -- dig + break, 2 energy, never spent: the two-verb tool
+    Glowstick      -- reveal, 0 energy: the free one-shot
+    Pry Bar        -- dig + break, 2 energy: the two-verb tool
     Chisel         -- fix, 1 energy, AMOUNT = pack sizes up the reward
     Gilding Cloth  -- fix + reveal, 2 energy, AMOUNT = quality tiers up
     Wrecking Bar   -- break, 1 energy, takes the neighbours with it
-    Multi-Tool     -- every verb, 1 energy: answers any door, once
+    Multi-Tool     -- every verb, 1 energy: answers every door there is
 
-A tool that charges energy is never spent (user request: "remove the 'consume'
-keyword from all tools with energy cost that is not equal to 0"), so the
-glowstick is the only one of these six that is used up.
+Every tool is used up by its opening (user request: "items that are not reusable
+should be discarded after use"), so what separates them is the energy they cost
+and what they do to the reward — not whether they survive.
 
 These tests pin the table rows down and then play each tool: what it opens, what
-it spends, whether it survives, and what it does to the reward.
+it spends, and what it does to the reward.
 """
 
 import random
@@ -50,11 +50,11 @@ class ToolTableTests(GameTestCase):
         tool = main.Tool
         expected = {
             tool.GLOWSTICK: (0, (main.Verb.REVEAL,), True),
-            tool.PRY_BAR: (2, (main.Verb.DIG, main.Verb.BREAK), False),
-            tool.CHISEL: (1, (main.Verb.FIX,), False),
-            tool.GILDING_CLOTH: (2, (main.Verb.FIX, main.Verb.REVEAL), False),
-            tool.WRECKING_BAR: (1, (main.Verb.BREAK,), False),
-            tool.MULTI_TOOL: (1, tuple(main.Verb.ORDER), False),
+            tool.PRY_BAR: (2, (main.Verb.DIG, main.Verb.BREAK), True),
+            tool.CHISEL: (1, (main.Verb.FIX,), True),
+            tool.GILDING_CLOTH: (2, (main.Verb.FIX, main.Verb.REVEAL), True),
+            tool.WRECKING_BAR: (1, (main.Verb.BREAK,), True),
+            tool.MULTI_TOOL: (1, tuple(main.Verb.ORDER), True),
         }
         for value, (energy, verbs, consumes) in expected.items():
             with self.subTest(tool=tool.name(value)):
@@ -62,22 +62,19 @@ class ToolTableTests(GameTestCase):
                 self.assertEqual(tool.verbs(value), verbs)
                 self.assertEqual(tool.consumes(value), consumes)
 
-    def test_only_a_free_tool_is_spent(self):
-        # User request: "remove the 'consume' keyword from all tools with energy
-        # cost that is not equal to 0" — so paying for a tool is what keeps it.
+    def test_every_tool_is_spent_by_its_use(self):
+        # User request: "items that are not reusable should be discarded after
+        # use. this is what the 'reusable' keyword does": the energy a tool
+        # charges buys the opening, never a second one.
         for value in main.Tool.ORDER:
             with self.subTest(tool=main.Tool.name(value)):
-                if main.Tool.consumes(value):
-                    self.assertEqual(main.Tool.energy(value), 0)
-        self.assertEqual(
-            [value for value in main.Tool.ORDER if main.Tool.consumes(value)],
-            [main.Tool.BRICK, main.Tool.GLOWSTICK, main.Tool.SPARK])
-        for value in (main.Tool.MATCH, main.Tool.CHISEL,
-                      main.Tool.GILDING_CLOTH, main.Tool.WRECKING_BAR,
-                      main.Tool.VODKA):
-            with self.subTest(tool=main.Tool.name(value)):
-                self.assertGreater(main.Tool.energy(value), 0)
-                self.assertFalse(main.Tool.consumes(value))
+                self.assertTrue(main.Tool.consumes(value))
+                self.assertFalse(
+                    main.Keyword.survives(main.ToolItem(value)))
+        # ...and the one thing that keeps a tool is the keyword itself.
+        reusable = main.ToolItem(main.Tool.SHOVEL)
+        main.Modifier.add(reusable, main.Modifier.REUSABLE, 1)
+        self.assertTrue(main.Keyword.survives(reusable))
 
     def test_the_two_amount_tools_carry_their_number(self):
         tool = main.Tool
@@ -209,20 +206,23 @@ class NewToolPlayTests(GameTestCase):
 
     # --- Pry bar ------------------------------------------------------------
 
-    def test_a_pry_bar_digs_and_breaks_and_is_never_spent(self):
-        pry_bar = self._tool(main.Tool.PRY_BAR)
+    def test_a_pry_bar_digs_and_breaks_and_is_used_up(self):
+        # The two-verb tool, at two energy a use: it digs a pit and then is gone,
+        # so the mirror needs a second one.
         pit = self._structure(main.Structure.PIT, self._free_cell())
         mirror = self._structure(main.Structure.MIRROR, self._free_cell())
+        pry_bar = self._tool(main.Tool.PRY_BAR)
 
         self._use(pry_bar, pit, energy=2)
         self.assertEqual(self.game.energy, 0)
-        self.assertTrue(self.game.owns_item(pry_bar))
+        self.assertFalse(self.game.owns_item(pry_bar))
 
+        second = self._tool(main.Tool.PRY_BAR)
         self.game.energy = 2
-        self._use(pry_bar, mirror)
+        self._use(second, mirror)
 
         self.assertEqual(len(self._rewards("action")), 1)      # Strength
-        self.assertTrue(self.game.owns_item(pry_bar))
+        self.assertFalse(self.game.owns_item(second))
 
     def test_a_pry_bar_is_refused_without_its_two_energy(self):
         pry_bar = self._tool(main.Tool.PRY_BAR)
@@ -238,15 +238,16 @@ class NewToolPlayTests(GameTestCase):
 
     def test_a_multi_tool_opens_any_door_for_one_energy(self):
         # User request: "make multitool cost 1 energy." What it charges for is
-        # the one opening it does a run, not the breadth it picks it from.
-        multi_tool = self._tool(main.Tool.MULTI_TOOL)
+        # the breadth it picks its ONE opening from: it answers every door, and
+        # is used up like any other tool.
         for value in (main.Structure.QUARRY, main.Structure.SHRINE,
                       main.Structure.VAULT, main.Structure.LIBRARY):
             with self.subTest(structure=main.Structure.name(value)):
+                multi_tool = self._tool(main.Tool.MULTI_TOOL)
                 structure = self._structure(value, self._free_cell())
                 self._use(multi_tool, structure, energy=main.MAX_ENERGY)
                 self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
-                self.assertTrue(self.game.owns_item(multi_tool))
+                self.assertFalse(self.game.owns_item(multi_tool))
                 self.assertNotIn(structure, self._structures())
 
     def test_a_multi_tool_needs_one_energy(self):
@@ -323,8 +324,8 @@ class NewToolPlayTests(GameTestCase):
             self.assertTrue(self.game.owns_item(copy))
             self.assertIsNotNone(self._item_cell(copy))    # both laid out
         self.assertIn("2x Recognition", self.game.shop_message)
-        # The copies are what the STEP buys: the tool is not spent for them.
-        self.assertTrue(self.game.owns_item(chisel))
+        # The copies are the STEP's, and the chisel is used up by the swing.
+        self.assertFalse(self.game.owns_item(chisel))
         self.assertEqual(self.game.energy, 0)
         self.assertNotIn(mirror, self._structures())
 
@@ -349,14 +350,14 @@ class NewToolPlayTests(GameTestCase):
 
         self.assertEqual(len(rewards), 1)
 
-    def test_a_chisel_opens_a_fix_structure_and_is_never_used_up(self):
+    def test_a_chisel_opens_a_fix_structure_and_is_used_up(self):
         chisel = self._tool(main.Tool.CHISEL)
         shrine = self._structure(main.Structure.SHRINE, self._free_cell())
 
         self._use(chisel, shrine, energy=1)
 
         self.assertEqual(self.game.energy, 0)
-        self.assertTrue(self.game.owns_item(chisel))
+        self.assertFalse(self.game.owns_item(chisel))
         packs = self._rewards("pack")
         self.assertEqual(len(packs), 1)
         self.assertGreaterEqual(packs[0].size, main.Pack.BIG)
@@ -373,7 +374,7 @@ class NewToolPlayTests(GameTestCase):
                    if item.value == main.Action.CLEANSING]
         self.assertEqual(len(actions), 1)
         self.assertEqual(main.Quality.of(actions[0]), main.Quality.GOLDEN)
-        self.assertTrue(self.game.owns_item(cloth))
+        self.assertFalse(self.game.owns_item(cloth))
 
     def test_a_gilding_cloth_tiers_up_every_option_of_a_pack(self):
         cloth = self._tool(main.Tool.GILDING_CLOTH)
@@ -402,7 +403,7 @@ class NewToolPlayTests(GameTestCase):
         self.assertNotIn(depot, self._structures())      # opened with it
         self.assertIn(library, self._structures())       # a reveal-only door
         self.assertEqual(len(self._rewards("pack")), 2)
-        self.assertTrue(self.game.owns_item(bar))
+        self.assertFalse(self.game.owns_item(bar))
 
     def test_a_wrecking_bar_leaves_a_lone_structure_alone(self):
         bar = self._tool(main.Tool.WRECKING_BAR)

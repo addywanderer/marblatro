@@ -39,10 +39,8 @@ from components import (
     Card,
     Component,
     Difficulty,
-    ENDLESS_ENEMY_COUNT,
     Effect,
     EndlessLevel,
-    EnemyType,
     MarbleType,
     Mode,
     Pack,
@@ -100,7 +98,7 @@ from components import (
     split_enemy_health,
 )
 from items import StructureItem
-from marble import Marble, MarbleBox, _configure_marble_type
+from marble import Marble, MarbleColumn, _configure_marble_type
 from physics import PhysicsEngine
 from shop import Shop
 from toolbox import Toolbox
@@ -111,11 +109,11 @@ from toolbox import Toolbox
 # and `armed_quick` is copied shallowly — it holds the player's own card ITEMS,
 # whose identity must survive a reset.
 #
-# The MARBLES are deliberately NOT here: the tray, the hole and what a run has
+# The MARBLES are deliberately NOT here: the tray, the front slot and what a run has
 # spent are kept in one place, by Game.start_roll / _spend_roll_marble, and a
 # reset hands the roll's marble back through that same place (see
 # Game.reset_roll). A snapshot that also carried them made the bookkeeping
-# count the same marble twice — the hole got it back AND the spent list kept it
+# count the same marble twice — the front slot got it back AND the spent list kept it
 # — which is what let a retry mint marbles.
 ROLL_STATE_FIELDS = (
     "cash", "run_cash_gained", "score_total", "score_banked", "run_time",
@@ -186,6 +184,10 @@ class RunsMixin:
         self.run_started = False
         self._roll_undo = None
         self._roll_undo_done = False
+        # A run laid out from the top has nothing in the player's hand: a drag
+        # that was under way is over (see Game.begin_marble_drag).
+        self.marble_drag_slot = None
+        self.marble_drag_from = None
         # The marbles this run rolls are spent for good once it counts, and come
         # back if it is thrown away (see _retry_run).
         self.roll_marbles_spent = []
@@ -454,11 +456,11 @@ class RunsMixin:
 
         User request: "players can drag marbles into a hole, then press t to start
         the 'roll' with the marble that is in the hole. once the roll ends, the
-        marble is consumed." The marble leaves the tray/hole here and is listed
-        in ``roll_marbles_spent`` for the rest of the run, which is the one record
-        of what the run has burned: a RETRY hands the list back (a run that was
-        undone never happened) and R takes this roll's marble out of it again (see
-        Game.reset_roll). Nothing else may add to or clear the list.
+        marble is consumed." The marble leaves the column's front slot here and
+        is listed in ``roll_marbles_spent`` for the rest of the run, which is the
+        one record of what the run has burned: a RETRY hands the list back (a run
+        that was undone never happened) and R takes this roll's marble out of it
+        again (see Game.reset_roll). Nothing else may add to or clear the list.
 
         ``marble`` is None when the run is begun by something other than T (a
         retry, E, a test): it then rolls the save's own marble type and
@@ -470,7 +472,7 @@ class RunsMixin:
             self.roll_marbles_spent.append(marble)
 
     def start_roll(self):
-        """T: launch the marble loaded in the hole.
+        """T: launch the marble at the FRONT of the column.
 
         User request: "players can drag marbles into a hole, then press t to
         start the 'roll' with the marble that is in the hole." The RUN begins on
@@ -482,10 +484,11 @@ class RunsMixin:
 
         This is the ONLY door a marble leaves the tray by, and a roll that cannot
         start hands its marble straight back: the count the player sees is the
-        count they have. It rolls the marble the player DRAGGED into the hole and
-        nothing else — there is no auto-load, so a roll begins only when they
-        carried one there (user request: "Make the player actually need to select
-        and drag a marble into the hole for the roll to start").
+        count they have. The marble is the column's front one, already loaded
+        for the player (user request: "the bottom one is used for the run and the
+        other marbles drop to fill its space") — nothing has to be carried
+        anywhere, and the marble behind it slides up as soon as the roll
+        spends it (see sync_marble_column).
         """
         if self.game_over or self.awaiting_after_run or self.run_complete:
             return False
@@ -494,10 +497,15 @@ class RunsMixin:
             return False
         if self.hole_marble is None:
             self._set_shop_message(
-                "Drag a marble from the box into the hole first — then T rolls it")
+                "The marble column is empty — there is nothing left to roll")
             return False
         marble = self.hole_marble
         self.hole_marble = None
+        # The roll takes the queue: a marble still held from a drag stays where
+        # the drag put it (a reorder only ever permutes), but it is not held any
+        # more, and the mouse's release has nothing left to commit.
+        self.marble_drag_slot = None
+        self.marble_drag_from = None
         first_roll = not self.run_started or bool(self.marbles)
         if first_roll:
             # The run's own setup: it lays the level out, rolls the trial and
@@ -508,7 +516,7 @@ class RunsMixin:
                 return False
         else:
             # A later roll of a run already under way: no layout, no trial, no
-            # counter rollback — just another marble from the hole.
+            # counter rollback — just another marble from the front slot.
             starts = [block for block in self.board_blocks()
                       if block.scorer == Scorer.START]
             if not starts:
@@ -537,10 +545,10 @@ class RunsMixin:
         """Whether the player has a marble left to roll (see Game._end_roll).
 
         A run's moves are its marbles: one loop of the board burns one, and the
-        hole is filled by hand (see Game.begin_marble_drag), so a run with an
-        empty box and an empty hole has nothing left to clear its level's
-        enemies with (user request: "until the level is cleared or you run out of
-        marbles").
+        column loads the next into the spent one's place by itself (see
+        sync_marble_column), so a run with an empty column has nothing left to
+        clear its level's enemies with (user request: "until the level is cleared
+        or you run out of marbles").
         """
         return bool(self.marbles_owned) or self.hole_marble is not None
 
@@ -549,9 +557,14 @@ class RunsMixin:
 
         User request: "once the roll ends, the marble is consumed." The run is
         NOT over — its enemies keep the damage this roll did, its score is
-        banked, and the player can load another marble and press T (or give up
-        with Y). The level is cleared by the roll that finishes its last enemy,
-        and that is the roll that ends the run (see _handle_block_contacts).
+        banked, and the player can press T again (or give up with Y). The level
+        is cleared by the roll that finishes its last enemy, and that is the roll
+        that ends the run (see _handle_block_contacts).
+
+        The marble the roll spent leaves the column's front slot empty, and the
+        marbles behind it SLIDE up into that space on the next frame (user request:
+        "the other marbles drop to fill its space" — see sync_marble_column), so
+        T is ready for the next roll without the player doing anything.
         """
         # The roll's own payoff joins the run's: each roll scores on its own
         # (its marble starts at the run's base pair again), so the run's total is
@@ -561,17 +574,15 @@ class RunsMixin:
         self.run_active = False
         self.roll_marble = None
         self.armed_quick.clear()
-        # Nothing is loaded for the next roll: the player drags the next marble
-        # into the hole themselves (user request: "Make the player actually need
-        # to select and drag a marble into the hole for the roll to start").
-        if not self.marbles_owned:
+        self.sync_marble_column()
+        if self.hole_marble is None:
             self._set_shop_message(
                 "The roll is over and the marble is spent — out of marbles. "
                 "Press Y to give up on this level")
         else:
             self._set_shop_message(
-                "The roll is over — drag another marble in and press T, or Y to "
-                "give up on this level")
+                "The roll is over — the next marble slid into place. Press T "
+                "to roll it, or Y to give up on this level")
 
     def reset_roll(self):
         """R: put the board back to how it was when the last roll started.
@@ -579,8 +590,9 @@ class RunsMixin:
         User request: "make it so that pressing r resets the roll, and pressing e
         resets the run." So R is a do-over of the ROLL in flight (or of the one
         that just ended), never of the run: the damage it did is undone, its
-        marble is handed back to the HOLE (user request: "when either the run or
-        roll is reset, keep the marble that was used for that roll in the hole"),
+        marble is handed back to the FRONT SLOT (user request: "when either the
+        run or roll is reset, keep the marble that was used for that roll in the
+        hole"),
         and the trial, the level's other rolls and the player's build all stay
         exactly as they are. The board goes back whole, the FOES included: a
         drifter returns up its lane and a Coward back to the spot it fled from,
@@ -594,8 +606,8 @@ class RunsMixin:
 
         This is the one place the marbles a reset hands back are accounted for:
         the roll's marble comes out of `roll_marbles_spent` and back into the
-        hole, and whatever was waiting in the hole (the next marble _end_roll
-        loaded) goes back to the tray. The snapshot does not carry the marbles at
+        front slot, and whatever was standing there (the marble the column had
+        already queued behind it) goes back to the tray. The snapshot does not carry the marbles at
         all, so nothing here can be counted twice — and a roll that has already
         been reset is not reset again, so holding R cannot mint marbles either.
         """
@@ -603,7 +615,7 @@ class RunsMixin:
         if snapshot is None:
             # Nothing has been rolled since the board was last laid out, so
             # there is no roll to put back: the run, the build phase and the
-            # marble loaded in the hole are all left exactly as they are.
+            # marble in the front slot are all left exactly as they are.
             self._set_shop_message(
                 "Nothing to reset — no roll has started yet (E resets the run)")
             return False
@@ -615,21 +627,22 @@ class RunsMixin:
         rolled = snapshot.get("roll_marble")
         waiting = self.hole_marble
         self._restore_roll(snapshot)
-        # The marble the roll used was never spent, and the one that was waiting
-        # in the hole was never needed: both go back where the player can see
-        # them, the roll's own into the hole so the same roll can be played
-        # again.
+        # The marble the roll used was never spent, and the one that had already
+        # slid into the front slot was never needed: both go back where the
+        # player can see them, the roll's own onto the front slot so the same
+        # roll can be played again, and the one that was waiting to the FRONT of
+        # the tray, where it stood.
         if waiting is not None:
-            self.marbles_owned.append(waiting)
+            self.marbles_owned.insert(0, waiting)
         self.hole_marble = rolled
         if rolled is not None and rolled in self.roll_marbles_spent:
             self.roll_marbles_spent.remove(rolled)
         self._roll_undo_done = True
         self.run_started = True
-        self.sync_marble_box()
+        self.sync_marble_column()
         self._set_shop_message(
-            "Roll reset — the marble is back in the hole and the roll's damage "
-            "is undone")
+            "Roll reset — the marble is back at the front of the column and the "
+            "roll's damage is undone")
         return True
 
     def restart_run(self):
@@ -643,10 +656,10 @@ class RunsMixin:
         replaying a run can never reroll its trial.
 
         The marble the LAST roll used does not go back to the tray with the
-        others: it is left in the hole (user request: "when either the run or
-        roll is reset, keep the marble that was used for that roll in the
-        hole"), so the run can be rolled again straight away with T. A run that
-        has not rolled yet keeps whichever marble the player had already loaded.
+        others: it is put back on the column's front slot (user request: "when
+        either the run or roll is reset, keep the marble that was used for that
+        roll in the hole"), so the run can be rolled again straight away with T.
+        A run that has not rolled yet keeps whichever marble was in front.
         """
         spent = list(getattr(self, "roll_marbles_spent", []))
         used = spent[-1] if spent else None
@@ -655,17 +668,18 @@ class RunsMixin:
             return False
         self._discard_run()
         # Every marble the run rolled is the player's again, except the one the
-        # last roll used: the hole holds ONE marble, so a marble already loaded
-        # there gives it up and goes back to the tray.
-        self.marbles_owned.extend(spent[:-1] if used is not None else spent)
+        # last roll used: the front slot holds ONE marble, so a marble that had
+        # already slid into it gives it up and goes back to the FRONT of the
+        # tray, where it stood.
+        self.marbles_owned[0:0] = spent[:-1] if used is not None else spent
         if used is not None:
             if waiting is not None:
-                self.marbles_owned.append(waiting)
+                self.marbles_owned.insert(0, waiting)
             self.hole_marble = used
-        self.sync_marble_box()
+        self.sync_marble_column()
         self._set_shop_message(
             "Run reset — the level is laid out again, and the marble of its last "
-            "roll is in the hole: press T to roll it")
+            "roll is at the front of the column: press T to roll it")
         return True
 
     def _reset_roll_for_edit(self):
@@ -674,7 +688,7 @@ class RunsMixin:
         User request: "make moving a block reset the roll." Placing, moving or
         assembling anything changes the board the marble was rolling over, so
         the roll it played is taken back — its damage, its score and its marble,
-        which returns to the hole (see reset_roll) — while the RUN, its trial,
+        which returns to the front slot (see reset_roll) — while the RUN, its trial,
         its earlier rolls and the energy the build phase has already spent all
         stay. It is called BEFORE the edit lands (see _place_block_at), so the
         edit is applied to the board the reset handed back instead of being
@@ -689,170 +703,181 @@ class RunsMixin:
         if not self.reset_roll():
             return False
         self._set_shop_message(
-            "Board edited — the roll was reset and its marble is back in the "
-            "hole: press T to roll it again")
+            "Board edited — the roll was reset and its marble is back at the "
+            "front of the column: press T to roll it again")
         return True
 
-    def _load_hole_marble(self, index=0, drop=None):
-        """Move one marble from the box into the hole: the one the next T rolls.
+    def _load_hole_marble(self, index=0):
+        """Move one marble from the tray onto the column's FRONT slot.
 
-        User request: "Make the player actually need to select and drag a marble
-        into the hole for the roll to start." This is what a dropped drag does —
-        the marble leaves the tray and the box's body goes with it (see
-        Game.sync_marble_box) — and the hole holds one marble at a time: loading
-        another one puts the first back in the box.
+        The front of the column is the marble the next T rolls (user request:
+        "the bottom one is used for the run and the other marbles drop to fill
+        its space"), so this is the one door a marble is loaded by: the column's
+        own sync fills the front slot from the tray (see sync_marble_column),
+        and a rewind or a load may put a particular marble there instead. The
+        slot holds one marble at a time, so loading another one hands the first
+        back to the tray — at its FRONT, where it stood.
 
-        ``drop`` is where the player let go of it, so the marble can be drawn
-        falling the last few pixels into the hole instead of blinking there (see
-        MarbleBox.drop_into_hole). Anything that fills the hole by other means —
-        a rewind, a load — passes None and it is simply already in the hole.
+        ``index`` is a position in the TRAY (0 is the marble standing directly on
+        the front slot).
         """
         if not self.marbles_owned:
             return False
         index = max(0, min(int(index), len(self.marbles_owned) - 1))
         marble = self.marbles_owned.pop(index)
-        self.marble_box.take(index)
         if self.hole_marble is not None:
-            self.marbles_owned.append(self.hole_marble)
+            self.marbles_owned.insert(0, self.hole_marble)
         self.hole_marble = marble
-        if drop is None:
-            self.marble_box.clear_hole()
-        else:
-            self.marble_box.drop_into_hole(drop)
         return True
-
-    def _unload_hole_marble(self):
-        """Put the hole's marble back in the box (dropping it back, or a click)."""
-        if self.hole_marble is None:
-            return False
-        self.marbles_owned.append(self.hole_marble)
-        self.hole_marble = None
-        self.marble_box.clear_hole()
-        return True
-
-    def sync_marble_box(self):
-        """Keep the box's bodies matching the tray (it is a view, not the record).
-
-        Called after anything that changes `marbles_owned` (a pack's copies, a
-        drag into the hole, a retry handing marbles back) and once a frame, so a
-        marble that arrives is DROPPED into the box and one that leaves goes with
-        it. Idempotent and cheap: it only adds or drops bodies when the count
-        changed. Holding a marble is also the moment the codex learns of it (see
-        _discover_tray_marbles), which makes this the one door every arrival --
-        a marble pack, the Marble Bag, a loaded save -- already walks through.
-        """
-        box = getattr(self, "marble_box", None)
-        if box is None:
-            self.marble_box = MarbleBox(MARBLE_BOX_RECT, MARBLE_HOLE_RECT)
-            box = self.marble_box
-        if self.hole_marble is None:
-            # No marble in the hole, so there is none falling into it either
-            # (see MarbleBox.drop_into_hole); this is what a spent roll leaves.
-            box.clear_hole()
-        box.sync(self.marbles_owned)
-        self._discover_tray_marbles()
-
-    def marble_at(self, pos):
-        """The box index of the marble under ``pos``, or None (see MarbleBox)."""
-        return self.marble_box.body_at(pos)
 
     def begin_marble_drag(self, pos):
-        """Pick a marble up: from the box, or the one sitting in the hole.
+        """Pick up the marble under the cursor, to change the column's ORDER.
 
-        User request: "Make the player actually need to select and drag a marble
-        into the hole for the roll to start." Returns True when something was
-        grabbed, so the click does not fall through to the board.
+        User request: "make the player able to change the order that the marbles
+        fall." The column is a queue, so the ORDER is the whole of a build phase
+        once a marble has been chosen: a drag picks a marble up where it stands
+        and drag_marble_to moves it as the cursor travels along the row, so the
+        queue the player sees is the queue they will roll (see end_marble_drag).
+
+        Nothing is picked up during a roll or after the run has finished: the
+        marbles a roll is between are the ones it will spend, and a run waiting
+        for RETRY/CONTINUE is about to hand its marbles back anyway. A press on
+        an EMPTY socket picks nothing up (there is no marble there).
         """
-        if self.dragging_marble is not None:
+        if self.game_over or self.awaiting_after_run or self.run_active:
             return False
-        index = self.marble_box.body_at(pos)
-        if index is not None:
-            self.marble_box.hold(index)
-            self.dragging_marble = ("box", index)
-            return True
-        if self.hole_marble is not None and self._over_hole(pos):
-            self.dragging_marble = ("hole", None)
-            return True
-        return False
+        index = self.marble_column.slot_at(pos)
+        if index is None:
+            return False
+        self.marble_drag_slot = index
+        self.marble_drag_from = index
+        return True
 
     def drag_marble_to(self, pos):
-        """Carry the picked-up marble: the box body follows the cursor."""
-        drag = self.dragging_marble
-        if drag is None:
-            return
-        if drag[0] == "box":
-            self.marble_box.move_held(pos)
+        """Move the marble being dragged to the slot under the cursor, live.
 
-    def end_marble_drag(self, pos):
-        """Drop the picked-up marble: into the HOLE, or back into the box.
-
-        A marble dropped on the hole is loaded for the next roll — and it is
-        loaded FROM WHERE THE PLAYER LET GO, so it carries on falling into the
-        hole from the cursor instead of blinking at the bottom of it (user
-        request: "the player should be able to literally drop the marble into the
-        hole from the marble area"). The hole's reach is its whole column, not
-        just the mouth: a marble let go in the space directly ABOVE the hole falls
-        in too (user request: "when the player drags a marble to the area
-        vertically above the hole, and then releases the marble, the marble should
-        drop into the hole instead of being teleported back to the left"). One
-        dropped anywhere else simply falls back into the box (and a hole marble
-        dragged out of the mouth goes back into the box's tray). Returns True when
-        the drop changed anything.
+        The record is reordered as the cursor moves, not on release (see
+        _move_column_marble), so the column always shows the order the player is
+        building: a marble dragged past three others shuffles each of them back
+        a slot on the way. A cursor that has left the column moves nothing --
+        the marble waits where it last was until the mouse comes back or the
+        drag is cancelled.
         """
-        drag = self.dragging_marble
-        if drag is None:
+        index = getattr(self, "marble_drag_slot", None)
+        if index is None:
             return False
-        if drag[0] == "box":
-            # It is let go exactly where the release happened: a release with no
-            # motion event in between would otherwise leave the marble a pixel
-            # behind the cursor it is supposed to be under.
-            self.marble_box.move_held(pos)
-        self.dragging_marble = None
-        if drag[0] == "hole":
-            if not self._over_hole(pos):
-                self._unload_hole_marble()
-                self.sync_marble_box()
-                sounds.play_mech()
-                return True
+        target = self.marble_column.slot_index_at(pos)
+        if target is None or target == index:
             return False
-        index = drag[1]
-        if self._near_hole(pos):
-            self.marble_box.release()
-            if 0 <= index < len(self.marbles_owned):
-                self._load_hole_marble(index, drop=pos)
-                self.sync_marble_box()
-                sounds.play_mech()
-                self._set_shop_message(
-                    f"Loaded the {MarbleType.name(self.hole_marble)} — press T "
-                    f"to roll it")
-                return True
-            self.sync_marble_box()
+        if not self._move_column_marble(index, target):
             return False
-        self.marble_box.release()
-        return False
+        self.marble_drag_slot = target
+        return True
 
-    def _over_hole(self, pos):
-        """The drain's mouth, plus a marble's width of slack: the hole itself.
+    def end_marble_drag(self, pos=None):
+        """Let the dragged marble go where it was last dropped.
 
-        This is what a click has to hit to pick up the marble already in the hole,
-        and where it has to be let go to stay there.
+        A release INSIDE the column keeps the order the drag built, and a
+        release anywhere else is a cancel: the marble goes back to the slot it
+        was picked up from, so a drag that goes wrong costs nothing. Either way
+        `marble_drag_slot` is cleared, and the column goes on being a view of
+        the record it was reordered through.
         """
-        mouth = MARBLE_HOLE_RECT.inflate(2 * MARBLE_HOLE_FLARE, MARBLE_HOLE_FLARE)
-        return mouth.collidepoint(pos)
+        index = getattr(self, "marble_drag_slot", None)
+        if index is None:
+            return False
+        self.marble_drag_slot = None
+        origin = getattr(self, "marble_drag_from", index)
+        self.marble_drag_from = None
+        inside = (pos is not None
+                  and self.marble_column.rect.collidepoint(pos))
+        # A run that finished under the drag has its marbles handed back by the
+        # retry anyway, so it is a cancel like a release outside the column.
+        if not inside or self.game_over or self.awaiting_after_run:
+            if origin != index:
+                self._move_column_marble(index, origin)
+            self._set_shop_message(
+                "Marble put back where it was — drag it along the column "
+                "to change the order the marbles fall")
+            return False
+        if index == 0:
+            where = "the next marble T rolls"
+        elif index == 1:
+            where = "one marble from the front"
+        else:
+            where = f"{index} marbles from the front"
+        self._set_shop_message(
+            f"Marble moved — it is now {where}. Press T to roll the front one")
+        return True
 
-    def _near_hole(self, pos):
-        """The mouth, and the whole column above it: where a drop falls in.
+    def _move_column_marble(self, from_index, to_index):
+        """Move one marble to another slot, keeping record and view in step.
 
-        The mouth is the widest part of the hole (MARBLE_HOLE_FLARE past the
-        throat each side), and the space straight above it is over the mouth as
-        far as a dropped marble is concerned — there is no shelf there to land on,
-        so releasing it there has to fall in rather than be handed back to the
-        pile (see end_marble_drag).
+        The column is a VIEW (see sync_marble_column), so the ORDER lives in the
+        record: `column_marbles()` front-first is rewritten and split back into
+        the front slot (`hole_marble`) and the marbles behind it
+        (`marbles_owned`). A reorder only permutes, so no marble is created or
+        lost — the count the player sees is the count they have.
         """
-        mouth = MARBLE_HOLE_RECT.inflate(2 * MARBLE_HOLE_FLARE, MARBLE_HOLE_FLARE)
-        top = self.marble_box.rect.top
-        column = pygame.Rect(mouth.left, top, mouth.width, mouth.bottom - top)
-        return column.collidepoint(pos)
+        order = self.column_marbles()
+        if not order:
+            return False
+        from_index = max(0, min(int(from_index), len(order) - 1))
+        to_index = max(0, min(int(to_index), len(order) - 1))
+        if from_index == to_index:
+            return False
+        order.insert(to_index, order.pop(from_index))
+        self.hole_marble = order[0]
+        self.marbles_owned = order[1:]
+        self.sync_marble_column()
+        return True
+
+    def sync_marble_column(self):
+        """Keep the column matching the tray (it is a view, not the record).
+
+        Called after anything that changes `marbles_owned` (a pack's copies, a
+        retry handing marbles back) and once a frame. The column's FRONT slot is
+        the marble the next roll uses (user request: "the bottom one is used for
+        the run and the other marbles drop to fill its space"), so an empty
+        front slot is filled from the tray here: that is what makes the marbles
+        behind SLIDE up into the place of the one a roll spent, and what keeps T
+        ready for the next roll without the player carrying anything anywhere.
+
+        It is also the moment the codex learns of a marble (see
+        _discover_tray_marbles), which makes this the one door every arrival — a
+        marble pack, the Marble Bag, a loaded save — already walks through.
+        """
+        column = getattr(self, "marble_column", None)
+        if column is None:
+            self.marble_column = MarbleColumn(MARBLE_COLUMN_RECT)
+            column = self.marble_column
+        if self.hole_marble is None and self.marbles_owned:
+            self.hole_marble = self.marbles_owned.pop(0)
+        column.sync(self.column_marbles())
+        self._discover_tray_marbles()
+
+    def column_marbles(self):
+        """The marbles the column shows, FRONT FIRST (slot 0 is the run's)."""
+        marbles = list(self.marbles_owned)
+        if self.hole_marble is not None:
+            marbles.insert(0, self.hole_marble)
+        return marbles
+
+    def marble_column_free(self):
+        """How many more marbles the column can take (see MARBLE_COLUMN_CAPACITY).
+
+        The column is 15 marbles high, "which is its capacity" (user request), and
+        a grant that would overflow it is WITHHELD: everything that hands marbles
+        over asks this first (see _receive_pack_item / _deal_marble_bag), and a
+        marble pack's overlay warns how many a pick would lose (see
+        ui.draw_pack_overlay).
+        """
+        return max(0, MARBLE_COLUMN_CAPACITY - len(self.column_marbles()))
+
+    def marble_at(self, pos):
+        """The marble TYPE standing under ``pos``, or None (see MarbleColumn)."""
+        index = self.marble_column.slot_at(pos)
+        return self.marble_column.type_at(index)
 
     def _take_roll_marble_state(self):
         """The per-block state a roll can change, for the rewind (see below)."""
@@ -916,7 +941,7 @@ class RunsMixin:
         """Put the board and the run's bookkeeping back as the snapshot has it.
 
         The MARBLES are not part of this: they are handed back by the caller (see
-        reset_roll), which is the only place the tray, the hole and the spent
+        reset_roll), which is the only place the tray, the front slot and the spent
         list are written outside start_roll / _end_roll.
         """
         self.grid = dict(snapshot["grid"])
@@ -970,8 +995,8 @@ class RunsMixin:
         phase never shows a marble nobody is playing with.
 
         There is no roll left to reset either: the snapshot reset_run took would
-        only replay a board nobody has rolled on, and would take the hole's
-        marble away with it (see reset_roll).
+        only replay a board nobody has rolled on, and would take the FRONT
+        slot's marble away with it (see reset_roll).
         """
         self.marbles = []
         self.run_active = False
@@ -1031,24 +1056,37 @@ class RunsMixin:
         game), so the random layout can neither be rerolled by a retry nor turn
         into a different one behind the player's back. Only advancing to a new
         run rolls a new one (``run_number`` changes).
+
+        A wave's foes are stripped on the way in (user request: "in endless mode,
+        remove enemies for now"): a save written while waves still dealt a cast
+        plays the same foe-free wave a new one does, and its structures are kept
+        exactly as saved.
         """
         plan = getattr(self, "endless_plan", None)
         if plan is None or plan.get("run") != self.run_number:
             plan = self._roll_endless_plan()
             self.endless_plan = plan
             self._endless_level_cache = None
+        elif plan.get("enemies"):
+            plan["enemies"] = []
+            self._endless_level_cache = None
         return plan
 
     def _roll_endless_plan(self):
-        """Roll an endless wave: random structures and random enemies.
+        """Roll an endless wave: random structures and nothing else.
 
-        User request: "all structures are random, and all enemies are random."
-        The squares come from the unlocked board and avoid what the player has
-        already built on (their blocks and their items' squares), so the wave
-        lands on free ground rather than under the player's furniture; both are
-        stored as offsets from the board's centre, the way every level's own plan
-        is (see components.Level). A run that rolls fewer free squares than it
-        wants simply rolls fewer: the wave is as big as the board allows.
+        User request: "in endless mode, remove enemies for now" — an endless
+        wave deals only its structures. What an endless run asks for instead is
+        a SCORE (see _handle_block_contacts): a wave with no foe in it can only
+        be passed by beating the run's required score.
+
+        User request: "all structures are random". The squares come from the
+        unlocked board and avoid what the player has already built on (their
+        blocks and their items' squares), so the wave lands on free ground
+        rather than under the player's furniture; the spawns are stored as
+        offsets from the board's centre, the way every level's own plan is (see
+        components.Level). A run that rolls fewer free squares than it wants
+        simply rolls fewer: the wave is as big as the board allows.
         """
         cx, cy = GRID_WIDTH // 2, GRID_HEIGHT // 2
         taken = set()
@@ -1069,14 +1107,11 @@ class RunsMixin:
                 taken.add(cell)
         free = [cell for cell in sorted(self.unlocked_cells) if cell not in taken]
         random.shuffle(free)
-        low, high = ENDLESS_ENEMY_COUNT
-        wanted_enemies = random.randint(min(low, high), max(low, high))
-        wanted_structures = STRUCTURES_PER_RUN
+        # No enemies for now (ENDLESS_ENEMY_COUNT is kept for when they come
+        # back); the wave's enemy list stays in the plan so a save written
+        # either way reads the same shape.
         enemies = []
-        for _ in range(min(wanted_enemies, len(free))):
-            cell = free.pop()
-            enemies.append([random.choice(EnemyType.ORDER),
-                            cell[0] - cx, cell[1] - cy])
+        wanted_structures = STRUCTURES_PER_RUN
         structures = []
         for _ in range(min(wanted_structures, len(free))):
             cell = free.pop()
@@ -1175,8 +1210,12 @@ class RunsMixin:
         User request: "marble bag: start each run with 2 extra marbles of the
         rarest type you own." The marbles go into the TRAY like any the player
         wins (see _receive_pack_item, the one place a pack grows the tray), so
-        the box, the hole and the spent list stay consistent — the invariant that
-        keeps the count from drifting.
+        the column and the spent list stay consistent — the invariant that keeps
+        the count from drifting.
+
+        The column's CAPACITY holds: a bag that cannot fit every copy hands over
+        only what fits (user request: the extra is withheld), and a full column
+        hands over nothing.
 
         Called from _begin_level's once-per-level block, next to the ball pack: a
         retry, a board edit and a load all leave the bag alone, so the card
@@ -1185,16 +1224,18 @@ class RunsMixin:
         if not self._has_card(Card.MARBLE_BAG):
             return []
         kind = self._rarest_owned_marble()
-        copies = MAGNITUDES.MARBLE_BAG_COPIES
+        copies = min(MAGNITUDES.MARBLE_BAG_COPIES, self.marble_column_free())
+        if copies <= 0:
+            return []
         self.marbles_owned.extend([kind] * copies)
-        self.sync_marble_box()
+        self.sync_marble_column()
         return [kind] * copies
 
     def _rarest_owned_marble(self):
         """The rarest marble type the player owns, or vanilla when they own none.
 
         "Rarest" is the marble rarity ladder's order (see components.marble_rarity
-        and Rarity.ORDER): the top tier the tray or the hole holds. Vanilla is the
+        and Rarity.ORDER): the top tier the column holds. Vanilla is the
         plain marble a save starts with, so the bag is never empty-handed.
         """
         kinds = list(self.marbles_owned)

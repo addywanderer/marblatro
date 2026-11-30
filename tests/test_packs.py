@@ -65,10 +65,13 @@ class PackDataTests(GameTestCase):
 
     def test_the_part_and_random_packs_draw_from_the_other_types(self):
         # A part pack deals any component part; a random pack deals anything
-        # another pack might, resource points included.
+        # another pack might, resource points included. Neither deals a SHAPE
+        # any more (user request: "make shapes not obtainable through
+        # structures"): a block rolls its own shape when it is created.
         self.assertEqual(main.Pack.PART_SOURCES,
-                         (main.Pack.SHAPE, main.Pack.EFFECT, main.Pack.SCORER))
+                         (main.Pack.EFFECT, main.Pack.SCORER))
         self.assertIn(main.Pack.RESOURCE, main.Pack.RANDOM_SOURCES)
+        self.assertNotIn(main.Pack.SHAPE, main.Pack.RANDOM_SOURCES)
         for source in main.Pack.RANDOM_SOURCES:
             self.assertNotIn(source, (main.Pack.PART, main.Pack.RANDOM))
 
@@ -291,8 +294,7 @@ class PackRollTests(GameTestCase):
         for _ in range(40):
             pack = self.game.shop._roll_pack(main.Pack.PART, main.Pack.GIGA)
             kinds |= {option.kind for option in pack.options}
-        self.assertEqual(kinds, {main.Component.SHAPE, main.Component.EFFECT,
-                                 main.Component.SCORER})
+        self.assertEqual(kinds, {main.Component.EFFECT, main.Component.SCORER})
 
     def test_a_random_pack_deals_anything_another_pack_might(self):
         kinds = set()
@@ -304,8 +306,9 @@ class PackRollTests(GameTestCase):
             pack = self.game.shop._roll_pack(main.Pack.RANDOM, main.Pack.GIGA)
             kinds |= {option.kind for option in pack.options}
         # Everything but a pack itself: components (incl. a part pack's mix),
-        # blocks, cards, actions and resource points.
-        self.assertEqual(kinds, {main.Component.SHAPE, main.Component.EFFECT,
+        # blocks, cards, actions and resource points — and no SHAPE, since no
+        # pack a structure can yield deals one.
+        self.assertEqual(kinds, {main.Component.EFFECT,
                                  main.Component.SCORER, "block", "card",
                                  "action", "resource", "tool", "passive"})
 
@@ -846,6 +849,265 @@ class ShopStructureTests(GameTestCase):
         save_system.load_slot(fresh, 1)
         self.assertFalse(fresh.shop_open)
         self.assertEqual(fresh.shop_offers, [])
+
+    def test_a_reroll_card_refreshes_the_counter_for_free(self):
+        # User request: "make the item 'reroll' also able to be used to refresh
+        # the shop and packs for free, but destroy the item".
+        self._shop()
+        self.game._apply_tool()
+        self.game.cash = 500
+        card = main.ActionItem(main.Action.REROLL, 26)
+        self.game._adopt_action(card)
+        first = [self.game._item_name(offer) for offer in self.game.shop_offers]
+
+        self._click(main.ui.shop_reroll_card_rect(self.game).center)
+
+        self.assertEqual(self.game.cash, 500, "the free reroll charged")
+        self.assertEqual(len(self.game.shop_offers),
+                         main.SHOP_STRUCTURE_OFFERS)
+        self.assertNotEqual(
+            first, [self.game._item_name(o) for o in self.game.shop_offers])
+        self.assertNotIn(card, self.game.actions, "the card was not destroyed")
+        self.assertIn("for free", self.game.shop_message)
+        # The counter stays open for the offers it just dealt.
+        self.assertTrue(self.game.shop_open)
+
+    def test_hovering_an_offer_shows_its_info_box(self):
+        # User request: "when hovering over a shop item, show that item's info
+        # pop-up". The counter is modal (see _click_shop_overlay), so the offer
+        # under the pointer is what the sidebar reads out.
+        self._shop()
+        self.game._apply_tool()
+        rects = main.ui.shop_offer_rects(self.game)
+
+        for index in (0, len(self.game.shop_offers) - 1):
+            with self.subTest(offer=index):
+                offer = self.game.shop_offers[index]
+                target, source = self.game._info_target_at(rects[index].center)
+                self.assertIs(target, offer)
+                self.assertEqual(source, "counter")
+                # Its box is the item's own: the name on it, and a hint that
+                # says how an offer is bought HERE (a left click, not the
+                # shelf's right click).
+                hint = self.game._action_hint(target, source)
+                self.assertIn("Click to buy", hint)
+                self.assertIn("ESC", hint)
+                self.assertIn(f"${self.game._buy_price(offer)}", hint)
+                with mock.patch("main.pygame.mouse.get_pos",
+                                return_value=rects[index].center):
+                    self.game.draw_sidebar()
+                pinned = self.game.info_box_pinned
+                self.assertIsNotNone(pinned, "no box was drawn")
+                self.assertIs(pinned[0], offer)
+                self.assertEqual(pinned[1], "counter")
+
+    def test_a_pack_on_the_counter_says_it_is_opened_afterwards(self):
+        self._shop()
+        self.game._apply_tool()
+        packs = [offer for offer in self.game.shop_offers
+                 if getattr(offer, "kind", None) == "pack"]
+        self.assertTrue(packs)
+        hint = self.game._action_hint(packs[0], "counter")
+        self.assertIn("press S to open", hint)
+        self.assertIn(main.Pack.size_description(packs[0].size), hint)
+
+    def test_only_the_open_counters_offers_are_read_out(self):
+        self._shop()
+        self.game._apply_tool()
+        rects = main.ui.shop_offer_rects(self.game)
+        # A point on the panel that is not on any offer reads out nothing.
+        panel = main.ui.shop_panel_rect(self.game)
+        self.assertEqual(self.game._info_target_at(
+            (panel.centerx, panel.y + 38)), (None, None))
+        # Once the counter is shut its squares are just board again.
+        self.game.close_shop()
+        target, source = self.game._info_target_at(rects[0].center)
+        self.assertNotEqual(source, "counter")
+
+    def test_the_counter_is_common(self):
+        # User request: "make shops have the rarity common" — the shop is dealt
+        # as often as the plainest doors, and its stripe says so.
+        self.assertEqual(main.Structure.rarity(main.Structure.SHOP),
+                         main.Rarity.COMMON)
+        self.assertEqual(
+            main.Rarity.of_kind("structure", main.Structure.SHOP),
+            main.Rarity.COMMON)
+
+
+class PackRerollTests(GameTestCase):
+    """Rerolls inside a pack, at the counter's own price.
+
+    User request: "add rerolls to packs for the same price as in the shop. make
+    the item 'reroll' also able to be used to refresh the shop and packs for
+    free, but destroy the item." So a pack's REROLL button is priced exactly like
+    the counter's (see Game._pay_for_reroll), a banked free reroll pays for it
+    the same way, and a Reroll card in hand refreshes the pack for nothing.
+    """
+
+    def _open(self, pack_type=main.Pack.SCORER, size=main.Pack.NORMAL):
+        """Own a real pack of this type and size, and open it."""
+        pack = main.ItemPack(
+            pack_type, size, self.game.shop._roll_pack(pack_type, size).options,
+            components.pack_price(pack_type, size), keep=main.Pack.keep(size))
+        self.game._adopt_pack(pack)
+        self.game.selected_toolbox_item = pack
+        self.assertTrue(self.game._open_owned_pack(pack))
+        return pack
+
+    def _reroll_card(self):
+        card = main.ActionItem(main.Action.REROLL, 26)
+        self.game._adopt_action(card)
+        return card
+
+    def test_the_price_is_the_counters_own(self):
+        self._open()
+        self.assertEqual(main.ui.pack_button_label(self.game, "reroll"),
+                         f"REROLL ${self.game.refresh_cost()}")
+        self.assertEqual(main.ui.pack_reroll_rect(self.game),
+                         main.ui.pack_footer_rects(self.game)["reroll"])
+        # A banked free reroll says so, exactly as the counter's button does.
+        self.game.free_rerolls = 1
+        self.assertEqual(main.ui.pack_button_label(self.game, "reroll"),
+                         "REROLL (FREE)")
+
+    def test_the_paid_reroll_deals_the_same_pack_again(self):
+        pack = self._open(main.Pack.SCORER, main.Pack.BIG)
+        first = list(pack.options)
+        name, keep = pack.name, pack.keep
+        pack.kept = 1                       # a pick already made
+        cost = self.game.refresh_cost()
+        self.game.cash = cost + 7
+
+        self._click(main.ui.pack_reroll_rect(self.game).center)
+
+        self.assertEqual(self.game.cash, 7, "the pack reroll costs the counter's price")
+        self.assertNotEqual(pack.options, first, "the options were not re-dealt")
+        self.assertEqual(len(pack.options), main.Pack.options(main.Pack.BIG))
+        # The pack is the same pack: same name, same size, same picks so far.
+        self.assertEqual(pack.name, name)
+        self.assertEqual(pack.keep, keep)
+        self.assertEqual(pack.kept, 1)
+        self.assertIs(self.game.open_pack, pack)
+        self.assertIn("Rerolled", self.game.shop_message)
+
+    def test_a_banked_free_reroll_pays_for_it(self):
+        pack = self._open()
+        first = list(pack.options)
+        self.game.cash = 0
+        self.game.free_rerolls = 1
+
+        self._click(main.ui.pack_reroll_rect(self.game).center)
+
+        self.assertEqual(self.game.free_rerolls, 0)
+        self.assertEqual(self.game.cash, 0)
+        self.assertNotEqual(pack.options, first)
+
+    def test_it_is_refused_without_the_cash_or_a_free_reroll(self):
+        pack = self._open()
+        first = list(pack.options)
+        self.game.cash = 0
+        self.game.free_rerolls = 0
+
+        self._click(main.ui.pack_reroll_rect(self.game).center)
+
+        self.assertEqual(pack.options, first, "an unpaid reroll re-dealt the pack")
+        self.assertIn("Need $", self.game.shop_message)
+        self.assertIs(self.game.open_pack, pack)
+
+    def test_a_ball_pack_is_rerolled_at_its_own_size(self):
+        # A ball pack's options are marble packs, one per rarity up to its size
+        # (see roll_ball_pack): a reroll re-deals exactly that, never a wider set.
+        pack = main.roll_ball_pack(main.BALL_PACK_BASE_SIZE)
+        self.game._adopt_pack(pack)
+        self.game.selected_toolbox_item = pack
+        self.assertTrue(self.game._open_owned_pack(pack))
+        first = list(pack.options)
+        self.game.cash = self.game.refresh_cost()
+
+        self._click(main.ui.pack_reroll_rect(self.game).center)
+
+        self.assertEqual(self.game.cash, 0)
+        self.assertNotEqual(pack.options, first)
+        self.assertEqual(len(pack.options), main.BALL_PACK_BASE_SIZE)
+        for option in pack.options:
+            # A ball pack's options are the marble packs themselves (see
+            # roll_ball_pack), so each one still keeps its marbles.
+            self.assertEqual(option.kind, "pack")
+            self.assertTrue(option.options)
+            for marble in option.options:
+                self.assertEqual(marble.kind, "marble")
+
+    def test_a_marble_pack_is_rerolled_from_its_own_tier(self):
+        # A marble pack kept from a ball pack is opened the same way (see
+        # _open_owned_pack), and its reroll must stay inside its own pool at the
+        # option count it was dealt with.
+        pack = main.roll_marble_pack(main.Rarity.RARE, options=4, keep=1)
+        self.game._adopt_pack(pack)
+        self.game.selected_toolbox_item = pack
+        self.assertTrue(self.game._open_owned_pack(pack))
+        first = list(pack.options)
+        self.game.cash = self.game.refresh_cost()
+
+        self._click(main.ui.pack_reroll_rect(self.game).center)
+
+        self.assertNotEqual(pack.options, first)
+        self.assertEqual(len(pack.options), 4)
+        self.assertEqual(pack.keep, 1)
+        self.assertEqual(pack.rarity, main.Rarity.RARE)
+        for option in pack.options:
+            self.assertEqual(option.kind, "marble")
+            self.assertIn(option.value, main.marble_pool(main.Rarity.RARE))
+
+    def test_the_card_reroll_is_free_and_spends_the_card(self):
+        pack = self._open()
+        first = list(pack.options)
+        card = self._reroll_card()
+        self.game.cash = 0
+
+        self._click(main.ui.pack_reroll_card_rect(self.game).center)
+
+        self.assertEqual(self.game.cash, 0, "the card reroll charged cash")
+        self.assertNotEqual(pack.options, first)
+        self.assertNotIn(card, self.game.actions, "the card was not destroyed")
+        self.assertIn("for free", self.game.shop_message)
+        self.assertIs(self.game.open_pack, pack)
+
+    def test_the_card_button_only_exists_while_a_reroll_is_in_hand(self):
+        pack = self._open()
+        self.assertIsNone(main.ui.pack_reroll_card_rect(self.game))
+        self.assertEqual(sorted(main.ui.pack_footer_rects(self.game)),
+                         ["reroll", "skip"])
+        card = self._reroll_card()
+        self.assertEqual(sorted(main.ui.pack_footer_rects(self.game)),
+                         ["reroll", "reroll_card", "skip"])
+        self.assertEqual(
+            main.ui.pack_button_label(self.game, "reroll_card"),
+            "REROLL (CARD)")
+        # Without one to spend the button cannot be clicked at all.
+        self.game.actions.remove(card)
+        self.assertFalse(self.game._reroll_open_pack_with_card())
+        self.assertIn("no Reroll card", self.game.shop_message)
+        self.assertIs(self.game.open_pack, pack)
+
+    def test_the_footer_buttons_never_overlap_and_their_labels_fit(self):
+        # Two buttons, then three, both inside the panel they sit in.
+        pack = self._open()
+        rows = [main.ui.pack_footer_rects(self.game)]
+        self._reroll_card()
+        rows.append(main.ui.pack_footer_rects(self.game))
+        panel = main.ui.pack_panel_rect(self.game)
+        for row in rows:
+            with self.subTest(buttons=len(row)):
+                self.assertTrue(panel.contains(row["reroll"]))
+                rects = list(row.values())
+                for index, rect in enumerate(rects):
+                    label = main.ui.pack_button_label(
+                        self.game, list(row)[index])
+                    width = main.ui.font("tiny").size(label)[0]
+                    self.assertLessEqual(width, rect.width - 8, label)
+                    for other in rects[index + 1:]:
+                        self.assertFalse(rect.colliderect(other))
+        self.assertIs(self.game.open_pack, pack)
 
 
 class PackKeepTests(GameTestCase):

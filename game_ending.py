@@ -379,13 +379,14 @@ class EndingMixin:
         self.shop.refresh()
         # Slim pickings removes two random shop options for this run.
         self._trim_shop_for_trial()
-        # The committed run is over, so the board is rebuilt from the deck: every
-        # item the player owns goes back in it, and a fresh hand of
-        # DECK_DRAW_SIZE is drawn where the shop's new offers are laid out (user
-        # request: "when the run ends, all items owned by the player (except the
-        # start and finish) are returned to the deck and 4 new random items are
-        # drawn"). A RETRY never comes here, so retrying keeps the board it
-        # re-runs.
+        # The committed run is over, so its HAND is put away and a fresh one
+        # drawn: every non-block item the hand was holding goes back into the
+        # deck and a new hand of Game.hand_size items is drawn where the shop's
+        # new offers are laid out, while the BLOCKS the player built stay
+        # standing for the next run (user request: "after all marbles reach the
+        # finish, discard all items that are not blocks and draw new items equal
+        # to the player's hand size, which starts at 6"). A RETRY never comes
+        # here, so retrying keeps the board it re-runs.
         self._cycle_deck()
         self.run_number += 1
         # Once the player has clicked CONTINUE on a game-over screen, the
@@ -616,11 +617,13 @@ class EndingMixin:
         spent = list(getattr(self, "roll_marbles_spent", []))
         self.reset_run(False)
         self._discard_run()
-        self.marbles_owned.extend(spent)
+        # They go back to the BOTTOM of the tray, where they came from, so the
+        # column reads in the order the marbles were dealt.
+        self.marbles_owned[0:0] = spent
         self.roll_marbles_spent = []
-        # The marble in the HOLE was never rolled, so it stays loaded: the player
-        # dragged it there, and a retry does not undo their hand.
-        self.sync_marble_box()
+        # The marble at the front of the column was never rolled, so it stays
+        # there: it is the next roll's, and a retry does not change that.
+        self.sync_marble_column()
 
     def upgrade_card_rect(self, index):
         """The screen rect for an upgrade card (index 0..2) on the UPGRADES tab."""
@@ -684,7 +687,15 @@ class EndingMixin:
 
     def _collection_entries(self):
         """Every collection entry: (kind, value, name, description, has_icon,
-        discovered). Undiscovered entries show \"???\" for name and description."""
+        discovered). Undiscovered entries show \"???\" for name and description.
+
+        The list is one flat grid read in AREAS, and the first area is the whole
+        CARDS family (user request: "merge cards, actions, and tools into the
+        same group, called 'cards' ... move the combined group into the same area
+        of the collection"): the whole cards, the 26 match groups they are built
+        on, the actions and the tools, one after another. Then the parts a block
+        is built from, and then the items that are neither.
+        """
         entries = []
         # The cards that are not built on a match group appear one by one. A
         # match-group card is represented by the GROUP it is built on (plus its
@@ -704,6 +715,17 @@ class EndingMixin:
             d = collection.is_action_discovered(value)
             entries.append(("action", value, Action.name(value) if d else "???",
                             Action.description(value, 1) if d else "???", True, d))
+        # The TOOLS are the third kind of CARD (user request: "merge cards,
+        # actions, and tools into the same group, called 'cards' ... move the
+        # combined group into the same area of the collection"), so they stand
+        # with the cards and the actions rather than after the parts: the codex
+        # reads one CARDS area, then the components a block is built from. A
+        # starter tool is always known, like the Start and Finish scorers,
+        # because every game deals all four.
+        for value in Tool.ORDER:
+            d = collection.is_tool_discovered(value)
+            entries.append(("tool", value, Tool.name(value) if d else "???",
+                            Tool.description(value) if d else "???", True, d))
         for value in Shape.ORDER:
             d = collection.is_component_discovered(Component.SHAPE, value)
             entries.append(("shape", value, Shape.name(value) if d else "???",
@@ -718,14 +740,9 @@ class EndingMixin:
                             scorer_description(value, Scorer.DEFAULT_AMOUNT.get(value, 0))
                             if d else "???", True, d))
         # The three kinds that are ITEMS in their own right (user request: "make
-        # sure all items are in the collection"): the tools (the verbs a
-        # structure is opened with), the UNPLAYABLE passives, and the structures
-        # a level stands on the board. A starter tool is always known, like the
-        # Start and Finish scorers, because every game deals all four.
-        for value in Tool.ORDER:
-            d = collection.is_tool_discovered(value)
-            entries.append(("tool", value, Tool.name(value) if d else "???",
-                            Tool.description(value) if d else "???", True, d))
+        # sure all items are in the collection"): the UNPLAYABLE passives and the
+        # structures a level stands on the board. The tools are up with the other
+        # cards, where their family belongs (see above).
         for value in Passive.ORDER:
             d = collection.is_passive_discovered(value)
             entries.append(("passive", value, Passive.name(value) if d else "???",

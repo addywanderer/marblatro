@@ -165,11 +165,13 @@ class Shop:
         """One PACK for the counter: a drawn type at a drawn size (see _roll_pack).
 
         The TYPE is drawn by its rarity (see Pack.RARITIES): the packs that hand
-        over the ordinary things come up most, the card and action packs least. A
-        SIZE is not a collection entry and has no tier, so the four sizes are
-        drawn flat — a size is what a pack is WORTH, not what it is.
+        over the ordinary things come up most, the card and action packs least.
+        A SHAPE pack is never dealt (see Pack.DEALABLE: a block rolls its own
+        shape now). A SIZE is not a collection entry and has no tier, so the
+        four sizes are drawn flat — a size is what a pack is WORTH, not what it
+        is.
         """
-        return self._roll_pack(rarity_weighted_choice(Pack.ORDER, Pack.rarity),
+        return self._roll_pack(rarity_weighted_choice(Pack.DEALABLE, Pack.rarity),
                                random.choice(Pack.SIZE_ORDER),
                                col=col, row=row)
 
@@ -329,7 +331,7 @@ class Shop:
         structure and a block pack all deal the same blocks (see _random_offer
         and _roll_pack), so they can never drift apart.
         """
-        shape = component_choice(Component.SHAPE, Shape.ORDER)
+        shape = roll_shape()
         effects = effect_sample(random_effect_count())
         scorer = component_choice(Component.SCORER, Scorer.SHOP_ORDER)
         shape, effects = role_block_parts(scorer, shape, effects)

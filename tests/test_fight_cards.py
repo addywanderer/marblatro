@@ -294,7 +294,9 @@ class LacquerTests(GameTestCase):
         self.assertTrue(main.Keyword.has(death, main.Keyword.REUSABLE))
         self.assertFalse(main.Keyword.has(death, main.Keyword.CONSUME))
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
-        self.assertNotIn(lacquer, self.game.actions)   # the lacquer is spent
+        # The lacquer is a used card with no reusable keyword of its own, so it
+        # is spent by the use (see components.Keyword.survives).
+        self.assertNotIn(lacquer, self.game.actions)
 
         # ...and it is NOT discarded when it is used, so it can be used again.
         self.game.selected_action = death

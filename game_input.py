@@ -302,24 +302,25 @@ class InputMixin:
                     self._retry_run()
                 if event.key == pygame.K_a:
                     self.current_block_angle = (self.current_block_angle + 90) % 360
+                    self._announce_rotation()
                 elif event.key == pygame.K_SPACE:
                     self.paused = not self.paused
                 elif event.key == pygame.K_r:
                     # R resets the ROLL (user request: "make it so that pressing
                     # r resets the roll, and pressing e resets the run"): the
-                    # marble goes back into the hole and the roll's damage is
+                    # marble goes back to the front slot and the roll's damage is
                     # undone, while the trial, the build and the run's earlier
                     # rolls all stay (see reset_roll).
                     if self.reset_roll():
                         sounds.play_reset()
                 elif event.key == pygame.K_e:
                     # E resets the RUN: it is thrown away and laid out from the
-                    # top, with the marble of its last roll left in the hole so
+                    # top, with its last roll's marble left in the front slot so
                     # it can be rolled again straight away (see restart_run).
                     if self.restart_run():
                         sounds.play_reset()
                 elif event.key == pygame.K_t:
-                    # T rolls the marble loaded in the hole — which is also what
+                    # T rolls the marble in the front slot — which is also what
                     # starts the run (see start_roll).
                     if self.start_roll():
                         sounds.play_run_start()
@@ -451,12 +452,12 @@ class InputMixin:
                             self._click_shop_overlay(mouse_pos)
                             continue
                         if self.begin_marble_drag(mouse_pos):
-                            # The marble box and the hole are DRAG targets: a
-                            # marble is carried from the box into the hole, and
-                            # only a loaded hole can be rolled (user request:
-                            # "Make the player actually need to select and drag a
-                            # marble into the hole for the roll to start").
-                            # Dropping it is handled on MOUSEBUTTONUP.
+                            # A press on the marble COLUMN picks that marble up
+                            # (see Game.begin_marble_drag): the drag that follows
+                            # changes the ORDER the marbles fall, and it owns the
+                            # mouse until it is let go. Between rolls a marble
+                            # can be carried along the row, so the player
+                            # decides which marble the next T spends.
                             continue
                         if (self.run_complete and self.awaiting_after_run):
                             self._retry_run()
@@ -536,7 +537,15 @@ class InputMixin:
                             # the one that gets used up — and every item switched
                             # on after it is one of its targets.
                             keep_selection = True
-                            self._toggle_item_selection(board_item)
+                            if self._rotation_pending(board_item):
+                                # ...unless the item in hand IS this block and
+                                # the build tool has been turned since (A): the
+                                # click then sets the block down again where it
+                                # already stands, which is how a block is rotated
+                                # in place (see _rotation_pending).
+                                self.drawing = True
+                            else:
+                                self._toggle_item_selection(board_item)
                         elif cell is not None and not self.is_cell_locked(*cell):
                             # An empty UNLOCKED square is the "put it down"
                             # gesture: a block is built there, anything else is
@@ -574,9 +583,10 @@ class InputMixin:
                     self._toggle_shop_lock(mouse_pos)
 
             elif event.type == pygame.MOUSEMOTION:
-                # Carrying a marble: the box body follows the cursor until it is
-                # dropped on the hole (see Game.end_marble_drag).
-                if self.dragging_marble is not None:
+                # A marble being carried along the column reorders it as
+                # the cursor goes (see Game.drag_marble_to), so the stack always
+                # shows the order the player is building.
+                if self.marble_drag_slot is not None:
                     self.drag_marble_to(mouse_pos)
                 # Dragging the view: the board follows the cursor (see
                 # Game.pan_board). Only a press that began on board space with
@@ -594,12 +604,13 @@ class InputMixin:
 
             elif event.type == pygame.MOUSEBUTTONUP:
                 if event.button == 1:
-                    # A carried marble is dropped where the release happened:
-                    # into the hole if it landed there, back in the box if not.
-                    if self.dragging_marble is not None:
-                        self.end_marble_drag(mouse_pos)
                     self.drawing = False
                     self.panning = False
+                    # Letting a marble go ends its reorder: inside the column it
+                    # stays where it was dropped, anywhere else it goes back
+                    # where it was picked up from (see Game.end_marble_drag).
+                    if self.marble_drag_slot is not None:
+                        self.end_marble_drag(mouse_pos)
 
         if inside_grid and not self.pan_moved:
             # Blocks can only be built on unlocked squares (see

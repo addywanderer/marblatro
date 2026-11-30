@@ -4,7 +4,7 @@ the player has seen.
 A card, action, component or pack is discovered the first time the player buys
 it (a pack by its TYPE: its size is not a separate entry); a trial is discovered
 the first time a run with it is beaten; a marble is discovered the first time it
-lands in the player's tray (see Game.sync_marble_box). Discoveries are persisted
+lands in the player's tray (see Game.sync_marble_column). Discoveries are persisted
 per profile in ``collection.json`` inside the active profile's folder (see
 ``profiles``), not per save slot. In the collection tab, undiscovered entries
 show "???" instead of their name/description/icon.
@@ -46,15 +46,21 @@ _DATA = None  # {"cards": set, "actions": set, "components": set of (kind, value
 
 
 def _empty():
-    """The shape of the discovered set: one set per codex SECTION.
+    """The shape of the discovered set: one set per STORED kind.
 
-    Every kind of item the game can put in a player's hands has a section of
-    its own -- the components a block is made of, whole cards, match groups,
+    Every kind of item the game can put in a player's hands has a set of its
+    own -- the components a block is made of, whole cards, match groups,
     actions, packs, trials, the MARBLES a run is rolled with, and the three
     kinds that are items in their own right: TOOLS (the verbs), PASSIVES
     (unplayable items) and STRUCTURES (what the level stands on the board). A
-    kind with no section here could never appear in the collection, which is
-    what "make sure all items are in the collection" asks for.
+    kind with no set here could never appear in the collection, which is what
+    "make sure all items are in the collection" asks for.
+
+    The three kinds of CARD -- a whole card, an action and a tool -- are ONE
+    family (see components.Group.CARDS) and the codex shows them in one area
+    (see Game._collection_entries), but they are still stored apart: their
+    VALUES are ids from three tables that overlap (card 3 and action 3 are
+    different items), so one shared set would conflate them.
     """
     return {"cards": set(), "actions": set(), "components": set(),
             "match_groups": set(), "packs": set(), "trials": set(),

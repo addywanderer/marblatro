@@ -101,7 +101,10 @@ class EconomyMixin:
 
         The info sidebar is shown for shop items, toolbox items, cards, blocks
         that are already placed in the marble box, and the shop's "Last run
-        cash gained" readout (which breaks the run's earnings down).
+        cash gained" readout (which breaks the run's earnings down). The two
+        MODAL overlays own the hover while they are open, because what they show
+        is what the player is choosing from: an open pack's options and the SHOP
+        structure's counter offers (see Game.pack_option_at / shop_offer_at).
         """
         # The DECK overlay owns the hover while it is open: it is the only place
         # the items that are NOT on the board can be read out (see
@@ -116,6 +119,16 @@ class EconomyMixin:
         index = self.pack_option_at(pos)
         if index is not None and index < len(self.open_pack.options):
             return self.open_pack.options[index], "pack"
+        # The SHOP structure's COUNTER is modal the same way (see
+        # Game.shop_offer_at / ui.draw_shop_overlay), so an offer under the
+        # cursor is read out by the sidebar: the counter is where the player
+        # decides what to buy, and an offer is the same goods the shelf sells
+        # (user request: "when hovering over a shop item, show that item's info
+        # pop-up").
+        if self.shop_open:
+            offer_index = self.shop_offer_at(pos)
+            if offer_index is not None and offer_index < len(self.shop_offers):
+                return self.shop_offers[offer_index], "counter"
         # The cash readout is not an item, so it is checked first: hovering it
         # shows where the last run's dollars came from.
         if ui.last_run_cash_rect(self).collidepoint(pos):
@@ -124,14 +137,12 @@ class EconomyMixin:
         # energy is spent on and when it comes back (see ui.draw_energy_bar).
         if ui.energy_bar_rect(self).collidepoint(pos):
             return ENERGY_READOUT, "energy"
-        # The marble BOX and its hole are readouts too: hovering a marble says
-        # what it rolls like and what tier deals it (user request: the box is
-        # where the save's marbles live now).
-        box_index = self.marble_at(pos)
-        if box_index is not None and box_index < len(self.marbles_owned):
-            return MarbleItem(self.marbles_owned[box_index]), "tray"
-        if ui.MARBLE_HOLE_RECT.collidepoint(pos) and self.hole_marble is not None:
-            return MarbleItem(self.hole_marble), "tray"
+        # The marble COLUMN is a readout too: hovering a marble says what it
+        # rolls like and what tier deals it (user request: the column is where
+        # the save's marbles live now).
+        marble_type = self.marble_at(pos)
+        if marble_type is not None:
+            return MarbleItem(marble_type), "tray"
         item = self.shop.item_at(pos)
         if item is not None:
             return item, "shop"
@@ -573,11 +584,11 @@ class EconomyMixin:
     def _grant_random_block(self):
         """Grant a random block (like a shop block) to the toolbox.
 
-        Every part is drawn by its RARITY (see component_choice /
+        Every part is drawn by its RARITY (see roll_shape / component_choice /
         effect_sample), so a conversion hands over the same blocks a block pack
-        does.
+        does — the shape through the one roller a built or offered block uses.
         """
-        shape = component_choice(Component.SHAPE, Shape.ORDER)
+        shape = roll_shape()
         count = random_effect_count()
         effects = effect_sample(count)
         scorer = component_choice(Component.SCORER, Scorer.SHOP_ORDER)

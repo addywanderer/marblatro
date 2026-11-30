@@ -471,7 +471,7 @@ class DescribeMixin:
                 ("Tier", f"{Rarity.name(rarity)} — from a "
                          f"{marble_pack_name(rarity)}"),
                 ("Copies", f"{item.amount} per pick"),
-                ("Roll", "Load it into the hole and press T: the roll spends it"),
+                ("Roll", "Keep it and it joins the column: press T rolls the bottom marble, spending it"),
             ]
         if getattr(item, "kind", None) == "resource":
             # A resource option is POINTS rather than a component, so it says
@@ -641,7 +641,9 @@ class DescribeMixin:
                                 f"${self._inflated(ACTION_UPGRADE_COST)}")
             # An action is a CARD too (user request: "make all cards homogenous"):
             # its own line says what it does, and its keywords say what using it
-            # costs it — "consume", or "reusable" when the card is not spent.
+            # costs it — "consume" when the card is FREE, nothing at all when it
+            # charges energy, and "reusable" when it carries that modifier (see
+            # Action.states_fate / Keyword.of).
             rows = [(f"Card - {Action.name(item.value)}",
                      Action.description(item.value, version,
                                         getattr(item, "amount", 0)))]
@@ -687,9 +689,11 @@ class DescribeMixin:
         of each keyword for an item, show the description of a keyword when the
         player hovers over that keyword in the item's info pop-up").
 
-        The words are read from the ITEM, not from its kind, so a reusable card
-        reads "reusable" and says nothing about being destroyed (see
-        components.Keyword.of).
+        The words are read from the ITEM, not from its kind: a free action and a
+        free tool say "consume", and an item carrying the Reusable modifier says
+        "reusable" instead (see components.Keyword.of). An item with no words at
+        all — a paid card, a block — simply has no row, because the box only ever
+        lists what the tile itself claims.
         """
         rows = []
         words = Keyword.line(item)
@@ -808,6 +812,18 @@ class DescribeMixin:
                 hint = ("Hoarded — no card pulls it down at random | "
                         "middle-click to release | " + hint)
             return hint
+        if source == "counter":
+            # The SHOP structure's counter (see Game._click_shop_overlay): an
+            # offer is bought with a LEFT click there — unlike the shelf, which is
+            # right-clicked — and the counter is shut with ESC or the CLOSE
+            # button.
+            if getattr(item, "kind", None) == "pack":
+                hint = (f"Click to buy it and press S to open it for "
+                        f"${self._buy_price(item)} "
+                        f"({Pack.size_description(item.size)})")
+            else:
+                hint = f"Click to buy it for ${self._buy_price(item)}"
+            return hint + " | ESC closes the counter"
         if source == "deck":
             # The deck overlay's tiles: these are the items waiting in the deck
             # (or the ones already drawn), so the hint says where the item stands
@@ -849,10 +865,10 @@ class DescribeMixin:
                 return "Fires at the end of each run it covers (xMult)"
             return "Fires at the start of each run it covers"
         if source == "tray":
-            # The marble tray and its hole (see ui.draw_marble_tray): the one
-            # thing to know is how a marble gets rolled.
-            return ("Drag it into the hole | T rolls a loaded marble, "
-                    "and the roll spends it")
+            # The marble COLUMN (see ui.draw_marble_column): the one thing to
+            # know is which marble a roll takes, and how to choose it.
+            return ("The front (left) marble is the one T rolls | drag a marble "
+                    "along the row to change the order the marbles fall")
         if source == "energy":
             # The bar is a resource, not an item: its hint is the one thing the
             # player needs to know when it runs dry.
@@ -915,6 +931,10 @@ class DescribeMixin:
                     return ("Click an action or a tool, then press S: it becomes "
                             "reusable and is never used up "
                             f"({Action.energy(Action.LACQUER)} energy)")
+                if getattr(item, "value", None) == Action.REROLL:
+                    return ("Click a structure then press S to reroll it, or "
+                            "press S with nothing selected to refresh the open "
+                            "shop or pack for free")
                 if Action.optional_target(getattr(item, "value", None)):
                     return ("Press S with nothing selected to open the board, "
                             "or click a structure to dig or reveal it")

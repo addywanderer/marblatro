@@ -16,6 +16,7 @@ import sys
 from components import (
     MAGNITUDES,
     UNIT_CARD_SCORERS,
+    _plural,
     magnitude_payoff,
     marble_rarity,
     match_group_card_meta,
@@ -277,8 +278,8 @@ def _named_card_units(game, measure):
         return len(getattr(game, "roll_marbles_spent", ()))
     if measure == "marble_rarities":
         # How many rarity TIERS the player's marbles cover (see
-        # marble_rarity_count): the tray plus the marble loaded in the hole, since
-        # both are theirs.
+        # marble_rarity_count): every marble in the column, the bottom slot's
+        # included, since they are all the player's.
         return marble_rarity_count(game)
     return 0.0
 
@@ -474,8 +475,8 @@ def plain_rect_count(game):
 def marble_rarity_count(game):
     """Connoisseur's measure: how many marble rarity TIERS the player's marbles cover.
 
-    The tray (Game.marbles_owned) plus the marble loaded in the hole, because both
-    are the player's — a marble sitting in the hole is still owned. Every tier
+    Every marble in the top bar's column (Game.column_marbles — the tray plus the
+    marble in the bottom slot), because all of them are the player's. Every tier
     counts ONCE however many marbles the player has of it (see
     components.marble_rarity), so the card measures the RANGE of the collection
     to the ladder's five tiers: five tiers read 1..5, which is the x1..x3.5 the
@@ -761,7 +762,8 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
 # hit yet), so it waits for the run's first block (fire_first_block_cards).
 _BLOCK_PAYOFF_SCORERS = (Scorer.EFFECTIVE, Scorer.SUMMIT, Scorer.AIRBALL,
                          Scorer.POWERLINE, Scorer.FRONTIER, Scorer.CLUSTER,
-                         Scorer.COLOSSUS, Scorer.ECHO, Scorer.BOMB)
+                         Scorer.COLOSSUS, Scorer.ECHO, Scorer.BOMB,
+                         Scorer.WHISTLE)
 
 
 # The gate a card used to check ("did the condition happen at all") is gone: a
@@ -837,6 +839,18 @@ def _fire_block_payoff(game, card, scorer, amount, block, marble=None, air=None,
         if gained > 0:
             game.score_mult += gained
             _pop(game, card, game._particle_amount_text(gained), BLUE, block, fx, fy)
+        return
+    if scorer == Scorer.WHISTLE:
+        # Whistle: an extra trigger to spend to each block adjacent to the
+        # reference block (the same neighbours — and the same this-run grant —
+        # the block scorer hands out; see Game._whistle_neighbours).
+        gained = max(1, round(amount))
+        given = game._whistle_neighbours(block)
+        for other in given:
+            other.triggers_left += gained
+        if given:
+            _pop(game, card, f"+{gained} trigger{_plural(gained)}", ORANGE,
+                 block, fx, fy)
         return
     if scorer == Scorer.COLOSSUS:
         # The marble the trigger involves (the touching one, or the run's if the
