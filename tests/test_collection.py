@@ -182,10 +182,9 @@ class CollectionCoverageTests(GameTestCase):
             "the converted part was never revealed")
 
     def test_an_action_kept_from_an_action_pack_reveals_itself(self):
-        # An ACTION pack's actions are USED rather than shelved (see
-        # _keep_action_from_pack), so they never pass through _adopt_action --
-        # the door that reveals an adopted action. Every action in play comes
-        # out of one of these packs, so this is the one that matters most.
+        # An Action Pack is where most actions come from, so keeping one has to
+        # reveal it in the codex (see Game._receive_pack_item, which adopts the
+        # action like any other and so runs _adopt_action's reveal).
         value = main.Action.STRENGTH
         option = main.ActionItem(value, main.Action.PRICES[value])
         self.game.open_pack = main.ItemPack(

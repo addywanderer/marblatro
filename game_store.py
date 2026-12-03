@@ -887,8 +887,10 @@ class StoreMixin:
         they are already paid for, so this grants them WITHOUT charging (see
         _buy_shop_item, which prices and charges as it goes). A portal or
         Key/Lock block arrives as its matched PAIR, exactly as buying one does,
-        and an action kept from an ACTION pack is not shelved at all: it is
-        armed to be used (see _keep_action_from_pack).
+        and an ACTION from any pack — an Action Pack's included — joins the
+        action area like one bought from anywhere else, a card in hand to be used
+        when the player wants it (user request: "make action packs not need their
+        actions to be used on the spot").
         """
         kind = getattr(option, "kind", None)
         if kind == "resource":
@@ -904,8 +906,12 @@ class StoreMixin:
             self._discover_owned_card(option.value)
             return True, f"Kept card: {option.name}"
         if kind == "action":
-            if self.open_pack is not None and self.open_pack.pack_type == Pack.ACTION:
-                return self._keep_action_from_pack(option)
+            # An action from ANY pack joins the action area, exactly as one
+            # bought (user request: "make action packs not need their actions to
+            # be used on the spot"): it is a card in hand to be used when the
+            # player wants it, never fired by the pick. It takes an action slot
+            # like any other, so a full area refuses the pick and the option is
+            # kept.
             if len(self.actions) >= self.max_actions:
                 return False, f"You can only hold {self.max_actions} actions — kept as an option"
             self._adopt_action(option)
@@ -965,8 +971,10 @@ class StoreMixin:
             # extra is WITHHELD, so a pick that cannot fit is refused outright
             # (the pack keeps the choice) and one that half fits keeps only what
             # fits — the overlay warns how many would be lost before the pick is
-            # made (see ui.draw_pack_overlay).
-            copies = max(1, int(option.amount))
+            # made (see ui.draw_pack_overlay). Satoru Gojo lifts the cap and
+            # doubles the copies in one place each (see Game.marble_grant_count /
+            # Game.marble_column_free), so nothing here knows about the card.
+            copies = self.marble_grant_count(max(1, int(option.amount)))
             free = self.marble_column_free()
             if free <= 0:
                 return False, ("The marble column is full — 15 marbles is all "
@@ -985,39 +993,6 @@ class StoreMixin:
         self._record_component_purchases(option)
         self._discover_component(option.kind, option.value)
         return True, f"Kept {option.name}"
-
-    def _keep_action_from_pack(self, action):
-        """Use a kept action at once: it never takes an action-area slot.
-
-        The user's rule for action packs is that their actions are USED rather
-        than shelved, so the action is armed here instead of joining the action
-        area: a target-free action fires immediately, and one that needs a
-        target waits for the player to click it and press S (exactly like a
-        selected action, see _select_action). An action that refuses to fire
-        (nothing for it to do — a full board and no expansion left, say) STAYS
-        armed so the player can try it again, the same "refused and kept" rule
-        the action area follows.
-
-        The action is revealed in the collection HERE: it never joins the action
-        area (so the door that reveals an adopted action, _adopt_action, never
-        runs for it), and every action in play comes out of one of these packs.
-        Without this the whole actions section stayed "???" however often an
-        action was used.
-        """
-        self._discover_action(action.value)
-        self.pending_pack_action = action
-        self._select_action(action)
-        if Action.optional_target(action.value):
-            # Dynamite: a pack hands it over armed, because the player may want
-            # it on a structure or bare on the board (see _action_dynamite).
-            return True, (f"Kept action: {self._item_name(action)} — click a "
-                          f"target structure, or press S with nothing selected")
-        if Action.needs_target(action.value):
-            return True, (f"Kept action: {self._item_name(action)} — click a "
-                          f"target block/card, then press S")
-        if self._apply_action():
-            return True, f"Used action: {self._item_name(action)}"
-        return True, (f"Kept action: {self._item_name(action)} — press S to use")
 
     def _discover_tool_or_passive(self, item):
         """Discover a kept tool or passive item; pop it up if it is new.

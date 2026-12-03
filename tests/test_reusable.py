@@ -108,22 +108,27 @@ class ReusableKeywordTests(GameTestCase):
 
     def test_the_word_is_never_the_rule(self):
         # The fate comes from the modifier, and the words read that same fact:
-        # a brick (which says "consume") is used up by its opening, and the same
-        # brick made reusable survives it and draws.
+        # a brick (which says "consume") is taken off the board by its opening
+        # and put in the DECK, and the same brick made reusable stays where it
+        # stands and can be used again.
         brick = self._tool(main.Tool.BRICK)
         self.game.toolbox.add(brick)
         self.assertIn(main.Keyword.CONSUME, main.Keyword.of(brick))
         self.assertTrue(brick.consumes)
-        self.assertTrue(self.game._use_up_tool(brick))
-        self.assertFalse(self.game.owns_item(brick))
+        self.assertEqual(self.game._use_up_tool(brick),
+                         " (the brick goes back in the deck)")
+        self.assert_discarded(brick)
 
         kept = self._tool(main.Tool.MATCH)
         self.game.toolbox.add(kept)
         main.Modifier.add(kept, main.Modifier.REUSABLE, 1)
         self.assertIn(main.Keyword.REUSABLE, main.Keyword.of(kept))
         self.assertFalse(kept.consumes)
-        self.game._use_up_tool(kept)
+        cell = self.game.item_cell(kept)
+        note = self.game._use_up_tool(kept)
+        self.assertNotIn("goes back in the deck", note)
         self.assertTrue(self.game.owns_item(kept))
+        self.assertEqual(self.game.item_cell(kept), cell, "it left its square")
 
     def test_a_plain_action_reads_consume(self):
         # User request: "give all cards that used to be actions the keyword
@@ -283,29 +288,38 @@ class UsedCardTests(GameTestCase):
         self.assertEqual([item.value for item in self.game.actions],
                          [main.Action.STRENGTH])
 
-    def test_a_packed_action_is_discarded_when_it_is_used(self):
+    def test_an_action_from_a_pack_is_discarded_when_it_is_used(self):
+        # An action kept from a pack is an ordinary card in hand now (user
+        # request: "make action packs not need their actions to be used on the
+        # spot"), so using it is the same rule every other action follows: gone,
+        # and counted.
         action = main.ActionItem(main.Action.GRACE, main.Action.PRICES[main.Action.GRACE])
+        self.game.open_pack = main.ItemPack(
+            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [action], 10)
+        self.assertTrue(self.game._receive_pack_item(action)[0])
+        self.game.open_pack = None
         discarded = self.game.discarded_items_run
 
-        self.game._keep_action_from_pack(action)
+        self.game._select_action(action)
+        self.assertTrue(self.game._apply_action())
 
-        self.assertIsNone(self.game.pending_pack_action)
-        self.assertEqual(self.game.actions, [])
+        self.assertNotIn(action, self.game.actions)
         self.assertEqual(self.game.discarded_items_run, discarded + 1,
-                         "the packed action was not counted as discarded")
+                         "the action was not counted as discarded")
 
-    def test_a_surviving_packed_action_becomes_the_players(self):
-        # An action a pack deals never joined the hand, so one that SURVIVES its
-        # use is adopted here rather than left armed on the pack's square: it is
-        # the player's card from this use on, and nothing is counted as thrown
-        # away.
+    def test_an_action_from_a_pack_that_survives_stays_in_hand(self):
+        # A REUSABLE card is the one that stays, wherever it came from.
         action = main.ActionItem(main.Action.GRACE, main.Action.PRICES[main.Action.GRACE])
         main.Modifier.add(action, main.Modifier.REUSABLE, 1)
+        self.game.open_pack = main.ItemPack(
+            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [action], 10)
+        self.assertTrue(self.game._receive_pack_item(action)[0])
+        self.game.open_pack = None
         discarded = self.game.discarded_items_run
 
-        self.game._keep_action_from_pack(action)
+        self.game._select_action(action)
+        self.assertTrue(self.game._apply_action())
 
-        self.assertIsNone(self.game.pending_pack_action)
         self.assertIn(action, self.game.actions)
         self.assertEqual(self.game.discarded_items_run, discarded)
 

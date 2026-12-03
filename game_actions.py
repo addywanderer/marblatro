@@ -58,6 +58,8 @@ from components import (
     effect_component_price,
     effect_description,
     effect_magnitude_floor,
+    item_energy_cost,
+    item_uid,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -101,6 +103,20 @@ class ActionsMixin:
     Anointment, ...)."""
 
 
+    def _action_label(self, action):
+        """The action's name, and its version only when it HAS one to name.
+
+        A card with a single version (see Action.can_upgrade) says just its
+        name in every prompt: "(v1)" would name a version the player can never
+        leave, the same claim the corner tag refuses to make (user request:
+        "some actions have a 'v2' ui that shows that they can be upgraded to
+        have more abilities. if they cannot be upgraded, then the ui is lying.
+        if so, remove that ui for that action").
+        """
+        if not Action.can_upgrade(action.value):
+            return action.name
+        return f"{action.name} (v{action.version})"
+
     def _select_action(self, action):
         """Arm an action as the actor; its targets are the rest of the selection.
 
@@ -109,33 +125,25 @@ class ActionsMixin:
         it (see Game.selected_targets). S applies it, and nothing happens unless
         it has exactly the number of targets it needs (see _apply_action).
         """
-        if (self.pending_pack_action is not None
-                and action is not self.pending_pack_action):
-            # A pack action is armed and unspent: it is not on the board yet, so
-            # nothing else may take the selection away from it or it would be
-            # lost (see _keep_action_from_pack).
-            self._set_shop_message("Use the packed action first (or press S) — "
-                                   f"{self.pending_pack_action.name} is waiting")
-            return
         self._clear_active_selection()
         self.selected_toolbox_item = action
         self.selected_toolbox_index = self._shown_index_of(action)
         self.selected_action = action
         self.selected_action_subject = None
+        label = self._action_label(action)
         if Action.optional_target(action.value):
             # Dynamite: a structure if the player points at one, the board
             # itself if they do not (see _action_dynamite).
             self._set_shop_message(
-                f"{action.name} (v{action.version}) — press S to blast the "
-                f"board open, or click a structure to dig or reveal it")
+                f"{label} — press S to blast the board open, or click a "
+                f"structure to dig or reveal it")
         elif Action.needs_target(action.value):
             what = ("structure" if Action.targets_structures(action.value)
                     else "block/card")
-            self._set_shop_message(
-                f"{action.name} (v{action.version}) — click a target {what}")
+            self._set_shop_message(f"{label} — click a target {what}")
         else:
             # A target-free action acts on the player, not on a piece.
-            self._set_shop_message(f"{action.name} (v{action.version}) — press S to use")
+            self._set_shop_message(f"{label} — press S to use")
 
     def is_action_target(self, item, action=None):
         """True when ``item`` is something an active action can be aimed at.
@@ -153,6 +161,13 @@ class ActionsMixin:
         """
         if item is None:
             return False
+        if Action.grants_a_buff(getattr(action, "value", None)):
+            # The six +buff cards take ANY of the player's items — an ACTION
+            # included, because teaching a card a verb is half of what they do
+            # (see Action.BUFF_TARGET). Their handler refuses the kinds that can
+            # hold nothing (a whole card is never played, a part is not a card).
+            return self._takes_any_item(item) or getattr(item, "kind", None) in (
+                "action", "passive", "tool", "card")
         if Action.targets_used(getattr(action, "value", None)):
             # The Lacquer is aimed at something the player USES UP — an action
             # or a tool — which is the one case where an action may be a target
@@ -161,23 +176,36 @@ class ActionsMixin:
             return getattr(item, "kind", None) in ("action", "tool")
         if getattr(item, "kind", None) == "action":
             return False
+        if (self.is_structure(item) and action is not None
+                and Verb.of(action)):
+            # ANY card that carries a verb is aimed at a structure as well as at
+            # whatever its own handler takes (see Verb.of / Action.carried_verbs):
+            # a Multicard that ate one, and any item a +Break-style BUFF taught.
+            return True
         if Action.targets_structures(getattr(action, "value", None)):
             return self.is_structure(item)
         if Action.targets_anything(getattr(action, "value", None)):
             # Recycling is aimed at whatever the player wants to put back in the
             # deck, so any of their items will do (a tool and a component are
-            # items like the rest). An action is still never a target, a Spirit
-            # token is LIVE for its run rather than a card in the deck (see
-            # _stays_out_of_the_deck), and a thing the player does not own — the
-            # level's own blocks, an offer still on the shelf — cannot be picked
-            # up by the highlight either.
-            if getattr(item, "kind", None) == "token":
-                return False
-            return self.owns_item(item) or isinstance(item, Block)
+            # items like the rest).
+            return self._takes_any_item(item)
         return (isinstance(item, Block)
                 or getattr(item, "kind", None) in ("block", "card",
                                                    Component.EFFECT,
                                                    Component.SCORER))
+
+    def _takes_any_item(self, item):
+        """True when an action that takes ANY item may be pointed at this one.
+
+        An action is still never a target (see is_action_target above), a Spirit
+        token is LIVE for its run rather than a card in the deck (see
+        _stays_out_of_the_deck), and a thing the player does not own — the level's
+        own blocks, an offer still on the shelf — cannot be picked up by the
+        highlight either.
+        """
+        if getattr(item, "kind", None) == "token":
+            return False
+        return self.owns_item(item) or isinstance(item, Block)
 
     def _clear_action_selection(self, announce=True):
         """Deselect the current action and its subject.
@@ -222,7 +250,9 @@ class ActionsMixin:
     def _ability_is_ready(self, ability, actor):
         """True when the actor's ability has the targets it asks for."""
         if ability == Ability.OPEN:
-            return getattr(self, "selected_tool", None) is not None
+            # The opener itself must still carry the verb it is armed with: a
+            # tool, or a block a BUFF taught (see Verb.of).
+            return bool(Verb.of(actor))
         if ability == Ability.MODIFY:
             return bool([item for item in self.selected_targets()
                          if getattr(item, "kind", None) == "card"])
@@ -243,15 +273,13 @@ class ActionsMixin:
         Action.needs_target) needs no target at all.
         """
         action = self.selected_action
-        pending = action is not None and action is self.pending_pack_action
-        if action is None or (action not in self.actions and not pending):
+        if action is None or action not in self.actions:
             self._set_shop_message("Select an action first")
             return False
         needed = self.required_targets(action)
         # Everything selected BESIDES the action is a target for it (user
         # request: "assume all items selected other than the first one is a
-        # target item"). A packed action is not itself in the selection, so all
-        # of it counts.
+        # target item").
         targets = [t for t in self.selection
                    if t is not action and self.is_action_target(t, action)]
         if Action.optional_target(getattr(action, "value", None)):
@@ -263,6 +291,17 @@ class ActionsMixin:
                     f"{action.name} takes no target or 1 structure — "
                     f"{len(targets)} selected")
                 return False
+        elif needed == 0 and Action.carried_verbs(action):
+            # A card that CARRIES a verb can be pointed at a door even when its
+            # own use asks for no target (a +Break on a Lantern, say): bare it
+            # does what it always did, aimed at a structure it opens it (see
+            # _open_with_verb). Same shape as the Dynamite's optional target, and
+            # the one structure it is aimed at comes back as one target.
+            if len(targets) > 1:
+                self._set_shop_message(
+                    f"{action.name} takes a structure or nothing — "
+                    f"{len(targets)} selected")
+                return False
         elif needed is not None and len(targets) != needed:
             # Not the right number of targets: nothing happens at all.
             self._set_shop_message(
@@ -272,7 +311,7 @@ class ActionsMixin:
         # An action that asks for ENERGY (see Action.ENERGY) is paid for out of
         # the run's own budget, exactly as a tool is: nothing happens — and
         # nothing is spent — when the budget cannot cover it.
-        cost = Action.energy(getattr(action, "value", None))
+        cost = item_energy_cost(action)
         if self.energy < cost:
             self._set_shop_message(
                 f"Out of energy — {self.max_energy} a run, back at the next one")
@@ -280,7 +319,13 @@ class ActionsMixin:
         subject = targets[0] if targets else None
         self.selected_action_subject = subject
         applied = False
-        if action.value == Action.CLEANSWEEP:
+        if (self.is_structure(subject)
+                and not Action.targets_structures(action.value)):
+            # A card that carries a verb (a BUFF taught it, or a Multicard stole
+            # one) opened on a structure OPENS it, exactly as a tool does (see
+            # is_action_target, which is what let the structure be its target).
+            applied = self._open_with_verb(action, subject)
+        elif action.value == Action.CLEANSWEEP:
             applied = self._action_cleansweep(action)
         elif action.value == Action.EXPANSION:
             applied = self._action_expansion(action)
@@ -332,6 +377,16 @@ class ActionsMixin:
             applied = self._action_toad_juice(action, subject)
         elif action.value == Action.LACQUER:
             applied = self._action_lacquer(action, subject)
+        elif action.value == Action.JUG_OF_INFINITE_LIQUIDS:
+            applied = self._action_jug_of_infinite_liquids(action)
+        elif action.value == Action.MULTICARD:
+            applied = self._action_multicard(action, subject)
+        elif action.value == Action.LIGHTNING_IN_A_BOTTLE:
+            applied = self._action_lightning_in_a_bottle(action, subject)
+        elif action.value == Action.DEEPSEEK:
+            applied = self._action_deepseek(action, subject)
+        elif action.value in Action.BUFFS:
+            applied = self._action_buff(action, subject)
         else:
             self._set_shop_message("That action does nothing yet")
             return False
@@ -360,18 +415,10 @@ class ActionsMixin:
         only an item carrying the Reusable modifier is kept — the tile's word
         reports that same fact.
 
-        An action a PACK handed over never joined the hand, so there is nothing
-        of the player's to take off the board: its slot is cleared and the run
-        still counts it as an item it threw away.
-
         Returns True when the card left the game.
         """
         if Keyword.survives(card):
             return False
-        if card is self.pending_pack_action:
-            self.pending_pack_action = None
-            self._count_discard()
-            return True
         return self._discard_item(card)
 
     def _consume_action(self, action):
@@ -387,25 +434,49 @@ class ActionsMixin:
         The rule is the KEYWORD and nothing else (user request: "items that are
         not reusable should be discarded after use. this is what the 'reusable'
         keyword does: items with this keyword are not discarded after use"), so
-        the energy a card charged does not keep it: see Keyword.survives.
+        the energy a card charged does not keep it: see Keyword.survives. An
+        EXHAUSTING card spends one of its uses here, BEFORE that question is
+        asked, so the use that spends its last one is the use that throws it away
+        (see _spend_exhaust_use).
 
         Using an action also turns the inventory's selection over (see
         _reshuffle_inventory): the inventory holds everything the player owns,
         and what its panel shows is a random draw from it.
         """
+        self._spend_exhaust_use(action)
+        spent = Keyword.exhaust_left(action) == 0
         kept = Keyword.survives(action)
         if not kept:
             self._discard_used_card(action)
-        elif action is getattr(self, "pending_pack_action", None):
-            # An action a PACK dealt never joined the hand. One that survives its
-            # use is ADOPTED here — it is the player's card from this use on —
-            # unless the action area is full, in which case it stays armed on the
-            # square the pack gave it (see _keep_action_from_pack).
-            if len(self.actions) < self.max_actions:
-                self.pending_pack_action = None
-                self._adopt_action(action)
+            if spent:
+                # The card just used its last one: say so, after whatever the
+                # use itself had to report (see _spend_exhaust_use).
+                self._set_shop_message(
+                    f"{self.shop_message} — exhausted, gone for good"
+                    if self.shop_message else
+                    f"{self._item_name(action)} is exhausted, gone for good")
         self._clear_action_selection(announce=False)
         self._reshuffle_inventory()
+
+    def _spend_exhaust_use(self, card):
+        """Spend one of an exhausting card's uses (see Keyword.exhaust_left).
+
+        User request: "the keyword 'exhaust [number]' means that after it is used
+        [number] amount of times, this card cannot be redrawn or used again." The
+        count comes off the card here, before Keyword.survives is asked (see
+        _consume_action): the card that has just spent its last use is the one
+        that is thrown away, through the ordinary discard door, which takes it
+        out of the game — a destroyed card is in no deck, so it is never drawn or
+        used again — and the run counts it, exactly as any other spent card. The
+        discard's own note says the card is gone for good (see _consume_action),
+        so the use that spent it still reports what it did.
+
+        A card with no exhaust row (see Action.EXHAUST) is untouched.
+        """
+        left = Keyword.exhaust_left(card)
+        if not left:
+            return
+        Modifier.set_stacks(card, Modifier.EXHAUST, left - 1)
 
     def _action_cleansweep(self, action):
         """Cleansweep fills every empty card slot with a random card.
@@ -1259,6 +1330,385 @@ class ActionsMixin:
         sounds.play_coin()
         return True
 
+    def _action_jug_of_infinite_liquids(self, action):
+        """Jug of Infinite Liquids: sweep the board away and draw double.
+
+        User request: "add a card, 'Jug of Infinite Liquids' (legendary):
+        'Discard all items on the board, including blocks. Draw items equal to
+        twice the number of items discarded.' (Exhaust 2, 0 targets, 1 energy)".
+        The discard is the Horseshoe's (see _sweep_board_into_deck): everything
+        the player owns on the board — the placed blocks included, each handing
+        its state back to the item it was built from — goes back INTO THE DECK,
+        so the very next draw can deal it again. The role blocks and the Spirit
+        tokens named by _stays_out_of_the_deck stay where they are (a run can
+        always begin), and the card itself sits out its own sweep, so the Jug is
+        used rather than thrown.
+
+        What it draws is twice the number it discarded — the card's own
+        magnitude, MAGNITUDES.JUG_DRAWS_PER_DISCARD, items for each one (see
+        Action.MAGNITUDE) — out of that same deck through the door every other
+        draw uses (see _draw_one_item), stopping when the deck runs out. It only
+        refuses, keeping the card and the energy, when there is nothing on the
+        board and nothing in the deck. Its two USES are the EXHAUST keyword's
+        business, not this handler's (see Game._spend_exhaust_use).
+        """
+        on_board = [item for item in self.hand_items()
+                    if item is not action
+                    and not self._stays_out_of_the_deck(item)]
+        if not on_board and not self.drawable_deck_items():
+            self._set_shop_message(
+                f"{action.name} needs an item on the board or in the deck — "
+                f"kept")
+            return False
+        returned = self._sweep_board_into_deck(keep=action)
+        wanted = len(returned) * max(0, int(action.amount))
+        drawn = []
+        for _ in range(wanted):
+            item = self._draw_one_item()
+            if item is None:
+                break
+            drawn.append(item)
+        self._set_shop_message(
+            f"{action.name} poured {len(returned)} item"
+            f"{'' if len(returned) == 1 else 's'} back into the deck and drew "
+            f"{len(drawn)}"
+            + (" (the deck ran out)" if len(drawn) < wanted else ""))
+        sounds.play_coin()
+        return True
+
+    def _action_lightning_in_a_bottle(self, action, subject):
+        """Lightning in a Bottle: open a door, then take its energy and cards.
+
+        User request: "add a card, 'lightning in a bottle': (gain 4 energy, draw
+        cards equal to the amount of energy this card gives you. break, dig. 1
+        target, 3 energy). Epic". It is aimed at ONE STRUCTURE (see
+        STRUCTURE_TARGET) and opens it with the first of its two verbs the door
+        answers (see Action.OPENS), exactly as the Stormcloud and the Dynamite
+        open one — the reward replaces the structure on its square and nothing
+        else is torn down.
+
+        Then the bottle empties: the run gains the card's magnitude in energy
+        (MAGNITUDES.LIGHTNING_ENERGY) and draws that many cards, because the
+        card's own wording ties the two together ("draw cards equal to the
+        amount of energy this card gives you"). It charges 3 energy to use, so a
+        use is a net gain of one — the draws are what the bottle is really for.
+
+        A structure the two verbs cannot open, and the golem (which wants a tool
+        and two of the player's items), are refused before anything is spent.
+        """
+        if not self.is_structure(subject):
+            self._set_shop_message(
+                f"{action.name} needs a structure to open — kept")
+            return False
+        verbs = Action.opens_with(action.value)
+        verb = next((candidate for candidate in verbs
+                     if Structure.result(subject.value, candidate) is not None),
+                    None)
+        if verb is None:
+            self._set_shop_message(
+                f"The {self._item_name(subject).lower()} cannot be "
+                f"{' or '.join(Verb.done(candidate) for candidate in verbs)} — kept")
+            return False
+        kind, value = Structure.result(subject.value, verb)
+        if kind == "merge":
+            self._set_shop_message(
+                f"The {self._item_name(subject).lower()} needs a tool and two "
+                f"items, not a bottle — kept")
+            return False
+        was = self._item_name(subject).lower()
+        origin = self.item_cell(subject)
+        rewards = self._structure_rewards(kind, value)
+        self._consume_structure(subject)
+        self._adopt_rewards(rewards, origin)
+        made = Pack.name(value) if kind == "pack" else Action.name(value)
+        if len(rewards) > 1:
+            made = f"{len(rewards)}x {made}"
+        gain = max(0, int(action.amount))
+        self.energy += gain
+        drawn = []
+        for index in range(gain):
+            item = self._draw_one_item(origin if index == 0 else None)
+            if item is None:
+                break
+            drawn.append(self._item_name(item))
+        drew = ", ".join(drawn) if drawn else "nothing"
+        message = (f"{action.name} {Verb.done(verb)} the {was} — {made}, gained "
+                   f"{gain} energy and drew {drew}")
+        if len(drawn) < gain:
+            message += " (the deck ran out)"
+        self._set_shop_message(message)
+        sounds.play_coin()
+        return True
+
+    def _action_deepseek(self, action, subject):
+        """DeepSeek: the selected card costs one less energy a use, for good.
+
+        User request: "add a card, 'DeepSeek': 'make target card cost 1 less
+        energy (1 target, 0 energy). Uncommon'". It is aimed at one of the
+        player's ACTIONS or TOOLS (see Action.USED_TARGET, exactly as the Lacquer
+        is) — the two kinds a use charges energy for — and pours
+        Modifier.DISCOUNT onto it. One place reads that discount back
+        (components.item_energy_cost), so the info box's badge, the "out of
+        energy" refusal and the spend all fall by the same number.
+
+        One DEEPSEEK COPY may only do this to a given card ONCE, however many
+        times it is reused (a Lacquer can make it reusable): user request, "a
+        single DeepSeek card can only be used once on the same target card, but
+        multiple copies of this card can be used on the same target card. For
+        example, you can't make a card cost 3 less energy than normal using just
+        1 DeepSeek card, but with 3 you can." So the card keeps the ITEM IDS it
+        has already cheapened (see components.item_uid), and a second use on the
+        same card is refused and KEPT.
+
+        A card that already costs nothing, and one this DeepSeek has already
+        taught, are refused rather than wasted.
+        """
+        if getattr(subject, "kind", None) not in ("action", "tool"):
+            self._set_shop_message(
+                f"{action.name} needs one of your actions or tools — kept")
+            return False
+        if not self.owns_item(subject):
+            self._set_shop_message(
+                f"{action.name} needs one of your own items — kept")
+            return False
+        name = self._item_name(subject)
+        taught = self._deepseek_taught(action)
+        if item_uid(subject) in taught:
+            self._set_shop_message(
+                f"{action.name} has already made {name} cheaper — kept")
+            return False
+        if item_energy_cost(subject) <= 0:
+            self._set_shop_message(
+                f"{name} already costs no energy — kept")
+            return False
+        was = item_energy_cost(subject)
+        Modifier.add(subject, Modifier.DISCOUNT, MAGNITUDES.DEEPSEEK_DISCOUNT)
+        taught.add(item_uid(subject))
+        self._set_shop_message(
+            f"{action.name} made {name} cost {item_energy_cost(subject)} energy "
+            f"a use (was {was})")
+        sounds.play_mech()
+        return True
+
+    def _deepseek_taught(self, action):
+        """The item ids this DeepSeek has already made cheaper (see _action_deepseek).
+
+        Kept on the card rather than in a table of its own: it is that copy's own
+        memory, it rides through a save with the card (see
+        save_system._serialize_item_fields), and a COPY of the card starts with
+        none (see items.owned_copy).
+        """
+        taught = getattr(action, "deepseek_taught", None)
+        if taught is None:
+            taught = set()
+            action.deepseek_taught = taught
+        return taught
+
+    def _action_multicard(self, action, subject):
+        """Multicard: cycle a card (and eat its verbs), or open a structure.
+
+        User request: "add a card, 'Multicard' (epic): 'discard selected card,
+        draw 1 card, gain 1 energy. 1/3 chance to gain 'break', 'fix',
+        'reveal', or 'dig' when used if target card contains that keyword.'
+        (1 target, costs 1 energy. reusable)". It is the one card aimed at EITHER
+        a card or a structure (see Action.EITHER_TARGET), and which one the
+        player points it at decides which half runs:
+
+        * a CARD is CYCLED — it goes back into the DECK (see _to_deck, the
+          Recycling's rule, so nothing is destroyed), one item comes out of that
+          same deck and the use hands back the energy it charged
+          (MAGNITUDES.MULTICARD_ENERGY). Each verb the eaten card carried is then
+          rolled for at 1 in MAGNITUDES.MULTICARD_VERB_CHANCE: won, this card
+          LEARNS the verb (see Modifier.VERB_*) and the card it learned it from
+          LOSES it — user request: "when multitool gains a keyword from a card
+          with break, fix, reveal, dig, remove that keyword from the card that
+          multitool copied from" — so the verbs move across rather than being
+          copied;
+        * a STRUCTURE is OPENED with the first verb this card has learned that
+          the door answers, exactly as the Stormcloud opens one (see
+          _multicard_opens), and nothing else comes down.
+
+        The card is REUSABLE (see Action.REUSABLE), so a use costs it nothing by
+        itself: what a use spends is its 1 energy, which it then hands back, and
+        what it BUYS is the verb it may eat off the card it cycles.
+        """
+        if self.is_structure(subject):
+            return self._open_with_verb(action, subject)
+        target = subject
+        if isinstance(target, Block):
+            # A placed block is cycled as the item it was built from, exactly as
+            # the Recycling recycles one (see _action_recycling).
+            if (getattr(target, "is_level_prop", False)
+                    or getattr(target, "is_enemy", False)
+                    or not self.owns_item(getattr(target, "source_item", None))):
+                self._set_shop_message(
+                    f"{action.name} needs one of your own cards — kept")
+                return False
+            self._unplace_block(target)
+            self.grid.pop((target.x, target.y), None)
+            target = target.source_item
+        elif target is None or not self.owns_item(target):
+            self._set_shop_message(
+                f"{action.name} needs one of your own cards — kept")
+            return False
+        was = self._item_name(target)
+        origin = self.item_cell(target)
+        verbs = Verb.of(target)
+        self._to_deck(target)
+        drawn = self._draw_one_item(origin)
+        self.energy += MAGNITUDES.MULTICARD_ENERGY
+        learned = []
+        rolled = 0
+        for verb in verbs:
+            modifier = Modifier.VERB_MODIFIERS[verb]
+            if Modifier.has(action, modifier):
+                continue        # already known: nothing to roll, nothing to eat
+            rolled += 1
+            if random.random() >= 1 / MAGNITUDES.MULTICARD_VERB_CHANCE:
+                continue
+            Modifier.set_stacks(action, modifier, 1)
+            self._take_verb(target, verb)
+            learned.append(Verb.name(verb))
+        message = (f"{action.name} put {was} back in the deck, drew "
+                   f"{self._item_name(drawn) if drawn is not None else 'nothing'} "
+                   f"and gained {MAGNITUDES.MULTICARD_ENERGY} energy")
+        if learned:
+            message += f" — learned {', '.join(learned)}"
+        elif rolled:
+            message += " — learned nothing this time"
+        self._set_shop_message(message)
+        sounds.play_mech()
+        return True
+
+    def _open_with_verb(self, action, structure):
+        """A CARD that carries a verb, aimed at a structure: open it that way.
+
+        The general form of what the Stormcloud and the Lightning in a Bottle do
+        with their own tables — and of what the Multicard does with a verb it ate
+        (see Game._action_multicard). ANY card can do it once something has taught
+        it a verb (a +Break-style BUFF, or the Multicard): it uses the first verb
+        it carries that the door answers, the reward replaces the structure on its
+        square, and nothing else comes down.
+
+        A GOLEM is refused (a golem wants a tool and two of the player's items,
+        not a card), and a door none of the card's verbs can open says which verbs
+        it does have, so the player can see what to go and learn.
+        """
+        verbs = Action.carried_verbs(action)
+        if not verbs:
+            self._set_shop_message(
+                f"{action.name} carries no verb to open anything with — kept")
+            return False
+        verb = next((candidate for candidate in verbs
+                     if Structure.result(structure.value, candidate) is not None),
+                    None)
+        if verb is None:
+            self._set_shop_message(
+                f"The {self._item_name(structure).lower()} cannot be "
+                f"{' or '.join(Verb.done(candidate) for candidate in verbs)} — kept")
+            return False
+        kind, value = Structure.result(structure.value, verb)
+        if kind == "merge":
+            self._set_shop_message(
+                f"The {self._item_name(structure).lower()} needs a tool and two "
+                f"items, not a card — kept")
+            return False
+        was = self._item_name(structure).lower()
+        origin = self.item_cell(structure)
+        rewards = self._structure_rewards(kind, value)
+        self._consume_structure(structure)
+        self._adopt_rewards(rewards, origin)
+        made = Pack.name(value) if kind == "pack" else Action.name(value)
+        if len(rewards) > 1:
+            made = f"{len(rewards)}x {made}"
+        self._set_shop_message(
+            f"{action.name} {Verb.done(verb)} the {was} — {made}")
+        sounds.play_mech()
+        return True
+
+    def _action_buff(self, action, subject):
+        """One of the six "+BUFF" cards: the chosen item keeps the buff for good.
+
+        User request: "add a bunch of new cards that cost 0 energy and require 1
+        target, which gives the target certain buffs. Ex '+mult': gives target
+        block or card 'run start -> +4 mult'. '+chips': gives target block or
+        card 'run start -> +30 chips'. Add one buff for each keyword break, fix,
+        dig, reveal."
+
+        Which buff a card pours is its OWN row in Action.BUFFS, and the buff is a
+        MODIFIER (Modifier.BUFF_CHIPS / BUFF_MULT / VERB_*), so it saves with the
+        item and prints in its box. ``action.amount`` is how many stacks it pours:
+        one per use, two for a golem-folded or upgraded card.
+
+        The two PAYOFFS (chips, mult) suit any item the player owns — a block, a
+        whole card, a tool, an action — and are paid at the start of every run
+        (see Game._apply_item_buffs). The four VERBS need something that can be
+        USED, so a whole card and a passive item (unplayable, never aimed at
+        anything) are refused, as is a loose part: a structure is the thing you
+        open, not a thing that opens.
+        """
+        buff = Action.BUFFS.get(action.value)
+        if buff is None:
+            self._set_shop_message(f"{action.name} has nothing to pour")
+            return False
+        stair = self._item_name(subject) if subject is not None else "nothing"
+        if subject is None or not self._is_player_opener(subject):
+            self._set_shop_message(
+                f"{action.name} needs one of your own items — kept")
+            return False
+        kind = getattr(subject, "kind", None)
+        if kind not in ("block", "card", "action", "tool", "passive") and not isinstance(
+                subject, Block):
+            self._set_shop_message(
+                f"{action.name} needs a block or a card — kept")
+            return False
+        if buff in Modifier.VERB_MODIFIERS.values() and kind in ("card", "passive"):
+            self._set_shop_message(
+                f"A {kind} is never used, so it cannot learn a verb — kept")
+            return False
+        stacks = max(1, int(getattr(action, "amount", 0) or 1))
+        Modifier.add(subject, buff, stacks)
+        if buff in Modifier.VERB_MODIFIERS.values():
+            verb = next(verb for verb, modifier in Modifier.VERB_MODIFIERS.items()
+                        if modifier == buff)
+            self._set_shop_message(
+                f"{action.name}: {stair} can now {Verb.name(verb)} — aim it at "
+                f"a structure and press S")
+        else:
+            paid = (MAGNITUDES.BUFF_CHIPS if buff == Modifier.BUFF_CHIPS
+                    else MAGNITUDES.BUFF_MULT)
+            self._set_shop_message(
+                f"{action.name}: {stair} now gives +{paid * stacks:g} "
+                f"{'chips' if buff == Modifier.BUFF_CHIPS else 'mult'} at the "
+                f"start of every run")
+        sounds.play_mech()
+        return True
+
+    def _take_verb(self, item, verb):
+        """Take one verb OFF a card, for the card that just learned it.
+
+        User request: "when multitool gains a keyword from a card with break,
+        fix, reveal, dig, remove that keyword from the card that multitool
+        copied from." A tool's verbs live on the ITEM (see items.ToolItem.verbs)
+        and that is what its opening and its own word line read (see _apply_tool
+        / Verb.of / Tool.keywords), so the theft is a real one: the card can no
+        longer be used that way and stops advertising it. The verbs it still has
+        stay, and a tool left with none reads "unplayable" and cannot be used —
+        it is a lump of dirt that used to be a brick.
+        """
+        verbs = list(getattr(item, "verbs", None) or ())
+        if verb not in verbs:
+            # A verb a BUFF taught lives as a modifier, not in a tool's own list
+            # (see Verb.of), so the theft takes it from there.
+            if not Modifier.has(item, Modifier.VERB_MODIFIERS[verb]):
+                return False
+            Modifier.set_stacks(item, Modifier.VERB_MODIFIERS[verb], 0)
+            return True
+        verbs.remove(verb)
+        item.verbs = tuple(verbs)
+        item.verb = item.verbs[0] if item.verbs else None
+        return True
+
     def _action_recycling(self, action, subject):
         """Recycling: the selected item goes back in the deck, and two come out.
 
@@ -1331,9 +1781,15 @@ class ActionsMixin:
         discover=False, because a structure is revealed by OPENING it and this
         one never was (see _action_deep_pockets). A structure the Hoard card is
         pinning is never picked (see takeable_structures). With nothing else left
-        standing, the opening still happens and says so. A golem, a structure the
-        four verbs cannot open and a missing target are refused before anything
-        is spent.
+        standing, the opening still happens and says so.
+
+        An UPGRADED (v2) storm tears nothing down at all (user request: "for the
+        v2 upgrade of the action 'stormcloud', make it instead not destroy a
+        structure when used"): its whole card is the opening, which is what every
+        other tool does — so the number it carries (STORMCLOUD_DESTROYS) is not
+        read at v2, and the upgrade does not double it either (see
+        Action.upgraded_amount). A golem, a structure the four verbs cannot open
+        and a missing target are refused before anything is spent.
         """
         if not self.is_structure(subject):
             self._set_shop_message(
@@ -1362,10 +1818,13 @@ class ActionsMixin:
         made = Pack.name(value) if kind == "pack" else Action.name(value)
         if len(rewards) > 1:
             made = f"{len(rewards)}x {made}"
-        # The storm's own damage: structures still standing, chosen at random.
+        # The storm's own damage: structures still standing, chosen at random. A
+        # v2 storm has no second half — it opens the door and nothing else — so
+        # it tears nothing down whatever number it is holding.
         torn = []
         kept = 0
-        for _ in range(max(0, int(action.amount))):
+        destroys = 0 if action.version >= 2 else max(0, int(action.amount))
+        for _ in range(destroys):
             standing = self.takeable_structures()
             if not standing:
                 kept = len(self.level_structures())
@@ -1378,6 +1837,8 @@ class ActionsMixin:
             plural = "" if len(torn) == 1 else "s"
             message += (f", and tore down the {', '.join(torn)} "
                         f"(structure{plural} gone for this level)")
+        elif not destroys:
+            pass            # a v2: the opening is the whole card
         elif kept:
             message += (f" — Hoard kept the {kept} structure"
                         f"{'' if kept == 1 else 's'} still standing")
@@ -1482,7 +1943,7 @@ class ActionsMixin:
 
         User request: a card that turns a one-shot into an engine. The rule
         already exists and is already obeyed — a used card is discarded UNLESS it
-        is reusable (see Game._discard_used_card), and a tool is used up unless
+        is reusable (see Game._discard_used_card), and a tool is discarded unless
         Keyword.survives says otherwise (see Game._use_up_tool) — so this card
         only has to pour Modifier.REUSABLE on. `Keyword.of` prints the word from
         that same modifier, which is what keeps the card's face and the rule in
@@ -1491,7 +1952,7 @@ class ActionsMixin:
         It is aimed at one of the player's ACTIONS or TOOLS (see
         Action.USED_TARGET): those are the two kinds whose use spends them, so
         they are the two a keyword can change. A whole card is never played
-        (unplayable), and a block or a part is not used up at all, so each is
+        (unplayable), and a block or a part has no fate word at all, so each is
         refused and the card and its energy are kept.
         """
         if getattr(subject, "kind", None) not in ("action", "tool"):
@@ -1509,7 +1970,7 @@ class ActionsMixin:
         name = self._item_name(subject)
         Modifier.add(subject, Modifier.REUSABLE, 1)
         self._set_shop_message(
-            f"{action.name} made {name} reusable — it is never used up now")
+            f"{action.name} made {name} reusable — it is never discarded now")
         sounds.play_mech()
         return True
 
@@ -1660,6 +2121,31 @@ class ActionsMixin:
     # -----------------------------------------------------------------------
     # Tools and structures: a structure is opened by using a tool on it.
     # -----------------------------------------------------------------------
+    def _tool_verbs(self, tool):
+        """The verbs an ITEM applies, in the order it tries them.
+
+        Verb.of's answer: a tool's own list (the catalogue's, less any a
+        Multicard has since EATEN — see _take_verb) plus whatever a BUFF has
+        taught it, and for any other kind simply the buffs. A tool stripped of its
+        last verb has no verbs and must not fall back to the one it lost.
+        """
+        return tuple(Verb.of(tool))
+
+    def _is_player_opener(self, item):
+        """True when ITEM is one of the player's own things that opens doors.
+
+        A tool or an action the player owns, or one of their own BLOCKS standing
+        on the board (a block a BUFF taught a verb — see Game._action_buff). The
+        level's props and its enemies are nobody's to use, and a thing the player
+        has not bought is not theirs either.
+        """
+        if item is None:
+            return False
+        if isinstance(item, Block):
+            return not (getattr(item, "is_level_prop", False)
+                        or getattr(item, "is_enemy", False))
+        return self.owns_item(item)
+
     def _select_tool(self, tool):
         """Arm a tool as the actor: it is used on a structure with S.
 
@@ -1672,7 +2158,7 @@ class ActionsMixin:
         self.selected_toolbox_item = tool
         self.selected_toolbox_index = self._shown_index_of(tool)
         self.selected_tool = tool
-        verbs = tuple(getattr(tool, "verbs", None) or (tool.verb,))
+        verbs = self._tool_verbs(tool)
         self._set_shop_message(
             f"{tool.name} ({Keyword.line(tool)}) — click a structure to "
             f"{' or '.join(Verb.name(verb) for verb in verbs)}"
@@ -1707,14 +2193,18 @@ class ActionsMixin:
                 if getattr(item, "is_level_structure", False)]
 
     def _tool_energy_cost(self, tool):
-        """What using this tool costs right now, after the TINKERER discount.
+        """What using this ITEM costs right now, after the TINKERER discount.
 
         User request: "tinkerer: the first tool you use each run costs no
         energy." Both the "out of energy" refusal and the spend read this, so a
         free use can never be half-applied — and the flag that spends the
         discount is set by _spend_tool_energy, which a refused use never reaches.
+
+        The price is components.item_energy_cost's, so a DeepSeek discount and a
+        BLOCK's own ability (a verb a BUFF taught it costs nothing) are read here
+        too, not just a tool's catalogue price.
         """
-        cost = getattr(tool, "energy", 1)
+        cost = item_energy_cost(tool)
         return 0 if self._tinkerer_pays(cost) else cost
 
     def _tinkerer_pays(self, cost):
@@ -1725,16 +2215,17 @@ class ActionsMixin:
     def _spend_tool_energy(self, tool):
         """Take what a tool use costs: the one place a run's energy comes out.
 
-        A tool that costs nothing (a brick) spends nothing, and the TINKERER
-        card pays for the first use of a run — the flag it sets is what makes that
-        once a run, and reset_run refills it with the bar so a build-phase reset
-        cannot hand it out twice (user report: placing an item used to give back
-        the energy a tool had spent).
+        A use that costs nothing (a brick, a buffed BLOCK) spends nothing, and
+        the TINKERER card pays for the first use of a run — the flag it sets is
+        what makes that once a run, and reset_run refills it with the bar so a
+        build-phase reset cannot hand it out twice (user report: placing an item
+        used to give back the energy a tool had spent).
         """
-        if self._tinkerer_pays(getattr(tool, "energy", 1)):
+        cost = item_energy_cost(tool)
+        if self._tinkerer_pays(cost):
             self.tinkerer_used = True
             return
-        self.energy -= getattr(tool, "energy", 1)
+        self.energy -= cost
 
     def _apply_tool(self, actor=None):
         """Use the armed tool on the selected structure (the S key).
@@ -1750,30 +2241,46 @@ class ActionsMixin:
 
         An opening spends the TOOL's energy -- 1 for the four the player starts
         with, 0 for a brick -- and a refused one costs nothing at all. The tool
-        is then USED UP by the opening, after the reward is in hand (user
-        request: "items that are not reusable should be discarded after use"),
-        unless it carries the "reusable" keyword. One that says DRAW deals its
-        items on the way out (see _use_up_tool).
+        is then DISCARDED by the opening, after the reward is in hand: it goes
+        back into the deck (see _use_up_tool), unless it carries the "reusable"
+        keyword and stays where it is. One that says DRAW deals its items on the
+        way out (see _use_up_tool).
 
         Structures are FREE (user request): one the shelf is showing is opened
         where it lies, with nothing to buy first.
+
+        The opener is normally the armed TOOL, but ANY item a BUFF taught a verb
+        works (user request: a buffed block "becomes aimable at structures and
+        opens them"): a block of the player's standing on the board is used the
+        same way and STAYS where it is, since only a tool is spent by its opening
+        (see _use_up_tool).
         """
         tool = getattr(self, "selected_tool", None)
-        if tool is None or not self.owns_item(tool):
+        if tool is None or not self._is_player_opener(tool):
+            tool = actor if self._is_player_opener(actor) else None
+        if tool is None:
             self._set_shop_message("Select a tool first")
             return False
+        opener = self._item_name(tool)
+        is_tool = getattr(tool, "kind", None) == "tool"
         targets = [t for t in self.selection
                    if t is not tool and self.is_structure(t)]
         if len(targets) != 1:
             self._set_shop_message(
-                f"{tool.name} needs 1 structure — {len(targets)} selected")
+                f"{opener} needs 1 structure — {len(targets)} selected")
             return False
         structure = targets[0]
-        verbs = tuple(getattr(tool, "verbs", None) or (Tool.verb(tool.value),))
+        verbs = self._tool_verbs(tool)
         verb = next((candidate for candidate in verbs
                      if Structure.result(structure.value, candidate) is not None),
                     None)
         if verb is None:
+            if not verbs:
+                # A tool whose last verb was eaten off it (see _take_verb) has
+                # nothing left to open anything with.
+                self._set_shop_message(
+                    f"{opener} has no verb left to open anything with")
+                return False
             self._set_shop_message(
                 f"The {self._item_name(structure).lower()} cannot be "
                 f"{' or '.join(Verb.done(candidate) for candidate in verbs)}")
@@ -1802,6 +2309,13 @@ class ActionsMixin:
             return False
         origin = self.item_cell(structure)
         if kind == "merge":
+            if not is_tool:
+                # A golem wants a TOOL and two of the player's items: a block
+                # that happened to learn a verb is not one.
+                self._set_shop_message(
+                    f"The {self._item_name(structure).lower()} needs a tool and "
+                    f"two items, not a {opener.lower()} — kept")
+                return False
             # A golem does not hold a reward: it combines what the player brings
             # it (user request: "combine 2 of the same items to create 1 new item
             # with double the magnitude"). Everything is checked BEFORE the
@@ -1859,9 +2373,12 @@ class ActionsMixin:
         if swept:
             message += f", and with it {', '.join(swept)}"
         # What the tool leaves behind (a drill's dirt, a pickaxe's spark) joins
-        # the deck, and the tool itself is used up (unless it is reusable).
-        message += self._make_tool_leftovers(tool)
-        message += self._use_up_tool(tool)
+        # the deck, and the tool itself is discarded to the deck too (unless it
+        # is reusable and stays where it stands). A BLOCK that opened the door
+        # with a buffed verb is neither: it stays standing where it is.
+        if is_tool:
+            message += self._make_tool_leftovers(tool)
+            message += self._use_up_tool(tool)
         self._set_shop_message(message)
         sounds.play_mech()
         return True
@@ -1872,9 +2389,9 @@ class ActionsMixin:
         User request: "add a tool, 'vodka': (select 1 card to give 3 stacks of
         'forgotten', consume. costs 1 energy)". The tool is the actor and the
         card is everything selected behind it: exactly one CARD, its own energy,
-        and the stacks its table names (Tool.MODIFIES). It is consumed by the
-        pour like every other tool (see _use_up_tool), unless it has been made
-        reusable. A refused pour costs nothing at all.
+        and the stacks its table names (Tool.MODIFIES). It is discarded to the
+        deck by the pour like every other tool (see _use_up_tool), unless it has
+        been made reusable. A refused pour costs nothing at all.
         """
         tool = getattr(self, "selected_tool", None)
         if tool is None or not self.owns_item(tool):
@@ -1933,44 +2450,58 @@ class ActionsMixin:
                 f"{', '.join(names)} in your deck)")
 
     def _use_up_tool(self, tool):
-        """Spend the tool that was just used, and deal what it draws.
+        """Discard the tool that was just used, and deal what it draws.
 
         Returns the note the opening's message ends with ("" for a tool that
-        draws nothing). The tool leaves through the ordinary discard door, so the
-        run counts it as an item it threw away (the Trash Can card pays for
-        those), and what it draws lands on the square it gave up -- the same
-        courtesy a structure's reward gets.
+        draws nothing).
+
+        A used tool is DISCARDED, not destroyed (user request: "when tools are
+        used, they should be DISCARDED, not destroyed. discarded means they go
+        back into the deck and can be used again from there"): it leaves the
+        square it opened from and returns to the deck (see Game._to_deck), so the
+        next hand — or anything that draws an item — can deal it again. Nothing
+        is thrown away, so the run's Trash Can count does not move (that card
+        pays for what is gone for good, see Game._discard_item). A tool carrying
+        the REUSABLE modifier is not even discarded: it stays where it is and can
+        be used again at once (see components.Keyword.survives).
 
         The two are SEPARATE rules, both read from the item's own state:
 
-        * CONSUME destroys it — the tile's word for it, printed only by the free
-          tools, and the RULE for all of them. Every tool is spent by its opening
-          (user request: "items that are not reusable should be discarded after
-          use. this is what the 'reusable' keyword does: items with this keyword
-          are not discarded after use"), whatever energy it charged — see
-          components.Tool.consumes — and the one thing that overrides it is the
+        * CONSUME spends it — the tile's word for it, printed only by the free
+          tools (see Tool.states_fate). Every tool is spent by its opening,
+          whatever energy it charged; the one thing that keeps one IN HAND is the
           REUSABLE modifier (see components.Keyword.survives), the very word the
           tool's tile then prints;
-        * DRAW (see Tool.DRAWS) deals its items on the way through. A tool made
-          reusable still draws, because "draw N" is about USING it, not about
-          being destroyed -- what it draws then has to find its own square, its
-          owner is still standing on the one it has.
+        * DRAW (see Tool.DRAWS) deals its items on the way through, landing on
+          the square the tool gave up. A reusable tool still draws, because
+          "draw N" is about USING it, not about its fate — and then the drawn
+          item has to find a square of its own, since its owner is still standing
+          on one.
         """
         if not self.owns_item(tool):
             return ""
         notes = []
         home = self.item_cell(tool)
-        spent = not Keyword.survives(tool)
-        if spent:
+        if not Keyword.survives(tool):
             name = self._item_name(tool)
-            self._discard_item(tool)
-            notes.append(f"the {name.lower()} is used up")
+            self._to_deck(tool)
+            notes.append(f"the {name.lower()} goes back in the deck")
         drawn = []
-        for index in range(getattr(tool, "draws", 0)):
-            item = self._draw_one_item(home if index == 0 else None)
-            if item is None:
-                break
-            drawn.append(self._item_name(item))
+        if getattr(tool, "draws", 0):
+            # The tool is in the deck the moment it is discarded, so the draw it
+            # makes has to leave IT out: it must not deal itself back onto the
+            # square it just gave up (the pool is the deck without the tool, and
+            # each drawn item leaves it for the next one).
+            pool = [item for item in self.drawable_deck_items()
+                    if item is not tool]
+            for index in range(getattr(tool, "draws", 0)):
+                item = self._draw_one_item(home if index == 0 else None,
+                                           pool=pool)
+                if item is None:
+                    break
+                if item in pool:
+                    pool.remove(item)
+                drawn.append(self._item_name(item))
         if drawn:
             notes.append(f"drew {', '.join(drawn)}")
         return f" ({', '.join(notes)})" if notes else ""
@@ -2101,7 +2632,7 @@ class ActionsMixin:
         cell = self.item_cell(structure)
         if cell is None:
             return []
-        verbs = tuple(getattr(tool, "verbs", None) or (Tool.verb(tool.value),))
+        verbs = self._tool_verbs(tool)
         found = []
         for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             other = self.item_at_cell((cell[0] + dx, cell[1] + dy))

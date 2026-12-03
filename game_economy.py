@@ -838,11 +838,13 @@ class EconomyMixin:
         return True
 
     def _count_discard(self):
-        """Note one item thrown away this run.
+        """Note one item thrown away FOR GOOD this run.
 
-        Every discard goes through _discard_item, so this is the one place the
-        run's count moves: Wasteful throwing its pair, a Lantern burning itself
-        out (see Game._action_lantern), a golem folding one item into another.
+        Every item that leaves the game through _discard_item is counted here:
+        Wasteful throwing its pair, a Lantern burning itself out (see
+        Game._action_lantern), a golem folding one item into another, a used
+        action. A used TOOL is not one of these — it is discarded to the DECK and
+        can be dealt again (see Game._use_up_tool), so nothing was thrown away.
         The Trash Can whole card pays for what this counts.
         """
         self.discarded_items_run = getattr(self, "discarded_items_run", 0) + 1

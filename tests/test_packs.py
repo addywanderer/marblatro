@@ -5,9 +5,10 @@ player is shown the options its size deals out and keeps what the size allows
 (see components.Pack and main.ItemPack). These tests cover the pack tables and
 their prices, what each type deals, the sizes' option/keep counts, buying and
 opening a pack from the shelf, keeping options of every kind, the refusal rules
-(a full area leaves the option on the table), the two rules that cut across the
-types — an ACTION pack's action is USED rather than shelved, and a random
-pack's action is shelved — and the save round trip.
+(a full area leaves the option on the table), the rule that cuts across the
+types — an action kept from ANY pack, an Action Pack's included, joins the
+action area to be used when the player wants it (user request: "make action
+packs not need their actions to be used on the spot") — and the save round trip.
 """
 
 from tests.game_test_case import *  # noqa: F401,F403
@@ -359,6 +360,53 @@ class PackRollTests(GameTestCase):
                 pack = self.game.shop._roll_pack(pack_type, main.Pack.GIGA)
                 keys = [main.offer_key(o) for o in pack.options]
                 self.assertEqual(len(set(keys)), len(keys), pack_type)
+
+    def test_a_block_pack_weighs_each_block_by_its_own_tier(self):
+        # A block is the one item a pack cannot draw from a catalogue — every
+        # block is GENERATED — so its own tier (its PRICE's tier, the one rarity
+        # rule, see Rarity) is applied to the roll instead: it is kept with its
+        # tier's weight, a Legendary roll 1 time in 5 (user request: "make items
+        # in packs with higher rarities occur less frequently in those packs,
+        # using the same frequency rule that has already been implemented in card
+        # rarities"). Without it a block pack dealt a Legendary block about half
+        # the time, because any block carrying two effects is a dear one.
+        random.seed(4242)
+        counted = collections.Counter()
+        draws = 0
+        for _ in range(800):
+            pack = self.game.shop._roll_pack(main.Pack.BLOCK, main.Pack.NORMAL)
+            for option in pack.options:
+                counted[main.Rarity.of(option)] += 1
+                draws += 1
+        share = {tier: counted[tier] / draws for tier in main.Rarity.ORDER}
+        self.assertGreater(share[main.Rarity.COMMON], 0.3)
+        self.assertLess(share[main.Rarity.LEGENDARY], 0.3)
+        # A Common block is now commoner than a Legendary one by a margin the
+        # unweighted roll could never produce (it landed the other way round).
+        self.assertGreater(share[main.Rarity.COMMON],
+                           1.8 * share[main.Rarity.LEGENDARY])
+
+    def test_a_dear_block_is_rolled_again_and_a_common_one_kept(self):
+        # The keeper that weighs a block by its own tier reads the tier's weight
+        # (1 : 0.7 : 0.5 : 0.3 : 0.2): a roll kept only when random.random() is
+        # under it. Pinned at 1.0 nothing is ever kept, so the offer costs the
+        # whole budget; pinned at 0.0 the first roll is kept.
+        shop = self.game.shop
+        original = shop._quake_scorer
+        rolls = []
+
+        def counting(scorer):
+            rolls.append(scorer)
+            return original(scorer)
+
+        with mock.patch.object(shop, "_quake_scorer", counting):
+            with mock.patch("random.random", return_value=1.0):
+                shop._random_block_offer(0, 0)
+            self.assertEqual(len(rolls), main.BLOCK_OFFER_TRIES)
+            del rolls[:]
+            with mock.patch("random.random", return_value=0.0):
+                shop._random_block_offer(0, 0)
+            self.assertEqual(len(rolls), 1)
 
 
 class PackShopTests(GameTestCase):
@@ -1211,7 +1259,7 @@ class PackKeepTests(GameTestCase):
 
 
 class PackActionRuleTests(GameTestCase):
-    """An action pack's action is USED; a random pack's is shelved."""
+    """An action kept from ANY pack joins the action area, used when it is wanted."""
 
     def _open(self, options, pack_type):
         pack = _pack(pack_type, main.Pack.NORMAL, options)
@@ -1220,71 +1268,77 @@ class PackActionRuleTests(GameTestCase):
         self._buy_pack(pack)
         return pack
 
-    def test_a_target_free_action_is_used_at_once(self):
+    def test_an_action_packs_action_is_shelved_not_fired(self):
+        # User request: "make action packs not need their actions to be used on
+        # the spot." Keeping one puts it in the action area — a card in hand —
+        # and nothing fires: Grace v1 adds +xMult to the run, so a fired one
+        # would show up at once.
         action = main.ActionItem(main.Action.GRACE, main.Action.PRICES[main.Action.GRACE])
         self._open([action], main.Pack.ACTION)
-        before_mult = self.game.score_mult
+        before = (self.game.score_mult, self.game.run_xmult_pending)
         self.game._keep_pack_option(0)
-        # Grace v1 adds +xMult to this run: it fired, and it never joined the
-        # action area (the user's rule: packs' actions are used, not shelved).
-        self.assertEqual(self.game.actions, [])
-        self.assertIsNone(self.game.pending_pack_action)
-        self.assertNotEqual((self.game.score_mult, self.game.run_xmult_pending),
-                            (before_mult, 0.0))
+        self.assertIn(action, self.game.actions)
+        self.assertEqual((self.game.score_mult, self.game.run_xmult_pending),
+                         before)
+        self.assertIn("Kept action", self.game.shop_message)
 
-    def test_a_targeted_action_is_armed_for_its_target(self):
-        # The user's rule for a targeted action: pick the target by clicking it,
-        # then press S — exactly like an action in the action area.
+    def test_a_targeted_action_waits_in_the_action_area(self):
         action = main.ActionItem(main.Action.DEJA_VU, main.Action.PRICES[main.Action.DEJA_VU])
         self._open([action], main.Pack.ACTION)
         self.game._keep_pack_option(0)
-        self.assertIs(self.game.pending_pack_action, action)
-        self.assertIs(self.game.selected_action, action)
-        self.assertEqual(self.game.actions, [])  # never shelved
-        self.assertIn("click a target", self.game.shop_message)
-        # S with no target refuses (and keeps the action armed)...
-        self.assertFalse(self.game._apply_action())
-        self.assertIs(self.game.pending_pack_action, action)
-        # ...and with a target it applies and spends the packed action.
+        self.assertIn(action, self.game.actions)
+        self.assertIn("Kept action", self.game.shop_message)
         block = main.Block(2, 2, shape=main.Shape.RECT,
                            scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
         self.game.grid[(2, 2)] = block
         self.game.run_active = True
-        self.game._toggle_item_selection(block)
-        self.assertTrue(self.game._apply_action())
-        self.assertIsNone(self.game.pending_pack_action)
-        self.assertEqual(block.trigger_limit, 2)
 
-    def test_another_action_cannot_take_the_selection_from_a_packed_one(self):
-        # A packed action is not in the action area, so losing the selection
-        # would lose the action: while one is armed, nothing else may take it.
+        # Nothing has happened yet: it is aimed with a click (exactly as an
+        # action bought from anywhere else is) and fired with S.
+        self.assertEqual(block.trigger_limit, 1)
+        self._click(self._item_pos(action))
+        self._click(self._grid_pos(2, 2))
+        self._press(main.pygame.K_s)
+
+        self.assertEqual(block.trigger_limit, 2)
+        self.assertNotIn(action, self.game.actions)   # spent by its use
+
+    def test_another_action_can_take_the_selection_from_it(self):
+        # It is an ordinary action in hand now, so selecting another one is not
+        # blocked by it (the old "packed action" rule refused to give up the
+        # selection).
         action = main.ActionItem(main.Action.DEJA_VU, main.Action.PRICES[main.Action.DEJA_VU])
         self._open([action], main.Pack.ACTION)
         self.game._keep_pack_option(0)
         other = main.ActionItem(main.Action.DEATH, main.Action.PRICES[main.Action.DEATH])
-        self.game.actions.append(other)
-        self.game._select_action(other)
-        self.assertIs(self.game.pending_pack_action, action)
-        self.assertIs(self.game.selected_action, action)
-        self.assertIn("packed action", self.game.shop_message)
-        # Using the packed action frees the selection again. (Deja Vu refuses a
-        # block with no scorer and one that is not on the board, so the subject
-        # is a real placed block — see _action_deja_vu.)
-        subject = main.Block(1, 1, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
-        self.game.grid[(1, 1)] = subject
-        self.game._toggle_item_selection(subject)
-        self.assertTrue(self.game._apply_action())
-        self.assertEqual(subject.trigger_limit, 2)
-        self.assertIsNone(self.game.pending_pack_action)
+        self.game._adopt_action(other)
         self.game._select_action(other)
         self.assertIs(self.game.selected_action, other)
+        self.assertNotIn("packed action", self.game.shop_message)
 
-    def test_a_random_packs_action_is_shelved_instead(self):
+    def test_a_full_action_area_refuses_the_pick_and_keeps_the_option(self):
+        first = main.ActionItem(main.Action.DEATH, main.Action.PRICES[main.Action.DEATH])
+        second = main.ActionItem(main.Action.STRENGTH, main.Action.PRICES[main.Action.STRENGTH])
+        self.game._adopt_action(first)
+        self.game._adopt_action(second)
+        self.assertEqual(len(self.game.actions), main.MAX_ACTIONS)
+        action = main.ActionItem(main.Action.GRACE, main.Action.PRICES[main.Action.GRACE])
+        pack = self._open([action], main.Pack.ACTION)
+        thrown = self.game.discarded_items_run
+
+        self.game._keep_pack_option(0)
+
+        self.assertNotIn(action, self.game.actions)
+        self.assertEqual(pack.options, [action], "the option was not kept")
+        self.assertIn("kept as an option", self.game.shop_message)
+        self.assertEqual(self.game.discarded_items_run, thrown)
+
+    def test_a_random_packs_action_is_shelved_too(self):
+        # An Action Pack and a Random pack now hand an action over the same way.
         action = main.ActionItem(main.Action.DEJA_VU, main.Action.PRICES[main.Action.DEJA_VU])
         self._open([action], main.Pack.RANDOM)
         self.game._keep_pack_option(0)
         self.assertIn(action, self.game.actions)
-        self.assertIsNone(self.game.pending_pack_action)
 
 
 class ResourcePackTests(GameTestCase):
@@ -1438,7 +1492,10 @@ class PackSaveTests(GameTestCase):
         self.assertEqual(kept[0].value, main.Passive.CONCRETE)
         self.assertIsNotNone(fresh.item_cell(kept[0]))
 
-    def test_an_armed_pack_action_comes_back_armed(self):
+    def test_an_action_kept_from_a_pack_comes_back_in_the_action_area(self):
+        # An action a pack handed over is an ordinary card in hand (user request:
+        # "make action packs not need their actions to be used on the spot"), so
+        # a save keeps it exactly where it was: the action area.
         action = main.ActionItem(main.Action.DEJA_VU, main.Action.PRICES[main.Action.DEJA_VU],
                                  version=1)
         pack = _pack(main.Pack.ACTION, main.Pack.NORMAL, [action])
@@ -1446,9 +1503,8 @@ class PackSaveTests(GameTestCase):
         self.game.shop.items = [pack]
         self._buy_pack(pack)
         self.game._keep_pack_option(0)
-        self.assertIsNotNone(self.game.pending_pack_action)
+        self.assertIn(action, self.game.actions)
         fresh = main.Game()
         save_system._load_save_data(fresh, save_system._save_data(self.game), 1)
-        self.assertIsNotNone(fresh.pending_pack_action)
-        self.assertEqual(fresh.pending_pack_action.value, main.Action.DEJA_VU)
-        self.assertIs(fresh.selected_action, fresh.pending_pack_action)
+        self.assertEqual([item.value for item in fresh.actions],
+                         [main.Action.DEJA_VU])

@@ -245,14 +245,19 @@ class FloorPlansUseTests(FloorPlansCase):
         self.assertIsNotNone(self.game.item_cell(open_block))
 
     def test_it_works_from_a_pack(self):
-        # An action pack's actions are USED rather than shelved, and this one
-        # needs no target, so keeping it fires it (see _keep_action_from_pack).
+        # A pack hands the card over to be used later (user request: "make
+        # action packs not need their actions to be used on the spot"), and used
+        # from the action area it deals its blocks exactly as one bought does.
         blocks = [self._block(name=f"Block {index}") for index in range(5)]
         action = main.ActionItem(main.Action.FLOOR_PLANS,
                                  main.Action.PRICES[main.Action.FLOOR_PLANS])
+        self.game.open_pack = main.ItemPack(
+            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [action], 10)
+        self.assertTrue(self.game._receive_pack_item(action)[0])
+        self.game.open_pack = None
+        self.assertEqual(len(self._drawn(blocks)), 0)     # nothing fired
 
-        _kept, message = self.game._keep_action_from_pack(action)
+        self.assertTrue(self._use(action))
 
-        self.assertIn("Used action", message)
         self.assertEqual(len(self._drawn(blocks)), 5)
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)

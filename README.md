@@ -60,7 +60,8 @@ still draws.
 
 Every item says what it does in one word apiece (`components.Keyword`): **dig**,
 **reveal**, **fix** and **break** are the verbs a tool offers a structure,
-**consume** means the item is destroyed by being used, **reusable** means using it
+**consume** means the item leaves your hand when it is used (a tool to the deck,
+an action thrown away), **reusable** means using it
 does *not* discard it, **draw N** means it refills
 the square it left behind, **temporary** means it is destroyed at the end of the
 run it was made for, and **unplayable** means the item cannot be used at all —
@@ -85,16 +86,30 @@ a card or a tool asks for buys the USE, never a second one: a shovel opens one
 pit, a match reveals one structure and draws its item on the way out, and the four
 the player starts with are four openings.
 
-The tile prints **consume** on the cards a use simply throws away for nothing
+**"Discarded" means something different for a tool than for an action.** A used
+TOOL is not destroyed — it goes back into the DECK, and a later hand (or anything
+that draws an item) can deal it onto the board again
+(`Game._use_up_tool` -> `_to_deck`; user request: "when tools are used, they
+should be DISCARDED, not destroyed. discarded means they go back into the deck
+and can be used again from there"). Nothing is thrown away, so the run's Trash Can
+count does not move, and a tool's own "draw N" leaves the tool out of the pool it
+deals from — otherwise the match would deal itself back onto the square it just
+gave up. A used ACTION is still thrown away for good (`_discard_used_card` ->
+`_discard_item`), which is what the Trash Can pays for.
+
+The tile prints **consume** on the cards a use simply spends for nothing
 (user request: "the ONLY cards that should have this keyword are cards that were
 originally actions, and tools that cost 0 energy"): a **free action** and a
 **free tool** wear it, and a card that charges energy writes no fate word at all
 — its energy already says what a use costs it (`components.Action.states_fate` /
-`Tool.states_fate`). The one free tool that stays quiet is the **Excavator**,
-whose own line says what a use costs it (a lump of Dirt in the deck). A lump of
-Dirt itself reads `unplayable`, because it can never be used and so is never
-spent. An item carrying the reusable modifier prints **reusable** instead (the
-Lacquer action pours it) and is the only thing that stays in hand.
+`Tool.states_fate`). The word says what USING it costs — the item leaves your
+hand — and each kind names its own fate under it (a tool goes back in the deck, an
+action is thrown away), so a tool's tile is never claiming to be destroyed. The
+one free tool that stays quiet is the **Excavator**, whose own line says what a
+use costs it (a lump of Dirt in the deck). A lump of Dirt itself reads
+`unplayable`, because it can never be used and so is never spent. An item carrying
+the reusable modifier prints **reusable** instead (the Lacquer action pours it)
+and is the only thing that stays in hand.
 
 **A used card is discarded unless it is reusable** (user request: "when a card
 is used, discard it unless it has the keyword reusable"). Every "and discard
@@ -114,29 +129,34 @@ area at that moment. Any item can be made reusable with the
 alone (and takes the `consume` word off, since the two are opposites).
 
 Two different discards wear the same word, so they are spelled out here. A used
-card is **destroyed** (`_discard_item`: gone from the game, counted for the Trash
-Can). Anything else that is thrown away — the card Smelly Socks takes as it is
-drawn, every item a **Horseshoe** throws back — goes into the **deck**
-(`_to_deck`), where any later draw can deal it again (the user's answer on
+TOOL goes back into the **deck** (`_to_deck`: `Game._use_up_tool`, user request:
+"when tools are used, they should be DISCARDED, not destroyed. discarded means
+they go back into the deck and can be used again from there"), where any later
+draw can deal it onto the board again. A used ACTION is **destroyed**
+(`_discard_item`: gone from the game, counted for the Trash Can). Anything else
+that is thrown away — the card Smelly Socks takes as it is drawn, every item a
+**Horseshoe** throws back — goes into the **deck** as well (the user's answer on
 Smelly Socks: "the card goes back into the deck and is not destroyed").
 
-The tool catalogue is seventeen (`components.Tool`), and the thirteen beyond the
-starters are one per gap the starters leave. Every one of them is spent by its
-opening — the "Spent?" column says so for the record, not to tell them apart —
-so what separates them is the energy they charge and what they do to the reward:
+The tool catalogue is eighteen (`components.Tool`), and the fourteen beyond the
+starters are one per gap the starters leave. Every one of them is discarded to the
+deck by its opening — the "Spent?" column says so for the record, not to tell them
+apart — so what separates them is the energy they charge and what they do to the
+reward:
 
 | Tool | Verbs | Energy | Spent? | What it adds |
 |---|---|---|---|---|
-| **Glowstick** | reveal | 0 | consumed | the free one-shot for the reveal half: a no-energy way into the card, action and tool packs |
-| **Pry Bar** | dig + break | 2 | consumed | the two-verb tool — answers 9 of the 14 structures in one swing, at two of a run's three energy |
-| **Chisel** | fix | 1 | consumed | **shapes the reward**: the pack comes out `amount` rungs up the size ladder (Normal → Big → Jumbo → Mega → Giga) — and a door that holds no pack gives up a COPY of its item per rung instead |
-| **Gilding Cloth** | fix + reveal | 2 | consumed | **shapes the reward**: it arrives `amount` QUALITY tiers higher, so what is kept is worth double |
-| **Wrecking Bar** | break | 1 | consumed | **sweeps**: opens the target *and* every structure standing in the four squares around it that answers break, for one swing |
-| **Multi-Tool** | all four | 1 | consumed | answers any door there is, for one energy — the breadth is what the energy buys (user request: "make multitool cost 1 energy") |
-| **Excavator** | all four | 0 | consumed | answers any door free, and packs a lump of **Dirt** into the deck each time (`Tool.MAKES`). The *tool* is an Excavator now; the SCORER of the same name is still the Drill |
-| **Pickaxe** | dig | 1 | consumed | digs, and strikes a **Spark** into the deck |
-| **Spark** | reveal | 0 | consumed | the cheapest opening there is — and **temporary**, so it is gone at the end of the run |
-| **Vodka** | — | 1 | consumed | **modifies a card**: 3 stacks of *forgotten*, so it cannot be drawn until they wear off (`Ability.MODIFY`) |
+| **Glowstick** | reveal | 0 | to the deck | the free one-shot for the reveal half: a no-energy way into the card, action and tool packs |
+| **Pry Bar** | dig + break | 2 | to the deck | the two-verb tool — answers 9 of the 14 structures in one swing, at two of a run's three energy |
+| **Chisel** | fix | 1 | to the deck | **shapes the reward**: the pack comes out `amount` rungs up the size ladder (Normal → Big → Jumbo → Mega → Giga) — and a door that holds no pack gives up a COPY of its item per rung instead |
+| **Gilding Cloth** | fix + reveal | 2 | to the deck | **shapes the reward**: it arrives `amount` QUALITY tiers higher, so what is kept is worth double |
+| **Wrecking Bar** | break | 1 | to the deck | **sweeps**: opens the target *and* every structure standing in the four squares around it that answers break, for one swing |
+| **Multi-Tool** | all four | 1 | to the deck | answers any door there is, for one energy — the breadth is what the energy buys (user request: "make multitool cost 1 energy") |
+| **Excavator** | all four | 0 | to the deck | answers any door free, and packs a lump of **Dirt** into the deck each time (`Tool.MAKES`). The *tool* is an Excavator now; the SCORER of the same name is still the Drill |
+| **Pickaxe** | dig | 1 | to the deck | digs, and strikes a **Spark** into the deck |
+| **Spark** | reveal | 0 | to the deck | the cheapest opening there is — and **temporary**, so it is gone at the end of the run |
+| **Vodka** | — | 1 | to the deck | **modifies a card**: 3 stacks of *forgotten*, so it cannot be drawn until they wear off (`Ability.MODIFY`) |
+| **Sheer Luck** | break + fix | 0 | to the deck | the **Epic** free opening: the break-and-fix half of the two starters for nothing, which is why it costs what an Epic costs ($46) and not what its energy does (user request: "add a tool, 'sheer luck' (epic). break or fix for 0 energy") |
 | **Dirt** | — | — | never used | does nothing at all: `unplayable`, and the price of the Excavator |
 
 The two that shape a reward carry an **amount** (`Tool.AMOUNTS`), so a golem can
@@ -725,6 +745,35 @@ Conventions worth knowing before editing:
   carries it on the item (`ActionItem.amount`), which is why its text, its
   sidebar row, its upgrade and a golem's doubling all read the same number: two
   Lanterns combined draw four items, and nothing in the code types "4".
+* **Rule 1: a block's EFFECTS scale its SCORER** (user request: "make effects
+  scale the scorers of the block they are on based on their magnitude"). One
+  conversion, in the payoff door (`Game._apply_block_score_effect` ->
+  `_effect_resonance`):
+
+      factor = 1 + RESONANCE_SHARE * sum(rolled / average - 1)
+
+  summed over the block's SCALABLE effects (the ones in
+  `components.Effect.MAGNITUDE` — a piston's launch, a conveyor's belt, a black
+  hole's pull, a rotate's spin …). `config.RESONANCE_SHARE` (0.5) is the dial and
+  `config.RESONANCE_MIN` (0.25) the floor. An effect rolled at its average
+  contributes exactly 0, so a block built with plain parts pays precisely what
+  its Scorer row says — and so does every block that predates magnitudes, whose
+  effects read the average (`Block.effect_magnitude`), which is what makes the
+  rule safe to switch on over old saves. A strong roll pays more, a weak one
+  less, and several strong effects ADD UP: that is the point. The
+  `shape x effect x scorer` cube stops being additive, two blocks with the same
+  scorer stop being worth the same, and stacking effects on one block becomes a
+  build instead of decoration — the missing link between the physics half of the
+  catalogue and the scoring half.
+
+  What it scales is the scorer's OWN MAGNITUDE, and only for the scorers whose
+  payoff IS that magnitude (`Scorer.RESONANT`): a Parts block still banks one
+  component and a Fresh block still deals one card however strong its effects
+  are, because a count is not a magnitude (`Game._resonant_amount` says so once,
+  and every magnitude-paying branch reads it). The info box says when it is
+  happening (`Game._resonance_row`: "Resonance — x1.25 — its own effects scale
+  the payoff (30 -> 37.5)"), and an average-rolled block gets no row at all,
+  because there is nothing to explain.
 * **Every item has a RARITY, and the tier is its price.** `components.Rarity`
   answers for any item (`Rarity.of(item)`, `Rarity.of_kind(kind, value)`): a
   card, an action, a tool, a passive, a part (a shape, an effect, a scorer), a
@@ -756,6 +805,15 @@ Conventions worth knowing before editing:
   is a Legendary find and a longer run is everyday. Two hand-written odds tables
   went with it (`Pack.SHELF_WEIGHTS`, `Structure.OFFER_WEIGHTS`); a stripe and an
   odds number can no longer disagree. An item's tier is shown where it is read —
+  A random BLOCK is the one item a pool cannot draw from a catalogue — every
+  block is GENERATED — so its own tier is applied to the roll instead: the roll
+  is kept with its tier's weight (`Shop._random_block_offer`, up to
+  `BLOCK_OFFER_TRIES` rolls), so a Legendary block comes up five times less often
+  than an equally likely Common one (user request: "make items in packs with
+  higher rarities occur less frequently in those packs, using the same frequency
+  rule that has already been implemented in card rarities"). Without it a block
+  pack dealt a Legendary block about half the time — any block carrying two
+  effects is a dear one — and now deals one about a fifth of the time. An item's tier is shown where it is read —
   a tag beside the item's card face in the
   info box, or right under its name when it has no face
   (`ui.rarity_tag_rect`), written in the tier's colour — and a coloured tag in
@@ -921,6 +979,18 @@ Conventions worth knowing before editing:
   every run starts with from then on (a v2 use buys the point outright). Both
   gifts are saved (`inaction_used`, `foresight_draws`) and both are permanent for
   the game, exactly like the tokens and cash they sit beside.
+* **An action kept from a pack is a card in HAND, not a card used on the spot.**
+  User request: "make action packs not need their actions to be used on the
+  spot." `Game._receive_pack_item` hands an action from ANY pack — an Action
+  Pack's included, exactly like a Random pack's — through the door a bought one
+  takes (`_adopt_action` + `_discover_action`), so it joins the action area and
+  waits for the player: a targeted action is clicked and fired with S like any
+  other, a target-free one fires only when S says so, and the pick counts against
+  `MAX_ACTIONS` (a full area refuses the pick and leaves the option on the table).
+  The short-lived "packed action" machinery went with the rule it served —
+  `Game.pending_pack_action`, `_keep_action_from_pack`, the save field that
+  carried an armed action through a load, and the selection guards that stopped
+  anything else taking the selection from it.
 * **The newest cards reach outside the score: the deck, the energy budget and the
   level.** Each does it through a door the game already had:
   * **Eyeball** (an action, 1 energy) arms a PICK and opens the DECK overlay
@@ -949,9 +1019,11 @@ Conventions worth knowing before editing:
     it again on a later run or through an Eyeball.
   * **Nasty Cocktail** (an action, 0 energy) gains its magnitude in energy for
     every KIND of modifier riding on it (`Modifier.of`: golden, diamond,
-    forgotten, temporary, token, retriggerable, v2, flipped, disabled) — so a
-    plain one gives nothing and is refused (and kept), while an upgraded (v2) or
-    golem-gilded one is a real drink.
+    forgotten, temporary, token, retriggerable, v2, flipped, disabled, reusable,
+    exhaust, discount, the two buff payoffs, and the four verbs a card has
+    LEARNED — see the Multicard and the +BUFF cards) — so a plain one gives
+    nothing and is refused (and kept), while an upgraded (v2) or golem-gilded one
+    is a real drink.
   * **Reroll** (an action, 0 energy) is what a reroll IS now: the card is aimed
     at a STRUCTURE (`Action.STRUCTURE_TARGET`, the one kind an action may be
     pointed at besides blocks/cards), turns it into another random structure
@@ -972,11 +1044,11 @@ Conventions worth knowing before editing:
     the structure's square exactly as a tool's would, and the card being
     discarded through the same door. It is the first OPTIONAL_TARGET action:
     `Action.optional_target` makes `_apply_action` accept zero targets or one
-    (two is refused), a pack that deals it leaves it ARMED rather than firing it
-    blind (`Game._keep_action_from_pack`), and its targets badge reads "0-1"
-    (`Ability.NEEDS` via `ui.info_target_count`). A golem and a
-    structure that answers neither dig nor reveal (a mirror) are refused and keep
-    the card and the energy.
+    (two is refused), and a pack that deals it leaves it owned and unspent like
+    any other action (`Game._adopt_action`), so it is never fired blind; its
+    targets badge reads "0-1" (`Ability.NEEDS` via `ui.info_target_count`). A
+    golem and a structure that answers neither dig nor reveal (a mirror) are
+    refused and keep the card and the energy.
   * **Horseshoe** (an action, 1 energy) is the deck's own card (user request:
     "add a card: 'horseshoe' (discard all items on the board that you own, draw
     the same number plus 3 new items. costs 1 energy)"). It throws the HAND back
@@ -1005,6 +1077,136 @@ Conventions worth knowing before editing:
     again, so a draw may deal it straight back. A placed BLOCK is recycled as the
     item it was built from (it comes off the board first), and the level's own
     props and enemies and an unbought offer are refused, as is an empty deck.
+  * **Jug of Infinite Liquids** (an action, 1 energy, 2 uses) is the same sweep
+    at twice the rate, and the first card with the **EXHAUST** keyword (user
+    request: "add a card, 'Jug of Infinite Liquids' (legendary): 'Discard all
+    items on the board, including blocks. Draw items equal to twice the number of
+    items discarded.' (Exhaust 2, 0 targets, 1 energy)... The keyword 'exhaust
+    [number]' means that after it is used [number] amount of times, this card
+    cannot be redrawn or used again"). It pours the whole board back through
+    `Game._sweep_board_into_deck` — the Horseshoe's rule, placed blocks coming
+    off with their items and the START/FINISH blocks, tokens, props and enemies
+    staying — and then draws `MAGNITUDES.JUG_DRAWS_PER_DISCARD` (2) for each item
+    it poured, stopping when the deck runs out (`Game._action_jug_of_infinite_liquids`);
+    it is refused, keeping the card and its use, when the board and the deck are
+    both empty. Its magnitude IS that draws-per-discard number, so its v2 draws
+    four for each one.
+    Exhaust is a LIMIT, not a fate: `Action.EXHAUST` is the one table that gives
+    an item a number of uses, a fresh `ActionItem` starts with that many stacks
+    of `Modifier.EXHAUST`, `Keyword.exhaust_left` reads what is left from those
+    stacks, and `Keyword.tokens` prints it ("exhaust 2", then "exhaust 1"), so the
+    chip, the sidebar and the save all read one number. `Game._consume_action`
+    spends a use BEFORE anything else is decided (`Game._spend_exhaust_use`), and
+    `Keyword.survives` asks the keyword first: a card that has uses left is kept,
+    and the use that spends the last one destroys it whatever else it wears — so
+    a REUSABLE Jug still dies on its second use, which is the one thing the word
+    cannot buy back. An exhausted card is simply gone: not owned, not in the deck,
+    never redrawn.
+  * **Multicard** (an action, 1 energy, 1 target — reusable out of the box) is the
+    deck's own engine and the first card that EATS keywords (user request: "add a
+    card, 'Multicard' (epic): 'discard selected card, draw 1 card, gain 1 energy.
+    1/3 chance to gain "break", "fix", "reveal", or "dig" when used if target card
+    contains that keyword.' (1 target, costs 1 energy. reusable)", and then "when
+    multitool gains a keyword from a card with break, fix, reveal, dig, remove
+    that keyword from the card that multitool copied from"). It is the one card
+    aimed at EITHER a card or a structure (`Action.EITHER_TARGET`, which
+    `Game.is_action_target` asks before either other table), and which one the
+    player points it at decides which half of `Game._action_multicard` runs:
+    * a CARD is cycled: it goes back into the DECK (the Recycling's rule — a
+      discard is not a destruction), `MAGNITUDES.MULTICARD_DRAWS` (1) comes out of
+      that same deck, and the use hands back the energy it charged
+      (`MAGNITUDES.MULTICARD_ENERGY`), so the card is a 1-energy loop that costs
+      the run nothing but the energy it returns;
+    * every verb the eaten card carried is then rolled for at 1 in
+      `MAGNITUDES.MULTICARD_VERB_CHANCE` (3). Won, the card LEARNS the verb and
+      the card it learned it from LOSES it (`Game._take_verb`): a tool's verbs
+      live on the ITEM (`items.ToolItem.verbs`) and that is what its opening, its
+      word line and its ability all read (`Game._tool_verbs` / `Verb.of` /
+      `Tool.keywords`), so the theft is real — a brick that lost "break" digs but
+      no longer breaks, and one left with no verb reads "unplayable" and cannot be
+      used at all, like the dirt it has become. The stolen verbs ride through a
+      save with the tool (see `_serialize_item_fields`);
+    * a STRUCTURE is opened with the first verb the card has LEARNED that the door
+      answers (`Game._multicard_opens`), exactly as the Stormcloud opens one and
+      with nothing torn down; a card that has learned none yet is refused and KEPT.
+    The verbs are stored as MODIFIERS, one kind per verb (`Modifier.VERB_DIG` …
+    `Modifier.VERB_BREAK`, read back by `Modifier.verbs`), so a learned verb
+    prints as its keyword on the tile ("dig, break, reusable"), saves with every
+    other modifier, and a card can only ever learn each one once. A structure's
+    "Opened by" row names an owned Multicard and the verbs it actually has. It is
+    a one-version card (it carries no magnitude, so `Action.can_upgrade` is False
+    and no UPGRADE tile is shown), and `Action.REUSABLE` is the table that seeds
+    its REUSABLE modifier, so a use leaves it in hand (see `Keyword.survives`).
+  * **Lightning in a Bottle** (an action, 3 energy, one structure) is the storm
+    with a payout (user request: "add a card, 'lightning in a bottle': (gain 4
+    energy, draw cards equal to the amount of energy this card gives you. break,
+    dig. 1 target, 3 energy). Epic. Comment: 'Makes your hair stand up when you
+    hold it.'"). It opens the structure it is aimed at with the first of its two
+    verbs the door answers (`Action.OPENS` = break, dig — so a pit is dug and a
+    mirror broken, and a shrine that wants FIX is refused), the reward replacing
+    the structure on its square exactly as every opening's does, and nothing else
+    comes down. Then it empties: the run gains `MAGNITUDES.LIGHTNING_ENERGY` (4)
+    and draws `MAGNITUDES.LIGHTNING_ENERGY` cards, because the card's own wording
+    ties the two together ("draw cards equal to the amount of energy this card
+    gives you") — one number, read twice, so a golem-folded or upgraded one gives
+    (and draws) 8. It charges 3 to use, so a use leaves the run one energy up and
+    four cards ahead; the deck running out simply deals fewer, and the message
+    says so (see `Game._action_lightning_in_a_bottle`).
+  * **DeepSeek** (an action, 0 energy, one card) makes a card CHEAPER for good
+    (user request: "add a card, 'DeepSeek': 'make target card cost 1 less energy
+    (1 target, 0 energy). Uncommon. Comment: 'Gives Sam Altman a run for his
+    money.'"). It is aimed at one of the player's ACTIONS or TOOLS
+    (`Action.USED_TARGET`, exactly as the Lacquer is) and pours
+    `Modifier.DISCOUNT` onto it — `MAGNITUDES.DEEPSEEK_DISCOUNT` (1) stack a use,
+    so a card can be made free but never cheaper than free. ONE place meets a
+    catalogue price with that discount (`components.item_energy_cost`), and the
+    info box's energy badge (`ui.info_energy_cost`), the "out of energy" refusal
+    (`Game._apply_action`), the tool spend (`ToolItem.energy` ->
+    `_tool_energy_cost` / `_spend_tool_energy`) and the keyword fate all read it,
+    so a discounted card cannot be priced one way and charged another — a card
+    that falls to 0 also starts saying "consume" (see `Tool.states_fate` /
+    `Action.states_fate`, which take the price the item really holds).
+    **One copy may only do it once to a given card**: user request, "a single
+    DeepSeek card can only be used once on the same target card, but multiple
+    copies of this card can be used on the same target card. For example, you
+    can't make a card cost 3 less energy than normal using just 1 DeepSeek card,
+    but with 3 you can." So the card remembers the ids of the cards it has
+    already cheapened (`Game._deepseek_taught`, read by `components.item_uid` —
+    the first place the game needs to tell two copies of one kind apart), and a
+    second use is refused and KEPT. The ids ride through a save with the item, a
+    duplicated DeepSeek starts with none (see `items.owned_copy`), and a card
+    that already costs nothing is refused rather than wasted.
+  * **The six "+BUFF" cards** (an action each, 0 energy, one target — +Chips,
+    +Mult, +Break, +Fix, +Dig, +Reveal) are one FAMILY: each pours a permanent
+    gift onto a single item the player owns (user request: "add a bunch of new
+    cards that cost 0 energy and require 1 target, which gives the target certain
+    buffs. Ex '+mult': gives target block or card 'run start -> +4 mult'.
+    '+chips': gives target block or card 'run start -> +30 chips'. Add one buff
+    for each keyword break, fix, dig, reveal."). A buff is a MODIFIER, so it
+    saves with the item and shows in its box (`Action.BUFFS` is the one table
+    saying which card pours which):
+    * **+Chips** and **+Mult** graft a START-OF-RUN payoff (`Modifier.BUFF_CHIPS`
+      / `BUFF_MULT`, `MAGNITUDES.BUFF_CHIPS` = 30 and `BUFF_MULT` = 4 a stack).
+      Any item can carry one — a block in the deck, a whole card, a tool — and it
+      pays at the same moment a passive item's payoff does
+      (`Game._apply_item_buffs`, called from `reset_run` beside
+      `_apply_passive_items`);
+    * **+Break**, **+Fix**, **+Dig** and **+Reveal** teach a VERB, and a taught
+      verb is a real one: `Verb.of` reads an item's own verbs PLUS the ones its
+      modifiers hold, `Ability.of` gives any verb-carrying item the OPEN ability,
+      `Keyword.of` prints the word on the tile, and `Game._apply_tool` opens the
+      door with it — a BLOCK included (user request: "a real verb on ANY item,
+      blocks included: a buffed block also becomes aimable at structures and
+      opens them"). A block that opens a door STAYS where it stands, since only
+      a tool is spent by its opening (`Game._is_player_opener` tells the player's
+      own things from the level's), and `Game._open_with_verb` is the shared door
+      for ANY card that carries a verb — the Multicard's stolen one included,
+      which is why `Action.EITHER_TARGET` is gone: a card that carries a verb is
+      simply aimed at a structure as well as at whatever its own use takes, and
+      its targets badge reads "0-1" when its own use needs none. A whole card and
+      a passive item are refused a verb — they are never played, so they have
+      nothing to open a door with — and the family's magnitude is the STACKS it
+      pours, so a golem-folded or upgraded card pours two.
   * **Stormcloud** (an action, 1 energy) is the one ACTION with a tool's reach
     (user request: "add a card, 'stormcloud' (break, fix, dig, or reveal, and
     destroy 1 random structure. costs 1 energy)"). It is aimed at a structure
@@ -1018,6 +1220,15 @@ Conventions worth knowing before editing:
     revealed by OPENING it, so a wrecked one teaches nothing. The one just
     opened is already off the board, so a card can never open and destroy the
     same door; with nothing else standing the opening still happens and says so.
+    Its **v2 gives up the wreckage**: it opens the door it was aimed at and tears
+    nothing else down, whatever number it is holding (user request: "for the v2
+    upgrade of the action 'stormcloud', make it instead not destroy a structure
+    when used"). That is the one v2 that is a different RULE rather than a bigger
+    number, so `Action.upgraded_amount` leaves `STORMCLOUD_DESTROYS` alone,
+    `Action.states_magnitude` drops the info box's Magnitude row at v2 (there is
+    no number left to read out) and the handler reads the version rather than the
+    magnitude — while `V2_DESCRIPTIONS` states the new line, templated with the
+    energy it costs so that figure is still typed once.
   * **Floor plans** (an action, 1 energy) deals the BLOCKS a run is built from
     (user request: "add a new card, 'floor plans' (draw 5 blocks. costs 1
     energy)"). It is the Lantern's narrower cousin: where the Lantern draws any
@@ -1044,16 +1255,42 @@ Conventions worth knowing before editing:
     Start or Finish block (`_unsellable`), which would leave no run to play; every
     refusal keeps the card and the energy.
 * **A card only wears a version tag if it HAS one.** User request: "only show the
-  'v1' UI on a card if that card can be upgraded. otherwise, don't show it."
-  `Action.can_upgrade` is the one answer — an upgrade either swaps in a stronger
-  `V2_DESCRIPTIONS` entry or DOUBLES the action's `MAGNITUDE` (a Horseshoe
-  drawing six) — and it gates all four places the version shows: the mini card's
-  corner tag (`ui._draw_version_tag`), the info box's Version row, the UPGRADE
-  button (`ui.draw_action_upgrade_button`) and the upgrade itself
-  (`Game._upgrade_action`, which refuses and spends nothing). `random_action_version(value)`
-  never rolls a v2 for such a card either, so a roll cannot hand out a version
-  that changes nothing. Toad juice is the card this was written for: one
-  energy, one version.
+  'v1' UI on a card if that card can be upgraded. otherwise, don't show it." —
+  and, again: "some actions have a 'v2' ui that shows that they can be upgraded
+  to have more abilities. if they cannot be upgraded, then the ui is lying. if
+  so, remove that ui for that action."
+  `Action.can_upgrade` is the one answer about the CARD — an upgrade either swaps
+  in a stronger `V2_DESCRIPTIONS` entry or DOUBLES the action's `MAGNITUDE` (a
+  Horseshoe drawing six; the Stormcloud's v2 is the one entry that is a different
+  RULE rather than a bigger number, so `Action.upgraded_amount` leaves its count
+  alone) — and it gates the places the version shows: the mini
+  card's corner tag (`ui._draw_version_tag`), the info box's Version row, the
+  tile/prompt wording (`Game._action_label`, so a one-version card is never
+  announced as "Toad juice (v1)"), the UPGRADE button
+  (`ui.draw_action_upgrade_button`) and the upgrade itself
+  (`Game._upgrade_action`, which refuses and spends nothing).
+  `random_action_version(value)` never rolls a v2 for such a card either, and
+  `ActionItem` CLAMPS the version to 1 on one-version cards (an old save cannot
+  hand out a version that changes nothing, or a gold "v2" frame with nothing
+  behind it). The tile asks the narrower question —
+  `Game.can_buy_action_upgrade`, the same one the purchase asks: owned, and not
+  already v2 — so a v2 card, a single-version card and an action still packed
+  and unspent wear no button at all, exactly as a pack at the top of its size
+  ladder gets no UPGRADE PACK tile. Toad juice is the card this was written for:
+  one energy, one version.
+* **An upgradable card says what v2 would do, in its box.** User request: "if an
+  action has a v2 upgrade, say what that upgraded version does in its info
+  pop-up." A v1 card's info box carries an `Upgrade` row —
+  `Action.upgrade_text(value, amount)`, which is the v2 description quoted at the
+  magnitude the upgrade would leave (a Lantern holding 2 would draw 4; a
+  golem-folded one holding 4 would draw 8) — directly under the `Version` row
+  that prices it. The card's own line then states only the version in hand:
+  the catalogue's terse `(v2: 6x)` teaser is dropped there
+  (`components._without_version_clause(..., keep_period=True)`), so the box never
+  states the upgrade twice. A v2 card gets no `Upgrade` row (its own line IS the
+  v2 text) and a one-version card gets neither. The `(use -> ...)` pair above
+  reads the copy's OWN version and magnitude too, so a v2 Death reads "sells a
+  chosen block or card for 6x its price" instead of sitting under the v1 rule.
 * **Five cards now reach the systems the catalogue never touched** (user
   request: "what cards should I add?"). Each fills a gap that was checked, not
   guessed, and each number lives in `components.MAGNITUDES`:
@@ -1127,6 +1364,22 @@ Conventions worth knowing before editing:
   * **Anchor** ($30, Unusual) — enemies cannot move at all: `_update_gondolas`
     returns early and `_update_enemies` never calls `Enemy.step`, so a Drifter
     keeps its lane position and a Coward cannot back away from the marble.
+  * **Satoru Gojo** ($56, Legendary — the dearest card in the game) is the one
+    card that touches the marble SUPPLY itself (user request: "add a card,
+    'Satoru Gojo' (legendary): you can have infinite marbles. Double quantity of
+    all marbles obtained." (unplayable), comment "DOMAIN EXPANSION: INFINITE
+    MARBLES!!!"). Two questions on the game carry both rules, so no marble door
+    can be left out of either: `Game.marble_column_free` answers
+    `MARBLE_COLUMN_UNLIMITED` while the card is held (so nothing is withheld and
+    a marble pick is never refused — the withholding, the refusal and the
+    pack overlay's "loses N" warning all read that one number), and
+    `Game.marble_grant_count` multiplies what a door hands over by
+    `MAGNITUDES.GOJO_MARBLE_MULTIPLIER` (a marble pack's pick and the Marble
+    Bag's copies). The strip stays `MARBLE_COLUMN_CAPACITY` sockets wide — that
+    is the top bar's room, not the tray's limit — so its caption counts the whole
+    tray and reads "27/inf"; the marbles behind the last visible socket slide up
+    as the run spends the ones in front. A Card cutter trial that silences the
+    card closes the column again with it (`_has_card`).
 * **Every reroll mechanic deals the Reroll card** (user request: "make all
   reroll mechanics spawn this card on the board when triggered"). Free shop
   rerolls had nothing to spend them on once the shelf stopped selling, so:
@@ -1422,13 +1675,15 @@ Conventions worth knowing before editing:
   the only home for a use its kind would never charge for — a BLOCK's: a Mime's
   `S` reads `(0 targets, 1 energy)` and `_use_mime` pays the run's budget for it
   (user request: "on use, draw a tool (0 targets, 1 energy)").
-* **One vocabulary describes every item.** `components.Keyword` holds the nine
+* **One vocabulary describes every item.** `components.Keyword` holds the ten
   words an item can carry — DIG, REVEAL, FIX, BREAK (the verbs, `VERB_KEYWORDS`),
   CONSUME and REUSABLE (what happens to the item when it is used — it is thrown
   away, or it is not), DRAW (it refills the square it left), UNPLAYABLE (it is
-  never used: it acts on its own) and TEMPORARY (it dies with the run) — each with
-  a one-line meaning the sidebar reprints (`Keyword.line`), so "can a brick break
-  this?" is answered by the same table that decides what pressing `S` does.
+  never used: it acts on its own), TEMPORARY (it dies with the run) and EXHAUST
+  (it is used up after N uses — see `Action.EXHAUST` and `Keyword.exhaust_left`)
+  — each with a one-line meaning the sidebar reprints (`Keyword.line`), so "can a
+  brick break this?" is answered by the same table that decides what pressing `S`
+  does.
   Keywords are DERIVED, never stored
   (`Keyword.of`: a tool reads `Tool.keywords` — its verbs, plus `consume` when it
   is free — a whole card and a passive are unplayable, a FREE action reads
@@ -1436,9 +1691,10 @@ Conventions worth knowing before editing:
   `Action.states_fate` / `Tool.states_fate`), and a structure reads
   `Structure.verbs`), and a
   tool may offer several (`Tool.VERBS` is a tuple) — `S` uses the first its
-  structure answers, so a brick breaks a mirror and digs a pit. Consuming goes
-  through the ordinary discard (`Game._discard_item`), so a spent brick counts
-  for the Trash Can like any other item.
+  structure answers, so a brick breaks a mirror and digs a pit. Discarding a TOOL
+  puts it back in the deck (`Game._to_deck`, so a later draw can deal it again and
+  it does not count for the Trash Can); a spent ACTION goes through the ordinary
+  discard (`Game._discard_item`) and does.
   **Every card is a card, and says so with keywords** (user request: "make all
   cards homogenous, and treat them the same way"). The Cards family's three
   kinds are read out by ONE info box, labelled "Card - <name>" whether it is a
@@ -1599,9 +1855,9 @@ Conventions worth knowing before editing:
   `ALWAYS_DISCOVERED_MARBLES` — every save is dealt three Vanillas). A kind
   with no section here could never be seen at all, which is what the request was
   about. Every DOOR that hands an item over reveals it, not only the shop's two
-  (buying an offer, keeping a pack option): an action kept from an ACTION pack
-  (which is used at once; only a paid one that survives its use is adopted, see
-  `_consume_action`) reveals itself in `_keep_action_from_pack`, a part a resource conversion makes
+  (buying an offer, keeping a pack option): an action kept from any pack reveals
+  itself where it is adopted (`_receive_pack_item` → `_adopt_action`, the same
+  door a bought action goes through), a part a resource conversion makes
   in `_grant_random_component`, a structure's reward in `_adopt_reward`, a pack's
   TYPE in `_adopt_pack` however it arrived, and the parts an assembled block is
   made of in `_finish_assembly`. A door that skipped this looked exactly like a
@@ -1798,20 +2054,21 @@ produces.
 | `test_shadows.py` | The board's shadows (user request: "add a shadow under and on the right sides of each item and locked square if there is an empty, unlocked board square there ... make the shadow simple, geometric, and composed of 5 shade layers instead of continuous gradient"). The SHAPE: five flat alphas getting lighter away from the item, the depth being five steps, and the cached bands. The CORNER: the staircase that joins the bottom and right bands (each step-square as dark as the darker band it continues, so it fades both ways). The BOARD: a block casting below and to its right (five distinct steps, darkest nearest, stopping after the depth), never shadowing its own square, two items standing together casting nothing on each other, nothing cast into a locked square, a LOCKED square casting onto the open board, an item that is not a block casting too, a block's shadow following the rect it is drawn at (a cable car rides its lane), the corner filled only when both edges are shadowed (one edge alone leaves the diagonal flat across), the window frame staying crisp, and the shadows really being drawn by `draw()` and lying UNDER the items. The SILHOUETTE (user requests: "make the shadows of items be based on the item's shape, not the edges of the unit it is in", "make sure the bottom and right edges or curved surfaces of an item with any shape have a shadow, and are not just reflected over the edges of the unit they are in" and "continuous straight edges should have a continuous shadow. for example, two rects adjacent to each other should have 1 shadow"): the art swept a step at a time and cut out of its own shadow, the fall following the light (never up or left) and stopping at its own depth, a straight edge's band starting flush at its own corner, two blocks side by side (and two stacked) sharing one unbroken band with no seam between them, a spinning block quantising to a 15-degree step, a bordered block cut again, a foe/START/FINISH/NONE face keeping its square, and — on the board — a square block keeping the plain band with nothing on its own square, a circle casting a crescent round its arc (in the corners of its own square and only where the arc reaches the square below, never over its face), a peg casting its own small shadow though it never touches its square's edge, a shelf shadowing level with itself, a spike shadowing down at its base, and a card casting its own face. |
 | `test_shop.py` | The shop, prices and rarity, buying and selling (on a shelf a test stocks by hand, since the game deals nothing now), assembly/disassembly, the economy — and the FREQUENCY RULE (`component_weight` is a part's tier weight, a block's odds the product of its parts', a bonus slot's structure drawn by `Structure.RARITIES`, the counter's kinds by `Pack.RARITIES` and the packs it deals by theirs — one table, `Rarity.WEIGHTS`, behind every pool). |
 | `test_deck.py` | The deck, the hand drawn from it, buying into the deck and the DECK overlay — including the end-of-run refresh: the hand's non-blocks go back into the deck (not destroyed) while the blocks the player placed keep their squares, and the fresh draw is the player's `hand_size` (6 at the start, widened by Foresight and the Dealer card). |
-| `test_structures.py` | Structures and the tools that open them (the pit, crystal pool, mirror and golem, plus the ten PACK structures: quarry, shrine, vault, workbench, depot, library, cabinet, mint, rift and shed; shovel, flashlight, screwdriver, hammer, brick, match), the wrong-verb refusals, one structure per pack handing over that pack's goods (so every item in the game is obtainable), the golem's combining and the tiers it leaves (golden, then diamond at 4x; two Lanterns make one that draws four and two Concretes one that pays 60 — every item carries an amount), every tool spent by its opening (and a reusable one opening structure after structure), the run's energy bar, and the Cleansing action. |
-| `test_structure_tools.py` | The bugs the player reported, pinned down: a tool is never knocked into the deck by another item being placed on it (moving onto an occupied square swaps, building a block on a tool seats it, a load that re-places a structure under one seats it, a round of moves leaves the deck empty), an opened structure stays opened through a board edit, R, T, an unlock and a save round trip (and the next level or a new game gets its own four), pressing T leaves the level's props, structures, cast and the player's own squares exactly where they were, opening one hands the reward its square, marks that square spent and cannot be opened twice, opening every one never costs the player a tool, and every structure draws its own icon inside its tile (14 distinct tiles, art never falling back to the glyph). |
+| `test_structures.py` | Structures and the tools that open them (the pit, crystal pool, mirror and golem, plus the ten PACK structures: quarry, shrine, vault, workbench, depot, library, cabinet, mint, rift and shed; shovel, flashlight, screwdriver, hammer, brick, match), the wrong-verb refusals, one structure per pack handing over that pack's goods (so every item in the game is obtainable), the golem's combining and the tiers it leaves (golden, then diamond at 4x; two Lanterns make one that draws four and two Concretes one that pays 60 — every item carries an amount), every tool discarded to the deck by its opening (and a reusable one opening structure after structure), the run's energy bar, and the Cleansing action. |
+| `test_structure_tools.py` | The bugs the player reported, pinned down: a tool is never knocked into the deck by another item being placed on it (moving onto an occupied square swaps, building a block on a tool seats it, a load that re-places a structure under one seats it, a round of moves leaves the deck empty), an opened structure stays opened through a board edit, R, T, an unlock and a save round trip (and the next level or a new game gets its own four), pressing T leaves the level's props, structures, cast and the player's own squares exactly where they were, opening one hands the reward its square, marks that square spent and cannot be opened twice, opening every one costs a tool apiece but destroys none (each comes back to the deck), and every structure draws its own icon inside its tile (14 distinct tiles, art never falling back to the glyph). |
 | `test_info_box.py` | The info box's readings (user requests: keyword rules on hover, the energy/targets boxes in the corner, the tier as a tag, the group's meaning only on hover, and the `(trigger -> effect)` pair). The PAIR: the flashlight reads `(use -> reveal)` and the Concrete `(start -> +30 chips)` (and `+60` when a golem folded two), a block fires on collision with its scorer and effects in the second half (the START block on `start`), actions/tools/packs/structures on `use`, a marble on collision with its own one-clause rule, every item of every kind wearing a well-formed pair whose trigger is the one `components.Trigger.of` answers, the pair leading the box under the item's name, and no pair on a readout. The words: the chips and the one-line keyword list come from the same pairs (`Keyword.tokens`), a counted keyword carries its number, the box no longer spells a rule out as its own row (no `Consume`/`Passive` rows, and the rules are not in the text), every word is a chip inside the box with no two overlapping, the rows under them start below the chips, and the box is tall enough for them; hovering a chip draws that word's rule box (its border and text come from `Keyword.description`) while the same box drawn with the pointer elsewhere draws none, and a rule box with no room below flips above its chip and stays on screen. The corner: a tool shows targets then energy, the targets box directly left of the energy box on the box's top row, right against its inner edge and never over the card face; the box is wide enough for them; a brick shows 0 energy, a whole card shows none, an action shows its own (a target-free one reads `0`) and the optional-target one reads `0-1`; an item with no face gives the pair a row of its own above the name; and they are really painted. The TIER: a tag in the tier's own colour beside the card face (never over the corner boxes), right under the name for an item with no face and clear of the group's box, measured into the box, and no longer a `Rarity` row. The GROUP: the box carries the family's name and is one line tall however long its meaning is, that meaning is not a row of the box, and it appears only while the box is hovered (`ui.hover_tooltip_layout` in `Group.color`). The PLACE: every box is anchored in the screen's bottom-left corner with a 10px margin (user request), whatever the pointer is doing and however tall its content is, a short item and a long one sharing that corner; and the PIN: the box stays at the very rect it was drawn at while the pointer is inside it (so a chip or the group box can be hovered), an ITEM standing under that corner still wins over the pinned box, a chip under the pointer wins over the item, and the box goes away when the pointer leaves both. |
 | `test_keywords.py` | The item vocabulary (`components.Keyword`): every word has a name and a meaning, keywords are derived from what an item is rather than stored (a whole card reads `unplayable`, a free action `consume` and a paid one nothing), a multi-verb tool uses the verb its structure answers, a consumed tool leaves play and draws its refill, the unplayable Concrete carries and pays its amount (30 chips, or whatever a golem folded into it) and its description reads that number out, and a revealed pit hands over a Tool Pack. |
 | `test_groups.py` | The item groups (`components.Group`): every group is named, explained and coloured, every item kind lands in exactly one group (a card, an action and a tool in the one Cards family), a block on the board reads as a block, a foe and a prop have their own groups, every description carries the group row, the info box draws that row as a highlighted box naming the family directly under the item's name (its meaning on hover), and the deck overlay lists the collection sorted into families. |
 | `test_collection.py` | The codex and the icons: every kind of item has a section (tools, passives, marbles and structures included), every value of every table is listed once, the three kinds of CARD standing in ONE Cards area at the top of the codex (whole cards, the match groups, the actions and the tools with nothing else between them), a cell of each kind wearing the family frame (its slot is a RARITY-framed card, whatever kind it is), every entry names and describes its item, and each is revealed by the thing that hands it over (a kept tool or passive, an opened structure, a marble the player is holding, the always-known starters and Vanillas) and survives a reload — a discovery only ever pops up once; every cell says which group its entry is in — a box in the cell's corner carrying the family's name in its colour and nothing else, the one Cards family for cards, match groups, actions and tools, the Packs family for a pack and a marble, a family of its own for a trial; and every tool, passive, pack, scorer, marble and structure draws a picture of its own — no two alike, none blank, with the letter only as the fallback for a value with no art; a marble's cell describes what it rolls like, the tier whose pack deals it and that pack's copies per pick. |
-| `test_tools.py` | The six tools beyond the starters: their catalogue rows (verbs, energy, prices, pack options, amounts — and that EVERY tool is spent by its use, the Reusable modifier being the only thing that keeps one), and each one played — a glowstick opening for no energy and burning out, a pry bar digging and breaking for two energy and being used up (and refusing at one), a multi-tool opening any of the four door kinds for one energy (user request: it used to cost the whole bar), a chisel pushing the reward one pack size up (two for a golem-folded one) — and handing over an extra COPY per step when the door holds no pack (two Recognitions from a mirror, three from a golden chisel) — a gilding cloth handing the reward over golden (every option of a pack), and a wrecking bar taking the breakable neighbours with it while leaving a reveal-only one standing (and spending what it sweeps for the level visit). Plus the golem folding two chisels but not two glowsticks, the sidebar's Magnitude and Sweep rows, the collection entries, the icons and the amount riding through a save. |
-| `test_modifiers.py` | The modifier system (`components.Modifier`): every kind is named, explained and coloured, stacks are counted the way they are read (a permanent one never runs out), and the states the game already had are now modifiers — a golden and a diamond item are a `Quality` seen through `Modifier`, a token's runs left are its `token` stacks (and survive a save), one `retriggerable` is one extra trigger, `v2` is the action's version, and a switched-off card is `disabled`; plus the five new tools: an excavator opening any door for nothing and packing Dirt into the deck, a pickaxe digging and striking a temporary Spark, a spark revealing for nothing and burning out, a vodka putting 3 stacks of *forgotten* on a card and being spent, and the clocks — a forgotten card is not drawn until its stacks wear off, and a temporary item is destroyed when the run is committed. |
+| `test_tools.py` | The six tools beyond the starters: their catalogue rows (verbs, energy, prices, pack options, amounts — and that EVERY tool is spent by its use, the Reusable modifier being the only thing that keeps one), and each one played — a glowstick opening for no energy and going back in the deck, a pry bar digging and breaking for two energy and being discarded to the deck (and refusing at one), a multi-tool opening any of the four door kinds for one energy (user request: it used to cost the whole bar), a chisel pushing the reward one pack size up (two for a golem-folded one) — and handing over an extra COPY per step when the door holds no pack (two Recognitions from a mirror, three from a golden chisel) — a gilding cloth handing the reward over golden (every option of a pack), and a wrecking bar taking the breakable neighbours with it while leaving a reveal-only one standing (and spending what it sweeps for the level visit). Plus the golem folding two chisels but not two glowsticks, the sidebar's Magnitude and Sweep rows, the collection entries, the icons and the amount riding through a save. And **Sheer Luck** (user request: "add a tool, 'sheer luck' (epic). break or fix for 0 energy"): its row (name, break + fix, 0 energy, a price in the Epic band so `Rarity.of_kind` reads EPIC, in the catalogue and in a Tool Pack but not the starters), its keywords ("break, fix, consume") and its line, an icon of its own that no other tool shares, opening a break door (a mirror, for Strength) and a fix door (a shrine, for an Effect Pack) for no energy and going back in the deck, and being refused and kept by a dig-only door. |
+| `test_modifiers.py` | The modifier system (`components.Modifier`): every kind is named, explained and coloured, stacks are counted the way they are read (a permanent one never runs out), and the states the game already had are now modifiers — a golden and a diamond item are a `Quality` seen through `Modifier`, a token's runs left are its `token` stacks (and survive a save), one `retriggerable` is one extra trigger, `v2` is the action's version, and a switched-off card is `disabled`; plus the five new tools: an excavator opening any door for nothing and packing Dirt into the deck, a pickaxe digging and striking a temporary Spark, a spark revealing for nothing and burning out, a vodka putting 3 stacks of *forgotten* on a card and going back in the deck, and the clocks — a forgotten card is not drawn until its stacks wear off, and a temporary item is destroyed when the run is committed. |
 | `test_wasteful.py` | The Wasteful effect: its catalogue row, using it with one other item to throw both away for a draw from the deck, and its refusals. |
 | `test_mime.py` | The Mime effect (user request: "add an item, 'Mime': on collision, draw a block. on use, draw a tool (0 targets, 1 energy)"): its catalogue row (appended last, priced a tier above Wasteful), the match group it joins, the pair reading `(collision -> draws a block)` rather than its own name, and the ABILITY row it wears (`DRAW_TOOL`, the only ability that prices a use its item kind would never charge for). The COLLISION: one block drawn per trigger out of the deck (a raised limit draws again, a retriggered block draws again), a scorer on the same block still paying, an empty deck spending the trigger anyway, and nothing but a BLOCK ever dealt. The USE: a tool drawn for one energy, repeatable, refused (spending nothing) with no energy or no tool in the deck, used on a placed block where it stands, and fired by the real S key. The BOX: the corner boxes reading `0` targets and `1` energy, the generated ability row, and the hover hint. |
 | `test_deck_cards.py` | The four newest cards. Eyeball: its row (1 energy, one card), using it opening the deck as a PICKER (through the real keys and mouse too), the card you click being the one drawn, the action and its energy spent exactly once, a backed-out look costing nothing, its refusals (no energy, no card in the deck, a tool clicked instead of a card), and a folded one taking two picks. Deep Pockets: a pack on the board for a structure pulled down (its square marked spent, the wrecked structure NOT revealed, and no structure dealt back onto that square), a pack still made with nothing left to pull down, and out of energy refused. Nasty Cocktail: nothing for a plain one (kept, not wasted), one energy a modifier kind (stacks are not kinds, v2 counts), double for a folded one, and no energy of its own. Smelly Socks: its two-currency row, its chips and mult at the start of every run (twice for two copies, nothing when the trial cuts it), and its cost — a card drawn with it going back into the DECK rather than being destroyed, ready to be drawn again, and never taking a part or a tool. |
 | `test_item_rarity.py` | Every item's rarity (see components.Rarity): every kind of item — card, action, tool, passive, part, pack, structure, TRIAL, block, token — has a tier, and the tier is the price's tier (the bands reproduce `Card.RARITIES` exactly); nothing Common costs more than anything Unusual inside a kind; the two kinds that write their tier down (a free structure, a size-priced pack) cover every value and spread over several tiers; an item instantiation of each kind reports its own tier; a block wears the tier of its parts and a token its block's; the level's own things have none; every item states its tier in the sidebar (just before its group row); and the codex prints each entry's tier in the tier's colour, for every kind of entry. |
-| `test_reusable.py` | The rule "items that are not reusable should be discarded after use": the word itself (one word, meaning "does not discard it"), the FATE being every usable tool's whatever its tile says (a brick still spent, a reusable match still surviving, and `Keyword.survives`, the modifier alone, the question the game asks) while the WORD `consume` is only on the free ones — a brick, a glowstick and a spark say it, every tool that charges energy says nothing about its fate, and the Excavator (free, but its own line says what a use costs it) stays quiet — and no item claiming both words; a used action leaving through the discard door and counting towards the Trash Can, a reusable action staying in hand, being usable again, still paying its energy, and turning the selection over; the Lantern staying lit and a Reroll being kept when reusable; a one-shot tool marked reusable surviving its use; an action a pack handed over counting as a discard, and staying armed when reusable; a reusable card surviving a save and a load; and what the sidebar says (the `Keywords` row for a free and for a paid tool, a paid tool gaining `reusable` from the modifier, and an ability line that no longer claims the card itself is spent). |
+| `test_reusable.py` | The rule "items that are not reusable should be discarded after use": the word itself (one word, meaning "does not discard it"), the FATE being every usable tool's whatever its tile says (a brick still discarded to the deck, a reusable match still staying in hand, and `Keyword.survives`, the modifier alone, the question the game asks) while the WORD `consume` is only on the free ones — a brick, a glowstick and a spark say it, every tool that charges energy says nothing about its fate, and the Excavator (free, but its own line says what a use costs it) stays quiet — and no item claiming both words; a used action leaving through the discard door and counting towards the Trash Can, a reusable action staying in hand, being usable again, still paying its energy, and turning the selection over; the Lantern staying lit and a Reroll being kept when reusable; a one-shot tool marked reusable surviving its use; an action a pack handed over counting as a discard, and staying armed when reusable; a reusable card surviving a save and a load; and what the sidebar says (the `Keywords` row for a free and for a paid tool, a paid tool gaining `reusable` from the modifier, and an ability line that no longer claims the card itself is spent). |
 | `test_reroll.py` | The Reroll card and the mechanics that deal it: its row (0 energy, one structure, its line stating its own draw), structures being a target for it and for no other action, the structure turning over ON ITS SQUARE (keeping its plan entry and its level flag, spending nothing), the card discarding itself and drawing into the square it gave up (its magnitude doubling for a folded one, and an empty deck still rerolling), its refusals (no structure, nothing left to turn it into), the free refresh — used bare it re-deals the open pack or the counter at no cost and is destroyed, a REUSABLE one refreshes and stays in hand, and with nothing open it is refused and kept — the reroll being written into the level's plan so a fresh layout, an extra deal or a save round trip cannot undo it, Fresh dealing a card per hit (a block or a card), Brainstorm dealing 2 (4 upgraded), the dealt card reaching the codex, a Reroll growing the Tesseract, and the retry ledger — a retried or restarted run takes back the cards it dealt, a used one is not un-spent, and a CONTINUE (or a bought Brainstorm) keeps them. |
+| `test_resonance.py` | Rule 1, effect resonance (user request: "make effects scale the scorers of the block they are on based on their magnitude"): the two numbers it reads from `config` (the share and the floor), a plain block / an average roll / an on/off effect / an unrolled block all resonating at exactly 1.0, a strong roll scaling the payoff up by `RESONANCE_SHARE` × its deviation and a weak one down, several effects adding up (and a strong and a weak one cancelling exactly), the factor never dropping under `RESONANCE_MIN`, and an on/off effect neither helping nor hurting; then the factor landing in the payoff — chips, mult, cash (as whole dollars), an xMult scorer multiplying by the resonant factor, a per-unit scorer (Cluster) scaling its rate, a count payoff (Parts) left alone, and the payoff never going negative; and the catalogue/text side: which scorers are `Scorer.RESONANT` (no count-payer, fixed-reward scorer or enemy is), a resonating block's sidebar saying what its effects do ("x1.25 — its own effects scale the payoff (30 -> 37.5)"), an average block saying nothing, a count scorer saying nothing however strong its effects, and a token reading the same. |
 | `test_abilities.py` | The `Ability` table: every row has a name, needs, cost and a real handler; an item's ability is derived from what it is; `S` dispatches through it (and falls through to assembly when nothing can fire); the sidebar prints the same contract. |
 | `test_toolbox.py` | The inventory: selection, assignment and clicks on the board. |
 | `test_board_items.py` | Only blocks being physical, selecting items on the board, assembling there, selling a card from its square, and the save round-trip. |
@@ -1825,7 +2082,8 @@ produces.
 | `test_modes.py` | The two modes a save can play. The data (two modes, adventure as the default, and only an endless wave being endless); adventure still playing its authored level; an endless save having no level (no props), its `cells` being exactly the unlocked board, the board conserved across runs (and a Board Unit still growing it), four random structures on unlocked free squares and no foes at all, a new run rolling a new wave, a retry keeping the one it was dealt, the wave surviving a save and a load, a save from before the modes reading as adventure, a foe whose square is taken moving instead of vanishing, Picky's structures being any kind, the readout drawing, and the endings staying the ones adventure plays; and the RUN being rolled marble by marble — it passing on its score (exactly on the target passing, a miss failing), settling only once the column holds no marble, a roll that comes home leaving the run running so T releases the next marble at once, and each marble's payoff adding to the ones before it (100 then 200 reads 300) — plus the new-save screen's picker (both buttons, the chosen mode reaching the new save). |
 | `test_fight_cards.py` | The five cards that reach the fight, the energy budget and the packs: their catalogue rows and the numbers generated from MAGNITUDES, and the Lacquer's one-version action row; Bounty paying per kill (per copy, nothing without the card, and rolled back by a restart); Blunt Instrument leaving the marble's chips and mult whole on a blow while the plain rule still halves them; Battery raising `max_energy` per copy, a run starting with the whole budget, the bar reading it, and a save keeping energy above the old ceiling; Bulk Order widening `pack_keep` per copy, the pack closing only after the extra pick, and the sidebar's `Kept` row; and the Lacquer making an ACTION reusable (used twice, never discarded) and a TOOL reusable (never used up), refusing a whole card, a block and an already-reusable item (keeping the card and the energy each time), being the only action an action or tool can be a target for, and its hint. |
 | `test_new_cards.py` | The ten cards that reach the marbles, the structures, the pack ladder, the Shop counter and the hand: their catalogue rows and the lines generated from MAGNITUDES (and the two measured ratios being their magnitudes); every one drawing its own icon art; Prospector dealing the ball pack a size bigger (and never past the top); Dealer widening `hand_size` and the real draw, and stacking with Foresight; Contractor laying out one more structure from the level's own plan, keeping it through a later layout pass and adding nothing without the card; Marble Bag handing over the rarest type owned (vanilla on an empty tray), withholding the whole bag when the column is full, and never dealing again on a retry or a board edit; Attrition paying per marble the run burned, nothing for a run that spent none, and reading `roll_marbles_spent` so a reset roll is not counted; Tinkerer's first use costing nothing while the second costs, a board edit not re-arming it, a new run arming it again, a free brick not spending it, and the flag riding through a save; Wholesaler's discount on a ball pack step, an item pack step and nothing at the top of a ladder; Shopkeeper's extra counter offers, its free reroll (costing cash without the card) and the panel growing to hold twelve; Connoisseur's half an xMult a rarity tier, the front slot counting as owned, an empty tray paying nothing, and all five tiers; and Anchor pinning a Drifter and a Coward where they stand while the plain rules move both. |
-| `test_actions.py` | The one-shot actions (Death, Recognition, Deja Vu, Anointment, ...), including the Lantern: a target-free action whose magnitude is the items it draws, which discards itself when used. Then the Toad juice (1 energy, any item): its catalogue row and generated text, that it destroys a placed block AND the item behind it, a card, and a component piece; that it refuses the level's foe and the player's last Start block (keeping the card and the energy each time); that it is not used without the energy; and that the real keys (click the card, click the target, S) destroy and spend. Plus the two "do nothing" actions' permanent gifts: two Inaction uses buy a point of run energy (a v2 buys it outright, and a Battery's point stacks with it), and every Foresight widens each run's draw by one item (two for a v2), the wider hand really being dealt and surviving a save; and Cleansweep filling the five-slot area its rule was written against though the card area itself is unlimited. |
+| `test_gojo.py` | Satoru Gojo, the one card that touches the marble supply itself (user request: "add a card, 'Satoru Gojo' (legendary): you can have infinite marbles. Double quantity of all marbles obtained.", unplayable, comment "DOMAIN EXPANSION: INFINITE MARBLES!!!"): its catalogue row (the name, that comment, the generated line, the dearest price and the Legendary tier the price band gives it, its own icon art, and the `unplayable` word an owned whole card wears); the column it opens (a full column no longer withholding or refusing a pick, a pick past the cap keeping every copy, the strip staying fifteen sockets wide while the caption counts the whole tray, the pack overlay's lost-marble warning dropping to zero, and the cap holding again without the card); and the doubling (a marble pack's pick and the Marble Bag's copies both doubled through the one `marble_grant_count` question, a grant that says what it is without the card, and a Card cutter trial closing the column again with the silenced card). |
+| `test_actions.py` | The one-shot actions (Death, Recognition, Deja Vu, Anointment, ...), including the Lantern: a target-free action whose magnitude is the items it draws, which discards itself when used. Then the Toad juice (1 energy, any item): its catalogue row and generated text, that it destroys a placed block AND the item behind it, a card, and a component piece; that it refuses the level's foe and the player's last Start block (keeping the card and the energy each time); that it is not used without the energy; and that the real keys (click the card, click the target, S) destroy and spend. Plus the two "do nothing" actions' permanent gifts: two Inaction uses buy a point of run energy (a v2 buys it outright, and a Battery's point stacks with it), and every Foresight widens each run's draw by one item (two for a v2), the wider hand really being dealt and surviving a save; and Cleansweep filling the five-slot area its rule was written against though the card area itself is unlimited. Finally, the version UI is answered for the WHOLE catalogue: every action wears its v1/v2 tag, names a version in its info box and can be bought up to v2 exactly when `Action.can_upgrade` says it can, and a card with one version gets no tag, no Version row, no `(v1)` in its select prompt, no v2 from a roll or a save, and no UPGRADE tile once it is already v2 or still packed and unspent. An upgradable v1 also states what the cash would buy: its box carries an `Upgrade` row with the v2 text at the magnitude the upgrade would leave, and the `(use -> ...)` pair above reads the version the copy in hand actually is. |
 | `test_trials.py` | Trials: every one has a name, a rule and a tile of its own, each applies its own effect to the run it is played under, the display buys a different trial and buys one away for cash, the Challenger card halves both fees, and the 24th run plays a normal one — plus the TRIAL RARITY (user request: “give each trial a rarity”): every trial has a tier, the rules that cost the player most are the rarest, the ladder is spread across all five tiers, a run’s trial is drawn by its tier (a Common trial five times as often as a Legendary one), a bought trial is drawn the same way and is never the one already running. |
 | `test_tokens.py` | Spirit tokens kept from sacrificed blocks. |
 | `test_collision_behaviors.py` | The physics: what the marble actually does against every shape and effect. |
@@ -1835,12 +2093,18 @@ produces.
 | `test_horseshoe.py` | The Horseshoe (1 energy): its catalogue row and the single number it carries ("+3" lives in `MAGNITUDES.HORSESHOE_EXTRA_DRAWS` and a folded one reads its own), its codex entry and icon; what its discard MEANS — the whole hand goes back into the DECK and nothing is destroyed (every thrown item is still owned, in the deck and off the board), the START and FINISH blocks keep their squares, a Spirit token stays for its run, a placed block comes off the board with its item, the level's props and enemies are left standing, and only the card itself leaves the game; the draw — the hand it threw back plus three (two more for a folded one), one energy, a refusal when out of energy, when nothing is anywhere or when another item is switched on with it, it stops when the deck runs out, an empty board still draws three, every drawn item gets its own unlocked square, the real keys work, a pack's copy fires at once, and a REUSABLE one is used rather than spent. |
 | `test_card_uniformity.py` | "Make all cards homogenous, and treat them the same way", and "when hovering over an item in the collection, show the same pop-up info box as when the player hovers over the same item in a real game". Every whole card (the catalogue's and every match-group card) reads `unplayable` and has no ability; a FREE action reads `consume` while one that charges energy reads no fate word at all (the modifier says `reusable` on either); every tool keeps its verbs, then `consume` only when it is free; the word's meaning covers a whole card. One box for all three kinds: the row naming the item is "Card - <name>", every card that carries words states them, a free card explains `consume`, a paid one has no `Keywords` row, a whole card explains `unplayable` and says when it fires (start, end, fragile break, matching collision, or always on), an action states the energy alone (the table's cost for applying a card is "nothing" — the card spending itself is its keyword), a tool states its energy and contract, every card wears a mini face (a tool included), and no action's text calls itself an action. The codex: the cursor reads the entry under it, the hit test scrolls with the page and ignores the heading and button bands, every entry that is an item builds one (a match group reading as one of its cards, a trial as nothing), the codex box reads exactly the rows the game's box reads for the same item, hovering a revealed cell draws the box once for the right item and source, a locked cell draws nothing, and the hint says what the page is; plus the readouts beside the cards — the energy bar naming every action that spends it, and a structure's "Opened by" row naming the actions that can open it (see `Action.OPENS`). |
 | `test_recycling.py` | Recycling (0 energy, one item): its row and magnitude (`RECYCLING_DRAWS`, its text generated from it, a folded one reading four), that it takes exactly one target and any of the player's items (`Action.ANY_TARGET`), its sidebar contract ("Needs 1 target. Costs nothing."), and what it does — the selected item goes back into the DECK rather than being destroyed, two items come out of that same deck (four for a folded one), no energy is charged, the card itself is spent and counted, the first draw takes the square it freed, the recycled item can be dealt straight back, the real keys work, and its refusals (nothing selected, two targets, an empty deck, an unbought offer which is not even a target, a Spirit token, and the level's own blocks), plus a placed block recycled as the item it was built from and a loose component recycled like anything else. |
-| `test_stormcloud.py` | Stormcloud (1 energy, one structure): its catalogue row and magnitude (`STORMCLOUD_DESTROYS`, the text generated from it, a folded one reading two), that it is a structure target that NEEDS one (unlike the Dynamite), its codex entry, icon and sidebar contract; what it does — opening a pit, mirror, workbench and library each with the verb that fits, the reward taking the structure's square and the card spending its energy and itself, revealing the structure it opened, tearing down exactly one random structure that teaches the codex nothing, never wrecking the one it opened (and saying so when nothing else stood), a folded one tearing two down, and the real keys working; and its refusals — out of energy, no target, two structures, the golem, and a card (which is not a target at all) — each of which keeps the card and the energy. |
-| `test_floor_plans.py` | Floor plans (1 energy, no target): its catalogue row and magnitude (`FLOOR_PLANS_BLOCKS`, the text generated from it, a folded one reading ten), that S uses it at once, its codex entry, icon and sidebar contract; what it deals — five blocks out of the deck and nothing else (the cards beside them stay in the deck), fewer when the deck has fewer, a deck with no block at all refused, a FORGOTTEN block left alone, every drawn block getting its own unlocked square, ten for a folded one, and the real keys and an action pack's copy firing it — plus one energy and the card itself spent. |
+| `test_stormcloud.py` | Stormcloud (1 energy, one structure): its catalogue row and magnitude (`STORMCLOUD_DESTROYS`, the text generated from it, a folded one reading two), that it is a structure target that NEEDS one (unlike the Dynamite), its codex entry, icon and sidebar contract; what it does — opening a pit, mirror, workbench and library each with the verb that fits, the reward taking the structure's square and the card spending its energy and itself, revealing the structure it opened, tearing down exactly one random structure that teaches the codex nothing, never wrecking the one it opened (and saying so when nothing else stood), a folded one tearing two down, an UPGRADED one opening the
+door and tearing nothing else down (at either magnitude, saying nothing about
+wreckage, and with no Magnitude row to read), and the real keys working; and its refusals — out of energy, no target, two structures, the golem, and a card (which is not a target at all) — each of which keeps the card and the energy. |
+| `test_floor_plans.py` | Floor plans (1 energy, no target): its catalogue row and magnitude (`FLOOR_PLANS_BLOCKS`, the text generated from it, a folded one reading ten), that S uses it at once, its codex entry, icon and sidebar contract; what it deals — five blocks out of the deck and nothing else (the cards beside them stay in the deck), fewer when the deck has fewer, a deck with no block at all refused, a FORGOTTEN block left alone, every drawn block getting its own unlocked square, ten for a folded one, and the real keys firing it (an action pack's copy waits in the action area first) — plus one energy and the card itself spent. |
+| `test_jug.py` | Jug of Infinite Liquids (1 energy, no target, 2 uses) and the EXHAUST keyword it introduced (user request: "add a card, 'Jug of Infinite Liquids' (legendary): 'Discard all items on the board, including blocks. Draw items equal to twice the number of items discarded.' (Exhaust 2, 0 targets, 1 energy)... 'exhaust [number]' means that after it is used [number] amount of times, this card cannot be redrawn or used again"): its catalogue row (the name, the comment, the Legendary tier its price band gives it, its two uses, no target, one energy, its icon art and its codex entry) and the magnitude it carries (`JUG_DRAWS_PER_DISCARD`, its text generated from it, and the v2 text drawing four for each one); the keyword itself (a fresh card reading "exhaust 2", the count falling to 1, an ordinary card never wearing it however many stacks it carries, and the one-line meaning); what a use does (the whole board poured back into the deck and twice as many drawn out of the deck it just filled, the placed blocks going with the rest, a v2 drawing four for each one, and a refusal — the card, its energy and its use kept — when the board and the deck are both empty); and the two uses that are all it gets (the first keeps the card and spends a use, the second destroys it for good, a REUSABLE one still dying on its last use, and the uses it has left riding through a save) plus what the box says (the `Keywords` row carrying the uses left, and an exhausted card saying nothing about exhausting). |
+| `test_multicard.py` | Multicard (1 energy, 1 target, Epic, reusable out of the box) and the keyword THEFT it introduced (user requests: "add a card, 'Multicard' (epic): 'discard selected card, draw 1 card, gain 1 energy. 1/3 chance to gain "break", "fix", "reveal", or "dig" when used if target card contains that keyword.' (1 target, costs 1 energy. reusable). comment: 'takes 1 more AP than you.'" and "when multitool gains a keyword from a card with break, fix, reveal, dig, remove that keyword from the card that multitool copied from"): its catalogue row (the name, that comment, the Epic tier its price band gives it, one target, one energy, no upgrade and no version tag, its icon art and its codex entry) and the three figures it names (`MULTICARD_DRAWS`, `MULTICARD_ENERGY`, `MULTICARD_VERB_CHANCE`, the line generated from them, and that the line still fits the codex box); that it is REUSABLE from the start (the word, the rule, and a use leaving it where it was); the cycle half (the card back in the deck and one drawn out, the energy handed back so a use is free, out of energy keeping it, a placed block cycled as the item it was built from, an action never being a target, the level's own blocks refused, and a card plus a structure being two targets); the THEFT (a won roll teaching the card and stripping the card it ate — a hammer left unplayable with no ability — a missed roll leaving it alone, only the verb that was learned coming off a two-verb brick, a verb it already knows neither rolled nor taken, a card with no verbs teaching nothing, the stripped tool no longer opening its door, and both halves riding through a save); the open half (no learned verb refused and kept, a learned verb opening the pit, a verb the door does not answer refused by name, the golem refused, and the structure's `Opened by` row naming the card and its verb); and the box (the `Keywords` row carrying the words with no duplicate modifier row, and the card's own line with no Version or Upgrade row). |
+| `test_energy_cards.py` | The two cards that move the run's energy: Lightning in a Bottle (3 energy, one structure, Epic) and DeepSeek (0 energy, one card, Uncommon). Catalogue rows (both names and comments, the Epic and Uncommon tiers their prices give them, their icons, the 3-energy and 0-energy uses, the free card's `consume` word, and DeepSeek having no upgrade); the number Lightning carries (`LIGHTNING_ENERGY` as both the energy it gives and the cards it draws, its generated line fitting the codex box, its upgrade doubling both figures, and its two verbs break/dig in that order); what Lightning does (a pit dug and paid out 4 energy for the 3 it cost with four cards drawn, a mirror broken, a shrine it cannot open refused, the golem refused, out of energy keeping it, and a short deck drawing what is there); and DeepSeek making a tool and an action cheaper (the badge and the keyword following the price, the discounted price being what a later use really charges, ONE copy refusing a second time on the same card while THREE copies take a 3-energy card to nothing, an already-free card refused, a whole card/a block/a part refused, the discount and the memory riding through a save, and a copy of the card being a different card by id). |
+| `test_buffs.py` | The six "+BUFF" cards (0 energy, one target each — +Chips, +Mult, +Break, +Fix, +Dig, +Reveal) and the verb generalisation they brought (user request: "add a bunch of new cards that cost 0 energy and require 1 target, which gives the target certain buffs... Add one buff for each keyword break, fix, dig, reveal"): the family's rows (names, comments, Common tier, 0 energy, one target, the `consume` word, the stacks they pour, every line fitting the codex box, and an icon each); the two payoffs (`+30 chips` and `+4 mult` as `MAGNITUDES`, paid at the start of a run for a block, a whole card, a tool and a deck item alike, two stacks paying twice); the four verbs (a block that learns break opening a mirror and STAYING on the board with its item, a hammer that learns dig and digs a pit, a Lantern that learns dig and still works bare, and a Multicard eating a buffed verb back off a block); what a buff will and will not take (a whole card taking a payoff but refused a verb, a structure and a part refused, an action accepted); and both halves riding through a save. |
 | `test_picky.py` | The two changes of this turn side by side. Enemy halving: a foe deals the marble's whole `chips x mult` and then HALVES both, so the second blow lands for a quarter (a marble that was worth nothing stays at nothing), and the enemy's own row says "…and both are then halved". Picky's reward: two triggers buy one structure and its count is permanent; the structure stands free on an open square as `is_level_structure` (opened with a real tool); the roll is a NEW random structure every run (`_reroll_bonus_structures`); one standing keeps its square through a layout pass; one opened stays gone for the level visit (`spent_bonus_structures`) and a new level deals them again; two never share a square; the count and the roll ride through a save and a load, and a save still counting `bonus_slots` reads them as structures; and both the scorer's text and the readout under the cash line say "structure". |
 | `test_board_camera.py` | The infinite board: screen/square conversion, dragging the view, squares far outside the window, and the top bar's furniture, which is COMPACT: every piece inside the shorter bar and off its bottom edge, no two pieces overlapping, the buttons sharing the lower row with MAIN MENU lined up, the two-line message clearing the energy bar's caption, the score readout (and three rows of resource points) fitting, the run/round dots actually DRAWN on the bar (they used to be painted over by its backplate), and the shelf's slot grid unchanged by the shorter bar. |
 | `test_item_copies.py` | Several copies of one item: copies are items of their own, one object is never owned twice, a block and its item are one existence, and portal/key groups share their count. Also the reserved square: the spot a placed block came from is kept for it, nothing is laid out on it (`_first_free_cell` skips it), and an item standing there — a screwdriver the player moved onto it, or one caught there when the block was placed elsewhere — steps aside to a free square instead of being knocked off the board into the deck (user report), while a square a block really stands on still returns the item to the deck. |
-| `test_packs.py` | Packs and the SHOP structure's counter. The data and prices: every pack type and size, the size ladder (options and keeps), a pack's price from its size, and the odds being the tiers themselves (a structure is drawn by `Structure.RARITIES`, so no separate odds table exists, and a random pack's sources come up as often as their pack types do). Rolling: a pack of each type deals its own goods, a random pack can deal anything another pack might, no pack shows the same option twice, and a rarer ITEM comes up less often — a shape pack deals the Key or the Lock about a fifth as often as any single plain shape, and a tool pack the multi-tool far less than a brick (user request: "make the frequency of finding an item in a pack higher if it has a lower rarity"). The COUNTER (user request: "add a new structure, the 'shop' … 10 items plus a reroll button"): the Shop structure's row (revealed, free, on the last level's authored cast), revealing it opening ten offers (seven loose ones plus three packs) and spending the structure, a click buying an offer through the shelf's own purchase path and the offer leaving the counter, an offer that cannot be bought staying put, the reroll dealing ten fresh offers for its fee (or a free reroll, and refusing with neither), the panel owning the clicks and ESC closing it, a refusal to open mid-roll, the counter coming back shut after a save, a Reroll card in hand refreshing it for free and being destroyed, hovering an offer drawing that offer's own info box (its name, its price and a hint that a left click buys it there — a pack saying it is opened afterwards) while the panel's blank space and a shut counter read out nothing, and the counter being a COMMON structure. REROLLS IN PACKS (user request: "add rerolls to packs for the same price as in the shop"): the button reading the counter's own price (and FREE with a credit banked), the paid reroll charging that price and re-dealing the same pack's type and size while its name, its keep and the picks already made stand, a banked free reroll paying instead of the cash, a refusal with neither (the options untouched), a ball pack re-dealt at its own rung (a marble pack per rarity), a marble pack re-dealt from its own tier at its own option count, the card route being free and destroying the card, the card button existing only while one is held (and being unusable without one), and the footer's buttons fitting inside the panel and never overlapping with two buttons or three. Sizes: an item pack walking Normal → Giga and stopping there, a ball pack walking 3 → 5 where every marble pack it deals offers that many options and the top keeps two marbles, the step prices, and the bar tile buying a step (with a refusal for no cash or an unowned pack). |
+| `test_packs.py` | Packs and the SHOP structure's counter. The data and prices: every pack type and size, the size ladder (options and keeps), a pack's price from its size, and the odds being the tiers themselves (a structure is drawn by `Structure.RARITIES`, so no separate odds table exists, and a random pack's sources come up as often as their pack types do). Rolling: a pack of each type deals its own goods, a random pack can deal anything another pack might, no pack shows the same option twice, and a rarer ITEM comes up less often — a shape pack deals the Key or the Lock about a fifth as often as any single plain shape, and a tool pack the multi-tool far less than a brick; a BLOCK pack weights each generated block by its own price tier, so one kept roll in five is Legendary and a Common block comes up two to three times as often as a Legendary one (user request: "make the frequency of finding an item in a pack higher if it has a lower rarity"). The COUNTER (user request: "add a new structure, the 'shop' … 10 items plus a reroll button"): the Shop structure's row (revealed, free, on the last level's authored cast), revealing it opening ten offers (seven loose ones plus three packs) and spending the structure, a click buying an offer through the shelf's own purchase path and the offer leaving the counter, an offer that cannot be bought staying put, the reroll dealing ten fresh offers for its fee (or a free reroll, and refusing with neither), the panel owning the clicks and ESC closing it, a refusal to open mid-roll, the counter coming back shut after a save, a Reroll card in hand refreshing it for free and being destroyed, hovering an offer drawing that offer's own info box (its name, its price and a hint that a left click buys it there — a pack saying it is opened afterwards) while the panel's blank space and a shut counter read out nothing, and the counter being a COMMON structure. REROLLS IN PACKS (user request: "add rerolls to packs for the same price as in the shop"): the button reading the counter's own price (and FREE with a credit banked), the paid reroll charging that price and re-dealing the same pack's type and size while its name, its keep and the picks already made stand, a banked free reroll paying instead of the cash, a refusal with neither (the options untouched), a ball pack re-dealt at its own rung (a marble pack per rarity), a marble pack re-dealt from its own tier at its own option count, the card route being free and destroying the card, the card button existing only while one is held (and being unusable without one), and the footer's buttons fitting inside the panel and never overlapping with two buttons or three. Sizes: an item pack walking Normal → Giga and stopping there, a ball pack walking 3 → 5 where every marble pack it deals offers that many options and the top keeps two marbles, the step prices, and the bar tile buying a step (with a refusal for no cash or an unowned pack). And the pack-action rule (user request: "make action packs not need their actions to be used on the spot"): an action kept from ANY pack ? an Action Pack's or a Random pack's ? joins the ACTION AREA un-fired (a target-free Grace leaves the run's xMult alone, a targeted Deja Vu waits for its click and its S), it does not hold the selection hostage, a full action area refuses the pick and leaves the option on the table, and a save brings it back in the action area. |
 | `test_levels.py` | The levels: their shapes, props, buried enemies, per-marble score and outcome — and the health budget, where a level's enemies add up to exactly the score its run used to require (split by SCORER, doubled by Sky High, zeroed by Grace v2) and every run puts out four structures, and every level's cast gives up one foe to `LEVEL_ENEMY_CUT` (never the one it buries, never its only one); plus the fight itself, where a hit deals the marble's whole `chips x mult` and then halves both chips and mult instead of wiping them (and an enemy that dies leaves the board) — and Y, which gives up on a level and counts it lost at any point of it (between a run's rolls and before the first one included) and continues past it on the next press. |
 | `test_enemy_scorers.py` | "Make enemies a scorer": the enemy scorers are scorers (named, coloured, and kept out of the player's catalogue, shop and collection); `Block.is_enemy` is derived from the scorer, so swapping the scorer un-enemies a block; every type is a combination of parts, with the user's own example proved in data (Drifter = rect + gondola + the plain foe scorer, sharing that scorer with the Slime); the behaviours a player must not strip live in the scorer (armour, munch, flight) and no enemy carries one in an effect; the health split is by scorer; and the IMMUNITY — an enemy cannot be sold, Death'd, discarded by Wasteful, sacrificed by Spirit, copied by Recognition (a loose `BlockItem` with an enemy scorer included) or blown up by a Bomb, while the marble can still defeat one, and its info box names its scorer and rule. Then the HANDLING: an enemy is selected like a block, moves AS ITSELF (type, health and plan entry intact) and stays where the player put it through a layout pass, cannot be taken up, and comes apart into every part including its scorer — which leaves the level still OWING the kill and deals no second foe. Its parts rebuild it as a player's `Enemy` at the level's health, killing THAT one pays the debt, taking it apart does not clear the level, and the debt, the settled entries and a rebuilt enemy all ride through a save. Then the RESET: a foe a marble killed stands again at full health with the debt whole when the run is reset, a foe taken apart does not (its parts are already in the player's hands), a foe the player REBUILT is healed back to its own square by the same reset but a rebuilt foe's kill is not undone, a foe whose square was built over is not owed again, and the killed/stripped distinction survives a save. Then DRAWING: selecting an enemy and hovering a square previews the block without crashing (a preview stays a ghost, whatever scorer it wears), and a loose block wearing an enemy scorer draws in its scorer's colour. Then the KEY: pressing **F** takes the selected enemy apart (the message-driven key that was never bound), F with nothing selected only asks for a block, and the board hints name F — not the D that raises a trigger limit. |
 

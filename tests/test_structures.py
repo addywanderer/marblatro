@@ -124,11 +124,11 @@ class ToolCase(GameTestCase):
                               and item.verb == verb))
 
     def _fresh_tool(self, value):
-        """Seat a NEW tool on the board (a tool is used up by its opening).
+        """Seat a NEW tool on the board (a used tool is discarded to the deck).
 
         Most tests only care about the OPENING, so they take a fresh tool per
         opening instead of leaning on one item surviving every use (see
-        components.Tool.CONSUMES).
+        Game._use_up_tool).
         """
         item = main.ToolItem(value, main.Tool.PRICES[value])
         self.game.toolbox.add(item)
@@ -145,9 +145,9 @@ class ToolCase(GameTestCase):
     def _use_tool(self, verb, structure, tool=None):
         """Select a tool, then the structure, then press S (the player's way).
 
-        A tool is used up by its opening, so a call that names no ``tool`` takes
-        a fresh one of that verb: a test about what a structure hands over is
-        not also a test about how many openings one tool survives. A DIFFERENT
+        A tool is discarded to the deck by its opening, so a call that names no
+        ``tool`` takes a fresh one of that verb: a test about what a structure
+        hands over is not also a test about where one tool ends up. A DIFFERENT
         tool has to be switched off first: the first item selected is always the
         actor, so a second tool would otherwise become a target of the first
         (user request: a click never changes another item's switch).
@@ -654,7 +654,7 @@ class OneShotToolTests(ToolCase):
             self.game._to_deck(piece)
         return len(self.game.deck_items())
 
-    def test_a_brick_opens_for_no_energy_and_is_used_up(self):
+    def test_a_brick_opens_for_no_energy_and_goes_back_in_the_deck(self):
         brick = self._tool_item(main.Tool.BRICK)
         mirror = self._structure(main.Structure.MIRROR)
         energy = self.game.energy
@@ -664,7 +664,7 @@ class OneShotToolTests(ToolCase):
         self.assertEqual(self.game.energy, energy)         # 0 energy
         self.assertEqual([action.value for action in self.game.actions],
                          [main.Action.STRENGTH])
-        self.assertFalse(self.game.owns_item(brick))       # consume
+        self.assert_discarded(brick)                       # discarded, not destroyed
 
     def test_a_brick_uses_whichever_verb_its_structure_answers_to(self):
         # A brick is "break, dig": it breaks a mirror and digs a pit.
@@ -677,9 +677,9 @@ class OneShotToolTests(ToolCase):
         packs = [item for item in self.game.toolbox.items
                  if getattr(item, "kind", None) == "pack"]
         self.assertEqual([pack.pack_type for pack in packs], [main.Pack.PART])
-        self.assertFalse(self.game.owns_item(brick))
+        self.assert_discarded(brick)
 
-    def test_a_match_reveals_draws_and_is_used_up(self):
+    def test_a_match_reveals_draws_and_is_discarded(self):
         pool = self._structure(main.Structure.CRYSTAL_POOL)
         match = self._tool_item(main.Tool.MATCH)
         deck = self._deck()
@@ -690,23 +690,25 @@ class OneShotToolTests(ToolCase):
         self.assertEqual(self.game.energy, energy - 1)     # 1 energy
         self.assertEqual([action.value for action in self.game.actions],
                          [main.Action.CLEANSING])
-        # Using it is what spends it — the fuel buys the reveal, not the match —
-        # and it draws its one item on the way out.
-        self.assertFalse(self.game.owns_item(match))
-        self.assertEqual(len(self.game.deck_items()), deck - 1)   # draw 1
+        # Using it is what spends the use — the fuel buys the reveal, not the
+        # match — and it draws its one item on the way out, then returns to the
+        # deck, where the draw can deal it again (user request: "when tools are
+        # used, they should be DISCARDED, not destroyed").
+        self.assert_discarded(match)
+        self.assertEqual(len(self.game.deck_items()), deck)   # drew 1, took 1 back
         self.assertIn("drew", self.game.shop_message)
-        self.assertIn("used up", self.game.shop_message)
+        self.assertIn("goes back in the deck", self.game.shop_message)
 
-    def test_a_used_up_tool_counts_as_a_discard(self):
-        # It leaves through the ordinary discard door, so the run's count moves
-        # (the Trash Can card pays for it).
+    def test_a_discarded_tool_is_not_a_trash_can_discard(self):
+        # It goes back into the deck, so nothing was thrown away: the run's
+        # discard count (what the Trash Can card pays for) does not move.
         mirror = self._structure(main.Structure.MIRROR)
         brick = self._tool_item(main.Tool.BRICK)
         self.assertEqual(self.game.discarded_items_run, 0)
 
         self._use_tool(main.Verb.BREAK, mirror, brick)
 
-        self.assertEqual(self.game.discarded_items_run, 1)
+        self.assertEqual(self.game.discarded_items_run, 0)
 
     def test_a_match_still_opens_with_nothing_to_draw(self):
         pool = self._structure(main.Structure.CRYSTAL_POOL)
@@ -717,10 +719,43 @@ class OneShotToolTests(ToolCase):
 
         self.assertEqual([action.value for action in self.game.actions],
                          [main.Action.CLEANSING])
-        # There was nothing to deal, and the match is spent all the same.
-        self.assertFalse(self.game.owns_item(match))
+        # There was nothing to deal, and the match is discarded all the same.
+        self.assert_discarded(match)
 
-    def test_the_four_starters_are_used_up_like_every_other_tool(self):
+    def test_a_discarded_tool_can_be_dealt_again_and_used_again(self):
+        # "and can be used again from there": the deck deals the tool back onto
+        # the board, and the same shovel opens the next pit.
+        first = self._structure(main.Structure.PIT)
+        second = self._structure(main.Structure.PIT, cell=(5,
+                                                           main.SHOP_ITEM_ROW))
+        shovel = self._tool(main.Verb.DIG)
+
+        self._use_tool(main.Verb.DIG, first, tool=shovel)
+        self.assert_discarded(shovel)
+        self.assertEqual(self.game.deck_items(), [shovel])
+
+        drawn = self.game._draw_one_item()
+
+        self.assertIs(drawn, shovel, "the deck dealt something else")
+        self.assertIsNotNone(self.game.item_cell(shovel))
+        self._use_tool(main.Verb.DIG, second, tool=shovel)
+        self.assert_discarded(shovel)
+        self.assertEqual(len(self._packs()), 2)
+
+    def test_a_tools_own_draw_never_deals_the_tool_itself(self):
+        # The tool is in the deck the instant it is discarded, so its "draw 1"
+        # has to leave it out: an empty deck deals nothing rather than dealing
+        # the match back onto the square it just gave up.
+        pool = self._structure(main.Structure.CRYSTAL_POOL)
+        match = self._tool_item(main.Tool.MATCH)
+        self.assertEqual(self.game.deck_items(), [])
+
+        self._use_tool(main.Verb.REVEAL, pool, match)
+
+        self.assertNotIn("drew", self.game.shop_message)
+        self.assert_discarded(match)
+
+    def test_the_four_starters_are_discarded_like_every_other_tool(self):
         for tool in main.Tool.STARTERS:
             self.assertTrue(main.Tool.consumes(tool))
             self.assertEqual(main.Tool.draws(tool), 0)
@@ -730,7 +765,7 @@ class OneShotToolTests(ToolCase):
 
         self._use_tool(main.Verb.DIG, pit, tool=shovel)
 
-        self.assertFalse(self.game.owns_item(shovel))
+        self.assert_discarded(shovel)
 
     def test_a_pit_revealed_hands_over_a_tool_pack(self):
         # The one-shot tools and the passives come out of a TOOL pack, and a pit
@@ -823,10 +858,10 @@ class StructureToolTests(ToolCase):
         self.assertIn("needs 1 structure", self.game.shop_message)
         self.assertEqual(self.game.shop_message,
                          f"{shovel.name} needs 1 structure — 0 selected")
-        # ...and with exactly one it opens it (and is spent doing so).
+        # ...and with exactly one it opens it (and is discarded doing so).
         self._click(self._item_pos(pit))
         self.assertTrue(self.game._apply_tool())
-        self.assertFalse(self.game.owns_item(shovel))
+        self.assert_discarded(shovel)
 
     def test_two_structures_are_one_too_many(self):
         pit = self._structure(main.Structure.PIT)
@@ -848,17 +883,18 @@ class StructureToolTests(ToolCase):
         self.assertFalse(self.game._apply_tool())
         self.assertEqual(self.game.shop_message, "Select a tool first")
 
-    def test_a_tool_is_used_up_by_its_opening(self):
-        # One tool buys one opening (user request: "items that are not reusable
-        # should be discarded after use"): after the pit it is gone, so a second
-        # structure needs a second tool.
+    def test_a_tool_is_discarded_by_its_opening(self):
+        # One use takes the tool off the board and puts it in the DECK (user
+        # request: "when tools are used, they should be DISCARDED, not
+        # destroyed"), so it is not gone — the next draw can deal it again — but
+        # the second structure needs a tool the player is holding.
         pit = self._structure(main.Structure.PIT)
         shovel = self._tool(main.Verb.DIG)
 
         self._use_tool(main.Verb.DIG, pit, tool=shovel)
 
-        self.assertFalse(self.game.owns_item(shovel))
-        self.assertIn("used up", self.game.shop_message)
+        self.assert_discarded(shovel)
+        self.assertIn("goes back in the deck", self.game.shop_message)
         pool = self._structure(main.Structure.CRYSTAL_POOL, cell=(5,
                                                                  main.SHOP_ITEM_ROW))
         self._use_tool(main.Verb.REVEAL, pool)
@@ -893,12 +929,16 @@ class StructureToolTests(ToolCase):
                 structure = self._structure(value,
                                             cell=(4 + index, main.SHOP_ITEM_ROW))
                 home = self._item_cell(structure)
+                # The tool is dealt FIRST: it comes back to the deck now, so it
+                # is still one of the player's items afterwards (see
+                # assert_discarded) and would otherwise read as the reward.
+                tool = self._fresh_tool(main.Tool.for_verb(verb))
                 before = set(self.game.owned_items())
 
-                self._use_tool(verb, structure)
+                self._use_tool(verb, structure, tool=tool)
 
                 reward = [item for item in self.game.owned_items()
-                          if item not in before]
+                          if item not in before and item is not tool]
                 self.assertEqual(len(reward), 1)
                 self.assertEqual(getattr(reward[0], "kind", None), kind)
                 self.assertEqual(self._item_cell(reward[0]), home)

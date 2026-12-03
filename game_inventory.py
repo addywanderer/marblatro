@@ -336,6 +336,24 @@ class InventoryMixin:
             if block is not None and Modifier.stacks(block, Modifier.TEMPORARY):
                 self.tokens.remove(token)
 
+    def can_buy_action_upgrade(self, action):
+        """True when the UPGRADE tile would actually buy something.
+
+        The tile and the purchase are two answers to one question, so they ask
+        it here: an action the player OWNS, that has an upgrade at all (see
+        Action.can_upgrade), and that has not already been taken to v2. A
+        single-version action, a v2 one and an action still packed and unspent
+        (it is not in self.actions until it is taken) therefore wear no tile —
+        the UI never offers a purchase that _upgrade_action would refuse (user
+        request: "some actions have a 'v2' ui that shows that they can be
+        upgraded to have more abilities. if they cannot be upgraded, then the
+        ui is lying. if so, remove that ui for that action").
+        """
+        return (action is not None
+                and action in self.actions
+                and Action.can_upgrade(action.value)
+                and getattr(action, "version", 1) < 2)
+
     def _upgrade_action(self):
         """Upgrade the selected action to v2 for ACTION_UPGRADE_COST."""
         action = self.selected_action
@@ -361,9 +379,10 @@ class InventoryMixin:
         # An action that carries a MAGNITUDE gets stronger in that number, which
         # is what "v2 is much stronger" means for it: the Lantern's magnitude is
         # the items it draws, so its v2 draws twice as many (see
-        # MAGNITUDES.ACTIONS).
-        if getattr(action, "amount", 0):
-            action.amount = action.amount * 2
+        # MAGNITUDES.ACTIONS). A card with its own v2 wording is not a bigger
+        # number but a different rule — the Stormcloud's v2 tears nothing down —
+        # so the number it carries is left alone (see Action.upgraded_amount).
+        action.amount = Action.upgraded_amount(action.value, action.amount)
         self._set_shop_message(f"{action.name} upgraded to v2 (${cost})")
 
     def _sell_fraction(self):

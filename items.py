@@ -55,6 +55,7 @@ from components import (
     effect_component_price,
     effect_description,
     effect_magnitude_floor,
+    item_energy_cost,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -210,7 +211,14 @@ class ActionItem(Modifiable):
                  quality=Quality.NORMAL):
         self.value = value  # the action's ID number (an Action constant)
         self.price = price
-        self.version = version  # 1 or 2, held as the V2 modifier
+        # 1 or 2, held as the V2 modifier. A card with only one version cannot
+        # be rolled or loaded at v2 (see Action.can_upgrade), so the version is
+        # clamped here: nothing in the game may wear a version it can never have
+        # bought, or its gold "v2" frame would advertise an upgrade that does
+        # not exist (user request: "some actions have a 'v2' ui that shows that
+        # they can be upgraded to have more abilities. if they cannot be
+        # upgraded, then the ui is lying ... remove that ui for that action").
+        self.version = version if Action.can_upgrade(value) else 1
         self.col = col  # the SHOP cell the offer is drawn in (never a board cell)
         self.row = row
         self.board_cell = None  # the board square the owned action lies on
@@ -224,6 +232,17 @@ class ActionItem(Modifiable):
         if amount is None:
             amount = Action.MAGNITUDE.get(value, 0)
         self.amount = amount
+        # A card with the EXHAUST keyword starts with all the uses its catalogue
+        # row gives it (see Action.EXHAUST): each use spends one and the last
+        # destroys the card (see Keyword.exhaust_left / Game._spend_exhaust_use).
+        uses = Action.EXHAUST.get(value, 0)
+        if uses:
+            self.set_modifier_stacks(Modifier.EXHAUST, uses)
+        # A card that is REUSABLE out of the box starts holding that modifier,
+        # so the one fate rule keeps it in hand after a use (see
+        # Action.REUSABLE / Keyword.survives). The Multicard is the first.
+        if value in Action.REUSABLE:
+            self.set_modifier_stacks(Modifier.REUSABLE, 1)
 
 
 class StructureItem(Modifiable):
@@ -285,21 +304,31 @@ class ToolItem(Modifiable):
 
     @property
     def keywords(self):
-        """This tool's text, as keywords (see components.Keyword.of)."""
-        return Tool.keywords(self.value)
+        """This tool's text, as keywords (see components.Keyword.of).
+
+        The words are built from the verbs the ITEM still holds, so a card that
+        ate one off it stops advertising it (see Game._action_multicard).
+        """
+        return Tool.keywords(self.value, self.verbs)
 
     @property
     def energy(self):
-        """What one use of this tool spends of the run's energy."""
-        return Tool.energy(self.value)
+        """What one use of this tool spends of the run's energy.
+
+        The catalogue's price less any DISCOUNT the tool carries (see
+        components.item_energy_cost), so a DeepSeek purchase really does make
+        every later use cheaper wherever this number is read.
+        """
+        return item_energy_cost(self)
 
     @property
     def consumes(self):
-        """True when using this tool destroys it.
+        """True when using this tool spends it — it goes back in the deck.
 
-        Every tool is spent by its opening (see components.Tool.consumes), and
-        the one thing that overrides that is the REUSABLE modifier — which is
-        what the word "reusable" means, and what the tile then prints (see
+        Every tool is spent by its opening (see components.Tool.consumes) and
+        returns to the deck (see Game._use_up_tool), and the one thing that
+        overrides that is the REUSABLE modifier — which is what the word
+        "reusable" means, and what the tile then prints (see
         components.Keyword.survives / Keyword.of).
         """
         return not components.Keyword.survives(self)
@@ -366,6 +395,10 @@ def owned_copy(offer):
         copy.board_cell = None
     if hasattr(copy, "placed_cell"):
         copy.placed_cell = None
+    # A copy is a NEW card, not the same one: it must not carry the id the item
+    # it came from is known by, or a DeepSeek's memory of what it has already
+    # made cheaper would follow the copy (see components.item_uid).
+    copy.uid = None
     return copy
 
 

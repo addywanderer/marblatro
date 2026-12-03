@@ -224,7 +224,7 @@ class NewModifierToolTests(GameTestCase):
                 structure = self._structure(value)
                 self._use(drill, structure, energy=0)
                 self.assertEqual(self.game.energy, 0)
-                self.assertFalse(self.game.owns_item(drill))
+                self.assert_discarded(drill)
         self.assertEqual(len(self._deck_tools(main.Tool.DIRT)), 4)
 
     def test_the_dirt_a_drill_leaves_cannot_be_used(self):
@@ -242,8 +242,8 @@ class NewModifierToolTests(GameTestCase):
         self._use(pickaxe, pit, energy=1)
 
         self.assertEqual(self.game.energy, 0)
-        # The pickaxe is used up by the swing; the spark it struck is in the deck.
-        self.assertFalse(self.game.owns_item(pickaxe))
+        # The pickaxe is discarded by the swing; the spark it struck is in the deck.
+        self.assert_discarded(pickaxe)
         sparks = self._deck_tools(main.Tool.SPARK)
         self.assertEqual(len(sparks), 1)
         self.assertTrue(main.Modifier.has(sparks[0], main.Modifier.TEMPORARY))
@@ -251,14 +251,14 @@ class NewModifierToolTests(GameTestCase):
     def test_a_spark_reveals_for_free_and_is_temporary(self):
         spark = self._tool(main.Tool.SPARK)
         # It costs nothing, so using it spends it: the words are what is left
-        # from the run's end (see Tool.CONSUMES and Keyword.of).
+        # from the run's end (see Tool.states_fate and Keyword.of).
         self.assertEqual(main.Keyword.line(spark), "reveal, consume, temporary")
         library = self._structure(main.Structure.LIBRARY)
 
         self._use(spark, library, energy=0)
 
         self.assertEqual(self.game.energy, 0)
-        self.assertFalse(self.game.owns_item(spark))
+        self.assert_discarded(spark)
 
     def test_a_temporary_item_is_destroyed_when_the_run_is_over(self):
         spark = self._tool(main.Tool.SPARK)
@@ -281,8 +281,8 @@ class NewModifierToolTests(GameTestCase):
 
         self.assertEqual(main.Modifier.stacks(card, main.Modifier.FORGOTTEN),
                          main.MAGNITUDES.VODKA_FORGOTTEN)
-        # The pour costs 1 energy and the bottle with it (see Tool.CONSUMES).
-        self.assertFalse(self.game.owns_item(vodka))
+        # The pour costs 1 energy, and the bottle goes back in the deck.
+        self.assert_discarded(vodka)
         self.assertEqual(self.game.energy, 0)
 
     def test_a_forgotten_card_cannot_be_drawn(self):

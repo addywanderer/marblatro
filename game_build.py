@@ -493,17 +493,8 @@ class BuildMixin:
         """Keep the armed action and its subject in step with the selection.
 
         The actor is the action being used (if it is an action at all), and its
-        subject is the FIRST target — which is what the gold outline marks. An
-        action a PACK armed is not in the selection at all (it was never put on
-        the board), so it stays armed and every selected item is its target.
+        subject is the FIRST target — which is what the gold outline marks.
         """
-        pending = self.pending_pack_action
-        if pending is not None:
-            self.selected_action = pending
-            targets = [t for t in self.selection
-                       if self.is_action_target(t, pending)]
-            self.selected_action_subject = targets[0] if targets else None
-            return
         actor = self.actor()
         if getattr(actor, "kind", None) == "action":
             self.selected_action = actor
@@ -912,11 +903,9 @@ class BuildMixin:
         """Deselect EVERYTHING: the selected items, the one in hand, the action."""
         self.selection = []
         self._clear_active_selection()
-        if (self.selected_action is not None
-                and self.selected_action is not self.pending_pack_action):
+        if self.selected_action is not None:
             # An armed action is one of the selected items (see _select_action),
-            # so dropping the selection drops it too. An action a PACK armed is
-            # not on the board and stays armed until it is spent.
+            # so dropping the selection drops it too.
             self._clear_action_selection(announce=False)
         # An armed TOOL is one of the selected items too, so it goes with them.
         if getattr(self, "selected_tool", None) is not None:

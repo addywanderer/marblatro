@@ -41,6 +41,7 @@ from components import (
     Effect,
     Passive,
     MarbleType,
+    Modifier,
     Pack,
     Rarity,
     Scorer,
@@ -120,6 +121,24 @@ class PayoffsMixin:
                 self.score_mult += amount
             elif scorer == Scorer.MULT_MUL:
                 self._apply_xmult(amount)
+
+    def _apply_item_buffs(self):
+        """Pay every start-of-run BUFF the player owns, at the start of the run.
+
+        User request: "'+mult': gives target block or card 'run start -> +4
+        mult'. '+chips': gives target block or card 'run start -> +30 chips'".
+        A buff is a modifier (see Modifier.BUFF_CHIPS / BUFF_MULT), so ANY item
+        can carry one — a block in the deck, a card, a tool — and it pays for as
+        many stacks as it holds, at the same moment a passive item's payoff and a
+        card's start effect fire (see _apply_passive_items / cards.apply_cards).
+        """
+        for item in self.owned_items():
+            chips = Modifier.stacks(item, Modifier.BUFF_CHIPS)
+            if chips:
+                self.score_chips += MAGNITUDES.BUFF_CHIPS * chips
+            mult = Modifier.stacks(item, Modifier.BUFF_MULT)
+            if mult:
+                self.score_mult += MAGNITUDES.BUFF_MULT * mult
 
     def _apply_xmult(self, factor):
         """Bank a run-END xMult reward: the multiplier is multiplied by it later.
@@ -410,6 +429,50 @@ class PayoffsMixin:
         return sum(1 for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
                    if (block.x + dx, block.y + dy) in neighbours)
 
+    def _effect_resonance(self, block):
+        """Rule 1: how much the block's OWN effects strengthen its scorer.
+
+        User request: "make effects scale the scorers of the block they are on
+        based on their magnitude" — one conversion, and it lives here::
+
+            factor = 1 + RESONANCE_SHARE * sum(rolled / average - 1)
+
+        summed over the block's SCALABLE effects (the ones with a magnitude in
+        components.Effect.MAGNITUDE — a piston's launch, a black hole's pull, a
+        conveyor's belt, a rotate's spin, ...). An effect rolled at its average
+        contributes exactly 0, so a block built with plain parts pays precisely
+        what its scorer says; a strong roll pays more, a weak one less, and
+        several strong effects add up (see config.RESONANCE_SHARE / MIN). An
+        ON/OFF effect (Fragile, Portal, Slippery, Zipper, Growing, Shrinking,
+        Splitter, Gravity) has no magnitude to compare, so it neither helps nor
+        hurts — which is what keeps every block's payout finite and honest.
+
+        The floor is RESONANCE_MIN: a pile of weak effects makes a block WEAK,
+        never silent or negative.
+        """
+        deviation = 0.0
+        for effect in dict.fromkeys(block.effects):
+            average = Effect.MAGNITUDE.get(effect, 0)
+            if not average:
+                continue
+            deviation += block.effect_magnitude(effect) / average - 1
+        if not deviation:
+            return 1.0
+        return max(RESONANCE_MIN, 1 + RESONANCE_SHARE * deviation)
+
+    def _resonant_amount(self, block):
+        """The scorer magnitude one trigger actually pays (see _effect_resonance).
+
+        Every branch that pays the block's MAGNITUDE (chips, mult, xMult, cash,
+        resource points, and the per-unit payoffs built on the same number) reads
+        this instead of ``block.scorer_amount``, so the resonance reaches the
+        payoff exactly once per trigger. The branches that pay a COUNT instead —
+        one Reroll card, one component, a board unit, a permanent slot — keep
+        reading the raw amount: a count is not a magnitude and cannot be scaled
+        without rounding it into a lie.
+        """
+        return block.scorer_amount * self._effect_resonance(block)
+
     def _apply_block_score_effect(self, marble, block):
         """Apply a block's scoring effect once; returns True if it scored.
 
@@ -454,22 +517,27 @@ class PayoffsMixin:
             # retrigger rings it a second time; the Start/Finish roles pay
             # nothing, so they stay silent).
             sounds.play_scorer(block.scorer)
+        # RULE 1: the block's own effects decide how much its scorer pays (see
+        # _effect_resonance). Read ONCE per trigger, so every branch below pays
+        # the same resonant magnitude -- and a retrigger (the 8 ball, an Echo)
+        # reads it again for the block that is actually paying.
+        amount = self._resonant_amount(block)
         if block.scorer == Scorer.CHIPS_ADD:
-            self.score_chips += block.scorer_amount
+            self.score_chips += amount
             self._spawn_block_particle(
-                block, self._particle_amount_text(block.scorer_amount), GREEN)
+                block, self._particle_amount_text(amount), GREEN)
             return True
         if block.scorer == Scorer.MULT_ADD:
-            self.score_mult += block.scorer_amount
+            self.score_mult += amount
             self._spawn_block_particle(
-                block, self._particle_amount_text(block.scorer_amount), BLUE)
+                block, self._particle_amount_text(amount), BLUE)
             return True
         if block.scorer == Scorer.SUMMIT:
             # Summit adds +0.75 mult for each unit (row) the block is above the
             # bottom row: a bottom-row block (y = GRID_HEIGHT - 1) adds 0, a
             # top-row block adds 0.5 * (GRID_HEIGHT - 1).
             rows_above = self._summit_units(block)
-            gained = block.scorer_amount * rows_above
+            gained = amount * rows_above
             if gained > 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
@@ -482,7 +550,7 @@ class PayoffsMixin:
             # The streak is this marble's continuous air time ending now; a
             # marble that just touched something else has 0 air and grants
             # nothing (the trigger is still spent).
-            gained = block.scorer_amount * getattr(marble, "air_streak", 0.0)
+            gained = amount * getattr(marble, "air_streak", 0.0)
             if gained > 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
@@ -491,10 +559,12 @@ class PayoffsMixin:
         if block.scorer == Scorer.MULT_MUL:
             # xMult: a scorer pays its multiplier the instant it fires, so this
             # touch multiplies the multiplier on the spot — and every further
-            # trigger multiplies it again (see _apply_xmult_now).
-            amount = self._apply_xmult_now(block.scorer_amount)
+            # trigger multiplies it again (see _apply_xmult_now). The factor is
+            # the block's RESONANT magnitude when it is a multiplier (see
+            # _resonant_amount), so a well-built block multiplies harder.
+            applied = self._apply_xmult_now(amount)
             self._spawn_block_particle(
-                block, self._particle_amount_text(amount), RED)
+                block, self._particle_amount_text(applied), RED)
             return True
         if block.scorer == Scorer.QUICK:
             # Quick blocks reward the marble's speed at impact. Use the marble's
@@ -512,7 +582,7 @@ class PayoffsMixin:
             # is fractional (a Cash block averages $120 and can now come out at
             # $132.4), so it is paid as the whole dollar its description states
             # rather than truncated to $132.
-            gained = round(block.scorer_amount)
+            gained = round(amount)
             self.cash += gained
             self.run_cash_gained += gained
             self._spawn_block_particle(block, f"${gained}", YELLOW)
@@ -521,23 +591,23 @@ class PayoffsMixin:
             # Sharp blocks multiply the multiplier by their own factor (and may
             # be destroyed later). The payoff lands with the touch, and repeated
             # triggers multiply again, so they compound (see _apply_xmult_now).
-            amount = self._apply_xmult_now(block.scorer_amount)
+            applied = self._apply_xmult_now(amount)
             self._spawn_block_particle(
-                block, self._particle_amount_text(amount), RED)
+                block, self._particle_amount_text(applied), RED)
             return True
         if block.scorer == Scorer.SATANIC:
             # Satanic blocks multiply the multiplier by 6.66 the moment they
             # are touched, and are permanently destroyed once a marble touches
             # them and leaves.
-            amount = self._apply_xmult_now(block.scorer_amount)
+            applied = self._apply_xmult_now(amount)
             self._spawn_block_particle(
-                block, self._particle_amount_text(amount), RED)
+                block, self._particle_amount_text(applied), RED)
             return True
         if block.scorer in (Scorer.SHREDS, Scorer.RUBBLE,
                             Scorer.IDEAS, Scorer.PICKY):
             # Point scorers bank a fraction of a point per trigger
             # (auto-converted into a reward after a run).
-            points = resource_points_for(block.scorer, block.scorer_amount)
+            points = resource_points_for(block.scorer, amount)
             self._spawn_block_particle(block, points_text(points), ORANGE)
             self._add_resource_points(block.scorer, points)
             return True
@@ -563,7 +633,7 @@ class PayoffsMixin:
             # already traveled this run before touching this block: the rolled
             # magnitude IS the mult per pixel (0.01 at the average), so 55 px of
             # travel at 0.01 pays +0.55 mult, kept as a float.
-            gained = block.scorer_amount * getattr(marble, "distance", 0.0)
+            gained = amount * getattr(marble, "distance", 0.0)
             if gained > 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
@@ -596,7 +666,7 @@ class PayoffsMixin:
             # touched block counts itself). The Garden card doubles the
             # per-seed mult (+3 -> +6).
             seed_count = self._seed_units()
-            per_seed = block.scorer_amount
+            per_seed = amount
             if self._has_card(Card.GARDEN):
                 per_seed *= 2
             gained = per_seed * seed_count
@@ -645,7 +715,7 @@ class PayoffsMixin:
         if block.scorer == Scorer.ROOMY:
             # Roomy: +scorer_amount chips for each currently-unlocked board
             # unit (the bigger the unlocked region, the more the marble earns).
-            gained = block.scorer_amount * self._roomy_units()
+            gained = amount * self._roomy_units()
             if gained > 0:
                 self.score_chips += gained
                 self._spawn_block_particle(
@@ -655,7 +725,7 @@ class PayoffsMixin:
             # Rally: +scorer_amount mult for each fresh block contact this run
             # before this one. Re-touches count; this block's own touch is
             # already in run_fresh_touches, so subtract it.
-            gained = block.scorer_amount * max(0, self.run_fresh_touches - 1)
+            gained = amount * max(0, self.run_fresh_touches - 1)
             if gained > 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
@@ -676,7 +746,7 @@ class PayoffsMixin:
             # Powerline: +scorer_amount chips for each block in its row
             # (including itself).
             row_count = self._powerline_units(block)
-            gained = block.scorer_amount * row_count
+            gained = amount * row_count
             if gained > 0:
                 self.score_chips += gained
                 self._spawn_block_particle(
@@ -690,7 +760,7 @@ class PayoffsMixin:
             # block pays only for the outer borders it touches (a corner
             # touches two).
             units = self._frontier_units(block)
-            gained = block.scorer_amount * units
+            gained = amount * units
             if gained > 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
@@ -701,7 +771,7 @@ class PayoffsMixin:
             # to it (up/down/left/right; diagonals don't count, and its own
             # cell is not a neighbour). A wall or a pillar pays well.
             adjacent = self._cluster_units(block)
-            gained = block.scorer_amount * adjacent
+            gained = amount * adjacent
             if gained > 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
@@ -713,17 +783,17 @@ class PayoffsMixin:
             # MARBLE_RADIUS, so a marble doubled twice by Growing blocks (radius
             # 32) turns +0.1 into +2.4 xMult. A marble at (or below) its base
             # size gains nothing, but its trigger is still spent.
-            gained = max(0.0, marble.radius - MARBLE_RADIUS) * block.scorer_amount
+            gained = max(0.0, marble.radius - MARBLE_RADIUS) * amount
             if gained > 0:
-                amount = self._apply_xmult_now(1 + gained)
+                applied = self._apply_xmult_now(1 + gained)
                 self._spawn_block_particle(
-                    block, self._particle_amount_text(amount), RED)
+                    block, self._particle_amount_text(applied), RED)
             return True
         if block.scorer == Scorer.UNDERTAKER:
             # Undertaker: +scorer_amount (15) mult for each block destroyed
             # during this run before the touch — a fragile block breaking, or a
             # Satanic block dying (see run_blocks_destroyed).
-            gained = block.scorer_amount * self.run_blocks_destroyed
+            gained = amount * self.run_blocks_destroyed
             if gained > 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
@@ -733,7 +803,7 @@ class PayoffsMixin:
             # Debt pays chips up front and takes the run's interest: the
             # $1-per-$10 end-of-run award is cancelled (see _award_cash).
             # Later triggers of the same block still pay their chips.
-            gained = int(block.scorer_amount)
+            gained = int(amount)
             self.score_chips += gained
             self.debt_run_triggered = True
             self._spawn_block_particle(block, self._particle_amount_text(gained), GREEN)
@@ -758,10 +828,9 @@ class PayoffsMixin:
             # effects; otherwise the trigger still counts but grants nothing.
             real_effects = [e for e in block.effects if e != Effect.NONE]
             if len(real_effects) >= 2:
-                factor = block.scorer_amount  # +1 xMult (default 2.0)
-                amount = self._apply_xmult_now(factor)
+                applied = self._apply_xmult_now(amount)  # +1 xMult (default 2.0)
                 self._spawn_block_particle(
-                    block, self._particle_amount_text(amount), RED)
+                    block, self._particle_amount_text(applied), RED)
             return True
         if block.scorer == Scorer.WHISTLE:
             # Whistle: the collision hands each ORTHOGONALLY adjacent block an

@@ -6,7 +6,9 @@ User request: "add a card, 'stormcloud' (break, fix, dig, or reveal, and destroy
 It is the one ACTION with a tool's reach: it is aimed at a structure, opens it
 with whichever of the four verbs that structure answers, and then brings one
 random structure that is still standing down without opening it (see
-Game._action_stormcloud).
+Game._action_stormcloud). Its v2 gives up the wreckage and just opens the door
+(user request: "for the v2 upgrade of the action 'stormcloud', make it instead
+not destroy a structure when used").
 """
 
 from tests.game_test_case import *  # noqa: F401,F403
@@ -31,13 +33,13 @@ class StormcloudCase(GameTestCase):
         self.game.trials_enabled = False
         self.game.energy = main.MAX_ENERGY
 
-    def _stormcloud(self, amount=None):
-        item = (main.ActionItem(main.Action.STORMCLOUD,
-                                main.Action.PRICES[main.Action.STORMCLOUD])
-                if amount is None else
-                main.ActionItem(main.Action.STORMCLOUD,
-                                main.Action.PRICES[main.Action.STORMCLOUD],
-                                amount=amount))
+    def _stormcloud(self, amount=None, version=1):
+        kwargs = {"version": version}
+        if amount is not None:
+            kwargs["amount"] = amount
+        item = main.ActionItem(main.Action.STORMCLOUD,
+                               main.Action.PRICES[main.Action.STORMCLOUD],
+                               **kwargs)
         self.game._adopt_action(item)
         return item
 
@@ -94,6 +96,24 @@ class StormcloudCatalogueTests(StormcloudCase):
         self.assertIn("2 other random structures",
                       main.Action.description(main.Action.STORMCLOUD, 1, 2))
 
+    def test_an_upgraded_one_states_a_rule_instead_of_a_number(self):
+        # User request: "for the v2 upgrade of the action 'stormcloud', make it
+        # instead not destroy a structure when used." Its v2 is a different RULE,
+        # not a bigger number, so the upgrade leaves the number alone and the card
+        # reads out no magnitude at v2.
+        line = main.Action.description(main.Action.STORMCLOUD, 2)
+        self.assertIn("destroys nothing else", line)
+        self.assertIn("1 energy", line)
+        self.assertNotIn("random structure", line)
+        self.assertEqual(
+            main.Action.upgraded_amount(main.Action.STORMCLOUD, 1), 1,
+            "the upgrade doubled a number the v2 never reads")
+        # ...unlike the actions whose v2 IS their doubled number.
+        self.assertEqual(
+            main.Action.upgraded_amount(main.Action.LANTERN, 2), 4)
+        self.assertTrue(main.Action.states_magnitude(main.Action.STORMCLOUD, 1))
+        self.assertFalse(main.Action.states_magnitude(main.Action.STORMCLOUD, 2))
+
     def test_the_codex_lists_it(self):
         self.game._unlock_entire_collection()
         entries = [entry for entry in self.game._collection_entries()
@@ -115,6 +135,17 @@ class StormcloudCatalogueTests(StormcloudCase):
         self.assertEqual(badges["targets"], "1")
         self.assertEqual(badges["energy"],
                          f"{main.Action.energy(main.Action.STORMCLOUD):g}")
+
+        # The v2 has no number to read out (see Action.states_magnitude), so the
+        # row goes — and the Upgrade row is where the player read what it buys.
+        upgraded = main.ActionItem(main.Action.STORMCLOUD,
+                                   main.Action.PRICES[main.Action.STORMCLOUD],
+                                   version=2)
+        upgraded_rows = dict(self.game._describe_item(upgraded))
+        self.assertNotIn("Magnitude", upgraded_rows)
+        self.assertIn("destroys nothing else", upgraded_rows["Card - Stormcloud"])
+        self.assertNotIn("Upgrade", upgraded_rows)   # already v2
+        self.assertIn("destroys nothing else", rows["Upgrade"])
 
 
 class StormcloudUseTests(StormcloudCase):
@@ -207,6 +238,34 @@ class StormcloudUseTests(StormcloudCase):
         self.assertTrue(self._use(action, opened))
 
         self.assertEqual(len(self._standing()), standing - 3)
+
+    def test_an_upgraded_one_tears_nothing_down(self):
+        # User request: "for the v2 upgrade of the action 'stormcloud', make it
+        # instead not destroy a structure when used." It opens the door it was
+        # aimed at and leaves every other structure standing — whatever number it
+        # is holding, so a folded v2 is no different.
+        for amount in (1, 2):
+            with self.subTest(amount=amount):
+                self._fresh_game()
+                action = self._stormcloud(amount=amount, version=2)
+                opened = self._structure(main.Structure.PIT)
+                stood = self.game.item_cell(opened)
+                for value in (main.Structure.QUARRY, main.Structure.LIBRARY,
+                              main.Structure.VAULT):
+                    self._structure(value)
+                standing = len(self._standing())
+
+                self.assertTrue(self._use(action, opened))
+
+                # The opened one is spent and its reward took its square...
+                self.assertIn((opened.value, stood[0], stood[1]),
+                              self.game.spent_structures)
+                self.assertIsNotNone(self.game.item_at_cell(stood))
+                # ...and nothing else was touched.
+                self.assertEqual(len(self._standing()), standing - 1)
+                self.assertNotIn("tore down", self.game.shop_message)
+                self.assertNotIn("no other structure", self.game.shop_message)
+                self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
     def test_it_costs_one_energy_and_is_spent(self):
         action = self._stormcloud()

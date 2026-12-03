@@ -285,6 +285,20 @@ class GameTestCase(unittest.TestCase):
         self.game.ensure_board_cells()
         return self.game.item_cell(item)
 
+    def assert_discarded(self, item):
+        """A USED item is DISCARDED, not destroyed: it is the player's, off the board.
+
+        User request: "when tools are used, they should be DISCARDED, not
+        destroyed. discarded means they go back into the deck and can be used
+        again from there." So a discarded tool keeps its ownership, gives up its
+        board square and is listed by the deck (see Game._to_deck / deck_items).
+        """
+        self.assertTrue(self.game.owns_item(item), f"{item!r} was destroyed")
+        self.assertIsNone(self.game.item_cell(item),
+                          f"{item!r} kept its board square")
+        self.assertIn(item, self.game.deck_items(),
+                      f"{item!r} is not in the deck")
+
 
     def _region_has_white(self, rect):
         """True when any pure-white pixel appears in the given screen region."""

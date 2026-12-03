@@ -1353,7 +1353,16 @@ class ScorersTests(GameTestCase):
         # A naturally rolled v2 needs no upgrade and costs nothing: the action
         # arrives that way from the roller every offer goes through (see
         # Shop._offer_of), so a v2 is what the buy price already paid for.
-        with mock.patch("rolling.random_action_version", return_value=2):
+        # Which action the weighted roll lands on is pinned, because a card with
+        # only ONE version is clamped back to v1 whoever rolls it (see
+        # ActionItem).
+        def offered(value):
+            def choose(pool, weight):
+                return value if value in pool else pool[0]
+            return mock.patch("rolling.rarity_weighted_choice", side_effect=choose)
+
+        with mock.patch("rolling.random_action_version", return_value=2), \
+                offered(main.Action.LANTERN):
             action = self.game.shop._offer_of(main.Pack.ACTION, 0, 0)
         self.game.actions.append(action)
         self.game.selected_action = action
@@ -1363,6 +1372,12 @@ class ScorersTests(GameTestCase):
 
         self.assertEqual(action.version, 2)
         self.assertEqual(self.game.cash, 1000)  # nothing to pay: already v2
+
+        # ...while a one-version card is offered at v1 whatever the roller said.
+        with mock.patch("rolling.random_action_version", return_value=2), \
+                offered(main.Action.DEEPSEEK):
+            single = self.game.shop._offer_of(main.Pack.ACTION, 1, 1)
+        self.assertEqual(single.version, 1)
 
     def test_state_dependent_scorers_say_what_they_pay_right_now(self):
         # A scorer that pays for the state of the game states its RATE in its

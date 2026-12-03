@@ -79,6 +79,7 @@ from components import (
     scorer_description,
     scorer_magnitude_floor,
     shape_description,
+    _without_version_clause,
 )
 from config import *
 from blocks import Block
@@ -329,8 +330,19 @@ class DescribeMixin:
         # What has been DONE to it (see components.Modifier): a golem's tier, a
         # vodka's forgotten stacks, a spark's temporary, an action's v2, a
         # token's runs. One row per modifier, from the one table, so an item
-        # with no modifiers has no row at all.
+        # with no modifiers has no row at all. EXHAUST is the one exception: the
+        # card's own KEYWORD row already says "exhaust 2" and dwindles as the
+        # uses are spent (see Keyword.tokens / exhaust_left), so a second row
+        # would only spell the same number out twice — and call it "stacks".
         for modifier, stacks in Modifier.of(item):
+            if modifier == Modifier.EXHAUST:
+                continue
+            if modifier in Modifier.VERB_MODIFIERS.values():
+                # A learned verb is a KEYWORD, not a status: the card's own row
+                # of words already prints it (see Keyword.of / Action.
+                # MULTICARD), so a "Modifier - Break" row would say the same
+                # thing twice.
+                continue
             text = Modifier.description(modifier)
             if stacks not in (1, Modifier.PERMANENT):
                 text = f"{text} ({stacks} stacks)"
@@ -373,6 +385,49 @@ class DescribeMixin:
         group_row = self._group_row(item)
         return (group_row,
                 [row for row in self._describe_item(item) if row != group_row])
+
+    def _resonance_row(self, block):
+        """The row saying what the block's own effects do to its scorer, or None.
+
+        User request: "make effects scale the scorers of the block they are on
+        based on their magnitude" (Rule 1). Two blocks with the same scorer can
+        pay differently now, so the box says which is which: a block whose
+        scalable effects all rolled at their average pays exactly what its Scorer
+        row says and gets no row at all, while a block built on strong (or weak)
+        parts states the multiplier its payoff is taking and what that comes to
+        (see Game._effect_resonance / _resonant_amount).
+
+        Only a scorer whose payoff IS its magnitude can resonate (see
+        Scorer.RESONANT): a Parts block still banks one component and a Fresh
+        block still deals one card, however strong its effects are.
+        """
+        if not isinstance(block, Block) or block.scorer not in Scorer.RESONANT:
+            return None
+        factor = self._effect_resonance(block)
+        if round(factor, 2) == 1.0:
+            return None
+        return ("Resonance",
+                (f"x{self._particle_amount_text(factor)} — its own effects scale "
+                 f"the payoff "
+                 f"({self._particle_amount_text(block.scorer_amount)} -> "
+                 f"{self._particle_amount_text(block.scorer_amount * factor)})"))
+
+    def _action_upgrade_row(self, item):
+        """What the action's v2 would do, or None when there is nothing to buy.
+
+        User request: "if an action has a v2 upgrade, say what that upgraded
+        version does in its info pop-up." A v1 card says what IT does, and this
+        row says what the cash would add to it — the full v2 sentence, at the
+        magnitude the upgrade would leave (see Action.upgrade_text). An action
+        already at v2 needs no row (its own line IS the v2 text now), and one
+        with no upgrade at all (see Action.can_upgrade) has nothing to state.
+        """
+        if getattr(item, "version", 1) >= 2:
+            return None
+        text = Action.upgrade_text(item.value, getattr(item, "amount", 0))
+        if text is None:
+            return None
+        return ("Upgrade", f"v2: {text}")
 
     def _describe_item_parts(self, item):
         """Return [(label, description)] rows shown in the sidebar.
@@ -497,6 +552,14 @@ class DescribeMixin:
                 if any(Structure.result(item.value, verb) is not None
                        for verb in Action.opens_with(value)):
                     openers.append(Action.name(value))
+            # A card that has LEARNED a verb is a way in too — but only the way
+            # it learned, so the row names the card the player is holding and
+            # the verbs it actually has (see Game._action_multicard).
+            for card in self.actions:
+                learned = [Verb.name(verb) for verb in Modifier.verbs(card)
+                           if Structure.result(item.value, verb) is not None]
+                if learned:
+                    openers.append(f"{card.name} ({', '.join(learned)})")
             rows = [(f"Structure - {Structure.name(item.value)}",
                      Structure.description(item.value)),
                     ("Opened by", ", ".join(openers) or "nothing"),
@@ -567,6 +630,9 @@ class DescribeMixin:
                          scorer_description(block.scorer, block.scorer_amount)))
             if live:
                 rows.append(live)
+            resonance = self._resonance_row(block)
+            if resonance is not None:
+                rows.append(resonance)
             return rows
         if isinstance(item, Block):
             rows = [(f"Shape - {Shape.name(item.shape)}", shape_description(item.shape))]
@@ -574,8 +640,15 @@ class DescribeMixin:
                 rows.append((f"Effect - {Effect.name(e)}",
                              effect_description(e, item.effect_magnitude(e))))
             rows.append((f"Scorer - {Scorer.name(item.scorer)}", scorer_description(item.scorer, item.scorer_amount)))
+            # A block has no words of its own — but a BUFF can teach it a verb,
+            # and then its box says which door it opens (see Keyword.of and
+            # Ability.of, which give it the use to match).
+            rows += self._keyword_rows(item)
             if live:
                 rows.append(live)
+            resonance = self._resonance_row(item)
+            if resonance is not None:
+                rows.append(resonance)
             rows += self._pair_description_rows(item)
             if item.scorer in (Scorer.CHIPS_ADD, Scorer.MULT_ADD, Scorer.MULT_MUL,
                                Scorer.QUICK, Scorer.CASH, Scorer.SHARP,
@@ -595,8 +668,14 @@ class DescribeMixin:
                 rows.append((f"Effect - {Effect.name(e)}",
                              effect_description(e, item.effect_magnitude(e))))
             rows.append((f"Scorer - {Scorer.name(item.scorer)}", scorer_description(item.scorer, item.scorer_amount)))
+            # ...and the words a BUFF gave it: a block has none of its own, so a
+            # taught verb is the only thing that can appear here (see Keyword.of).
+            rows += self._keyword_rows(item)
             if live:
                 rows.append(live)
+            resonance = self._resonance_row(item)
+            if resonance is not None:
+                rows.append(resonance)
             rows += self._pair_description_rows(item)
             if item.scorer in (Scorer.CHIPS_ADD, Scorer.MULT_ADD, Scorer.MULT_MUL,
                                Scorer.QUICK, Scorer.CASH, Scorer.SHARP,
@@ -643,17 +722,28 @@ class DescribeMixin:
             # its own line says what it does, and its keywords say what using it
             # costs it — "consume" when the card is FREE, nothing at all when it
             # charges energy, and "reusable" when it carries that modifier (see
-            # Action.states_fate / Keyword.of).
+            # Action.states_fate / Keyword.of). The line is the version the
+            # player HOLDS, so the "(v2: ...)" tail the catalogue carries is
+            # dropped here: what the upgrade does gets its own row below (see
+            # _action_upgrade_row).
             rows = [(f"Card - {Action.name(item.value)}",
-                     Action.description(item.value, version,
-                                        getattr(item, "amount", 0)))]
+                     _without_version_clause(
+                         Action.description(item.value, version,
+                                            getattr(item, "amount", 0)),
+                         keep_period=True))]
             rows += self._keyword_rows(item)
             if version_text is not None:
                 rows.append(("Version", version_text))
-            if getattr(item, "amount", 0):
+            upgrade = self._action_upgrade_row(item)
+            if upgrade is not None:
+                rows.append(upgrade)
+            if getattr(item, "amount", 0) and Action.states_magnitude(item.value,
+                                                                       version):
                 # An action that carries a magnitude states the number it is
                 # holding, so a Lantern a golem doubled reads out the draws it
-                # really gives (see MAGNITUDES.ACTIONS).
+                # really gives (see MAGNITUDES.ACTIONS). A v2 whose own wording
+                # replaces the number with a rule (the Stormcloud that destroys
+                # nothing — see Action.states_magnitude) has none to read out.
                 rows.append(("Magnitude",
                              f"{self._particle_amount_text(item.amount)} a use"))
             rows.append(("Comment", Action.comment(item.value)))
@@ -929,7 +1019,7 @@ class DescribeMixin:
                             f"({Action.energy(Action.TOAD_JUICE)} energy)")
                 if getattr(item, "value", None) == Action.LACQUER:
                     return ("Click an action or a tool, then press S: it becomes "
-                            "reusable and is never used up "
+                            "reusable and is never discarded "
                             f"({Action.energy(Action.LACQUER)} energy)")
                 if getattr(item, "value", None) == Action.REROLL:
                     return ("Click a structure then press S to reroll it, or "

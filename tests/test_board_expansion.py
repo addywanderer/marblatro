@@ -432,17 +432,23 @@ class DynamiteTests(GameTestCase):
         self.assertIn("nothing selected", hint)
         self.assertIn("dig or reveal", hint)
 
-    def test_a_pack_keeps_it_armed_rather_than_firing_it(self):
+    def test_a_pack_hands_it_over_without_firing_it(self):
+        # User request: "make action packs not need their actions to be used on
+        # the spot." A Dynamite kept from a pack joins the action area and waits
+        # for the player — so nothing is blasted by the pick, and it can be aimed
+        # or used bare later.
         action = main.ActionItem(main.Action.DYNAMITE,
                                  main.Action.PRICES[main.Action.DYNAMITE])
+        self.game.open_pack = main.ItemPack(
+            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [action], 10)
         before = len(self.game.unlocked_cells)
 
-        _ok, message = self.game._keep_action_from_pack(action)
+        taken, message = self.game._receive_pack_item(action)
 
-        # It waits for the player, so it can be aimed or blasted on purpose.
-        self.assertIs(self.game.pending_pack_action, action)
+        self.assertTrue(taken)
+        self.assertIn(action, self.game.actions)
         self.assertEqual(len(self.game.unlocked_cells), before)
-        self.assertIn("nothing selected", message)
+        self.assertIn("Kept action", message)
 
     def test_it_has_icon_art(self):
         art = main.ui._build_action_art(main.Action.DYNAMITE)

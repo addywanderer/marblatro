@@ -101,7 +101,14 @@ class ActionsTests(GameTestCase):
                           main.Action.REROLL, main.Action.DYNAMITE,
                           main.Action.HORSESHOE, main.Action.RECYCLING,
                           main.Action.STORMCLOUD, main.Action.FLOOR_PLANS,
-                          main.Action.TOAD_JUICE, main.Action.LACQUER])
+                          main.Action.TOAD_JUICE, main.Action.LACQUER,
+                          main.Action.JUG_OF_INFINITE_LIQUIDS,
+                          main.Action.MULTICARD,
+                          main.Action.LIGHTNING_IN_A_BOTTLE,
+                          main.Action.DEEPSEEK,
+                          main.Action.PLUS_CHIPS, main.Action.PLUS_MULT,
+                          main.Action.PLUS_BREAK, main.Action.PLUS_FIX,
+                          main.Action.PLUS_DIG, main.Action.PLUS_REVEAL])
         # Deja Vu's two versions add triggers: +1, then +100.
         self.assertIn("+1 trigger", main.Action.description(main.Action.DEJA_VU, 1))
         self.assertIn("+100 triggers", main.Action.description(main.Action.DEJA_VU, 2))
@@ -204,6 +211,82 @@ class ActionsTests(GameTestCase):
         self.assertEqual(action.version, 2)
         self.assertEqual(self.game.cash, 1000)  # no charge, already v2
 
+    def test_the_info_box_says_what_the_v2_upgrade_does(self):
+        # User request: "if an action has a v2 upgrade, say what that upgraded
+        # version does in its info pop-up."
+        def rows(item):
+            return dict(self.game._describe_item_rows(item)[1])
+
+        death = rows(main.ActionItem(main.Action.DEATH, 24))
+        self.assertIn("6x", death["Upgrade"])
+        # The card's own line is its CURRENT version alone: the catalogue's terse
+        # "(v2: ...)" teaser gives way to the row below it.
+        self.assertNotIn("(v2", death["Card - Death"])
+        self.assertIn("50% more", death["Card - Death"])
+
+        # An action whose strength is a NUMBER gets a v2 the v1 line never hinted
+        # at, quoted at the magnitude the upgrade would leave.
+        lantern = main.ActionItem(main.Action.LANTERN, 24)
+        self.assertIn("Draws 4 items", rows(lantern)["Upgrade"])
+        # ...including what a golem has already doubled: 4 becomes 8.
+        lantern.amount = 4
+        self.assertIn("Draws 8 items", rows(lantern)["Upgrade"])
+
+        # An upgraded card has nothing left to buy (its own line is the v2 text
+        # now) and a one-version card has no v2 to describe.
+        self.assertNotIn("Upgrade", rows(main.ActionItem(
+            main.Action.DEATH, 24, version=2)))
+        self.assertNotIn("Upgrade", rows(main.ActionItem(
+            main.Action.TOAD_JUICE, 24)))
+
+        # The pair row states the version the copy in hand is, so a v2 does not
+        # sit under a v1 rule.
+        upgraded = main.ActionItem(main.Action.DEATH, 24, version=2)
+        self.assertIn("6x", rows(upgraded)["Triggers"])
+
+    def test_every_action_offers_an_upgrade_only_when_it_has_one(self):
+        # User request: "some actions have a 'v2' ui that shows that they can be
+        # upgraded to have more abilities. if they cannot be upgraded, then the
+        # ui is lying. if so, remove that ui for that action." One answer for
+        # the whole catalogue: a card wears its version tag, its info box names
+        # a version, and a purchase really changes the card exactly when
+        # Action.can_upgrade says it can be upgraded.
+        rect = pygame.Rect(0, 0, main.GRID_SIZE, main.GRID_SIZE)
+        canvas = pygame.Surface((main.GRID_SIZE, main.GRID_SIZE), pygame.SRCALPHA)
+        tag = main.ui.action_version_tag_rect(rect)
+        gold = (255, 215, 0)
+        for value in main.Action.ORDER:
+            name = main.Action.name(value)
+            item = main.ActionItem(value, main.Action.PRICES.get(value, 0))
+            upgradeable = main.Action.can_upgrade(value)
+
+            canvas.fill((0, 0, 0, 0))
+            main.ui.draw_action(canvas, item, rect)
+            tagged = any(canvas.get_at((x, y))[:3] == gold
+                         for x in range(tag.left, tag.right)
+                         for y in range(tag.top, tag.bottom))
+            self.assertEqual(tagged, upgradeable, f"{name} wears a version tag")
+            self.assertEqual("Version" in dict(self.game._describe_item(item)),
+                             upgradeable, f"{name} names a version in its box")
+            if not upgradeable:
+                # Nothing left to sell: no tile, and the "v2" it is handed
+                # anyway is clamped away.
+                self.assertEqual(main.ActionItem(value, 0, version=2).version,
+                                 1, name)
+                continue
+            # An upgradeable card really gains something: the tile is offered
+            # and the purchase changes what the card says.
+            self.game.actions.append(item)
+            self.assertTrue(self.game.can_buy_action_upgrade(item), name)
+            before = main.Action.description(value, 1, item.amount)
+            self.game.cash = 10000
+            self.game.selected_action = item
+            self.game._upgrade_action()
+            self.assertEqual(item.version, 2, name)
+            self.assertFalse(self.game.can_buy_action_upgrade(item), name)
+            self.assertNotEqual(
+                before, main.Action.description(value, 2, item.amount), name)
+
 
     def test_recognition_action_v1_duplicates_block_for_its_cost(self):
         block = main.BlockItem(0, 0, main.Shape.PIPE, main.Effect.NONE,
@@ -258,7 +341,8 @@ class ActionsTests(GameTestCase):
                           main.Action.FORESIGHT, main.Action.LANTERN,
                           main.Action.EYEBALL, main.Action.DEEP_POCKETS,
                          main.Action.NASTY_COCKTAIL, main.Action.HORSESHOE,
-                         main.Action.FLOOR_PLANS})
+                         main.Action.FLOOR_PLANS,
+                         main.Action.JUG_OF_INFINITE_LIQUIDS})
         for action in main.Action.ORDER:
             if action not in main.Action.NO_TARGET:
                 self.assertTrue(main.Action.needs_target(action),
@@ -1093,6 +1177,60 @@ class ToadJuiceTests(GameTestCase):
         self.assertEqual(rolls, {1})
         self.assertIn(2, {main.random_action_version(main.Action.DEATH)
                           for _ in range(2000)})
+        # ...and a v2 handed to one anyway (an old save) is clamped, so no tile
+        # can wear a gold "v2" frame it could never have bought.
+        self.assertEqual(main.ActionItem(main.Action.TOAD_JUICE, 24,
+                                         version=2).version, 1)
+        self.assertEqual(main.ActionItem(main.Action.DEATH, 24,
+                                         version=2).version, 2)
+
+    def test_the_upgrade_tile_is_drawn_only_when_it_would_buy_something(self):
+        # User request: "some actions have a 'v2' ui that shows that they can be
+        # upgraded to have more abilities. if they cannot be upgraded, then the
+        # ui is lying. if so, remove that ui for that action." The tile and the
+        # purchase ask the same question (Game.can_buy_action_upgrade), so a
+        # v2 card, a single-version card and a packed-but-unspent action wear no
+        # tile, while a v1 card that can be upgraded does.
+        plain = main.ActionItem(main.Action.DEATH, 24)
+        upgraded = main.ActionItem(main.Action.DEATH, 24, version=2)
+        toad = main.ActionItem(main.Action.TOAD_JUICE, 24)
+        for item in (plain, upgraded, toad):
+            self.game._adopt_action(item)
+        self.game.cash = 1000
+
+        def tile(selected):
+            self.game.selected_action = selected
+            self.game.selected_toolbox_item = None
+            self.game.draw()
+            return pygame.image.tostring(
+                self.game.screen.subsurface(main.ACTION_UPGRADE_RECT), "RGB")
+
+        blank = tile(None)
+        self.assertNotEqual(tile(plain), blank)     # a v1 gets the button
+        self.assertEqual(tile(upgraded), blank)     # a v2 has nothing left
+        self.assertEqual(tile(toad), blank)         # one version only
+        # The same three answers from the predicate itself.
+        self.assertTrue(self.game.can_buy_action_upgrade(plain))
+        self.assertFalse(self.game.can_buy_action_upgrade(upgraded))
+        self.assertFalse(self.game.can_buy_action_upgrade(toad))
+        # An action that is not the player's yet (a shop offer) is not buyable
+        # either.
+        offer = main.ActionItem(main.Action.DEATH, 24)
+        self.assertFalse(self.game.can_buy_action_upgrade(offer))
+
+    def test_the_selection_prompt_names_a_version_only_when_there_is_one(self):
+        # "(v1)" on a card with a single version is the same lie as a version
+        # tag on it: it names a version the player can never leave.
+        toad = main.ActionItem(main.Action.TOAD_JUICE, 24)
+        self.game._adopt_action(toad)
+        self.game._select_action(toad)
+        self.assertNotIn("(v", self.game.shop_message)
+        self.assertIn("Toad juice", self.game.shop_message)
+
+        death = main.ActionItem(main.Action.DEATH, 24, version=2)
+        self.game._adopt_action(death)
+        self.game._select_action(death)
+        self.assertIn("Death (v2)", self.game.shop_message)
 
     def test_it_destroys_a_card_out_of_the_hand(self):
         card = main.CardItem(main.Card.SHOWMAN, 48)

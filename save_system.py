@@ -69,6 +69,10 @@ Modifier = _save_source.Modifier
 Quality = _save_source.Quality
 Trial = _save_source.Trial
 WHITE = _save_source.WHITE
+# Item identity: an id is what lets one card remember another across a load (see
+# components.item_uid and the DeepSeek's list of cards it has cheapened).
+item_uid = _save_source.item_uid
+claim_item_uid = _save_source.claim_item_uid
 del _save_source
 
 # The 6 save slots, each a JSON text file. The player picks the active slot on
@@ -175,10 +179,13 @@ def _serialize_item(item):
     ``col``/``row`` (a Block keeps its own ``x``/``y``), so it rides through the
     save with the item like every other field. Whatever MODIFIERS the item
     carries are added to the dict last, by one helper, so a new item kind cannot
-    forget to save them.
+    forget to save them. Its ID is added here for the same reason: one card
+    remembering another (a DeepSeek's list of the cards it has cheapened — see
+    components.item_uid) must still match after a load.
     """
     data = _serialize_item_fields(item)
     data["modifiers"] = _serialize_modifiers(item)
+    data["uid"] = item_uid(item)
     return data
 
 
@@ -290,6 +297,11 @@ def _serialize_item_as_item(item):
             "col": item.col, "row": item.row,
             "board_cell": _serialize_board_cell(item),
             "name": item.name,
+            # The cards this DeepSeek has already made cheaper, by item id. Only
+            # a DeepSeek fills it (see Game._action_deepseek), and it is left out
+            # entirely when it has none, so every other action saves as it did.
+            **({"discounts": sorted(item.deepseek_taught)}
+               if getattr(item, "deepseek_taught", None) else {}),
         }
     if kind == "structure":
         # A structure on the board: what it is and where it lies. Its table
@@ -314,6 +326,11 @@ def _serialize_item_as_item(item):
             "col": item.col, "row": item.row,
             "board_cell": _serialize_board_cell(item),
             "name": item.name,
+            # The verbs the ITEM itself still holds. Normally the catalogue's
+            # own (see Tool.VERBS), but a Multicard that learned one off this
+            # card took it away for good (see Game._action_multicard), so the
+            # list is the item's and not the table's.
+            "verbs": [int(verb) for verb in item.verbs],
         }
     if kind == "passive":
         # An UNPLAYABLE item (Concrete): which one it is, the magnitude it pays
@@ -414,9 +431,15 @@ def _deserialize_item(data):
 
     The modifiers go on LAST, so what the save stored wins over whatever the
     legacy fields (a quality, a version, a trigger limit) put there while the
-    item was being built.
+    item was being built. Its ID is claimed here, past the session's counter, so
+    an item that remembers another by id (see components.item_uid) still finds
+    the same one after a load.
     """
-    return _restore_modifiers(_deserialize_item_kind(data), data)
+    item = _restore_modifiers(_deserialize_item_kind(data), data)
+    uid = data.get("uid")
+    if uid is not None and item is not None:
+        claim_item_uid(item, uid)
+    return item
 
 
 def _restored_shape(data):
@@ -466,21 +489,37 @@ def _deserialize_item_kind(data):
                          amount=data.get("amount", 0),
                          quality=data.get("quality", Quality.NORMAL)), data), data)
     if data["kind"] == "action":
-        return _restore_board_cell(
+        item = _restore_board_cell(
             ActionItem(data["value"], data.get("price", 60),
                        version=data.get("version", 1),
                        col=data.get("col", 0), row=data.get("row", 0),
                        amount=data.get("amount"),
                        quality=data.get("quality", Quality.NORMAL)), data)
+        # The cards a DeepSeek has already made cheaper, by item id: it may only
+        # ever do that once to any one card, however many times it is reused
+        # (see Game._action_deepseek).
+        taught = data.get("discounts")
+        if taught:
+            item.deepseek_taught = {int(uid) for uid in taught}
+        return item
     if data["kind"] == "structure":
         return _restore_board_cell(
             StructureItem(data["value"], data.get("price", 0),
                           col=data.get("col", 0), row=data.get("row", 0)), data)
     if data["kind"] == "tool":
-        return _restore_board_cell(
+        tool = _restore_board_cell(
             ToolItem(data["value"], col=data.get("col", 0),
                      row=data.get("row", 0),
                      amount=data.get("amount")), data)
+        # The verbs the item still has can be FEWER than its catalogue's: a
+        # Multicard that learned one off this card took it away for good (see
+        # Game._action_multicard). An older save has no list at all, and then
+        # the catalogue's own answer stands.
+        verbs = data.get("verbs")
+        if verbs is not None:
+            tool.verbs = tuple(int(verb) for verb in verbs)
+            tool.verb = tool.verbs[0] if tool.verbs else None
+        return tool
     if data["kind"] == "passive":
         return _restore_board_cell(
             PassiveItem(data["value"], data.get("price", 0),
@@ -682,13 +721,9 @@ def _save_data(game):
         "shop": [_serialize_item(i) for i in game.shop.items
                  if not getattr(i, "is_level_structure", False)],
         # The pack the player is choosing from, if any (it has already left the
-        # shelf, so it is saved on its own — see Game.open_pack), and the action
-        # an action pack armed for immediate use (see Game.pending_pack_action).
+        # shelf, so it is saved on its own — see Game.open_pack).
         "open_pack": (_serialize_item(game.open_pack)
                       if game.open_pack is not None else None),
-        "pending_pack_action": (_serialize_item(game.pending_pack_action)
-                                if getattr(game, "pending_pack_action", None)
-                                is not None else None),
         # The structures the Hoard whole card is pinning, as the BOARD SQUARES
         # they stand on (see main.Game.hold_key): the structures themselves are
         # already in the key above, so this is what keeps them hoarded through a
@@ -1090,8 +1125,7 @@ def _load_save_data(game, data, slot):
     game.shop.locked = [reseated.get(cell, cell) for cell in held]
     game._clip_shop_locks()
     # A pack the player was choosing from comes back open, with the options it
-    # had left, and the action an action pack armed comes back armed (both are
-    # saved on their own — see Game.open_pack / pending_pack_action).
+    # had left (it is saved on its own — see Game.open_pack).
     open_pack = data.get("open_pack")
     game.open_pack = _deserialize_item(open_pack) if open_pack else None
     # The SHOP structure's counter is not saved: walking up to a shop is a build
@@ -1099,12 +1133,6 @@ def _load_save_data(game, data, slot):
     # opens (see Game.open_shop), so a load comes back with the counter shut.
     game.shop_open = False
     game.shop_offers = []
-    pending = data.get("pending_pack_action")
-    game.pending_pack_action = _deserialize_item(pending) if pending else None
-    if game.pending_pack_action is not None:
-        # The armed action is the selected one again, so S picks up where the
-        # save left off (see Game._keep_action_from_pack).
-        game.selected_action = game.pending_pack_action
     game.grid = {}
     for d in data.get("grid", []):
         block = _deserialize_item(d)

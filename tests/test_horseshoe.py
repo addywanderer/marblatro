@@ -386,18 +386,19 @@ class HorseshoeDrawTests(GameTestCase):
         self.assertEqual(self.game.energy, 2)
         self.assertEqual(len(self.game.hand_items()), before + 3 - 1)
 
-    def test_a_pack_uses_it_at_once(self):
-        # An action pack's actions are USED rather than shelved, and this one
-        # needs no target, so keeping it fires it (see _keep_action_from_pack).
+    def test_a_pack_hands_it_over_to_be_used(self):
+        # User request: "make action packs not need their actions to be used on
+        # the spot": keeping one puts the Horseshoe in the action area, and the
+        # player fires it with S when they want the new hand.
         for _ in range(6):
             self._deck_card(main.Card.PLANE)
         shoe = main.ActionItem(main.Action.HORSESHOE, 36)
         self.game.energy = 3
         before = len(self.game.hand_items())
 
-        _kept, message = self.game._keep_action_from_pack(shoe)
+        self.game._adopt_action(shoe)
+        self.game._select_action(shoe)
+        self.assertTrue(self.game._apply_action())
 
-        self.assertIn("Used action", message)
         self.assertEqual(self.game.energy, 2)
-        self.assertIsNone(self.game.pending_pack_action)
         self.assertGreater(len(self.game.hand_items()), before)

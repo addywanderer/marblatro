@@ -193,36 +193,36 @@ class NewToolPlayTests(GameTestCase):
 
     # --- Glowstick ----------------------------------------------------------
 
-    def test_a_glowstick_reveals_for_no_energy_and_is_used_up(self):
+    def test_a_glowstick_reveals_for_no_energy_and_is_discarded(self):
         glowstick = self._tool(main.Tool.GLOWSTICK)
         library = self._structure(main.Structure.LIBRARY, self._free_cell())
 
         self._use(glowstick, library, energy=0)
 
         self.assertEqual(self.game.energy, 0)          # it cost nothing
-        self.assertFalse(self.game.owns_item(glowstick))
+        self.assert_discarded(glowstick)
         self.assertEqual(len(self._rewards("pack")), 1)
         self.assertNotIn(library, self._structures())
 
     # --- Pry bar ------------------------------------------------------------
 
-    def test_a_pry_bar_digs_and_breaks_and_is_used_up(self):
-        # The two-verb tool, at two energy a use: it digs a pit and then is gone,
-        # so the mirror needs a second one.
+    def test_a_pry_bar_digs_and_breaks_and_is_discarded(self):
+        # The two-verb tool, at two energy a use: it digs a pit and then goes
+        # back in the deck, so the mirror needs a second one on the board.
         pit = self._structure(main.Structure.PIT, self._free_cell())
         mirror = self._structure(main.Structure.MIRROR, self._free_cell())
         pry_bar = self._tool(main.Tool.PRY_BAR)
 
         self._use(pry_bar, pit, energy=2)
         self.assertEqual(self.game.energy, 0)
-        self.assertFalse(self.game.owns_item(pry_bar))
+        self.assert_discarded(pry_bar)
 
         second = self._tool(main.Tool.PRY_BAR)
         self.game.energy = 2
         self._use(second, mirror)
 
         self.assertEqual(len(self._rewards("action")), 1)      # Strength
-        self.assertFalse(self.game.owns_item(second))
+        self.assert_discarded(second)
 
     def test_a_pry_bar_is_refused_without_its_two_energy(self):
         pry_bar = self._tool(main.Tool.PRY_BAR)
@@ -239,7 +239,7 @@ class NewToolPlayTests(GameTestCase):
     def test_a_multi_tool_opens_any_door_for_one_energy(self):
         # User request: "make multitool cost 1 energy." What it charges for is
         # the breadth it picks its ONE opening from: it answers every door, and
-        # is used up like any other tool.
+        # is discarded to the deck like any other tool.
         for value in (main.Structure.QUARRY, main.Structure.SHRINE,
                       main.Structure.VAULT, main.Structure.LIBRARY):
             with self.subTest(structure=main.Structure.name(value)):
@@ -247,7 +247,7 @@ class NewToolPlayTests(GameTestCase):
                 structure = self._structure(value, self._free_cell())
                 self._use(multi_tool, structure, energy=main.MAX_ENERGY)
                 self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
-                self.assertFalse(self.game.owns_item(multi_tool))
+                self.assert_discarded(multi_tool)
                 self.assertNotIn(structure, self._structures())
 
     def test_a_multi_tool_needs_one_energy(self):
@@ -324,8 +324,8 @@ class NewToolPlayTests(GameTestCase):
             self.assertTrue(self.game.owns_item(copy))
             self.assertIsNotNone(self._item_cell(copy))    # both laid out
         self.assertIn("2x Recognition", self.game.shop_message)
-        # The copies are the STEP's, and the chisel is used up by the swing.
-        self.assertFalse(self.game.owns_item(chisel))
+        # The copies are the STEP's, and the chisel is discarded by the swing.
+        self.assert_discarded(chisel)
         self.assertEqual(self.game.energy, 0)
         self.assertNotIn(mirror, self._structures())
 
@@ -357,7 +357,7 @@ class NewToolPlayTests(GameTestCase):
         self._use(chisel, shrine, energy=1)
 
         self.assertEqual(self.game.energy, 0)
-        self.assertFalse(self.game.owns_item(chisel))
+        self.assert_discarded(chisel)
         packs = self._rewards("pack")
         self.assertEqual(len(packs), 1)
         self.assertGreaterEqual(packs[0].size, main.Pack.BIG)
@@ -374,7 +374,7 @@ class NewToolPlayTests(GameTestCase):
                    if item.value == main.Action.CLEANSING]
         self.assertEqual(len(actions), 1)
         self.assertEqual(main.Quality.of(actions[0]), main.Quality.GOLDEN)
-        self.assertFalse(self.game.owns_item(cloth))
+        self.assert_discarded(cloth)
 
     def test_a_gilding_cloth_tiers_up_every_option_of_a_pack(self):
         cloth = self._tool(main.Tool.GILDING_CLOTH)
@@ -403,7 +403,7 @@ class NewToolPlayTests(GameTestCase):
         self.assertNotIn(depot, self._structures())      # opened with it
         self.assertIn(library, self._structures())       # a reveal-only door
         self.assertEqual(len(self._rewards("pack")), 2)
-        self.assertFalse(self.game.owns_item(bar))
+        self.assert_discarded(bar)
 
     def test_a_wrecking_bar_leaves_a_lone_structure_alone(self):
         bar = self._tool(main.Tool.WRECKING_BAR)
@@ -472,3 +472,119 @@ class NewToolPlayTests(GameTestCase):
         self.assertEqual(self.game._item_magnitudes(chisel), {("amount",): 1})
         glowstick = main.ToolItem(main.Tool.GLOWSTICK)
         self.assertEqual(self.game._item_magnitudes(glowstick), {})
+
+
+class SheerLuckTests(GameTestCase):
+    """The Epic free tool that answers break and fix (user request: "add a tool,
+    'sheer luck' (epic). break or fix for 0 energy")."""
+
+    def test_the_catalogue_row(self):
+        tool = main.Tool.SHEER_LUCK
+        self.assertEqual(main.Tool.name(tool), "Sheer Luck")
+        self.assertEqual(main.Tool.verbs(tool), (main.Verb.BREAK, main.Verb.FIX))
+        self.assertEqual(main.Tool.energy(tool), 0)
+        # EPIC is the price band ($45-$47), and the price is also what a Tool
+        # Pack charges for it and what it sells for.
+        self.assertIn(main.Tool.PRICES[tool], (45, 46, 47))
+        self.assertEqual(main.Rarity.of_kind("tool", tool), main.Rarity.EPIC)
+        self.assertEqual(main.Rarity.of(main.ToolItem(tool)), main.Rarity.EPIC)
+        self.assertIn(tool, main.Tool.ORDER)
+        self.assertIn(tool, main.Tool.PACK_ORDER)
+        self.assertNotIn(tool, main.Tool.STARTERS)
+        self.assertTrue(main.Tool.description(tool))
+        self.assertTrue(main.Tool.comment(tool))
+        self.assertIn(tool, main.Tool.COLORS)
+        self.assertIn(tool, main.Tool.GLYPHS)
+        # A free tool, so its tile says "consume" (see Tool.states_fate): the
+        # fate is the deck, like every other tool's.
+        self.assertTrue(main.Tool.states_fate(tool))
+        self.assertEqual(main.Keyword.line(main.ToolItem(tool)),
+                         "break, fix, consume")
+        self.assertIn("goes back in the deck", main.Tool.description(tool))
+
+    def test_it_has_an_icon_of_its_own(self):
+        art = main.ui._tool_art(main.Tool.SHEER_LUCK)
+        self.assertIsNotNone(art)
+        painted = {(x, y) for x in range(art.get_width())
+                   for y in range(art.get_height())
+                   if art.get_at((x, y))[3]}
+        self.assertTrue(painted, "its icon is blank")
+        for other in main.Tool.ORDER:
+            if other == main.Tool.SHEER_LUCK:
+                continue
+            other_art = main.ui._tool_art(other)
+            other_painted = {(x, y) for x in range(other_art.get_width())
+                             for y in range(other_art.get_height())
+                             if other_art.get_at((x, y))[3]}
+            self.assertNotEqual(painted, other_painted,
+                                f"its icon looks like {main.Tool.name(other)}'s")
+
+    def _tool(self):
+        tool = main.ToolItem(main.Tool.SHEER_LUCK, main.Tool.PRICES[main.Tool.SHEER_LUCK])
+        self.game.toolbox.add(tool)
+        self.game.ensure_board_cells()
+        self.assertIsNotNone(self.game.item_cell(tool))
+        return tool
+
+    def _structure(self, value, cell):
+        structure = main.StructureItem(value, main.Structure.PRICES[value])
+        structure.is_level_structure = True
+        self.game.toolbox.add(structure)
+        self.game.set_item_cell(structure, cell)
+        self.game.shop.items.append(structure)
+        return structure
+
+    def _free_cell(self):
+        for cell in sorted(self.game.unlocked_cells):
+            if (cell not in self.game.grid
+                    and self.game.item_at_cell(cell) is None):
+                return cell
+        self.fail("the board has no free square")
+
+    def _use(self, tool, structure):
+        self.game._clear_toolbox_selection()
+        self._click(self._item_pos(tool))
+        self._click(self._item_pos(structure))
+        self._press(main.pygame.K_s)
+
+    def test_it_opens_a_break_door_for_free(self):
+        tool = self._tool()
+        mirror = self._structure(main.Structure.MIRROR, self._free_cell())
+        energy = self.game.energy
+
+        self._use(tool, mirror)
+
+        self.assertEqual(self.game.energy, energy)         # 0 energy
+        self.assertEqual([action.value for action in self.game.actions],
+                         [main.Action.STRENGTH])           # break -> Strength
+        self.assert_discarded(tool)
+
+    def test_it_opens_a_fix_door_for_free(self):
+        tool = self._tool()
+        shrine = self._structure(main.Structure.SHRINE, self._free_cell())
+        energy = self.game.energy
+
+        self._use(tool, shrine)
+
+        self.assertEqual(self.game.energy, energy)         # 0 energy
+        packs = [item for item in self.game.toolbox.items
+                 if getattr(item, "kind", None) == "pack"]
+        self.assertEqual([pack.pack_type for pack in packs],
+                         [main.Pack.EFFECT])               # fix -> Effect Pack
+        self.assert_discarded(tool)
+
+    def test_it_cannot_open_a_dig_or_reveal_door(self):
+        tool = self._tool()
+        pit = self._structure(main.Structure.PIT, self._free_cell())
+
+        self._use(tool, pit)
+
+        self.assertIn("cannot be", self.game.shop_message)
+        self.assertIn(pit, [item for item in self.game.shop.items
+                            if getattr(item, "is_level_structure", False)])
+        self.assertTrue(self.game.owns_item(tool))
+        self.assertIsNotNone(self.game.item_cell(tool), "a refusal spent it")
+
+    def test_a_tool_pack_can_deal_it(self):
+        options = main.tool_pack_options()
+        self.assertIn(("tool", main.Tool.SHEER_LUCK), options)

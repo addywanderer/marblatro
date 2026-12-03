@@ -395,6 +395,21 @@ class Scorer:
     # Satanic, Effective). Their magnitude is never rolled below 1: a factor
     # under 1 would turn the block into a penalty instead of a weak payoff.
     MULTIPLIER_SCORERS: ClassVar[tuple] = (MULT_MUL, SHARP, SATANIC, EFFECTIVE)
+    # The scorers whose payoff IS their own magnitude, and so the ones a block's
+    # own effects scale (user request: "make effects scale the scorers of the
+    # block they are on based on their magnitude"; see config.RESONANCE_SHARE,
+    # Game._effect_resonance and Game._resonant_amount, which every payoff branch
+    # for these reads). A scorer that pays a COUNT instead (Parts, Fresh, Drill,
+    # Packed, Whistle) or a fixed reward of its own (Quick, Random, Lucky,
+    # Gilded, Bomb, Echo) is not here: there is no magnitude for an effect to
+    # scale. The same list is what the info box reads to say a block's payoff is
+    # resonating (see Game._resonance_row).
+    RESONANT: ClassVar[tuple] = (
+        CHIPS_ADD, MULT_ADD, MULT_MUL, SHARP, SATANIC, EFFECTIVE, CASH,
+        SHREDS, RUBBLE, IDEAS, PICKY, VOYAGER, SEED, ROOMY, RALLY, POWERLINE,
+        FRONTIER, CLUSTER, COLOSSUS, UNDERTAKER, DEBT, SUMMIT, AIRBALL,
+    )
+
     # The scorers that bank RESOURCE POINTS instead of a payoff. One whole
     # point converts into that scorer's reward (see RESOURCE_THRESHOLD), and the
     # rate says how many points a trigger banks per unit of its magnitude:
@@ -1100,7 +1115,11 @@ class Rarity:
     marble pack's tier is its own subject, and the shop's kinds, the packs it
     deals, the structures a level lays out, the parts inside a random block, the
     grants a conversion hands over and the TRIAL a run is given all follow their
-    tier. Every match-group card — the 832 shape-group and effect cards — is
+    tier. A random BLOCK is the one item with no catalogue entry to weight — every
+    block is generated — so its own tier is applied to the ROLL instead: it is
+    kept with its tier's weight (see Shop._random_block_offer), which is why a
+    Legendary block turns up in a block pack five times less often than an
+    equally likely Common one. Every match-group card — the 832 shape-group and effect cards — is
     COMMON, which is what the design asks for (a group card is priced by its
     group, not by its tier: see match_group_price).
     """
@@ -1543,6 +1562,14 @@ class Card:
     SHOPKEEPER = 38    # the Shop counter deals more, and rerolls once for free
     CONNOISSEUR = 39   # xMult at the start for each marble rarity owned
     ANCHOR = 40        # enemies cannot move at all
+    # Satoru Gojo reaches the one marble rule nothing had touched: the COLUMN's
+    # 15-marble capacity (see Game.marble_column_free). With him the column never
+    # fills — a grant is never withheld — and every marble obtained is doubled
+    # (user request: "add a card, 'Satoru Gojo' (legendary): you can have
+    # infinite marbles. Double quantity of all marbles obtained."). Its two
+    # numbers live in MAGNITUDES (GOJO_MARBLE_MULTIPLIER), and the cap it lifts
+    # is MARBLE_COLUMN_CAPACITY itself.
+    SATORU_GOJO = 41
 
     NAMES: ClassVar[dict[int, str]] = {
         # The named cards (the classic cards).
@@ -1609,6 +1636,7 @@ class Card:
         SHOPKEEPER: "Shopkeeper",
         CONNOISSEUR: "Connoisseur",
         ANCHOR: "Anchor",
+        SATORU_GOJO: "Satoru Gojo",
     }
     # Short flavor lines, one per whole card. The named cards' lines are the
     # ones their named conditions carried, which are in turn the comments the
@@ -1677,6 +1705,7 @@ class Card:
         SHOPKEEPER: "Everything must go.",
         CONNOISSEUR: "Only the best.",
         ANCHOR: "Holding fast.",
+        SATORU_GOJO: "DOMAIN EXPANSION: INFINITE MARBLES!!!",
     }
     # What each whole card does. A named card's line states the payoff it pays
     # at its own magnitude (the card has no scorer half to roll, so the number
@@ -1854,7 +1883,14 @@ class Card:
                                         DEALER: 34, ATTRITION: 36,
                                         WHOLESALER: 32, ANCHOR: 30,
                                         PROSPECTOR: 40, CONTRACTOR: 42,
-                                        SHOPKEEPER: 46, CONNOISSEUR: 46}
+                                        SHOPKEEPER: 46, CONNOISSEUR: 46,
+                                        # Satoru Gojo is the dearest card in
+                                        # the game ($56, above Infinity's $52):
+                                        # it rewrites the marble supply
+                                        # itself — the column never fills and
+                                        # every marble is worth two — which is
+                                        # a whole game's worth of marbles.
+                                        SATORU_GOJO: 56}
     # Face colors and center glyphs for the mini-card look (one per card).
     COLORS: ClassVar[dict[int, tuple]] = {
         # The named cards: one identity colour each (the jester's violet, the
@@ -1924,6 +1960,7 @@ class Card:
         SHOPKEEPER: (175, 92, 60),    # an open-sign orange
         CONNOISSEUR: (140, 80, 160),  # a critic's velvet
         ANCHOR: (88, 96, 110),        # harbour iron
+        SATORU_GOJO: (36, 30, 78),    # the void behind a blindfold
     }
     # How far a card's face has to sit from its rarity border to be worth the
     # name, and the shades that move a face which is too close (smallest first,
@@ -1961,6 +1998,7 @@ class Card:
         PROSPECTOR: "P", DEALER: "D", CONTRACTOR: "C", MARBLE_BAG: "B",
         ATTRITION: "A", TINKERER: "T", WHOLESALER: "W", SHOPKEEPER: "S",
         CONNOISSEUR: "N", ANCHOR: "V",
+        SATORU_GOJO: "G",
     }
     # Every whole card, in id order, so the shop pool and the codex list the
     # named cards first and then the utility cards. The match-group cards are
@@ -1985,7 +2023,7 @@ class Card:
                                   BATTERY, BULK_ORDER,
                                   PROSPECTOR, DEALER, CONTRACTOR, MARBLE_BAG,
                                   ATTRITION, TINKERER, WHOLESALER, SHOPKEEPER,
-                                  CONNOISSEUR, ANCHOR]
+                                  CONNOISSEUR, ANCHOR, SATORU_GOJO]
     # How rare each whole card is. A whole card's tier follows its price, the
     # codebase's usual rarity rule (see component_weight): up to $28 Common,
     # $29-$38 Unusual, $39-$44 Rare, $45-$47 Epic, $48 and up Legendary — the
@@ -2063,6 +2101,9 @@ class Card:
         WHOLESALER: Rarity.UNUSUAL, ANCHOR: Rarity.UNUSUAL,
         PROSPECTOR: Rarity.RARE, CONTRACTOR: Rarity.RARE,
         SHOPKEEPER: Rarity.EPIC, CONNOISSEUR: Rarity.EPIC,
+        # Satoru Gojo is the dearest card in the game ($56), so it is Legendary
+        # by its own price band like every other whole card.
+        SATORU_GOJO: Rarity.LEGENDARY,
     }
     # The measured whole cards' effects (id -> phase, scorer, ratio, measure)
     # live in the MAGNITUDES section below, where the ratio is the card's own
@@ -2242,6 +2283,7 @@ class MAGNITUDES:
     SHOPKEEPER_OFFERS = 2       # Shopkeeper: extra offers the shop counter deals
     SHOPKEEPER_REROLLS = 1      # Shopkeeper: free counter rerolls a run
     CONNOISSEUR_XMULT = 0.5     # Connoisseur: xMult per distinct marble rarity owned
+    GOJO_MARBLE_MULTIPLIER = 2  # Satoru Gojo: every marble obtained is doubled
 
     # The measured whole cards' per-unit ratio. Each card fires once per run (or
     # once per fragile break) and pays a fixed amount, built by
@@ -2334,11 +2376,46 @@ class MAGNITUDES:
     RECYCLING_DRAWS = 2
     # The Stormcloud's: the random structures it tears down after opening the one
     # it was aimed at (user request: "destroy 1 random structure"), so a
-    # golem-folded one brings down two (see Game._action_stormcloud).
+    # golem-folded one brings down two (see Game._action_stormcloud). Its v2 tears
+    # nothing down at all, which is why a plain upgrade leaves this number alone
+    # (see Action.upgraded_amount).
     STORMCLOUD_DESTROYS = 1
     # The Floor plans': the BLOCKS it draws out of the deck (user request: "draw
     # 5 blocks"), so a golem-folded one draws ten (see Game._action_floor_plans).
     FLOOR_PLANS_BLOCKS = 5
+    # The Jug of Infinite Liquids': the items it draws FOR EACH ONE it threw back
+    # into the deck (user request: "Draw items equal to twice the number of items
+    # discarded"), so a golem-folded one draws four of each (see
+    # Game._action_jug_of_infinite_liquids). Its uses are a separate number (see
+    # Action.EXHAUST).
+    JUG_DRAWS_PER_DISCARD = 2
+    # The Multicard's three figures, shared by its text and its handler: the
+    # card it draws out of the deck for the one it put back, the energy a use
+    # hands back, and how many faces its chance to learn a verb has (1 in 3 —
+    # user request: "1/3 chance to gain 'break', 'fix', 'reveal', or 'dig'").
+    # None of them is the card's own MAGNITUDE: it carries none, so it is a
+    # one-version card (see Action.can_upgrade) whose strength is the verbs it
+    # grows rather than a number.
+    MULTICARD_DRAWS = 1
+    MULTICARD_ENERGY = 1
+    MULTICARD_VERB_CHANCE = 3
+    # Lightning in a Bottle's: the energy it hands back after opening a door —
+    # and, because the card says "draw cards equal to the amount of energy this
+    # card gives you", also the cards it draws (see
+    # Game._action_lightning_in_a_bottle). So a golem-folded one gives (and
+    # draws) 8, and the catalogue line reads the number out of here.
+    LIGHTNING_ENERGY = 4
+    # DeepSeek's: how much cheaper a use the card it lands on becomes (user
+    # request: "make target card cost 1 less energy"), carried as that many
+    # stacks of Modifier.DISCOUNT (see item_energy_cost).
+    DEEPSEEK_DISCOUNT = 1
+    # The six +buff cards' figures: what ONE stack of the grafted payoff is worth
+    # (user request: "'+mult': ... '+4 mult'. '+chips': ... '+30 chips'"), and the
+    # stacks one use pours — the card's own MAGNITUDE, so a golem-folded or
+    # upgraded one pours two (see Game._action_buff).
+    BUFF_CHIPS = 30
+    BUFF_MULT = 4
+    BUFF_STACKS = 1
 
 
     # --- Fixed scorer rewards ------------------------------------------------
@@ -2531,6 +2608,15 @@ Card.DESCRIPTIONS[Card.CONNOISSEUR] = (
     f"Adds {MAGNITUDES.CONNOISSEUR_XMULT:g} xMult at the start of the run for "
     f"each different marble rarity you own "
     f"({MAGNITUDES.CONNOISSEUR_XMULT:g} per copy)")
+
+# Satoru Gojo states both of its rules from the one place each lives: the CAP it
+# lifts is the column's own capacity (MARBLE_COLUMN_CAPACITY), so the line can
+# never claim more (or less) than the grant doors really allow, and the
+# multiplier it applies is MAGNITUDES.GOJO_MARBLE_MULTIPLIER.
+Card.DESCRIPTIONS[Card.SATORU_GOJO] = (
+    f"You can hold any number of marbles (the column is never full), and every "
+    f"marble you obtain is multiplied by "
+    f"{MAGNITUDES.GOJO_MARBLE_MULTIPLIER:g}")
 
 
 # The named cards, in catalogue order — the list the tests and the collection
@@ -2806,10 +2892,60 @@ class Action:
     # The Lacquer is the one card that changes another card's KEYWORD (user
     # request: a card that makes an item "reusable"): it pours
     # Modifier.REUSABLE onto a chosen action or tool, which is what both the
-    # discard rule (Game._discard_used_card) and a tool's own "used up" rule
+    # discard rule (Game._discard_used_card) and a tool's own "back in the deck" rule
     # (Game._use_up_tool) already read. It has one version, so it wears no
     # version tag (see Action.can_upgrade).
     LACQUER = 25
+    # The Jug of Infinite Liquids is the first card with the EXHAUST keyword
+    # (user request: "add a card, 'Jug of Infinite Liquids' (legendary):
+    # 'Discard all items on the board, including blocks. Draw items equal to
+    # twice the number of items discarded.' (Exhaust 2, 0 targets, 1 energy)"):
+    # its own row in Action.EXHAUST is how many times it can be used before it
+    # is gone for good (see Keyword.exhaust_left / Game._spend_exhaust_use), and
+    # its magnitude is the items it draws for each one it discarded.
+    JUG_OF_INFINITE_LIQUIDS = 26
+    # The Multicard is the deck's own card and the game's first REUSABLE action
+    # out of the box (user request: "add a card, 'Multicard' (epic): 'discard
+    # selected card, draw 1 card, gain 1 energy. 1/3 chance to gain 'break',
+    # 'fix', 'reveal', or 'dig' when used if target card contains that keyword.'
+    # (1 target, costs 1 energy. reusable)"). It is aimed at a card to cycle it
+    # — the card goes back into the deck (see Game._to_deck), one comes out and
+    # the use hands back the energy it charged — and every verb the card it ate
+    # carried has a chance to be LEARNED by this one (see Modifier.GAINED_VERB).
+    # A learned verb is what lets it be aimed at a STRUCTURE instead, exactly as
+    # the Stormcloud is (see Action.EITHER_TARGET / Game._action_multicard), so
+    # the card grows into a tool by eating tools.
+    MULTICARD = 27
+    # "Lightning in a Bottle" is the storm with a payout (user request: "add a
+    # card, 'lightning in a bottle': (gain 4 energy, draw cards equal to the
+    # amount of energy this card gives you. break, dig. 1 target, 3 energy).
+    # Epic"): it is aimed at a structure, opens it with BREAK or DIG (see
+    # Action.OPENS) and then hands back more energy than it charged plus that
+    # many cards — its magnitude is the energy it gives, so the draws follow it
+    # (see Game._action_lightning_in_a_bottle).
+    LIGHTNING_IN_A_BOTTLE = 28
+    # "DeepSeek" makes another card CHEAPER (user request: "add a card,
+    # 'DeepSeek': 'make target card cost 1 less energy (1 target, 0 energy).
+    # Uncommon"): it pours Modifier.DISCOUNT onto an action or a tool, which is
+    # what components.item_energy_cost reads everywhere a use is priced, so the
+    # badge, the refusal and the spend all fall by the same number.
+    DEEPSEEK = 29
+    # The six "+BUFF" cards: 0 energy, one target, and the target keeps what they
+    # pour (user request: "add a bunch of new cards that cost 0 energy and
+    # require 1 target, which gives the target certain buffs. Ex '+mult': gives
+    # target block or card 'run start -> +4 mult'. '+chips': gives target block
+    # or card 'run start -> +30 chips'. Add one buff for each keyword break, fix,
+    # dig, reveal."). Two are a start-of-run PAYOFF (Modifier.BUFF_CHIPS /
+    # BUFF_MULT, paid by Game._apply_item_buffs) and four are a VERB: the target
+    # really can open a structure with it afterwards, whatever kind of item it is
+    # (see Verb.of / Ability.of). Their magnitude is the STACKS they pour, so a
+    # golem-folded or upgraded one pours two.
+    PLUS_CHIPS = 30
+    PLUS_MULT = 31
+    PLUS_BREAK = 32
+    PLUS_FIX = 33
+    PLUS_DIG = 34
+    PLUS_REVEAL = 35
 
     NAMES: ClassVar[dict[int, str]] = {
         DEATH: "Death",
@@ -2838,9 +2974,21 @@ class Action:
         FLOOR_PLANS: "Floor plans",
         TOAD_JUICE: "Toad juice",
         LACQUER: "Lacquer",
+        JUG_OF_INFINITE_LIQUIDS: "Jug of Infinite Liquids",
+        MULTICARD: "Multicard",
+        LIGHTNING_IN_A_BOTTLE: "Lightning in a Bottle",
+        DEEPSEEK: "DeepSeek",
+        PLUS_CHIPS: "+Chips",
+        PLUS_MULT: "+Mult",
+        PLUS_BREAK: "+Break",
+        PLUS_FIX: "+Fix",
+        PLUS_DIG: "+Dig",
+        PLUS_REVEAL: "+Reveal",
     }
-    # What the v1 action does. The descriptions mention the v2 upgrade so the
-    # shop and collection show both versions at a glance.
+    # What the v1 action does. The tail in brackets is the short teaser of the
+    # v2 the catalogue has always carried; the info box drops it and shows the
+    # v2 in full in its own row instead (see Action.upgrade_text), so the box
+    # never states the upgrade twice.
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         DEATH: "Sells a chosen block or card for 50% more than its price (v2: 6x).",
         RECOGNITION: "Duplicates a chosen block for a price equal to its cost (v2: duplicates a card).",
@@ -2877,6 +3025,13 @@ class Action:
         INACTION: "...does nothing, and buys the point of energy on the spot.",
         FORESIGHT: "Draws 2 extra items every run, for good.",
         CLEANSING: "Multiplies a chosen block, effect or scorer\u2019s magnitude by 2.5.",
+        # The Stormcloud's v2 is a different RULE rather than a bigger number: it
+        # stops tearing a random structure down and opens the door alone (user
+        # request: "for the v2 upgrade of the action 'stormcloud', make it instead
+        # not destroy a structure when used"). Its line is a template for the same
+        # reason the v1 one is: the energy figure comes from Action.ENERGY.
+        STORMCLOUD: ("Breaks, fixes, digs or reveals the selected structure, and "
+                     "destroys nothing else ({energy} energy)."),
     }
     # Short flavor lines, one per action.
     COMMENTS: ClassVar[dict[int, str]] = {
@@ -2906,6 +3061,16 @@ class Action:
         FLOOR_PLANS: "Something to build from.",
         TOAD_JUICE: "Down the hatch.",
         LACQUER: "One coat lasts.",
+        JUG_OF_INFINITE_LIQUIDS: "Dirty party trick invented by Mark Rober.",
+        MULTICARD: "takes 1 more AP than you.",
+        LIGHTNING_IN_A_BOTTLE: "Makes your hair stand up when you hold it.",
+        DEEPSEEK: "Gives Sam Altman a run for his money.",
+        PLUS_CHIPS: "A little extra on the side.",
+        PLUS_MULT: "Times it by a little more.",
+        PLUS_BREAK: "A crack in everything.",
+        PLUS_FIX: "A lick of glue.",
+        PLUS_DIG: "Something buried here.",
+        PLUS_REVEAL: "Let there be light.",
     }
     # Actions are cheap one-use power-ups: their prices were halved (48 -> 24,
     # 56 -> 28), so a run can afford one almost any time. Deja Vu costs a little
@@ -2989,7 +3154,40 @@ class Action:
                                         # engine, which is worth more than any
                                         # single use of a card, so it is priced
                                         # a tier above the cheap actions.
-                                        LACQUER: 44}
+                                        LACQUER: 44,
+                                        # The Jug of Infinite Liquids is a
+                                        # hand-wide mulligan that draws TWICE
+                                        # what it throws back, and it can do it
+                                        # twice before it is gone (see
+                                        # Action.EXHAUST): the dearest action
+                                        # on the shelf, and Legendary by its
+                                        # price band.
+                                        JUG_OF_INFINITE_LIQUIDS: 52,
+                                        # The Multicard never leaves the hand
+                                        # (see Action.REUSABLE), so what the
+                                        # player buys is a permanent cycling
+                                        # engine that grows a verb every so
+                                        # often: priced in the Epic band.
+                                        MULTICARD: 45,
+                                        # Lightning in a Bottle opens a door and
+                                        # leaves the run with one more energy and
+                                        # four cards, so it is priced with the
+                                        # best actions there are: Epic.
+                                        LIGHTNING_IN_A_BOTTLE: 47,
+                                        # DeepSeek buys a card a permanent
+                                        # discount of one energy a use, which is
+                                        # worth more than most one-shots but is
+                                        # only as good as the card it lands on:
+                                        # priced as the dearer Unusual actions.
+                                        DEEPSEEK: 34,
+                                        # The six +buff cards are the cheapest
+                                        # actions there are: a small permanent
+                                        # gift to one item, priced in the Common
+                                        # band. A VERB is dearer than a payoff
+                                        # because it opens a door's whole reward.
+                                        PLUS_CHIPS: 26, PLUS_MULT: 26,
+                                        PLUS_BREAK: 28, PLUS_FIX: 28,
+                                        PLUS_DIG: 28, PLUS_REVEAL: 28}
     # Face colors and center glyphs for the mini-action look (one per action).
     COLORS: ClassVar[dict[int, tuple]] = {
         DEATH: (120, 45, 45),        # deathly red
@@ -3018,6 +3216,17 @@ class Action:
         FLOOR_PLANS: (38, 92, 124), # drafting blue
         TOAD_JUICE: (94, 122, 62),   # a toad's mossy green
         LACQUER: (176, 138, 84),     # a varnish's amber
+        JUG_OF_INFINITE_LIQUIDS: (52, 118, 148),  # a jug's deep water blue
+        MULTICARD: (168, 92, 118),   # a rose card, the deck's cycling engine
+        LIGHTNING_IN_A_BOTTLE: (126, 118, 62),  # a stoppered bottle's stormy
+                                                # amber-shot grey-green
+        DEEPSEEK: (72, 116, 186),    # a searching blue
+        PLUS_CHIPS: (188, 168, 62),   # chips: a warm brass
+        PLUS_MULT: (96, 128, 196),    # mult: a steady blue
+        PLUS_BREAK: (168, 84, 72),    # break: a struck red
+        PLUS_FIX: (74, 148, 124),     # fix: a mended green
+        PLUS_DIG: (150, 116, 74),     # dig: an earth brown
+        PLUS_REVEAL: (188, 172, 96),  # reveal: a lantern's yellow
     }
     GLYPHS: ClassVar[dict[int, str]] = {
         DEATH: "D", RECOGNITION: "R", DEJA_VU: "V",
@@ -3035,6 +3244,16 @@ class Action:
         FLOOR_PLANS: "Q",
         TOAD_JUICE: "J",
         LACQUER: "V",
+        JUG_OF_INFINITE_LIQUIDS: "Q",
+        MULTICARD: "+",
+        LIGHTNING_IN_A_BOTTLE: "I",
+        DEEPSEEK: "T",
+        PLUS_CHIPS: "c",
+        PLUS_MULT: "m",
+        PLUS_BREAK: "b",
+        PLUS_FIX: "f",
+        PLUS_DIG: "d",
+        PLUS_REVEAL: "r",
     }
     ORDER: ClassVar[list[int]] = [DEATH, RECOGNITION, DEJA_VU, ANOINTMENT,
                                   STRENGTH, SPIRIT, CLEANSWEEP, EXPANSION,
@@ -3043,7 +3262,10 @@ class Action:
                                   EYEBALL, DEEP_POCKETS, NASTY_COCKTAIL,
                                   REROLL, DYNAMITE, HORSESHOE, RECYCLING,
                                   STORMCLOUD, FLOOR_PLANS, TOAD_JUICE,
-                                  LACQUER]
+                                  LACQUER, JUG_OF_INFINITE_LIQUIDS,
+                                  MULTICARD, LIGHTNING_IN_A_BOTTLE, DEEPSEEK,
+                                  PLUS_CHIPS, PLUS_MULT, PLUS_BREAK, PLUS_FIX,
+                                  PLUS_DIG, PLUS_REVEAL]
     # Actions that act on the game itself rather than on a chosen block or card:
     # they need no subject, so selecting one and pressing S uses it straight
     # away (see Game._apply_action). Eyeball takes its subject from the DECK
@@ -3053,14 +3275,16 @@ class Action:
                                             MASS_PRODUCTION, GRACE, INACTION,
                                             FORESIGHT, LANTERN, EYEBALL,
                                             DEEP_POCKETS, NASTY_COCKTAIL,
-                                            HORSESHOE, FLOOR_PLANS)
+                                            HORSESHOE, FLOOR_PLANS,
+                                            JUG_OF_INFINITE_LIQUIDS)
     # The actions aimed at a STRUCTURE instead of at a block or a card (see
     # Game.is_action_target): a reroll is pointed at the level's own furniture,
     # and Dynamite into a structure to dig or reveal it. Every other action
     # still refuses a structure, which is why the target kind is a table rather
     # than a widening of what an action may be aimed at.
     STRUCTURE_TARGET: ClassVar[tuple[int, ...]] = (REROLL, DYNAMITE,
-                                                   STORMCLOUD)
+                                                   STORMCLOUD,
+                                                   LIGHTNING_IN_A_BOTTLE)
     # The actions that take a structure if there is one, and act on the game
     # itself if there is not (user request: Dynamite unlocks squares "when used
     # with no items selected. or, dig or reveal"). Such an action accepts no
@@ -3075,12 +3299,25 @@ class Action:
     # whatever the player wants to put back in the deck — a tool, a passive, a
     # whole card, a component — and the Toad juice whatever they want destroyed.
     # An action is never a target, here or anywhere.
-    ANY_TARGET: ClassVar[tuple[int, ...]] = (RECYCLING, TOAD_JUICE)
+    ANY_TARGET: ClassVar[tuple[int, ...]] = (RECYCLING, TOAD_JUICE, MULTICARD)
+    # The cards that take ANY of the player's items AND an action: the six +buff
+    # cards (see BUFFS), because half of them teach a CARD a verb and a card is
+    # the thing an action is never otherwise aimed at. Every other action refuses
+    # an action outright (see Game.is_action_target).
+    BUFF_TARGET: ClassVar[tuple[int, ...]] = (PLUS_CHIPS, PLUS_MULT,
+                                              PLUS_BREAK, PLUS_FIX, PLUS_DIG,
+                                              PLUS_REVEAL)
+    # The action aimed at a CARD or a STRUCTURE, whichever the player points it
+    # at. It is no longer a table of its own: ANY action that CARRIES a verb is
+    # aimed at a structure as well as at whatever its own handler takes (see
+    # Game.is_action_target / Action.carried_verbs), which is what makes a
+    # verb-buffed card able to open a door — the Multicard and the six +verb
+    # cards alike.
     # The action aimed at something the player USES UP ? an action or a tool,
     # never a block or a whole card (a whole card is never played, so there is
     # nothing to make reusable). It is its own table because every other action
     # refuses an action as a target outright (see Game.is_action_target).
-    USED_TARGET: ClassVar[tuple[int, ...]] = (LACQUER,)
+    USED_TARGET: ClassVar[tuple[int, ...]] = (LACQUER, DEEPSEEK)
     # The actions that OPEN a structure, and the verbs each one brings (see
     # Game._action_dynamite / _action_stormcloud). A table rather than a tuple
     # in each handler, so the structure's own "Opened by" row is built from the
@@ -3103,7 +3340,25 @@ class Action:
         FLOOR_PLANS: 1,      # user request: "costs 1 energy"
         TOAD_JUICE: 1,       # user request: "costs 1 energy"
         LACQUER: 1,
+        JUG_OF_INFINITE_LIQUIDS: 1,   # user request: "1 energy"
+        MULTICARD: 1,                 # user request: "costs 1 energy"
+        LIGHTNING_IN_A_BOTTLE: 3,     # user request: "3 energy"
+        DEEPSEEK: 0,                  # user request: "0 energy"
     }
+    # The actions that can be used only a LIMITED number of times: "exhaust N"
+    # (user request: "the keyword 'exhaust [number]' means that after it is used
+    # [number] amount of times, this card cannot be redrawn or used again"). The
+    # number is the USES the card has; an ActionItem starts holding it as the
+    # Modifier.EXHAUST stacks (see items.ActionItem), each use spends one (see
+    # Game._spend_exhaust_use) and the card that spends its last is destroyed by
+    # that use — so an exhausted card can never be drawn or used again.
+    EXHAUST: ClassVar[dict[int, int]] = {JUG_OF_INFINITE_LIQUIDS: 2}
+    # The cards that are REUSABLE out of the box: their use does not throw them
+    # away, so they start holding the Modifier.REUSABLE (see items.ActionItem)
+    # and the ordinary fate rule keeps them where they are (see
+    # Keyword.survives). User request: "'Multicard' ... (1 target, costs 1
+    # energy. reusable)".
+    REUSABLE: ClassVar[tuple[int, ...]] = (MULTICARD,)
     # The actions whose text states their own MAGNITUDE, as a template for
     # Action.description: the number comes from the item (a merged Lantern
     # describes itself as drawing four), never from this table.
@@ -3129,6 +3384,34 @@ class Action:
                      "({energy} energy)."),
         FLOOR_PLANS: ("Draws {amount} block{s} out of the deck "
                       "({energy} energy)."),
+        JUG_OF_INFINITE_LIQUIDS: (
+            "Discards every item on the board, including blocks, then draws "
+            "{amount} item{s} for each one ({energy} energy)."),
+        # Lightning in a Bottle states its own number twice over — the energy it
+        # gives and the cards it draws are the same figure (see
+        # MAGNITUDES.LIGHTNING_ENERGY).
+        LIGHTNING_IN_A_BOTTLE: ("Breaks or digs the selected structure, then "
+                                "gains {amount} energy and draws {amount} "
+                                "card{s} ({energy} energy)."),
+        # The six +buff cards: two payoffs and four verbs, each poured onto the
+        # chosen item and kept there (see Action.BUFFS). Their magnitude is the
+        # stacks they pour, so a golem-folded one grafts two.
+        PLUS_CHIPS: ("Gives the chosen item +" f"{MAGNITUDES.BUFF_CHIPS:g} chips "
+                    "at the start of every run, per stack ({amount} stack{s}, "
+                    "{energy} energy)."),
+        PLUS_MULT: ("Gives the chosen item +" f"{MAGNITUDES.BUFF_MULT:g} mult "
+                    "at the start of every run, per stack ({amount} stack{s}, "
+                    "{energy} energy)."),
+        PLUS_BREAK: ("Teaches the chosen item BREAK: it can be used on a "
+                     "structure to break it open ({amount} verb{s}, "
+                     "{energy} energy)."),
+        PLUS_FIX: ("Teaches the chosen item FIX: it can be used on a structure "
+                   "to mend it ({amount} verb{s}, {energy} energy)."),
+        PLUS_DIG: ("Teaches the chosen item DIG: it can be used on a structure "
+                   "to dig it up ({amount} verb{s}, {energy} energy)."),
+        PLUS_REVEAL: ("Teaches the chosen item REVEAL: it can be used on a "
+                      "structure to show what is inside ({amount} verb{s}, "
+                      "{energy} energy)."),
         # The Toad juice states no MAGNITUDE, but its line is a template for the
         # same reason the others are: the energy figure comes from
         # Action.ENERGY, so the number is typed once (and a v2 Toad juice still
@@ -3150,17 +3433,72 @@ class Action:
         MAGNITUDES.ACTIONS): the Lantern reads the number IT will draw, so a
         Lantern a golem doubled says four rather than the catalogue's two. An
         action with no magnitude, or none given, describes its catalogue entry.
+
+        Whichever table the line comes from — a v2's own wording, a MAGNITUDE_TEXT
+        template or a plain catalogue entry — it is written ONCE and filled from
+        the action's own numbers, so a template can live in any of them (the
+        Stormcloud's v2 states the energy it costs without typing it twice).
         """
-        template = cls.MAGNITUDE_TEXT.get(action)
-        if template is not None:
+        text = cls.MAGNITUDE_TEXT.get(action)
+        if version >= 2:
+            text = cls.V2_DESCRIPTIONS.get(action, text)
+        if text is not None:
             if not amount:
                 amount = cls.MAGNITUDE.get(action, 0)
-            return template.format(amount=f"{amount:g}",
-                                   s="" if amount == 1 else "s",
-                                   energy=cls.energy(action))
+            return text.format(amount=f"{amount:g}",
+                               s="" if amount == 1 else "s",
+                               energy=cls.energy(action))
         if version >= 2:
             return cls.V2_DESCRIPTIONS.get(action, "Unknown action.")
         return cls.DESCRIPTIONS.get(action, "Unknown action.")
+
+    @classmethod
+    def upgraded_amount(cls, action, amount):
+        """The magnitude this action's v2 would hold.
+
+        An upgrade DOUBLES the number an action carries (a Lantern drawing two
+        draws four — see Game._upgrade_action), UNLESS the card has its own v2
+        wording (V2_DESCRIPTIONS), which is a different rule rather than a bigger
+        number: the Stormcloud's v2 destroys nothing at all, so doubling what it
+        destroys would be a lie. One answer, read by the upgrade and by the info
+        box's Upgrade row alike (see upgrade_text).
+        """
+        amount = amount or 0
+        if not amount or action in cls.V2_DESCRIPTIONS:
+            return amount
+        return amount * 2
+
+    @classmethod
+    def upgrade_text(cls, action, amount=0):
+        """What this action's v2 does, or None when it has no v2 to buy.
+
+        User request: "if an action has a v2 upgrade, say what that upgraded
+        version does in its info pop-up." The answer is the v2 description, so
+        there is one place it is written (see V2_DESCRIPTIONS / MAGNITUDE_TEXT)
+        and the info box reads it here rather than restating it.
+
+        ``amount`` is the action's own magnitude, quoted at what the upgrade
+        would LEAVE it (see upgraded_amount): a Lantern holding two would draw
+        four, while a Stormcloud's v2 states a rule instead of a number. An
+        action with no v2 at all (see can_upgrade) answers None.
+        """
+        if not cls.can_upgrade(action):
+            return None
+        return cls.description(action, 2, cls.upgraded_amount(action, amount))
+
+    @classmethod
+    def states_magnitude(cls, action, version=1):
+        """True when the action's own line for this version PRINTS its number.
+
+        Every action that carries a magnitude prints it in its own text, so the
+        info box's Magnitude row repeats what the card already says. The one
+        exception is a v2 whose wording replaces the number with a rule of its own
+        (the Stormcloud that destroys nothing): there is no number to read out, so
+        the row goes with it.
+        """
+        if version < 2 or action not in cls.V2_DESCRIPTIONS:
+            return True
+        return "{amount}" in cls.V2_DESCRIPTIONS[action]
 
     @classmethod
     def comment(cls, action):
@@ -3205,6 +3543,16 @@ class Action:
         return action in cls.USED_TARGET
 
     @classmethod
+    def grants_a_buff(cls, action):
+        """True when the action POURS a buff onto one of the player's items.
+
+        The six +buff cards (see BUFFS) take any of the player's items, an
+        ACTION included — teaching a card a verb is half of what they are for —
+        so Game.is_action_target asks this before it refuses an action.
+        """
+        return action in cls.BUFF_TARGET
+
+    @classmethod
     def targets_anything(cls, action):
         """True when the action takes ANY item as its target (see ANY_TARGET).
 
@@ -3223,6 +3571,21 @@ class Action:
         without knowing which actions the table covers.
         """
         return cls.OPENS.get(action, ())
+
+    @classmethod
+    def carried_verbs(cls, item):
+        """The verbs an action ITEM opens a structure with, in Verb.ORDER.
+
+        The catalogue's own (see OPENS) plus the ones it has LEARNED from the
+        cards it ate (see Modifier.GAINED_VERB and Game._action_multicard), which
+        is what turns the Multicard into a tool: it starts with none and grows
+        the verbs of the tools it cycles. Verb is declared after this class, so
+        it is looked up when the question is asked rather than when the class is
+        written.
+        """
+        verbs = set(cls.opens_with(getattr(item, "value", None)))
+        verbs.update(Modifier.verbs(item))
+        return [verb for verb in Verb.ORDER if verb in verbs]
 
     @classmethod
     def energy(cls, action):
@@ -3250,7 +3613,7 @@ class Action:
         return True
 
     @classmethod
-    def states_fate(cls, action):
+    def states_fate(cls, action, energy=None):
         """True when the action's tile prints "consume" (see Keyword.of).
 
         User request: "the ONLY cards that should have this keyword are cards
@@ -3259,8 +3622,13 @@ class Action:
         — and an action that charges energy says nothing about its fate: its
         energy already says what a use costs. The fate itself is the Reusable
         rule, which every used action obeys (see consumes).
+
+        ``energy`` overrides the catalogue's price with what a USE really costs
+        this item, which is how a card DeepSeek made FREE reads "consume" (see
+        item_energy_cost).
         """
-        return cls.energy(action) == 0
+        cost = cls.energy(action) if energy is None else energy
+        return cost == 0
 
     @classmethod
     def can_upgrade(cls, action):
@@ -3271,7 +3639,10 @@ class Action:
         DOUBLES the action's own MAGNITUDE (a Horseshoe drawing six instead of
         three — see Game._upgrade_action), so an action with neither has nothing
         to sell the player: it is played at the only version it has, and the card
-        never wears a version tag nor offers the upgrade.
+        never wears a version tag nor offers the upgrade. This is the question
+        about the CARD TYPE; whether a particular tile may be upgraded right now
+        (owned, and not yet at v2) is Game.can_buy_action_upgrade, which the
+        UPGRADE tile and the purchase both ask.
         """
         return action in cls.V2_DESCRIPTIONS or bool(cls.MAGNITUDE.get(action))
 
@@ -3299,6 +3670,15 @@ Action.MAGNITUDE = {
     Action.RECYCLING: MAGNITUDES.RECYCLING_DRAWS,
     Action.STORMCLOUD: MAGNITUDES.STORMCLOUD_DESTROYS,
     Action.FLOOR_PLANS: MAGNITUDES.FLOOR_PLANS_BLOCKS,
+    Action.JUG_OF_INFINITE_LIQUIDS: MAGNITUDES.JUG_DRAWS_PER_DISCARD,
+    Action.LIGHTNING_IN_A_BOTTLE: MAGNITUDES.LIGHTNING_ENERGY,
+    # The six +buff cards: the STACKS one use pours (see Action.BUFFS).
+    Action.PLUS_CHIPS: MAGNITUDES.BUFF_STACKS,
+    Action.PLUS_MULT: MAGNITUDES.BUFF_STACKS,
+    Action.PLUS_BREAK: MAGNITUDES.BUFF_STACKS,
+    Action.PLUS_FIX: MAGNITUDES.BUFF_STACKS,
+    Action.PLUS_DIG: MAGNITUDES.BUFF_STACKS,
+    Action.PLUS_REVEAL: MAGNITUDES.BUFF_STACKS,
 }
 Action.DESCRIPTIONS[Action.LANTERN] = Action.description(Action.LANTERN)
 Action.DESCRIPTIONS[Action.EYEBALL] = Action.description(Action.EYEBALL)
@@ -3313,6 +3693,31 @@ Action.DESCRIPTIONS[Action.STORMCLOUD] = Action.description(Action.STORMCLOUD)
 Action.DESCRIPTIONS[Action.FLOOR_PLANS] = Action.description(Action.FLOOR_PLANS)
 Action.DESCRIPTIONS[Action.TOAD_JUICE] = Action.description(Action.TOAD_JUICE)
 Action.DESCRIPTIONS[Action.LACQUER] = Action.description(Action.LACQUER)
+Action.DESCRIPTIONS[Action.JUG_OF_INFINITE_LIQUIDS] = Action.description(
+    Action.JUG_OF_INFINITE_LIQUIDS)
+Action.DESCRIPTIONS[Action.LIGHTNING_IN_A_BOTTLE] = Action.description(
+    Action.LIGHTNING_IN_A_BOTTLE)
+for _buff_value in (Action.PLUS_CHIPS, Action.PLUS_MULT,
+                    Action.PLUS_BREAK, Action.PLUS_FIX,
+                    Action.PLUS_DIG, Action.PLUS_REVEAL):
+    Action.DESCRIPTIONS[_buff_value] = Action.description(_buff_value)
+# The Multicard names three figures of its own, so its line is built from them
+# (and from the energy it charges) instead of typing any of them twice. It is
+# also written to FIT the codex box (see ui.COLLECTION_DESC_LINES), which is why
+# the four verbs share one slash-separated word.
+Action.DESCRIPTIONS[Action.MULTICARD] = (
+    f"Puts a card back in the deck, draws {MAGNITUDES.MULTICARD_DRAWS}, gains "
+    f"{MAGNITUDES.MULTICARD_ENERGY} energy. Steals each break/fix/dig/reveal "
+    f"it had, 1 in {MAGNITUDES.MULTICARD_VERB_CHANCE:g} "
+    f"({Action.energy(Action.MULTICARD)} energy).")
+# DeepSeek names the discount it pours, so its line is built from it too. It
+# carries no MAGNITUDE (a discount of one is not a number an upgrade doubles), so
+# it is a one-version card and its line is the only place the figure is read. A
+# free action says nothing about its energy (see Action.states_fate), which is
+# why the line stops at the effect.
+Action.DESCRIPTIONS[Action.DEEPSEEK] = (
+    f"Makes the selected action or tool cost "
+    f"{MAGNITUDES.DEEPSEEK_DISCOUNT} less energy a use, for good.")
 # Tesseract's line states its own number too, so it is built from MAGNITUDES
 # instead of typing the same figure in two places.
 Card.DESCRIPTIONS[Card.TESSERACT] = (
@@ -3340,11 +3745,11 @@ class Pack:
     pack might, mixed.
 
     Two rules cut across the types:
-    * an ACTION found in an action pack is USED rather than shelved: the pack
-      hands it over to be fired at once, so it never takes an action-area slot
-      (a targeted action is armed for its target instead — see
-      main.Game._keep_pack_action). An action found in a RANDOM pack is not a
-      pack action: it goes into the action area like any other;
+    * an ACTION kept from any pack — an Action Pack's included — joins the ACTION
+      AREA like one bought anywhere else: it is a card in hand to be used when the
+      player wants it, and it takes an action slot (user request: "make action
+      packs not need their actions to be used on the spot"). A full action area
+      refuses the pick and the option is kept;
     * a RESOURCE pack offers resource points rather than items, each worth
       RESOURCE_PACK_FACTOR times what a trigger of that scorer banks, rolled at
       that scorer's own magnitude — so a Picky option at its default magnitude
@@ -3384,8 +3789,7 @@ class Pack:
         PART: "A choice of parts: effects and scorers mixed.",
         BLOCK: "A choice of ready-made blocks.",
         CARD: "A choice of cards.",
-        ACTION: "A choice of actions, used as soon as one is kept (they never "
-                "take an action slot).",
+        ACTION: "A choice of actions: keep one and it joins the action area.",
         RESOURCE: f"A choice of resource points: each option is worth "
                   f"{RESOURCE_PACK_FACTOR:g}x what a trigger of that scorer "
                   f"banks.",
@@ -3969,6 +4373,29 @@ class Verb:
     def done(cls, verb):
         return cls.DONE.get(verb, "opened")
 
+    @classmethod
+    def of(cls, item):
+        """The verbs an ITEM carries, in the order it tries them.
+
+        A tool's own list first (see items.ToolItem.verbs): the catalogue's, less
+        any a Multicard has since EATEN. A structure answers with the verbs it can
+        be opened by (see Structure.verbs). Whatever the kind, the verbs BUFFS
+        have taught the item are appended (see Modifier.verbs and
+        Game._action_buff) — which is how a block, an action or a whole card can
+        be aimed at a structure and open it, exactly as a tool does.
+        """
+        kind = getattr(item, "kind", None)
+        if kind == "tool":
+            verbs = list(getattr(item, "verbs", None) or ())
+        elif kind == "structure":
+            verbs = list(Structure.verbs(item.value))
+        else:
+            verbs = []
+        for verb in Modifier.verbs(item):
+            if verb not in verbs:
+                verbs.append(verb)
+        return verbs
+
 
 # The actions that open a structure, bound here because the verbs they bring are
 # the Verb table's (declared just above: the Action class is written before it).
@@ -3978,6 +4405,10 @@ class Verb:
 Action.OPENS = {
     Action.DYNAMITE: (Verb.DIG, Verb.REVEAL),
     Action.STORMCLOUD: (Verb.BREAK, Verb.FIX, Verb.DIG, Verb.REVEAL),
+    # User request: "break, dig" — the storm in a bottle opens the two doors a
+    # blast opens, in the order its own line names them (see
+    # Game._action_lightning_in_a_bottle).
+    Action.LIGHTNING_IN_A_BOTTLE: (Verb.BREAK, Verb.DIG),
 }
 
 
@@ -4016,12 +4447,43 @@ class Modifier:
     # anything that can carry a modifier can be made reusable (see
     # Game._discard_used_card).
     REUSABLE = 9
+    # How many uses an EXHAUSTING card has LEFT (see Action.EXHAUST and
+    # Keyword.exhaust_left). A card that spends its last use is destroyed by that
+    # use, so 0 never lingers on a card in play; the count rides through a save
+    # with the rest of the modifiers.
+    EXHAUST = 10
+    # The verbs a card has LEARNED from another one (see Action.MULTICARD): one
+    # kind per verb rather than a list on the item, because a learned verb IS
+    # state riding on the item, so it prints as its keyword (see Keyword.of), it
+    # saves with every other modifier (see Modifier.ORDER) and a card can only
+    # ever learn a verb once. The verb each kind stands for is VERB_MODIFIERS.
+    VERB_DIG = 11
+    VERB_REVEAL = 12
+    VERB_FIX = 13
+    VERB_BREAK = 14
+    # How much CHEAPER a use the item has become (see Game._action_deepseek and
+    # components.item_energy_cost): one stack is one energy off a use, and the
+    # cost never falls below 0. It is a modifier like any other, so a discounted
+    # card saves with the rest of its state and two DeepSeek hits stack.
+    DISCOUNT = 15
+    # The two START-OF-RUN payoffs a BUFF card grafts onto an item (user request:
+    # "'+mult': gives target block or card 'run start -> +4 mult'. '+chips':
+    # gives target block or card 'run start -> +30 chips'"): one stack is one
+    # +30 chips / +4 mult at the start of every run, for any item the player owns
+    # (see Game._apply_item_buffs). A verb buff is not a new kind at all — it is
+    # one of the VERB_* modifiers above, which is why "+Break" and a Multicard's
+    # stolen break are the same state.
+    BUFF_CHIPS = 16
+    BUFF_MULT = 17
 
     NAMES: ClassVar[dict[int, str]] = {
         GOLDEN: "golden", DIAMOND: "diamond", FORGOTTEN: "forgotten",
         TEMPORARY: "temporary", TOKEN: "token",
         RETRIGGERABLE: "retriggerable", V2: "v2", FLIPPED: "flipped",
-        DISABLED: "disabled", REUSABLE: "reusable",
+        DISABLED: "disabled", REUSABLE: "reusable", EXHAUST: "exhaust",
+        VERB_DIG: "dig", VERB_REVEAL: "reveal", VERB_FIX: "fix",
+        VERB_BREAK: "break", DISCOUNT: "discount",
+        BUFF_CHIPS: "chips buff", BUFF_MULT: "mult buff",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         FORGOTTEN: "Cannot be drawn. It loses 1 stack every run, and can be "
@@ -4034,6 +4496,19 @@ class Modifier:
         DISABLED: "Silenced for the run: its score effect does nothing.",
         REUSABLE: "Using it does not discard it: it stays in your hand, ready "
                   "to be used again.",
+        EXHAUST: ("It has this many uses left. A card that spends its last use "
+                  "is gone for good: it cannot be drawn or used again."),
+        VERB_DIG: "This card can DIG: use it on a pit and something comes out.",
+        VERB_REVEAL: ("This card can REVEAL: use it on a buried structure and "
+                      "it shows itself."),
+        VERB_FIX: "This card can FIX: use it on a broken structure to mend it.",
+        VERB_BREAK: "This card can BREAK: use it on a structure to smash it open.",
+        DISCOUNT: ("Using it costs this many less energy, and never less than "
+                   "none."),
+        BUFF_CHIPS: (f"Gives +{MAGNITUDES.BUFF_CHIPS:g} chips at the start of "
+                     f"every run, for each stack."),
+        BUFF_MULT: (f"Gives +{MAGNITUDES.BUFF_MULT:g} mult at the start of every "
+                    f"run, for each stack."),
     }
     # The colour a mark on the tile wears (see ui._draw_modifier_marks). A
     # modifier that already has its own face in the UI (v2's gold frame, a
@@ -4049,8 +4524,23 @@ class Modifier:
         FLIPPED: None,
         DISABLED: (120, 120, 120),
         # Reusable has no mark of its own: its whole point is that the item
-        # stays, so a badge would only decorate a tile that never moves.
+        # stays, so a badge would only decorate a tile that never moves. Exhaust
+        # has none either: the keyword line prints the uses left.
         REUSABLE: None,
+        EXHAUST: None,
+        # A learned verb has no mark: the keyword line already prints the word
+        # itself, and four more dots on a tile would only crowd it.
+        VERB_DIG: None,
+        VERB_REVEAL: None,
+        VERB_FIX: None,
+        VERB_BREAK: None,
+        # The discount has no mark either: the info box's energy badge prints the
+        # price it left behind, which is the number that changed.
+        DISCOUNT: None,
+        # The two start payoffs wear a mark, because nothing else on a block's
+        # tile would say it pays at the start of a run.
+        BUFF_CHIPS: (208, 190, 96),
+        BUFF_MULT: (120, 150, 214),
     }
     # A modifier whose stacks are a COUNTDOWN: one is spent at the end of every
     # run (see Game._age_modifiers).
@@ -4059,7 +4549,15 @@ class Modifier:
     PERMANENT: ClassVar[int] = -1
     ORDER: ClassVar[list[int]] = [GOLDEN, DIAMOND, FORGOTTEN, TEMPORARY,
                                   TOKEN, RETRIGGERABLE, V2, FLIPPED, DISABLED,
-                                  REUSABLE]
+                                  REUSABLE, EXHAUST,
+                                  VERB_DIG, VERB_REVEAL, VERB_FIX, VERB_BREAK,
+                                  DISCOUNT, BUFF_CHIPS, BUFF_MULT]
+    # The modifier a VERB is, so a card's learned verbs can be read as verbs and
+    # written as modifiers without a second mapping (see verbs / Verb.of).
+    VERB_MODIFIERS: ClassVar[dict[int, int]] = {
+        Verb.DIG: VERB_DIG, Verb.REVEAL: VERB_REVEAL,
+        Verb.FIX: VERB_FIX, Verb.BREAK: VERB_BREAK,
+    }
 
     @classmethod
     def name(cls, modifier):
@@ -4112,6 +4610,17 @@ class Modifier:
         """Every modifier on the item, as (modifier, stacks) in table order."""
         return [(modifier, cls.stacks(item, modifier)) for modifier in cls.ORDER
                 if cls.stacks(item, modifier)]
+
+    @classmethod
+    def verbs(cls, item):
+        """The verbs an item has LEARNED, in Verb.ORDER (see VERB_MODIFIERS).
+
+        The other half of Verb.of: that one asks what an item's own table CARRIES,
+        this one what the item has picked up along the way (see
+        Action.MULTICARD). A card with no learned verbs answers [].
+        """
+        return [verb for verb in Verb.ORDER
+                if cls.stacks(item, cls.VERB_MODIFIERS[verb])]
 
     @classmethod
     def line(cls, item):
@@ -4390,14 +4899,22 @@ class Ability:
         if kind == "tool":
             # A tool OPENS a structure -- unless its table says it pours a
             # modifier onto a card instead (a vodka), or that it has no verbs at
-            # all (a lump of dirt, which cannot be used).
+            # all (a lump of dirt, which cannot be used). The verbs are the
+            # ITEM's own, so a card that ate the last one off a brick leaves it
+            # as unusable as the dirt it now reads like (see Verb.of).
             if Tool.modifies(item.value):
                 return cls.MODIFY
-            return cls.OPEN if Tool.opens_structures(item.value) else None
+            return cls.OPEN if Verb.of(item) else None
         if kind == "action":
             return cls.APPLY
         if kind == "pack":
             return cls.OPEN_PACK
+        if Verb.of(item):
+            # A BLOCK (or any other kind) that a BUFF taught a verb opens a
+            # structure exactly as a tool does (user request: a buffed block
+            # "becomes aimable at structures and opens them" — see
+            # Game._action_buff). It is used with S like any other ability.
+            return cls.OPEN
         if Effect.MIME in (getattr(item, "effects", None) or ()):
             # A Mime block is used with nothing selected: S draws a tool out of
             # the deck for one energy (see Game._use_mime).
@@ -4742,13 +5259,14 @@ class Tool:
     and an OPENING spends the tool's own ENERGY, which is 1 for the four and
     whatever the table says for the rest.
 
-    A tool is an ITEM, though, and USING one CONSUMES it — whatever energy it
-    charged (user request: "items that are not reusable should be discarded after
-    use. this is what the 'reusable' keyword does: items with this keyword are
-    not discarded after use"). So a tool buys one opening, and the only thing
-    that keeps one is the Reusable modifier — what the Lacquer action pours, and
-    what a tool's own tile then says. Their whole text is the vocabulary in
-    Keyword, so an item's keywords ARE its rules:
+    A tool is an ITEM, though, and USING one DISCARDS it — whatever energy it
+    charged (user request: "when tools are used, they should be DISCARDED, not
+    destroyed. discarded means they go back into the deck and can be used again
+    from there"). So a tool buys one opening and then returns to the deck, where
+    the next hand can deal it again; the only thing that keeps one IN HAND is the
+    Reusable modifier — what the Lacquer action pours, and what a tool's own tile
+    then says. Their whole text is the vocabulary in Keyword, so an item's
+    keywords ARE its rules:
 
         Brick     -- break, dig, consume (0 energy)
         Shovel    -- dig (1 energy)
@@ -4781,6 +5299,8 @@ class Tool:
     PICKAXE = 14
     SPARK = 15
     VODKA = 16
+    # User request: "add a tool, 'sheer luck' (epic). break or fix for 0 energy".
+    SHEER_LUCK = 17
 
     NAMES: ClassVar[dict[int, str]] = {
         SHOVEL: "Shovel", FLASHLIGHT: "Flashlight",
@@ -4790,7 +5310,7 @@ class Tool:
         GILDING_CLOTH: "Gilding Cloth", WRECKING_BAR: "Wrecking Bar",
         MULTI_TOOL: "Multi-Tool",
         DIRT: "Dirt", DRILL: "Excavator", PICKAXE: "Pickaxe", SPARK: "Spark",
-        VODKA: "Vodka",
+        VODKA: "Vodka", SHEER_LUCK: "Sheer Luck",
     }
     # The verbs each tool applies, in the order it tries them. The four starters
     # carry one each; a brick carries two and uses whichever its structure
@@ -4813,6 +5333,9 @@ class Tool:
         PICKAXE: (Verb.DIG,),
         SPARK: (Verb.REVEAL,),
         VODKA: (),
+        # Sheer luck answers the two verbs the free tools leave out, and charges
+        # nothing for either (user request: "break or fix for 0 energy").
+        SHEER_LUCK: (Verb.BREAK, Verb.FIX),
     }
     # What one use spends of the run's energy (see MAX_ENERGY). The four starters
     # cost 1; a brick is free, which is what makes a 0-energy opening possible.
@@ -4826,6 +5349,9 @@ class Tool:
         GLOWSTICK: 0, PRY_BAR: 2, CHISEL: 1, GILDING_CLOTH: 2,
         WRECKING_BAR: 1, MULTI_TOOL: 1,
         DIRT: 0, DRILL: 0, PICKAXE: 1, SPARK: 0, VODKA: 1,
+        # A free opening of a break or a fix door: what it costs is the luck of
+        # finding an Epic one, which is its price and not its energy.
+        SHEER_LUCK: 0,
     }
     # Every tool is DESTROYED by using it: the rule behind the "consume" word
     # (and the word itself is printed only by the free ones — see states_fate).
@@ -4892,10 +5418,10 @@ class Tool:
         FLASHLIGHT: "Reveals: use it on a structure to show what it holds.",
         SCREWDRIVER: "Fixes: use it on a structure to put it in order.",
         HAMMER: "Breaks: use it on a structure to smash it open.",
-        BRICK: "Breaks or digs a structure for no energy, then it is used up.",
-        MATCH: "Reveals a structure and draws an item. It costs 1 energy, then it is used up.",
-        GLOWSTICK: "Reveals a structure for no energy, then it is used up.",
-        PRY_BAR: "Digs or breaks a structure. It costs 2 energy, then it is used up.",
+        BRICK: "Breaks or digs a structure for no energy, then it goes back in the deck.",
+        MATCH: "Reveals a structure and draws an item. It costs 1 energy, then it goes back in the deck.",
+        GLOWSTICK: "Reveals a structure for no energy, then it goes back in the deck.",
+        PRY_BAR: "Digs or breaks a structure. It costs 2 energy, then it goes back in the deck.",
         CHISEL: "Fixes a structure and grows its reward: a bigger pack, or an extra copy.",
         GILDING_CLOTH: "Fixes or reveals a structure; the reward arrives a quality tier higher.",
         WRECKING_BAR: "Breaks a structure and every structure next to it.",
@@ -4903,8 +5429,9 @@ class Tool:
         DIRT: "Does nothing at all: a lump of dirt taking up room in your deck.",
         DRILL: "Opens any structure for no energy, but packs a lump of Dirt into your deck.",
         PICKAXE: "Digs a structure open and strikes a Spark into your deck.",
-        SPARK: "Reveals a structure for no energy and burns out. It is Temporary: gone after this run.",
-        VODKA: "Pours 3 stacks of forgotten into a card. It costs 1 energy, then the bottle is used up.",
+        SPARK: "Reveals a structure for no energy, then it goes back in the deck. It is Temporary: gone after this run.",
+        VODKA: "Pours 3 stacks of forgotten into a card. It costs 1 energy, then the bottle goes back in the deck.",
+        SHEER_LUCK: "Breaks or fixes a structure for no energy, then it goes back in the deck.",
     }
     COMMENTS: ClassVar[dict[int, str]] = {
         SHOVEL: "Down we go.",
@@ -4924,6 +5451,7 @@ class Tool:
         PICKAXE: "Strike while the vein is open.",
         SPARK: "One bright moment.",
         VODKA: "You will not remember this.",
+        SHEER_LUCK: "What are the odds?",
     }
     COLORS: ClassVar[dict[int, tuple]] = {
         SHOVEL: (120, 95, 60),
@@ -4943,6 +5471,7 @@ class Tool:
         PICKAXE: (120, 130, 145),
         SPARK: (230, 210, 90),
         VODKA: (150, 190, 210),
+        SHEER_LUCK: (200, 130, 200),   # a lucky charm's violet
     }
     GLYPHS: ClassVar[dict[int, str]] = {
         SHOVEL: "d", FLASHLIGHT: "r", SCREWDRIVER: "f", HAMMER: "b",
@@ -4950,6 +5479,7 @@ class Tool:
         GLOWSTICK: "g", PRY_BAR: "p", CHISEL: "c", GILDING_CLOTH: "l",
         WRECKING_BAR: "w", MULTI_TOOL: "t",
         DIRT: ".", DRILL: "E", PICKAXE: "i", SPARK: "*", VODKA: "v",
+        SHEER_LUCK: "?",
     }
     # What a tool is worth if it is sold, and what a TOOL pack prices its options
     # at (see components.pack_base_price). A spent tool is cheap because it is
@@ -4963,24 +5493,27 @@ class Tool:
         # Dirt is junk and worth nothing; a spark is a free opening, so it is
         # cheap; the two permanent tools cost what their breadth is worth.
         DIRT: 0, DRILL: 36, PICKAXE: 28, SPARK: 8, VODKA: 26,
+        # EPIC (see Rarity.BANDS: $45-$47): two verbs for no energy is a find.
+        SHEER_LUCK: 46,
     }
     # The tools the player STARTS with. The rest are not starting kit: they come
     # out of TOOL packs.
     STARTERS: ClassVar[tuple] = (SHOVEL, FLASHLIGHT, SCREWDRIVER, HAMMER)
     # The catalogue, in reading order: the four starters (one verb each), then
-    # the tools that are used up by using them, then the two the golem can fold
+    # the tools that are spent by using them, then the two the golem can fold
     # (the amount tools).
     ORDER: ClassVar[list[int]] = [
         SHOVEL, FLASHLIGHT, SCREWDRIVER, HAMMER,
         BRICK, MATCH, GLOWSTICK, WRECKING_BAR,
         CHISEL, GILDING_CLOTH, PRY_BAR, MULTI_TOOL,
-        DRILL, PICKAXE, SPARK, VODKA, DIRT,
+        DRILL, PICKAXE, SPARK, VODKA, SHEER_LUCK, DIRT,
     ]
     # What a TOOL pack deals (see components.tool_pack_options): everything but
     # the four starters, so every tool in the game is obtainable from one.
     PACK_ORDER: ClassVar[tuple] = (BRICK, MATCH, GLOWSTICK, WRECKING_BAR,
                                    CHISEL, GILDING_CLOTH, PRY_BAR,
-                                   MULTI_TOOL, DRILL, PICKAXE, SPARK, VODKA)
+                                   MULTI_TOOL, DRILL, PICKAXE, SPARK, VODKA,
+                                   SHEER_LUCK)
 
     @classmethod
     def name(cls, tool):
@@ -5009,14 +5542,16 @@ class Tool:
 
     @classmethod
     def consumes(cls, tool):
-        """True when using the tool destroys it — and it always does.
+        """True when using the tool spends it — and it always does.
 
-        User request: "items that are not reusable should be discarded after use.
-        this is what the 'reusable' keyword does: items with this keyword are not
-        discarded after use." So EVERY tool is spent by its opening, whatever
-        energy it charged; the Reusable modifier is the only thing that keeps one
-        (see Keyword.survives), which is what the Lacquer action is for. This is
-        the MECHANIC; whether a tile PRINTS the word is states_fate's question.
+        User request: "when tools are used, they should be DISCARDED, not
+        destroyed. discarded means they go back into the deck and can be used
+        again from there." So EVERY tool leaves the board when it is used,
+        whatever energy it charged, and returns to the deck (see
+        Game._use_up_tool / _to_deck); the Reusable modifier is the only thing
+        that keeps one in hand (see Keyword.survives), which is what the Lacquer
+        action is for. This is the MECHANIC; whether a tile PRINTS the word is
+        states_fate's question.
         """
         return True
 
@@ -5032,7 +5567,7 @@ class Tool:
     QUIET_FATE: ClassVar[tuple] = (DRILL,)
 
     @classmethod
-    def states_fate(cls, tool):
+    def states_fate(cls, tool, energy=None):
         """True when the tool's tile prints "consume" (see keywords).
 
         User request: "the ONLY cards that should have this keyword are cards
@@ -5045,13 +5580,18 @@ class Tool:
         one free tool that stays quiet about it (see QUIET_FATE), and a tool with
         nothing to open — a lump of Dirt — writes "unplayable" instead, because
         nothing a use does could consume it.
+
+        ``energy`` overrides the catalogue's price with what a USE really costs
+        this item, which is how a tool DeepSeek made FREE starts saying "consume"
+        (see item_energy_cost).
         """
         if not cls.verbs(tool) and cls.modifies(tool) is None:
             return False
-        return cls.energy(tool) == 0 and tool not in cls.QUIET_FATE
+        cost = cls.energy(tool) if energy is None else energy
+        return cost == 0 and tool not in cls.QUIET_FATE
 
     @classmethod
-    def keywords(cls, tool):
+    def keywords(cls, tool, verbs=None, energy=None):
         """The tool's text, as keywords (see Keyword).
 
         A free tool reads "consume" (see states_fate) — a use spends it and
@@ -5062,11 +5602,19 @@ class Tool:
         costs it. A tool that also draws adds "draw N" (the match). A tool with no
         verbs and nothing to modify -- a lump of DIRT -- reads "unplayable",
         because that is exactly what it does: nothing.
+
+        ``verbs`` overrides the verbs the catalogue gives the tool, which is how
+        an ITEM that had one taken off it reads (see items.ToolItem.verbs and
+        Game._action_multicard): it says only what it can still do, and a brick
+        with nothing left reads "unplayable" like the dirt it has become.
+        ``energy`` does the same for its PRICE, so a tool DeepSeek made free says
+        "consume" (see item_energy_cost).
         """
-        words = [Keyword.for_verb(verb) for verb in cls.verbs(tool)]
+        verbs = cls.verbs(tool) if verbs is None else tuple(verbs)
+        words = [Keyword.for_verb(verb) for verb in verbs]
         if not words and cls.modifies(tool) is None:
             return (Keyword.UNPLAYABLE,)
-        if cls.states_fate(tool):
+        if cls.states_fate(tool, energy):
             words.append(Keyword.CONSUME)
         if cls.draws(tool):
             words.append(Keyword.DRAW)
@@ -5230,6 +5778,22 @@ def tool_pack_options():
             + [("passive", value) for value in Passive.ORDER])
 
 
+# What each of the six "+BUFF" cards pours onto its target, as the MODIFIER kind
+# it becomes (see Game._action_buff). The two payoffs are modifiers of their own
+# (Modifier.BUFF_CHIPS / BUFF_MULT, paid by Game._apply_item_buffs); the four
+# verbs are the same VERB_* kinds a Multicard steals, which is why a buffed
+# block, card or tool really can open a door afterwards (see Verb.of). Bound
+# here because the Modifier class is declared after the Action tables.
+Action.BUFFS = {
+    Action.PLUS_CHIPS: Modifier.BUFF_CHIPS,
+    Action.PLUS_MULT: Modifier.BUFF_MULT,
+    Action.PLUS_BREAK: Modifier.VERB_BREAK,
+    Action.PLUS_FIX: Modifier.VERB_FIX,
+    Action.PLUS_DIG: Modifier.VERB_DIG,
+    Action.PLUS_REVEAL: Modifier.VERB_REVEAL,
+}
+
+
 class Keyword:
     """The single words an item's text is made of.
 
@@ -5238,7 +5802,7 @@ class Keyword:
     ARE what it does and the player only has to learn a handful of them:
 
         dig, reveal, fix, break  -- which verb opens a structure (see Verb)
-        consume                  -- the item is destroyed when it is used
+        consume                  -- it leaves your hand when it is used
         reusable                 -- using it does NOT discard it (see below)
         draw N                   -- using it draws N items
         unplayable               -- it cannot be used: it acts on its own
@@ -5256,20 +5820,23 @@ class Keyword:
       the tile says what that use costs. A card that charges energy writes no fate
       word at all (user request: "the ONLY cards that should have this keyword are
       cards that were originally actions, and tools that cost 0 energy"). The FATE
-      itself is not the word: every used card is discarded, whatever its word, and
-      the Reusable modifier is the one thing that keeps it;
+      itself is not the word: every used card leaves the hand, whatever its word —
+      a used ACTION is thrown away, a used TOOL goes back into the deck (user
+      request: "when tools are used, they should be DISCARDED, not destroyed.
+      discarded means they go back into the deck and can be used again from
+      there") — and the Reusable modifier is the one thing that keeps it;
     * an item carrying the REUSABLE modifier is NOT discarded by being used, and
       says "reusable" instead — that is the whole of what the word means (user
       request: "items that are not reusable should be discarded after use. this
       is what the 'reusable' keyword does: items with this keyword are not
       discarded after use").
 
-    The word and the rule are two facts, not one: Keyword.survives answers "is it
-    thrown away when used?" from the item's own state (the modifier), and
-    Keyword.of prints "reusable" for exactly the items that survive — so a tile
-    can never promise something the game does not do. "consume" is the LABEL a
-    free card wears for the same fact, so a card that keeps neither word is still
-    a one-shot (see Keyword.survives).
+    The word and the rule are two facts, not one: Keyword.survives answers "does
+    it stay in hand when used?" from the item's own state (the modifier), and
+    Keyword.of prints "reusable" for exactly the items that stay — so a tile can
+    never promise something the game does not do. "consume" is the LABEL a free
+    card wears for the same fact, so a card that keeps neither word still leaves
+    the hand (see Keyword.survives).
 
     Items never spell these rules out a second time: a tool's, a structure's, a
     passive item's, a whole card's and an action's keywords all come from here
@@ -5286,30 +5853,34 @@ class Keyword:
     UNPLAYABLE = 6
     TEMPORARY = 7
     REUSABLE = 8
+    EXHAUST = 9
 
     NAMES: ClassVar[dict[int, str]] = {
         DIG: "dig", REVEAL: "reveal", FIX: "fix", BREAK: "break",
         CONSUME: "consume", DRAW: "draw", UNPLAYABLE: "unplayable",
-        TEMPORARY: "temporary", REUSABLE: "reusable",
+        TEMPORARY: "temporary", REUSABLE: "reusable", EXHAUST: "exhaust",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         DIG: "Opens a structure by digging it up",
         REVEAL: "Opens a structure by showing what is inside it",
         FIX: "Opens a structure by putting it in order",
         BREAK: "Opens a structure by smashing it open",
-        CONSUME: "Destroyed when it is used",
+        CONSUME: ("Leaves your hand when it is used — a used tool goes back in "
+                  "the deck, a used action is thrown away"),
         DRAW: "Using it draws this many items",
         UNPLAYABLE: ("Cannot be used: it acts on its own, without being played "
                      "(a whole card, or a passive item)"),
         TEMPORARY: "Destroyed at the end of the run it was made for",
         REUSABLE: "Using it does not discard it: it stays in your hand",
+        EXHAUST: ("It can be used this many times, and then it is gone for "
+                  "good: it cannot be drawn or used again"),
     }
     # The keyword each Verb is written with.
     VERB_KEYWORDS: ClassVar[dict[int, int]] = {
         Verb.DIG: DIG, Verb.REVEAL: REVEAL, Verb.FIX: FIX, Verb.BREAK: BREAK,
     }
     ORDER: ClassVar[list[int]] = [DIG, REVEAL, FIX, BREAK, CONSUME, DRAW,
-                                  UNPLAYABLE, TEMPORARY, REUSABLE]
+                                  UNPLAYABLE, TEMPORARY, REUSABLE, EXHAUST]
 
     @classmethod
     def for_verb(cls, verb):
@@ -5329,13 +5900,13 @@ class Keyword:
         """The keywords as one line: "break, dig, consume" (or "" for none).
 
         ``counts`` fills in the number a counted keyword needs, so a match reads
-        "reveal, consume, draw 1".
+        "reveal, consume, draw 1" and a Jug "exhaust 2".
         """
         counts = counts or {}
         words = []
         for keyword in keywords:
             name = cls.name(keyword)
-            if keyword == cls.DRAW and counts.get(keyword):
+            if keyword in (cls.DRAW, cls.EXHAUST) and counts.get(keyword):
                 name = f"{name} {counts[keyword]:g}"
             if name:
                 words.append(name)
@@ -5347,15 +5918,19 @@ class Keyword:
 
         The one place the WORDS are built, so the chips the info box draws and
         the one line an item's tile prints can never drift apart: ``word`` is the
-        keyword's name, with the item's own number after a counted one ("draw 1").
+        keyword's name, with the item's own number after a counted one ("draw 1",
+        "exhaust 2" — the uses it has LEFT, see exhaust_left).
         """
         counts = {}
         if getattr(item, "kind", None) == "tool" and Tool.draws(item.value):
             counts[cls.DRAW] = Tool.draws(item.value)
+        left = cls.exhaust_left(item)
+        if left is not None:
+            counts[cls.EXHAUST] = left
         pairs = []
         for keyword in cls.of(item):
             name = cls.name(keyword)
-            if keyword == cls.DRAW and counts.get(keyword):
+            if keyword in (cls.DRAW, cls.EXHAUST) and counts.get(keyword):
                 name = f"{name} {counts[keyword]:g}"
             if name:
                 pairs.append((keyword, name))
@@ -5389,7 +5964,9 @@ class Keyword:
         """
         kind = getattr(item, "kind", None)
         if kind == "tool":
-            words = list(Tool.keywords(item.value))
+            words = list(Tool.keywords(item.value,
+                                       Verb.of(item),
+                                       item_energy_cost(item)))
         elif kind == "passive":
             words = list(Passive.keywords(item.value))
         elif kind == "structure":
@@ -5399,6 +5976,11 @@ class Keyword:
             # run (or when its trigger happens) simply by being owned, exactly
             # as a passive item does.
             words = [cls.UNPLAYABLE]
+        elif kind == "block" or (kind is None and hasattr(item, "shape")):
+            # A block is not played either — but a BUFF can teach it a verb, and
+            # then the tile says which door it opens (see Game._action_buff /
+            # Ability.of, which give it the use to match).
+            words = [cls.for_verb(verb) for verb in Modifier.verbs(item)]
         elif kind == "action":
             # A FREE action is the one that says "consume" (see
             # Action.states_fate): using it costs the run nothing and spends the
@@ -5406,7 +5988,13 @@ class Keyword:
             # that charges energy says nothing about its fate. Either way the card
             # IS destroyed by being used unless the Reusable modifier keeps it —
             # the word is a label, and Keyword.survives is the rule.
-            words = [cls.CONSUME] if Action.states_fate(item.value) else []
+            #
+            # The verbs come FIRST, exactly as they do on a tool, because they
+            # are what the card can now DO: a Multicard that ate a brick reads
+            # "break, dig, reusable" (see Modifier.verbs / Action.MULTICARD).
+            words = [cls.for_verb(verb) for verb in Modifier.verbs(item)]
+            if Action.states_fate(item.value, item_energy_cost(item)):
+                words.append(cls.CONSUME)
         else:
             words = []
         # A modifier can ALSO be a word on the tile: TEMPORARY is one (user
@@ -5418,6 +6006,13 @@ class Keyword:
             words.append(cls.TEMPORARY)
         if Modifier.has(item, Modifier.REUSABLE) and cls.REUSABLE not in words:
             words.append(cls.REUSABLE)
+        # ...and an EXHAUSTING card says how many uses it has left, wherever it
+        # is shown (see exhaust_left). It is a word only while the card HAS one:
+        # the use that spends the last one destroys the card (see survives), so
+        # "exhaust 0" is never printed.
+        left = cls.exhaust_left(item)
+        if left and cls.EXHAUST not in words:
+            words.append(cls.EXHAUST)
         # ...and the two are opposites: an item that is not thrown away when it
         # is used says "reusable", not "consume", whatever its table says.
         if cls.REUSABLE in words and cls.CONSUME in words:
@@ -5428,23 +6023,51 @@ class Keyword:
     def has(cls, item, keyword):
         """True when ``item`` carries ``keyword`` (see Keyword.of).
 
-        This asks what the item's TEXT says. The one rule a word decides — "is
-        it thrown away when it is used?" — is asked with Keyword.survives
+        This asks what the item's TEXT says. The one rule a word decides — "does
+        it stay in hand when it is used?" — is asked with Keyword.survives
         instead, which reads the item's own state rather than its words.
         """
         return keyword in cls.of(item)
 
     @classmethod
+    def exhaust_left(cls, item):
+        """The uses an EXHAUSTING card has left, or None when it cannot exhaust.
+
+        "Exhaust N" means the card can be used N times and is then gone for good
+        (user request: "after it is used [number] amount of times, this card
+        cannot be redrawn or used again"). The LIMIT is the card's own catalogue
+        row (see Action.EXHAUST) and what is left is the Modifier.EXHAUST stacks,
+        which every use spends (see Game._spend_exhaust_use). An item whose card
+        has no row answers None — the modifier alone never makes a card exhaust,
+        so nothing can carry a stray count and be treated as one.
+        """
+        if getattr(item, "kind", None) != "action":
+            return None
+        if getattr(item, "value", None) not in Action.EXHAUST:
+            return None
+        return max(0, Modifier.stacks(item, Modifier.EXHAUST))
+
+    @classmethod
     def survives(cls, item):
-        """True when USING ``item`` does not destroy it: the "reusable" keyword.
+        """True when USING ``item`` does not discard it.
 
         User request: "items that are not reusable should be discarded after use.
         this is what the 'reusable' keyword does: items with this keyword are
-        not discarded after use." So the answer is the MODIFIER and nothing else:
-        every used item — an action or a tool — is discarded after its use unless
-        it carries Modifier.REUSABLE. This is the question
-        Game._discard_used_card, _consume_action and _use_up_tool all ask.
+        not discarded after use." So the answer is the item's own state, not its
+        words: every used item — an action or a tool — leaves the hand unless it
+        carries Modifier.REUSABLE (an action is thrown away, a tool goes back into
+        the deck — see Game._use_up_tool).
+
+        An EXHAUSTING card is the second thing that keeps one: it stays in hand
+        while it has uses LEFT (see exhaust_left), and is thrown away by the use
+        that spends the last of them — whatever else it carries, so the Lacquer's
+        "reusable" cannot make an exhausted card live for ever. This is the
+        question Game._discard_used_card, _consume_action and _use_up_tool all
+        ask.
         """
+        left = cls.exhaust_left(item)
+        if left is not None:
+            return left > 0
         return Modifier.has(item, Modifier.REUSABLE)
 
 
@@ -7814,8 +8437,14 @@ class Trigger:
         if kind == "marble":
             return MarbleType.effect(item.value)
         if kind == "action":
+            # The pair states what THIS copy does, so it reads the version and
+            # the magnitude the item is holding: a v2 Death sells for 6x, and a
+            # golem-folded Lantern draws as many items as it really draws (see
+            # Action.description).
             return _sentence_case(
-                _without_version_clause(Action.description(item.value, 1, 0)))
+                _without_version_clause(Action.description(
+                    item.value, getattr(item, "version", 1),
+                    getattr(item, "amount", 0))))
         if kind == "tool":
             return _tool_effect(item)
         if kind == "passive":
@@ -7863,19 +8492,21 @@ def _sentence_case(text):
     return text
 
 
-def _without_version_clause(text):
-    """An action's text without its "(v2: ...)" tail — the v1 rule it always has.
+def _without_version_clause(text, keep_period=False):
+    """An action's text without its "(v2: ...)" tail — the rule it always has.
 
     The pair states what the item DOES, once, and the box's own Version row says
     which version the copy in hand is (see Game._describe_item_parts), so the
-    pair must not read as two rules at once.
+    pair must not read as two rules at once. ``keep_period`` leaves the sentence
+    its own full stop, which the info box's own line wants and the pair inside
+    "(use -> ...)" does not.
     """
     marker = text.find(" (v2:")
     if marker != -1:
         end = text.find(")", marker)
         if end != -1:
             text = text[:marker] + text[end + 1:]
-    return text.rstrip(". ")
+    return text.rstrip(" ") if keep_period else text.rstrip(". ")
 
 
 def _scorer_effect(scorer, amount=0):
@@ -7969,6 +8600,71 @@ def _structure_effect(value):
         if text not in handed:
             handed.append(text)
     return " or ".join(handed) or "nothing"
+
+
+_NEXT_ITEM_UID = 1
+
+
+def item_uid(item):
+    """A unique id for ONE COPY of an item, made the first time it is asked for.
+
+    Needed wherever a card has to remember another by IDENTITY rather than by
+    kind: the DeepSeek may only make the same card cheaper once, however many
+    times it is reused, while three DeepSeek cards may each do it once (user
+    request: "a single DeepSeek card can only be used once on the same target
+    card, but multiple copies of this card can be used on the same target
+    card"). Two DeepSeeks and two Jokers are equal by kind and different by copy,
+    which is exactly what an id is for. It rides through a save with the item (see
+    save_system._serialize_item / claim_item_uid), so a loaded game keeps the
+    links it had. A COPY of an item starts with no id of its own (see
+    items.owned_copy).
+    """
+    global _NEXT_ITEM_UID
+    uid = getattr(item, "uid", None)
+    if uid is None:
+        uid = _NEXT_ITEM_UID
+        _NEXT_ITEM_UID += 1
+        item.uid = uid
+    return uid
+
+
+def claim_item_uid(item, uid):
+    """Give a restored item back the id it was saved with.
+
+    The counter is moved past it, so no item made later in this session can ever
+    be handed a number another item in the save is already using.
+    """
+    global _NEXT_ITEM_UID
+    item.uid = int(uid)
+    if item.uid >= _NEXT_ITEM_UID:
+        _NEXT_ITEM_UID = item.uid + 1
+    return item.uid
+
+
+def item_energy_cost(item):
+    """What one USE of ``item`` costs from the run's energy, discounts included.
+
+    The one place a catalogue price (Action.ENERGY / Tool.ENERGY /
+    Ability.ENERGY) meets the DISCOUNT the item carries (see Modifier.DISCOUNT
+    and Game._action_deepseek), so the info box's energy badge, the "out of
+    energy" refusal and the spend that follows it can never disagree — user
+    request: "make target card cost 1 less energy". Nothing ever costs less than
+    nothing, so a discount deeper than the price makes a card FREE rather than
+    paying the player.
+
+    An item with no price at all (a whole card, a block that is not used with S,
+    a part) answers 0.
+    """
+    kind = getattr(item, "kind", None)
+    if kind == "action":
+        cost = Action.energy(getattr(item, "value", None))
+    elif kind == "tool":
+        cost = Tool.energy(getattr(item, "value", None))
+    elif kind == "block":
+        cost = Ability.energy(Ability.of(item))
+    else:
+        cost = 0
+    return max(0, cost - Modifier.stacks(item, Modifier.DISCOUNT))
 
 
 def _card_effect(item):

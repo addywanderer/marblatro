@@ -300,6 +300,9 @@ class RunsMixin:
         # ...and every UNPLAYABLE item the player owns pays its start-of-run
         # payoff at the same moment (user request: the passive Concrete).
         self._apply_passive_items()
+        # ...and the start-of-run BUFFS grafted onto any item the player owns
+        # (see Game._apply_item_buffs): "+chips" and "+mult" pay here too.
+        self._apply_item_buffs()
         self.run_time = 0.0
         # Fresh run: no black-hole pull time has accumulated yet (astronaut).
         self.black_hole_time = 0.0
@@ -863,6 +866,33 @@ class RunsMixin:
             marbles.insert(0, self.hole_marble)
         return marbles
 
+    def has_infinite_marbles(self):
+        """True when Satoru Gojo lifts the column's capacity.
+
+        User request: "add a card, 'Satoru Gojo' (legendary): you can have
+        infinite marbles. Double quantity of all marbles obtained." The card
+        reaches the one marble rule nothing else touched (see
+        marble_column_free): the column never fills while it is held, so a grant
+        is never withheld and no pick is ever refused for want of room. The strip
+        still SHOWS MARBLE_COLUMN_CAPACITY slots — it is the top bar's width, not
+        the tray's limit — and the marbles behind them slide up as the run spends
+        them.
+        """
+        return self._has_card(Card.SATORU_GOJO)
+
+    def marble_grant_count(self, copies):
+        """How many marbles a grant of ``copies`` really hands over.
+
+        Satoru Gojo: "Double quantity of all marbles obtained." The multiplier is
+        read here so EVERY door that hands marbles over doubles with it — a
+        marble pack's pick (see _receive_pack_item) and the Marble Bag's copies
+        (see _deal_marble_bag) — and no door can be left out of the rule.
+        """
+        copies = max(0, int(copies))
+        if not copies or not self._has_card(Card.SATORU_GOJO):
+            return copies
+        return copies * MAGNITUDES.GOJO_MARBLE_MULTIPLIER
+
     def marble_column_free(self):
         """How many more marbles the column can take (see MARBLE_COLUMN_CAPACITY).
 
@@ -871,7 +901,13 @@ class RunsMixin:
         over asks this first (see _receive_pack_item / _deal_marble_bag), and a
         marble pack's overlay warns how many a pick would lose (see
         ui.draw_pack_overlay).
+
+        Satoru Gojo answers MARBLE_COLUMN_UNLIMITED instead (user request: "you
+        can have infinite marbles"), which is a cap no grant can overrun — so the
+        withholding, the refusal and the warning all stop at once.
         """
+        if self.has_infinite_marbles():
+            return MARBLE_COLUMN_UNLIMITED
         return max(0, MARBLE_COLUMN_CAPACITY - len(self.column_marbles()))
 
     def marble_at(self, pos):
@@ -1224,7 +1260,11 @@ class RunsMixin:
         if not self._has_card(Card.MARBLE_BAG):
             return []
         kind = self._rarest_owned_marble()
-        copies = min(MAGNITUDES.MARBLE_BAG_COPIES, self.marble_column_free())
+        # Satoru Gojo doubles what any door hands over (see marble_grant_count),
+        # and lifts the column's capacity whole (see marble_column_free), so the
+        # bag's copies are the only thing left to withhold.
+        copies = min(self.marble_grant_count(MAGNITUDES.MARBLE_BAG_COPIES),
+                     self.marble_column_free())
         if copies <= 0:
             return []
         self.marbles_owned.extend([kind] * copies)

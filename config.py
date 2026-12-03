@@ -190,6 +190,28 @@ INFINITY_ANCHOR = 0.75
 INFINITY_ANCHOR_TANGENT = math.tan(INFINITY_ANCHOR * math.pi / 2)
 QUICK_SCALE = MAGNITUDES.QUICK_CHIPS_PER_SPEED  # chips a Quick scorer grants per px/s
 RECENT_SPEED_DECAY = 0.9
+# Rule 1 — EFFECT RESONANCE (user request: "make effects scale the scorers of the
+# block they are on based on their magnitude"). A block's scorer pays out in
+# proportion to the strength of the effects the block was built with:
+#
+#     factor = 1 + RESONANCE_SHARE * sum(rolled / average - 1)
+#
+# summed over the block's SCALABLE effects (the ones with a magnitude in
+# components.Effect.MAGNITUDE — a piston's launch, a black hole's pull, a
+# conveyor's belt, a rotate's spin, and so on). An effect rolled at its average is
+# worth exactly 1 (the term is 0), so a block built with plain-average parts pays
+# precisely what its scorer says; a strong roll pays more and a weak one less, and
+# carrying several strong effects adds their deviations up, which is what makes
+# "build one block out of several parts" a decision instead of decoration. On/off
+# effects (Fragile, Portal, Slippery, Zipper, Growing, Shrinking, Splitter,
+# Gravity) have no magnitude to compare, so they neither help nor hurt. The
+# SHARE is the dial: 0 switches the whole rule off.
+RESONANCE_SHARE = 0.5
+# The factor never falls below this. A roll can land at 0.2x its average and a
+# block can carry several effects, so the raw sum can go well under -1 — a floor
+# keeps a pile of weak effects WEAK instead of turning its payoff negative (or
+# letting a bad roll silence a block entirely).
+RESONANCE_MIN = 0.25
 # Growing/Shrinking blocks multiply the marble's radius by these factors on
 # each fresh touch. Shrinking clamps at MIN_MARBLE_RADIUS so a marble never
 # shrinks to nothing, and Growing stops after GROW_MAX_TRIGGERS touches (user
@@ -240,6 +262,13 @@ SHOP_BONUS_ROW = 3
 # duplicate: enough to keep a full shelf varied, few enough that a pool which
 # cannot fill every slot (a player who owns most of the cards) still fills them.
 OFFER_DUPLICATE_TRIES = 8
+# How many times a random BLOCK is rolled before the last one is kept. A block
+# has no catalogue entry to draw from — every one is generated — so its own tier
+# is applied by keeping a roll with its tier's weight (see
+# Shop._random_block_offer): a dear block is kept 1 in 5 times, so a Legendary
+# block comes up as rarely as a Legendary card does. The cap only bounds the
+# worst case; a Common roll (weight 1.0) is always kept on the first try.
+BLOCK_OFFER_TRIES = 8
 # The player's DECK: every item they own. The board shows a HAND of
 # HAND_SIZE items drawn from it (see Game._cycle_deck), and the rest wait in the
 # deck until the next run draws them again. The Start and Finish blocks are
@@ -411,6 +440,13 @@ ENERGY_COLOR = (110, 205, 255)  # a charged pip; an empty one is dark
 # cash readouts and the energy pips, with the front marble (the run's) at its
 # LEFT end and the count and the T prompt beside its right end.
 MARBLE_COLUMN_CAPACITY = 15
+# What that capacity becomes for a player holding Satoru Gojo ("you can have
+# infinite marbles"): a cap no grant can overrun, so nothing is withheld and no
+# marble pick is refused (see Game.marble_column_free). The STRIP is still drawn
+# MARBLE_COLUMN_CAPACITY slots wide — that is the top bar's room, not the tray's
+# limit — and the marbles behind the last visible slot slide up as the run
+# spends the ones in front.
+MARBLE_COLUMN_UNLIMITED = float("inf")
 MARBLE_COLUMN_SLOT = 24         # px one marble's slot takes, left to right
 MARBLE_COLUMN_PAD = 1           # px between the tube's wall and the slots
 MARBLE_COLUMN_RECT = pygame.Rect(

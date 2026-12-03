@@ -39,8 +39,14 @@ class KeywordTests(GameTestCase):
 
     def test_consume_and_unplayable_mean_what_the_request_says(self):
         self.assertEqual(main.Keyword.name(main.Keyword.CONSUME), "consume")
-        self.assertIn("destroyed",
-                      main.Keyword.description(main.Keyword.CONSUME).lower())
+        # The word says what USING it costs: the item leaves your hand, and each
+        # kind names its own fate — a used tool goes back in the deck (user
+        # request: "when tools are used, they should be DISCARDED, not destroyed.
+        # discarded means they go back into the deck and can be used again from
+        # there"), a used action is thrown away.
+        description = main.Keyword.description(main.Keyword.CONSUME).lower()
+        self.assertIn("leaves your hand", description)
+        self.assertIn("deck", description)
         self.assertEqual(main.Keyword.name(main.Keyword.UNPLAYABLE),
                          "unplayable")
         self.assertIn("cannot be used",

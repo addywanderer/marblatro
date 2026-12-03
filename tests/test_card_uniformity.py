@@ -63,17 +63,40 @@ class CardKeywordTests(GameTestCase):
             with self.subTest(action=main.Action.name(value)):
                 item = main.ActionItem(value, main.Action.PRICES.get(value, 24))
                 free = main.Action.energy(value) == 0
-                expected = (main.Keyword.CONSUME,) if free else ()
+                # An EXHAUSTING card also says how many uses it has left (see
+                # Action.EXHAUST / Keyword.exhaust_left), and a card that is
+                # REUSABLE out of the box says so from the start (see
+                # Action.REUSABLE — the Multicard).
+                uses = main.Action.EXHAUST.get(value, 0)
+                reusable = value in main.Action.REUSABLE
+                fate = (main.Keyword.CONSUME,) if free else ()
+                if uses:
+                    fate += (main.Keyword.EXHAUST,)
+                expected = fate
+                if reusable:
+                    # "reusable" is the one word that cancels "consume" and it
+                    # leads the others (see Keyword.of).
+                    expected = ((main.Keyword.REUSABLE,)
+                                + tuple(word for word in fate
+                                        if word != main.Keyword.CONSUME))
                 self.assertEqual(main.Keyword.of(item), expected)
-                self.assertEqual(main.Keyword.line(item),
-                                 main.Keyword.text(expected))
+                if uses:
+                    # A counted word prints its number (see Keyword.tokens).
+                    self.assertIn(f"exhaust {uses}", main.Keyword.line(item))
+                else:
+                    self.assertEqual(main.Keyword.line(item),
+                                     main.Keyword.text(expected))
                 # ...and the RULE is the modifier's either way: a used card is
-                # discarded unless it is reusable.
-                self.assertFalse(main.Keyword.survives(item))
+                # discarded unless it is reusable — while an exhausting card is
+                # kept until its last use, whatever else it carries (see
+                # Keyword.survives).
+                self.assertEqual(main.Keyword.survives(item),
+                                 bool(uses) or reusable)
                 main.Modifier.add(item, main.Modifier.REUSABLE, 1)
                 self.assertTrue(main.Keyword.survives(item))
                 self.assertEqual(main.Keyword.of(item),
-                                 (main.Keyword.REUSABLE,))
+                                 (main.Keyword.REUSABLE, main.Keyword.EXHAUST)
+                                 if uses else (main.Keyword.REUSABLE,))
 
     def test_a_tool_reads_its_verbs_then_its_fate(self):
         # Every tool's text LEADS with its verbs (a lump of Dirt has none and

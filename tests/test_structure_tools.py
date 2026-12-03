@@ -417,13 +417,15 @@ class StructureOpeningTests(StructureCase):
         self.assertEqual(len(packs), 1)
         self.assertEqual(len(self._structures()), main.STRUCTURES_PER_RUN - 1)
 
-    def test_each_opening_costs_the_player_the_tool_it_used(self):
-        # User request: "items that are not reusable should be discarded after
-        # use." A tool buys one opening, so the player pays a tool per structure
-        # — and the reward still arrives every time.
+    def test_each_opening_discards_the_tool_it_used(self):
+        # User request: "when tools are used, they should be DISCARDED, not
+        # destroyed. discarded means they go back into the deck and can be used
+        # again from there." A tool buys one opening and then waits in the deck,
+        # so the player needs a tool on the board per structure — and the reward
+        # still arrives every time.
         for structure in list(self._structures()):
             tool = self._open(structure)
-            self.assertFalse(self.game.owns_item(tool), "the tool survived")
+            self.assert_discarded(tool)
         self.assertEqual(self._structures(), [])
 
     def test_opening_one_structure_leaves_the_other_three(self):

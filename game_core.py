@@ -696,11 +696,6 @@ class CoreMixin:
         # is what lets the player hover a keyword chip in it and read the word's
         # rule (see ui.draw_sidebar / ui.draw_item_info).
         self.info_box_pinned = None
-        # The action a pack armed for immediate use (see _keep_action_from_pack):
-        # an action kept from an ACTION pack is never shelved in the action
-        # area, so it waits here for its target and the S key instead. None
-        # when no pack action is pending.
-        self.pending_pack_action = None
         # COMMENTED OUT with the conditions: the card builder's state. Selecting
         # an owned Condition component used to start card mode, selecting a
         # Scorer paired it up, and S built the (condition x scorer) card. Every
@@ -804,9 +799,12 @@ class CoreMixin:
         # The player also starts with the four TOOLS (user request: "make the
         # player start with these 4 items"): a shovel digs, a flashlight
         # reveals, a screwdriver fixes and a hammer breaks, and using one on a
-        # structure opens it (see Structure / Game._apply_tool). They are never
-        # spent and never dealt — they stay on the board like the role blocks —
-        # so a structure can be opened whenever it turns up.
+        # structure opens it (see Structure / Game._apply_tool). A use DISCARDS
+        # the tool into the deck rather than destroying it (user request: "when
+        # tools are used, they should be DISCARDED, not destroyed. discarded
+        # means they go back into the deck and can be used again from there"),
+        # so the four the player starts with keep coming back round with the
+        # deck — one begins on the board and the rest are drawn like any item.
         for row, tool in enumerate(Tool.STARTERS):
             self.toolbox.add(ToolItem(tool, 0, row))
         # The Start and Finish run-role scorers need no entry in the player's

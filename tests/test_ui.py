@@ -1400,6 +1400,10 @@ class UiTests(GameTestCase):
 
 
     def test_a_rolled_v2_action_shows_up_in_a_pack_and_in_grants(self):
+        def expected(offer):
+            """The version a rolled 2 really leaves: a one-version card is clamped."""
+            return 2 if main.Action.can_upgrade(offer.value) else 1
+
         with mock.patch("rolling.random_action_version", return_value=2):
             # Actions come out of action packs now (the shelf sells structures,
             # see Shop._random_offer), so an action pack's option is the
@@ -1407,10 +1411,13 @@ class UiTests(GameTestCase):
             offers = [self.game.shop._offer_of(main.Pack.ACTION, 0, 0)
                       for _ in range(20)]
             self.assertTrue(all(o.kind == "action" for o in offers))
-            self.assertEqual({o.version for o in offers}, {2})
+            self.assertEqual([o.version for o in offers],
+                             [expected(o) for o in offers])
+            self.assertIn(2, {o.version for o in offers})
             self.game.actions.clear()
             self.assertTrue(self.game._grant_random_action())
-            self.assertEqual(self.game.actions[-1].version, 2)
+            granted = self.game.actions[-1]
+            self.assertEqual(granted.version, expected(granted))
 
         with mock.patch("rolling.random_action_version", return_value=1):
             versions = [self.game.shop._offer_of(main.Pack.ACTION, 0, 0).version

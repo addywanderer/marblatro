@@ -195,6 +195,7 @@ from components import (
     match_group_label,
     marble_pack_copies,
     marble_rarity,
+    item_energy_cost,
     shade,
 )
 
@@ -2101,6 +2102,88 @@ def _build_action_art(action):
         l(10, 22, 27, 17, 3)            # the coat, laid across it
         l(24, 14, 33, 6, 4)             # the brush handle
         p([(21, 17), (28, 12), (31, 18), (24, 22)])     # its bristles
+    elif action == Action.JUG_OF_INFINITE_LIQUIDS:   # a jug pouring, and pouring
+        # The card empties the board and deals twice as much back, so the picture
+        # is the trick itself: a jug tipped onto its side, the stream leaving its
+        # lip and more drops falling than the jug ever held. The Toad juice's
+        # flask is upright and corked and the Nasty Cocktail an open glass, so a
+        # jug ON ITS SIDE is what tells this one apart at tile size.
+        rr(5, 9, 20, 23, 5)             # the jug's body (tipped over)
+        r(23, 12, 8, 4)                 # its neck, toward the right
+        c(33, 14, 3, 2)                 # the lip
+        c(29, 23, 2)                    # a drop from the lip...
+        c(34, 30, 2)                    # ...another...
+        c(25, 33, 2)                    # ...and a third, falling
+        l(11, 14, 11, 27, 2)            # a highlight down the belly
+    elif action == Action.MULTICARD:          # three cards, and a plus
+        # The card cycles one card into another and grows a verb at a time, so
+        # the picture is a small HAND of cards rather than one: three of them in
+        # a row, the middle one standing taller, with the plus that says "more
+        # than one" in the corner. The Recognition's two sheets are the same
+        # size and offset like a copy, so three cards of three heights is what
+        # tells this one apart at tile size.
+        rr(4, 14, 9, 18, 2)             # the left card
+        rr(15, 8, 10, 24, 2)            # the middle one, standing taller
+        rr(27, 14, 9, 18, 2)            # the right card
+        l(20, 3, 23, 3, 2)              # the plus: its bar...
+        l(21, 2, 21, 5, 2)              # ...and its stem
+    elif action == Action.LIGHTNING_IN_A_BOTTLE:   # a bottle with a bolt in it
+        # The card hands back more energy than it charged, so the picture is the
+        # bottle the storm is kept in: a stoppered bottle, a bolt bouncing inside
+        # it and the cork blown off above. The Toad juice's flask is corked and
+        # full and the Nasty Cocktail an open glass, so a bolt INSIDE a bottle is
+        # what tells this one apart at tile size.
+        r(15, 5, 10, 4)                 # the neck
+        rr(9, 9, 22, 24, 6)             # the bottle's body
+        p([(22, 12), (14, 23), (19, 23), (17, 30), (26, 19), (21, 19)])  # the bolt
+        c(20, 2, 2)                     # the cork, blown off...
+        l(26, 5, 29, 2, 2)              # ...and a spark of it leaving
+    elif action == Action.DEEPSEEK:           # a card with its price filed down
+        # The card makes another card cheaper, so the picture is the price being
+        # rubbed OUT: a card, a bar through it where its energy cost is written,
+        # and the little arrow that means "one less". The Multicard's fan is
+        # three cards and the Lacquer lays a coat on one, so a single card with a
+        # mark struck off is what tells this one apart.
+        rr(7, 8, 20, 26, 3)             # the card
+        l(11, 25, 23, 25, 2)            # the energy it used to cost, struck out
+        p([(26, 26), (34, 22), (30, 30)])   # the arrow: cheaper
+        l(29, 31, 34, 31, 2)
+    elif action in (Action.PLUS_CHIPS, Action.PLUS_MULT,
+                    Action.PLUS_BREAK, Action.PLUS_FIX,
+                    Action.PLUS_DIG, Action.PLUS_REVEAL):
+        # The six +BUFF cards are one family, so they share one picture: a card
+        # drawn as an OUTLINE with a PLUS on it, and the little sign of what the
+        # plus hands over beside it — two coins (chips), an "x" (mult), a crack
+        # (break), a crossed bandage (fix), a spade (dig) or a small light with
+        # rays (reveal). The outline and the plus are what make them read as one
+        # set at tile size, and the sign says which one it is.
+        l(6, 11, 34, 11, 2)             # the card's top edge
+        l(34, 11, 34, 37, 2)            # ...right...
+        l(34, 37, 6, 37, 2)             # ...bottom...
+        l(6, 37, 6, 11, 2)              # ...and left
+        l(9, 17, 15, 17, 2)             # the plus: its bar...
+        l(12, 14, 12, 20, 2)            # ...and its stem
+        if action == Action.PLUS_CHIPS:
+            l(20, 25, 31, 25, 3)        # a coin...
+            l(20, 31, 31, 31, 3)        # ...and another under it
+        elif action == Action.PLUS_MULT:
+            l(20, 24, 30, 34, 3)        # the "x": one stroke...
+            l(30, 24, 20, 34, 3)        # ...and the other, crossed over it
+        elif action == Action.PLUS_BREAK:
+            l(25, 22, 21, 28, 2)        # a crack, stroke by stroke
+            l(21, 28, 26, 30, 2)
+            l(26, 30, 22, 35, 2)
+        elif action == Action.PLUS_FIX:
+            l(20, 29, 31, 29, 3)        # the bandage...
+            l(25, 24, 25, 34, 3)        # ...crossed over the wound
+        elif action == Action.PLUS_DIG:
+            p([(19, 23), (32, 23), (29, 32), (22, 32)])   # a spade's blade
+            l(25, 32, 25, 36, 2)        # its handle
+        elif action == Action.PLUS_REVEAL:
+            c(25, 29, 4)                # a small light...
+            l(25, 22, 25, 24, 2)        # ...with three rays about it
+            l(18, 25, 20, 26, 2)
+            l(30, 25, 32, 26, 2)
     return art
 
 
@@ -3255,6 +3338,14 @@ def _build_whole_card_art(card):
         p([(8, 30), (13, 24), (18, 30), (14, 30), (8, 34)])    # fluke (left)
         p([(32, 30), (27, 24), (22, 30), (26, 30), (32, 34)])  # fluke (right)
         punch_circle(20, 8, 1)          # the ring's hole
+    elif card == Card.SATORU_GOJO:            # a blindfold, and an infinity of marbles
+        # Domain Expansion: INFINITE MARBLES. The white-haired sorcerer's spiked
+        # hair, his blindfold across the eyes, and the two rings of the infinity
+        # he opens under it -- the marbles never run out.
+        p([(7, 16), (11, 4), (16, 13), (20, 2), (24, 13), (29, 4), (33, 16)])
+        r(6, 16, 28, 5)                 # the blindfold over his eyes
+        c(13, 29, 6, 2)                 # the infinity's two rings...
+        c(27, 29, 6, 2)                 # ...drawn as marbles
     return art
 
 
@@ -3430,6 +3521,13 @@ def _build_tool_art(tool):
         r(17, 2, 6, 8)                        # the neck
         pygame.draw.rect(art, WHITE, (11, 10, 18, 26), border_radius=4)
         pygame.draw.rect(art, (0, 0, 0, 0), (14, 18, 12, 6))   # the label gap
+    elif tool == Tool.SHEER_LUCK:             # a lucky die showing a five
+        pygame.draw.rect(art, WHITE, (4, 4, 32, 32), 4, border_radius=8)
+        c(12, 12, 3)                          # the pips: 1, 2, 3, 4 and 5
+        c(28, 12, 3)
+        c(20, 20, 3)
+        c(12, 28, 3)
+        c(28, 28, 3)
     return art
 
 
@@ -5838,9 +5936,12 @@ def draw_action_upgrade_button(game):
     The action row it used to sit beside is gone — actions lie on the board now
     — so the button keeps its own small tile in the right-hand column, and it is
     drawn only while something upgradeable is selected, which is exactly when it
-    can be clicked. An action with no upgrade (see Action.can_upgrade) gets no
-    button: there would be nothing for the cash to buy (user request: "only show
-    the 'v1' UI on a card if that card can be upgraded").
+    can be clicked. The question is Game.can_buy_action_upgrade, so a card with
+    no upgrade (see Action.can_upgrade), one already at v2 and one still packed
+    and unspent all get no button: there would be nothing for the cash to buy
+    (user request: "some actions have a 'v2' ui that shows that they can be
+    upgraded to have more abilities. if they cannot be upgraded, then the ui is
+    lying ... remove that ui for that action").
 
     A selected PACK gets the same tile (user request: "the player can upgrade any
     pack's size for a certain price"): it shows what one size step costs and
@@ -5863,7 +5964,7 @@ def draw_action_upgrade_button(game):
             game.screen.blit(
                 price, price.get_rect(center=(rect.centerx, rect.centery + 9)))
         return
-    if not Action.can_upgrade(action.value):
+    if not game.can_buy_action_upgrade(action):
         return
     pygame.draw.rect(game.screen, (60, 60, 90), rect)
     pygame.draw.rect(game.screen, WHITE, rect, 2)
@@ -6128,8 +6229,12 @@ def draw_marble_column(game):
                            max(1, held.width // 2), 2)
     # The count says how full the column is, and the CAPACITY with it: 15 is the
     # most it holds (user request: "the column should be 15 marbles high, which
-    # is its capacity").
-    caption = game.tiny_font.render(f"{filled}/{column.capacity}", True,
+    # is its capacity"). A player holding Satoru Gojo has no ceiling to report
+    # (see Game.has_infinite_marbles), so the denominator reads "inf" and the
+    # count is the whole tray — the strip itself is only as wide as the bar.
+    total = len(game.column_marbles())
+    ceiling = ("inf" if game.has_infinite_marbles() else str(column.capacity))
+    caption = game.tiny_font.render(f"{total}/{ceiling}", True,
                                     MARBLE_TRAY_COLOR)
     screen.blit(caption, (rect.right + 6, rect.top + 1))
 
@@ -6435,12 +6540,16 @@ def info_energy_cost(item):
     shows the price its ABILITY names, if any: a Mime block's S is one energy
     even though a block never pays for anything else (see
     components.Ability.ENERGY).
+
+    The number is components.item_energy_cost's, so the badge falls with every
+    discount the item carries (a DeepSeek in the deck makes this box cheaper the
+    moment it lands — see Game._action_deepseek).
     """
     kind = getattr(item, "kind", None)
     if kind == "tool":
-        return Tool.energy(item.value)
+        return item_energy_cost(item)
     if kind == "action":
-        return Action.energy(getattr(item, "value", None)) or None
+        return item_energy_cost(item) or None
     return Ability.energy(Ability.of(item)) or None
 
 
@@ -6458,7 +6567,11 @@ def info_target_count(game, item):
         return None
     if ability == Ability.APPLY:
         value = getattr(item, "value", None)
-        if Action.optional_target(value):
+        if (Action.optional_target(value)
+                or (not Action.needs_target(value)
+                    and Action.carried_verbs(item))):
+            # The Dynamite takes a structure if there is one, and so does any
+            # card a BUFF taught a verb: bare, or on one door.
             return "0-1"
         return game.required_targets(item)
     if ability in (Ability.OPEN, Ability.MODIFY, Ability.DISCARD,

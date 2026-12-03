@@ -318,29 +318,46 @@ class Shop:
 
         Every part is drawn by RARITY (see component_weight), so a block's own
         chance is the product of its parts' weights — a Splitter block is far
-        rarer than a plain wall. A block has no effect 1/4 of the time
-        (rolling.random_effect_count), and otherwise 1, 2, 3 ... effects on the
-        geometric schedule, each drawn by its tier too. Any shape or scorer may
-        turn up (a plain Rect block with no scorer is a legitimately useful wall)
-        except that a block built around a run ROLE is always a plain Rect (see
-        role_block_parts). The magnitudes are rolled here, once, exactly as a
-        component's are, so Earthquake raises them (see _quake_scorer /
-        _quake_effect_amounts).
+        rarer than a plain wall. The BLOCK's own tier then weighs the whole roll
+        (see below), so a dear block is rarer than a cheap one, item for item. A
+        block has no effect 1/4 of the time (rolling.random_effect_count), and
+        otherwise 1, 2, 3 ... effects on the geometric schedule, each drawn by
+        its tier too. Any shape or scorer may turn up (a plain Rect block with no
+        scorer is a legitimately useful wall) except that a block built around a
+        run ROLE is always a plain Rect (see role_block_parts). The magnitudes are
+        rolled here, once, exactly as a component's are, so Earthquake raises them
+        (see _quake_scorer / _quake_effect_amounts).
+
+        An item comes up as often as its RARITY says (see Rarity.WEIGHTS and
+        rarity_weighted_choice), and a block is no exception: it is the one item
+        with no catalogue entry to weight, so its own tier — its PRICE's tier, the
+        codebase's one rarity rule (see Rarity) — is applied to the roll instead.
+        A rolled block is KEPT with its tier's weight, so a Common block is always
+        kept while a Legendary one is kept 1 roll in 5: in a block pack a
+        Legendary block then turns up five times less often than a Common one,
+        the same rule the cards follow (user request: "make items in packs with
+        higher rarities occur less frequently in those packs, using the same
+        frequency rule that has already been implemented in card rarities").
 
         The ONE roller for a random block: the shelf's offers, a generated
         structure and a block pack all deal the same blocks (see _random_offer
         and _roll_pack), so they can never drift apart.
         """
-        shape = roll_shape()
-        effects = effect_sample(random_effect_count())
-        scorer = component_choice(Component.SCORER, Scorer.SHOP_ORDER)
-        shape, effects = role_block_parts(scorer, shape, effects)
-        name = role_block_name(scorer, shape)
-        return BlockItem(col, row, shape, Effect.NONE, scorer,
-                         self._quake_scorer(scorer),
-                         block_price_for(shape, effects, scorer), name,
-                         effects=effects,
-                         effect_amounts=self._quake_effect_amounts(effects))
+        item = None
+        for _ in range(BLOCK_OFFER_TRIES):
+            shape = roll_shape()
+            effects = effect_sample(random_effect_count())
+            scorer = component_choice(Component.SCORER, Scorer.SHOP_ORDER)
+            shape, effects = role_block_parts(scorer, shape, effects)
+            name = role_block_name(scorer, shape)
+            price = block_price_for(shape, effects, scorer)
+            item = BlockItem(col, row, shape, Effect.NONE, scorer,
+                             self._quake_scorer(scorer), price, name,
+                             effects=effects,
+                             effect_amounts=self._quake_effect_amounts(effects))
+            if random.random() < Rarity.weight(Rarity.from_price(price)):
+                return item
+        return item
 
     def _random_offer(self, col, row, used=None):
         """One shelf offer: a STRUCTURE, drawn by its RARITY.

@@ -86,7 +86,8 @@ class RerollCardTests(GameTestCase):
         self.assertTrue(main.Action.optional_target(main.Action.REROLL))
         for value in main.Action.ORDER:
             if value in (main.Action.REROLL, main.Action.DYNAMITE,
-                         main.Action.STORMCLOUD):
+                         main.Action.STORMCLOUD,
+                         main.Action.LIGHTNING_IN_A_BOTTLE):
                 continue
             self.assertFalse(main.Action.targets_structures(value),
                              main.Action.name(value))
