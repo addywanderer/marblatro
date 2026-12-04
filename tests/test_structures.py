@@ -1143,15 +1143,28 @@ class StructureToolTests(ToolCase):
         self.assertIn("needs 1 target", self.game.shop_message)
         self.assertEqual(self.game.actions, [action])   # not consumed
 
-    def test_cleansing_refuses_a_card(self):
-        card = main.CardItem(main.Card.GARDEN, 36)
+    def test_cleansing_magnifies_a_card_that_pays_a_number(self):
+        # User request: "Give all cards and scorers a magnitude ... Make the
+        # 'strength' and 'cleansing' cards affect these magnitudes." A whole card
+        # pays with its own numbers now, so a Cleansing can make it stronger.
+        card = main.CardItem(main.Card.JOKER, 24)
         self.game.cards.append(card)
+        self.game._on_item_gained(card)
         action = self._cleansing()
 
-        self.assertFalse(self._apply(action, card))
+        self.assertTrue(self._apply(action, card))
 
-        self.assertIn("block, effect or scorer", self.game.shop_message)
-        self.assertEqual(self.game.actions, [action])
+        self.assertEqual(card.magnitude("ratio"), 1.5)
+        # ...and a card that pays NO number has nothing to clean.
+        idle = main.CardItem(main.Card.ANCHOR, 30)
+        self.game.cards.append(idle)
+        self.game._on_item_gained(idle)
+        spare = self._cleansing()
+
+        self.assertFalse(self._apply(spare, idle))
+
+        self.assertIn("no magnitude", self.game.shop_message)
+        self.assertEqual(self.game.actions, [spare])
 
 
 class EnergyTests(ToolCase):

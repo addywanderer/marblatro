@@ -162,6 +162,23 @@ def roll_scorer_amount(scorer):
                           scorer_magnitude_floor(scorer))
 
 
+def roll_price(average):
+    """A PRICE rolled around its catalogue value, exactly as a magnitude is rolled.
+
+    User request: "for each shop, make each offer have a randomized price in the
+    same way that effect magnitudes are randomized. Also make that shop's reroll
+    cost random in the same way." So a price goes through the same draw an
+    effect's strength does (see roll_magnitude): one step is a tenth of the
+    price, the deviations thin out as 1/(x^2 + MAGNITUDE_SPREAD), and the result
+    is rounded to whole dollars — a $20 offer comes out at $18 or $23 as readily
+    as at $20, and occasionally much dearer or much cheaper. Nothing ever rolls
+    below $1, and a free thing (price 0) stays free.
+    """
+    if not average:
+        return 0
+    return max(1, int(round(roll_magnitude(average, floor=1))))
+
+
 def roll_effect_magnitude(effect):
     """A scalable effect's own strength (0 for an on/off effect)."""
     return roll_magnitude(Effect.MAGNITUDE.get(effect, 0),

@@ -1570,6 +1570,21 @@ class Card:
     # numbers live in MAGNITUDES (GOJO_MARBLE_MULTIPLIER), and the cap it lifts
     # is MARBLE_COLUMN_CAPACITY itself.
     SATORU_GOJO = 41
+    # The Compulsive Gambler spends the run's ENERGY on cards (user request: "add
+    # a card, 'Compulsive Gambler' (epic): when this card is drawn, create
+    # rerolls equal to energy you have. (unplayable)"). It is the first card that
+    # pays on the DRAW itself rather than on a use, a collision or a run
+    # boundary, so it wears Trigger.DRAWN and is listed in Card.DRAWN below —
+    # which is also where the info box learns to say "drawn" instead of
+    # "always".
+    COMPULSIVE_GAMBLER = 42
+    # The One Die is the other side of the same coin: it answers every reroll
+    # the player GAINS or LOSES, and pays at the start of a run for the ones they
+    # hold (user request: "add a card, 'The One Die' (epic): 'When you gain a
+    # reroll, lose two rerolls. When you lose a reroll, gain two rerolls if you
+    # have 10 rerolls or less. At run start, gain +1 mult for each reroll you
+    # have.' (unplayable)"). Its numbers all live in MAGNITUDES (ONE_DIE_*).
+    THE_ONE_DIE = 43
 
     NAMES: ClassVar[dict[int, str]] = {
         # The named cards (the classic cards).
@@ -1637,6 +1652,8 @@ class Card:
         CONNOISSEUR: "Connoisseur",
         ANCHOR: "Anchor",
         SATORU_GOJO: "Satoru Gojo",
+        COMPULSIVE_GAMBLER: "Compulsive Gambler",
+        THE_ONE_DIE: "The One Die",
     }
     # Short flavor lines, one per whole card. The named cards' lines are the
     # ones their named conditions carried, which are in turn the comments the
@@ -1706,6 +1723,8 @@ class Card:
         CONNOISSEUR: "Only the best.",
         ANCHOR: "Holding fast.",
         SATORU_GOJO: "DOMAIN EXPANSION: INFINITE MARBLES!!!",
+        COMPULSIVE_GAMBLER: "AGAIN! AGAIN! AGAIN!",
+        THE_ONE_DIE: "rerolling dice since 13,800,000,000 BCE.",
     }
     # What each whole card does. A named card's line states the payoff it pays
     # at its own magnitude (the card has no scorer half to roll, so the number
@@ -1890,7 +1909,19 @@ class Card:
                                         # itself — the column never fills and
                                         # every marble is worth two — which is
                                         # a whole game's worth of marbles.
-                                        SATORU_GOJO: 56}
+                                        SATORU_GOJO: 56,
+                                        # The Compulsive Gambler is an engine
+                                        # rather than a payoff: it hands over
+                                        # the whole energy bar as Reroll cards
+                                        # every run it is drawn, which buys its
+                                        # way to any structure on the board.
+                                        COMPULSIVE_GAMBLER: 46,
+                                        # The One Die turns the rerolls the
+                                        # player already owns into an engine of
+                                        # their own (every use hands two back
+                                        # while they hold ten or fewer), so it is
+                                        # the top of the Epic band.
+                                        THE_ONE_DIE: 47}
     # Face colors and center glyphs for the mini-card look (one per card).
     COLORS: ClassVar[dict[int, tuple]] = {
         # The named cards: one identity colour each (the jester's violet, the
@@ -1961,6 +1992,8 @@ class Card:
         CONNOISSEUR: (140, 80, 160),  # a critic's velvet
         ANCHOR: (88, 96, 110),        # harbour iron
         SATORU_GOJO: (36, 30, 78),    # the void behind a blindfold
+        COMPULSIVE_GAMBLER: (66, 118, 92),  # a baize table's green
+        THE_ONE_DIE: (206, 192, 162),  # a die's bone
     }
     # How far a card's face has to sit from its rarity border to be worth the
     # name, and the shades that move a face which is too close (smallest first,
@@ -1999,6 +2032,8 @@ class Card:
         ATTRITION: "A", TINKERER: "T", WHOLESALER: "W", SHOPKEEPER: "S",
         CONNOISSEUR: "N", ANCHOR: "V",
         SATORU_GOJO: "G",
+        COMPULSIVE_GAMBLER: "?",
+        THE_ONE_DIE: "1",
     }
     # Every whole card, in id order, so the shop pool and the codex list the
     # named cards first and then the utility cards. The match-group cards are
@@ -2023,7 +2058,8 @@ class Card:
                                   BATTERY, BULK_ORDER,
                                   PROSPECTOR, DEALER, CONTRACTOR, MARBLE_BAG,
                                   ATTRITION, TINKERER, WHOLESALER, SHOPKEEPER,
-                                  CONNOISSEUR, ANCHOR, SATORU_GOJO]
+                                  CONNOISSEUR, ANCHOR, SATORU_GOJO,
+                                  COMPULSIVE_GAMBLER, THE_ONE_DIE]
     # How rare each whole card is. A whole card's tier follows its price, the
     # codebase's usual rarity rule (see component_weight): up to $28 Common,
     # $29-$38 Unusual, $39-$44 Rare, $45-$47 Epic, $48 and up Legendary — the
@@ -2104,7 +2140,18 @@ class Card:
         # Satoru Gojo is the dearest card in the game ($56), so it is Legendary
         # by its own price band like every other whole card.
         SATORU_GOJO: Rarity.LEGENDARY,
+        # The Compulsive Gambler ($46) sits in the Epic band, which is what a
+        # card that hands over the run's whole energy bar every run it is drawn
+        # is worth.
+        COMPULSIVE_GAMBLER: Rarity.EPIC,
+        # The One Die ($47) is the top of the Epic band: it pays for itself the
+        # moment the player owns a reroll or two.
+        THE_ONE_DIE: Rarity.EPIC,
     }
+    # The whole cards that pay when they are DRAWN rather than when they are
+    # used or collided with (see Trigger.DRAWN): their pair reads "(drawn ->
+    # ...)" instead of the "(always -> ...)" every other utility card wears.
+    DRAWN: ClassVar[tuple[int, ...]] = (COMPULSIVE_GAMBLER,)
     # The measured whole cards' effects (id -> phase, scorer, ratio, measure)
     # live in the MAGNITUDES section below, where the ratio is the card's own
     # magnitude: see MAGNITUDES.CARD_RATIOS and the Card.NAMED table bound
@@ -2284,6 +2331,34 @@ class MAGNITUDES:
     SHOPKEEPER_REROLLS = 1      # Shopkeeper: free counter rerolls a run
     CONNOISSEUR_XMULT = 0.5     # Connoisseur: xMult per distinct marble rarity owned
     GOJO_MARBLE_MULTIPLIER = 2  # Satoru Gojo: every marble obtained is doubled
+    # The One Die answers every reroll the player gains or loses, and pays for
+    # the ones they hold. Three of its four numbers are the same rule read at
+    # both ends, so they sit together (see Game._settle_one_die_gain /
+    # _settle_one_die_loss and cards._apply_one_die).
+    ONE_DIE_GAIN_COST = 2        # rerolls it takes back for every one gained
+    ONE_DIE_LOSS_GAIN = 2        # rerolls it hands back for every one lost
+    ONE_DIE_REROLL_CAP = 10      # the roll it pays while the player holds this many or fewer
+    ONE_DIE_MULT_PER_REROLL = 1  # mult at the start of a run for each reroll held
+    # The utility whole cards whose one number is a rule the game reads directly
+    # (a price, a chance, a count of things). They are magnitudes like any other
+    # — a Strength or a Cleansing makes them bigger — so their numbers live here
+    # with the rest, and config.py aliases the ones it used to own.
+    MINESHAFT_PRICE = 5             # Mineshaft: board units cost this instead of the base
+    MARKET_SELL_FRACTION = 0.75     # Market: the share of a price a sale refunds
+    CHALLENGER_FACTOR = 0.5         # Challenger: what a trial change/disable costs
+    DOPPELGANGER_VX = 1             # Doppelganger: the second marble's x-velocity
+    CONCERT_TRIGGERS = 1            # Concert: the extra score a qualifying block gets
+    HOARD_OFFERS = 1                # Hoard: shop offers one copy holds in place
+    THOUSAND_HANDED_ACTIONS = 1     # 1000-handed: actions fetched after a run
+    PEDESTAL_BLOCKS = 3             # Pedestal: the first blocks that retrigger
+    GARDEN_SEED_MULTIPLIER = 2      # Garden: what a Seed block's mult is multiplied by
+    RIGGED_CASINO_ODDS = 3          # Rigged Casino: how much likelier each step is
+    COMPOUND_CASH = 2               # Compound Interest: cash per INTEREST_PER held
+    INTEREST_PER = 10               # ...and the block of cash it is paid on
+    COUPON_DISCOUNT = 0.25          # Coupon: off a trigger-limit upgrade
+    FACTORY_FACTOR = 0.5            # Factory: the resource points a conversion needs
+    BRAIN_LOOP_CHANCE = 1 / 3       # Brain Loop: the chance of a random action
+    EARTHQUAKE_BONUS = 0.10         # Earthquake: how much higher every pack rolls
 
     # The measured whole cards' per-unit ratio. Each card fires once per run (or
     # once per fragile break) and pays a fixed amount, built by
@@ -2617,6 +2692,25 @@ Card.DESCRIPTIONS[Card.SATORU_GOJO] = (
     f"You can hold any number of marbles (the column is never full), and every "
     f"marble you obtain is multiplied by "
     f"{MAGNITUDES.GOJO_MARBLE_MULTIPLIER:g}")
+
+# The Compulsive Gambler's number is the run's energy bar (Game.max_energy),
+# which has no MAGNITUDES entry of its own — it is MAX_ENERGY plus whatever the
+# player has bought — so its line states the rule and lets the bar say how many
+# Reroll cards that is. "one per energy" is the whole rule.
+Card.DESCRIPTIONS[Card.COMPULSIVE_GAMBLER] = (
+    "Creates a Reroll card for each point of energy you have when this card is "
+    "drawn")
+
+# The One Die is written from its four numbers, and says which end of the roll
+# each one is: what a GAIN costs, what a LOSS hands back and at what count, and
+# what a reroll is worth at the start of a run. The die answers the events it
+# did not cause (see Game._settle_one_die_gain), so "lose 2"/"gain 2" are not a
+# loop — the sentence order is the rule.
+Card.DESCRIPTIONS[Card.THE_ONE_DIE] = (
+    f"Gain a reroll: lose {MAGNITUDES.ONE_DIE_GAIN_COST:g}. Lose one while "
+    f"holding {MAGNITUDES.ONE_DIE_REROLL_CAP:g} or fewer: gain "
+    f"{MAGNITUDES.ONE_DIE_LOSS_GAIN:g}. Run start: "
+    f"+{MAGNITUDES.ONE_DIE_MULT_PER_REROLL:g} mult per reroll you have")
 
 
 # The named cards, in catalogue order — the list the tests and the collection
@@ -4154,6 +4248,192 @@ def _plural(amount):
     return "" if amount == 1 else "s"
 
 
+# ---------------------------------------------------------------------------
+# ITEM MAGNITUDES: the numbers an ITEM carries, and the one way to read them
+# ---------------------------------------------------------------------------
+class ItemMagnitude:
+    """One named number an item carries: a key, a label, a base and a unit.
+
+    User request: "Give all cards and scorers a magnitude. All quantities of a
+    card/scorer that can be changed without affecting the functionality of that
+    item should be converted into a magnitude. The item can have multiple
+    numbers that are magnitudes." So a magnitude is a number the item PAYS WITH
+    — +4 mult, the One Die's "lose 2", a Shopkeeper's two extra offers — rather
+    than a rule it obeys (its energy cost, its target count, its uses). Changing
+    a magnitude makes the item stronger or weaker without changing what it does,
+    which is exactly what the magnifier cards scale (see
+    Game.scale_item_magnitudes).
+
+    ``key``      the slot's name in the item's own bag (items.Modifiable), so
+                 two copies of one card can carry different numbers.
+    ``label``    what the info box calls it ("Mult", "Rerolls lost").
+    ``base``     the catalogue's value, read from MAGNITUDES so a number is
+                 never typed twice (see Card.MAGNITUDES / Action.MAGNITUDES).
+    ``unit``     how the value is written: "count", "mult", "xmult", "chips",
+                 "cash", "energy", "percent" (see ItemMagnitude.text).
+
+    The stage a card's numbers are declared on is the CATALOGUE (the entry every
+    copy is born from); what a copy currently carries lives on the item itself
+    (see components.item_magnitude), which is what makes one copy of the One Die
+    stronger than another.
+    """
+    __slots__ = ("key", "label", "base", "unit")
+
+    def __init__(self, key, label, base, unit="count"):
+        self.key = key
+        self.label = label
+        self.base = base
+        self.unit = unit
+
+    def text(self, value=None):
+        """The value written the way its unit is written: "4", "x1.5", "25%"."""
+        value = self.base if value is None else value
+        if self.unit == "percent":
+            return f"{value:.0%}"
+        if self.unit == "ratio":
+            # A measured card pays a RATIO of its unit base (see
+            # magnitude_payoff), so it is read as a multiplier of its own.
+            return f"x{value:g}"
+        return f"{value:g}"
+
+    def deviation(self, value):
+        """The "(+2)" token a value rolled away from the catalogue's base wears."""
+        return magnitude_deviation(self.base, value)
+
+    def __repr__(self):  # pragma: no cover - debugging aid
+        return f"ItemMagnitude({self.key!r}, base={self.base!r})"
+
+
+def _slot(key, label, base, unit="count"):
+    """Shorthand for the catalogue tables below (see ItemMagnitude)."""
+    return ItemMagnitude(key, label, base, unit)
+
+
+def item_magnitude_slots(item):
+    """The magnitude slots an ITEM declares, in the order its box lists them.
+
+    Every item that pays a number with something has at least one: a whole card
+    its own slots (Card.MAGNITUDES), an action its own (Action.MAGNITUDES), a
+    block its scorer and each scalable effect it carries, and a component, a
+    passive or a tool its single AMOUNT (which every item already carried — see
+    Game._item_magnitudes). Something that pays nothing — a shape, a structure, a
+    pack — declares none, and the magnifier cards refuse it.
+    """
+    kind = getattr(item, "kind", None)
+    if kind == "card":
+        return tuple(Card.MAGNITUDES.get(getattr(item, "value", None), ()))
+    if kind == "action":
+        return tuple(Action.MAGNITUDES.get(getattr(item, "value", None), ()))
+    # A block standing on the board carries no kind of its own (see
+    # Trigger.of), so its scorer and effects are the test.
+    if kind == "block" or (hasattr(item, "scorer") and hasattr(item, "effects")):
+        slots = []
+        scorer = getattr(item, "scorer", Scorer.NONE)
+        if scorer not in (Scorer.NONE, Scorer.START, Scorer.FINISH):
+            slots.append(_slot("amount", "Scorer", item.scorer_amount))
+        for effect in (getattr(item, "effects", ()) or ()):
+            if Effect.MAGNITUDE.get(effect, 0):
+                unit = Effect.MAGNITUDE_UNIT.get(effect, "count")
+                slots.append(_slot(f"effect:{effect}", Effect.name(effect),
+                                   Effect.MAGNITUDE.get(effect, 0), unit))
+        return tuple(slots)
+    if kind in (Component.EFFECT, Component.SCORER) or kind in (
+            "passive", "tool"):
+        return (_slot("amount", "Magnitude", getattr(item, "amount", 0) or 0),)
+    return ()
+
+
+def _slot_base(item, key):
+    """The catalogue base of one of ``item``'s slots (0 when it has none)."""
+    for slot in item_magnitude_slots(item):
+        if slot.key == key:
+            return slot.base
+    return 0
+
+
+def item_magnitude(item, key):
+    """What ``item`` carries for one magnitude slot RIGHT NOW.
+
+    The item's own value wins over the catalogue's base, which is what a golem-
+    folded or magnified copy has (see items.Modifiable.set_magnitude). Three
+    slots are the item's own fields rather than bag entries, because the rest of
+    the game has always read them there and a second copy of the number would be
+    a bug waiting to happen: "amount" (every item's primary magnitude — a
+    Lantern's draws, a block's scorer, a passive's chips) and "effect:<n>" (a
+    block's own strength for one of its effects).
+    """
+    if item is None:
+        return 0
+    if key == "amount":
+        return getattr(item, "amount", 0) or 0
+    if key.startswith("effect:"):
+        effect = int(key.split(":", 1)[1])
+        return item.effect_magnitude(effect)
+    values = getattr(item, "magnitude_overrides", None)
+    values = values() if callable(values) else getattr(item, "_magnitudes", None)
+    if values and key in values:
+        return values[key]
+    return _slot_base(item, key)
+
+
+def set_item_magnitude(item, key, value):
+    """Write one magnitude onto ``item`` (see item_magnitude)."""
+    if key == "amount":
+        item.amount = value
+        return item
+    if key.startswith("effect:"):
+        effect = int(key.split(":", 1)[1])
+        amounts = dict(getattr(item, "effect_amounts", None) or {})
+        amounts[effect] = value
+        item.effect_amounts = amounts
+        return item
+    if getattr(item, "_magnitudes", None) is None:
+        item._magnitudes = {}
+    item._magnitudes[key] = value
+    return item
+
+
+def scale_magnitude(value, factor):
+    """``value`` times ``factor``, whole numbers staying whole (see Cleansing)."""
+    if value is None:
+        return value
+    raised = value * factor
+    return int(raised + 0.5) if isinstance(value, int) else round(raised, 2)
+
+
+def magnitude_number_texts(item):
+    """The numbers an item's magnitudes are WRITTEN as, for underlining them.
+
+    User request: "in any item's info box, underline that item's magnitude
+    number." A slot is written the way its unit is written — "4", "25%", "x1.5"
+    — and a measured card's RATIO is written as the payoff it buys, so a ratio of
+    1 on a mult card is the "+4" its line states (see magnitude_payoff). The info
+    box underlines any word in the box that matches one of these, which is why
+    the set is built from the item's CURRENT values: a magnified card underlines
+    the numbers it really pays now.
+    """
+    texts = set()
+    for slot in item_magnitude_slots(item):
+        value = item_magnitude(item, slot.key)
+        if slot.key == "ratio":
+            meta = Card.NAMED.get(getattr(item, "value", None))
+            scorer = meta[1] if meta is not None else None
+            base = {Scorer.CHIPS_ADD: MAGNITUDES.CHIPS_PER_UNIT,
+                    Scorer.MULT_ADD: MAGNITUDES.MULT_PER_UNIT,
+                    Scorer.MULT_MUL: MAGNITUDES.XMULT_PER_UNIT}.get(scorer)
+            if base:
+                paid = base * value
+                texts.add(f"{paid:g}")
+                texts.add(f"{int(paid + 0.5)}")
+            continue
+        if slot.unit == "percent":
+            texts.add(f"{value:.0%}")
+            continue
+        texts.add(f"{value:g}")
+    return frozenset(texts)
+
+
+
 def _plural_points(points):
     """A plural "s" for a resource-point count (0.5 -> "", 1.5 -> "s")."""
     return "" if points <= 1 else "s"
@@ -4674,6 +4954,30 @@ class Modifiable:
     def modifiers(self):
         """Every modifier on this item, as (modifier, stacks) in table order."""
         return Modifier.of(self)
+
+    # --- the item's own magnitudes (see ItemMagnitude) ----------------------
+    # Created on first use, exactly like _modifiers, so an item class needs no
+    # constructor change and a hand-built item (a test's, a save's) still has a
+    # home for numbers it carries of its own. A slot that is not here reads its
+    # catalogue base instead (see components.item_magnitude), so an untouched
+    # item stores nothing at all.
+    _magnitudes = None
+
+    def magnitude_overrides(self):
+        """This item's own magnitude values, keyed by slot (never the bases)."""
+        return self._magnitudes or {}
+
+    def magnitude(self, key):
+        """What this item carries for one magnitude slot right now."""
+        return item_magnitude(self, key)
+
+    def set_magnitude(self, key, value):
+        """Write one magnitude onto this item (see components.set_item_magnitude)."""
+        return set_item_magnitude(self, key, value)
+
+    def magnitude_slots(self):
+        """Every magnitude this item declares, in the order its box lists them."""
+        return item_magnitude_slots(self)
 
     @property
     def quality(self):
@@ -8339,6 +8643,9 @@ class Trigger:
     * END — a whole card whose row says "end", and a Spirit token that settles
       with the run's xMult: it pays when a run ends;
     * BREAK — a whole card that pays on a fragile block of yours shattering;
+    * DRAWN — a whole card that pays the moment a draw deals it (see
+      Card.DRAWN): Compulsive Gambler, which hands over its Reroll cards there
+      and then;
     * ALWAYS — any other whole card: it is on the whole time you own it.
 
     The pair is printed as "(trigger -> effect)" — a flashlight is "(use ->
@@ -8352,10 +8659,11 @@ class Trigger:
     END = 3
     BREAK = 4
     ALWAYS = 5
+    DRAWN = 6
 
     NAMES: ClassVar[dict[int, str]] = {
         START: "start", COLLISION: "collision", USE: "use",
-        END: "end", BREAK: "break", ALWAYS: "always",
+        END: "end", BREAK: "break", ALWAYS: "always", DRAWN: "drawn",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         START: "Fires when a run starts",
@@ -8364,8 +8672,10 @@ class Trigger:
         END: "Fires when a run ends",
         BREAK: "Fires when one of your fragile blocks breaks",
         ALWAYS: "Always on while you own it",
+        DRAWN: "Fires when a draw deals the card",
     }
-    ORDER: ClassVar[list[int]] = [START, COLLISION, USE, END, BREAK, ALWAYS]
+    ORDER: ClassVar[list[int]] = [START, COLLISION, USE, END, BREAK, DRAWN,
+                                  ALWAYS]
 
     @classmethod
     def name(cls, trigger):
@@ -8381,9 +8691,9 @@ class Trigger:
 
         Read from the item's KIND first — a block cannot fire on use and a tool
         cannot fire on collision — and from the card's own row when the kind
-        allows several (a whole card is START, END, BREAK or ALWAYS, see
-        Card.NAMED and match_group_trigger). A resource option, a readout and
-        an enemy are not the player's items and have no pair.
+        allows several (a whole card is START, END, BREAK, DRAWN or ALWAYS, see
+        Card.NAMED, Card.DRAWN and match_group_trigger). A resource option, a
+        readout and an enemy are not the player's items and have no pair.
         """
         if item is None:
             return None
@@ -8407,6 +8717,8 @@ class Trigger:
             return cls.END if getattr(item, "fires_at_end", False) else cls.START
         if kind == "card":
             value = getattr(item, "value", None)
+            if value in Card.DRAWN:
+                return cls.DRAWN
             phase = (Card.NAMED.get(value) or (None,))[0]
             if phase == "start":
                 return cls.START
@@ -8686,7 +8998,8 @@ def _card_effect(item):
     else:
         for clause in (" at the start of the run", " at the end of the run",
                        " at the start of every run",
-                       " at the end of every run"):
+                       " at the end of every run",
+                       " when this card is drawn"):
             # The clause can sit mid-sentence with its own commas ("Adds, at the
             # end of the run, 0.5 mult") or at the end ("Adds 4 mult at the start
             # of the run."), so both shapes are taken out.
@@ -8696,3 +9009,128 @@ def _card_effect(item):
             text = text.replace(clause + ",", ",").replace(clause, "")
         text = text.replace(", ,", ",").replace(",,", ",").replace("  ", " ")
     return _sentence_case(text.rstrip(". "))
+
+
+# ---------------------------------------------------------------------------
+# ITEM MAGNITUDE TABLES
+# ---------------------------------------------------------------------------
+# User request: "Give all cards and scorers a magnitude. All quantities of a
+# card/scorer that can be changed without affecting the functionality of that
+# item should be converted into a magnitude. The item can have multiple numbers
+# that are magnitudes. Make the 'strength' and 'cleansing' cards affect these
+# magnitudes. The magnitudes of effects should also be affected by strength and
+# cleansing."
+#
+# So every WHOLE CARD declares the numbers it pays with, here, once, reading
+# them from MAGNITUDES (never typed twice). A copy carries its own values (see
+# items.Modifiable._magnitudes) so two copies can differ, and the magnifier
+# cards scale every slot an item declares (see Game.scale_item_magnitudes).
+#
+# A slot is NOT a rule. What a card costs, what it targets and how many uses it
+# has are structure, not magnitude: a Strength that made a card cheaper would
+# change what the card IS. What it PAYS — chips, mult, xMult, cash, draws,
+# energy, a cap, a count — is magnitude.
+Card.MAGNITUDES = {}
+
+# The measured whole cards: one RATIO, the number magnitude_payoff scales (see
+# MAGNITUDES.CARD_RATIOS). A Joker's ratio of 1.0 is +4 mult; strengthened to
+# 1.5 it is +6. One entry per card, so a measured card can never be missing
+# from the table.
+for _card_value in Card.NAMED:
+    Card.MAGNITUDES[_card_value] = (
+        _slot("ratio", "Payoff", MAGNITUDES.CARD_RATIOS[_card_value], "ratio"),)
+
+# The utility whole cards: every number their rule reads, in the order their
+# line states them.
+Card.MAGNITUDES.update({
+    Card.SMELLY_SOCKS: (_slot("chips", "Chips", MAGNITUDES.SMELLY_SOCKS_CHIPS,
+                              "chips"),
+                        _slot("mult", "Mult", MAGNITUDES.SMELLY_SOCKS_MULT,
+                              "mult")),
+    Card.BOUNTY: (_slot("cash", "Cash", MAGNITUDES.BOUNTY_CASH, "cash"),),
+    Card.BATTERY: (_slot("energy", "Energy", MAGNITUDES.BATTERY_ENERGY,
+                         "energy"),),
+    Card.BULK_ORDER: (_slot("keep", "Pack picks", MAGNITUDES.BULK_ORDER_KEEP),),
+    Card.PROSPECTOR: (_slot("size", "Pack size", MAGNITUDES.PROSPECTOR_SIZE_BONUS),),
+    Card.DEALER: (_slot("draws", "Draws", MAGNITUDES.DEALER_DRAWS),),
+    Card.CONTRACTOR: (_slot("structures", "Structures",
+                            MAGNITUDES.CONTRACTOR_STRUCTURES),),
+    Card.MARBLE_BAG: (_slot("copies", "Marbles", MAGNITUDES.MARBLE_BAG_COPIES),),
+    Card.TINKERER: (_slot("uses", "Free uses", MAGNITUDES.TINKERER_FREE_USES),),
+    Card.WHOLESALER: (_slot("discount", "Discount",
+                            MAGNITUDES.WHOLESALER_DISCOUNT, "percent"),),
+    Card.SHOPKEEPER: (_slot("offers", "Offers",
+                            MAGNITUDES.SHOPKEEPER_OFFERS),
+                      _slot("rerolls", "Free rerolls",
+                            MAGNITUDES.SHOPKEEPER_REROLLS)),
+    Card.SATORU_GOJO: (_slot("multiplier", "Marble multiplier",
+                             MAGNITUDES.GOJO_MARBLE_MULTIPLIER, "mult"),),
+    Card.TESSERACT: (_slot("xmult", "xMult", MAGNITUDES.TESSERACT_REROLL_XMULT,
+                           "xmult"),),
+    Card.GATE: (_slot("chips", "Chips", MAGNITUDES.GATE_PASS_CHIPS, "chips"),),
+    Card.ESSENCE: (_slot("cash", "Cash", MAGNITUDES.ESSENCE_RUN_CASH, "cash"),
+                   _slot("tokens", "Spirit tokens", 2)),
+    Card.CONQUISTADOR: (_slot("units", "Board units",
+                              MAGNITUDES.BOARD_UNITS_PER_CONQUISTADOR),),
+    Card.INFERNO: (_slot("exponent", "Time exponent",
+                         MAGNITUDES.INFERNO_EXPONENT_BONUS, "xmult"),),
+    Card.ODYSSEY: (_slot("fraction", "Sell price",
+                         MAGNITUDES.ODYSSEY_CASH_FRACTION, "percent"),),
+    # The One Die: the card the user named, with every number it states.
+    Card.THE_ONE_DIE: (_slot("gain_cost", "Rerolls taken on a gain",
+                             MAGNITUDES.ONE_DIE_GAIN_COST),
+                       _slot("loss_gain", "Rerolls given on a loss",
+                             MAGNITUDES.ONE_DIE_LOSS_GAIN),
+                       _slot("cap", "Rerolls the loss rule covers",
+                             MAGNITUDES.ONE_DIE_REROLL_CAP),
+                       _slot("mult", "Mult per reroll",
+                             MAGNITUDES.ONE_DIE_MULT_PER_REROLL, "mult")),
+    # The utility cards whose number is a rule the game reads directly. Bigger
+    # is always better FOR THE PLAYER here (a cheaper board unit, a bigger
+    # refund, a likelier random action), which is what makes them magnitudes a
+    # magnifier can safely raise.
+    Card.MINESHAFT: (_slot("price", "Board unit price",
+                           MAGNITUDES.MINESHAFT_PRICE, "cash"),),
+    Card.MARKET: (_slot("fraction", "Sale refund",
+                        MAGNITUDES.MARKET_SELL_FRACTION, "percent"),),
+    Card.CHALLENGER: (_slot("factor", "Trial fee",
+                            MAGNITUDES.CHALLENGER_FACTOR, "percent"),),
+    Card.DOPPELGANGER: (_slot("vx", "Second marble's speed",
+                              MAGNITUDES.DOPPELGANGER_VX),),
+    Card.CONCERT: (_slot("triggers", "Extra score",
+                         MAGNITUDES.CONCERT_TRIGGERS),),
+    Card.HOARD: (_slot("offers", "Held offers", MAGNITUDES.HOARD_OFFERS),),
+    Card.THOUSAND_HANDED: (_slot("actions", "Actions per run",
+                                 MAGNITUDES.THOUSAND_HANDED_ACTIONS),),
+    Card.PEDESTAL: (_slot("blocks", "Blocks retriggered",
+                          MAGNITUDES.PEDESTAL_BLOCKS),),
+    Card.GARDEN: (_slot("multiplier", "Seed payout",
+                        MAGNITUDES.GARDEN_SEED_MULTIPLIER, "mult"),),
+    Card.RIGGED_CASINO: (_slot("odds", "Odds multiplier",
+                               MAGNITUDES.RIGGED_CASINO_ODDS),),
+    Card.COMPOUND_INTEREST: (_slot("multiplier", "Interest multiplier",
+                                   MAGNITUDES.COMPOUND_CASH, "mult"),),
+    Card.COUPON: (_slot("discount", "Trigger-limit discount",
+                        MAGNITUDES.COUPON_DISCOUNT, "percent"),),
+    Card.FACTORY: (_slot("factor", "Conversion points",
+                         MAGNITUDES.FACTORY_FACTOR, "percent"),),
+    Card.BRAIN_LOOP: (_slot("chance", "Action chance",
+                            MAGNITUDES.BRAIN_LOOP_CHANCE, "percent"),),
+    Card.EARTHQUAKE: (_slot("bonus", "Pack roll bonus",
+                            MAGNITUDES.EARTHQUAKE_BONUS, "percent"),),
+})
+
+# Every ACTION carries its own magnitude already (Action.MAGNITUDE, rolled per
+# copy); the table states it so an action is scaled by the same door as a card.
+Action.MAGNITUDES = {}
+for _action_value, _action_base in Action.MAGNITUDE.items():
+    Action.MAGNITUDES[_action_value] = (
+        _slot("amount", "Magnitude", _action_base),)
+# The actions that pay TWO numbers state both: Multicard's draw and the chance
+# its verb roll lands, and Lightning in a Bottle, whose one magnitude is both
+# the energy it gives and the cards it draws.
+Action.MAGNITUDES[Action.MULTICARD] = (
+    _slot("amount", "Cards drawn", MAGNITUDES.MULTICARD_DRAWS),
+    _slot("chance", "Verb chance", MAGNITUDES.MULTICARD_VERB_CHANCE),)
+Action.MAGNITUDES[Action.LIGHTNING_IN_A_BOTTLE] = (
+    _slot("amount", "Energy and cards", MAGNITUDES.LIGHTNING_ENERGY),)

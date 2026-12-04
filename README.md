@@ -1380,6 +1380,109 @@ Conventions worth knowing before editing:
     tray and reads "27/inf"; the marbles behind the last visible socket slide up
     as the run spends the ones in front. A Card cutter trial that silences the
     card closes the column again with it (`_has_card`).
+* **Compulsive Gambler** ($46, Epic) is the first card that pays on the DRAW
+  itself (user request: "add a card, 'Compulsive Gambler' (epic): when this card
+  is drawn, create rerolls equal to energy you have. (unplayable)", comment
+  "AGAIN! AGAIN! AGAIN!"). It wears its own trigger — `Trigger.DRAWN` /
+  `Card.DRAWN` — so its info-box pair reads "(drawn -> …)" instead of the
+  "(always -> …)" every other utility card wears, and every draw door (the run's
+  hand, a mid-run draw, an Eyeball pick) goes through one hook,
+  `Game._settle_drawn_cards`, which also holds Smelly Socks. The count is the
+  run's ENERGY BAR (`Game.max_energy`, so a Battery raises it) rather than
+  `Game.energy`: the hand is dealt between runs, where the finished run's
+  leftovers are still in the bar and the next run has not refilled it, so the bar
+  is the number a player recognises as "the energy you have". What it deals is
+  run-granted like a Fresh trigger's, so a retry takes the last draw's cards back
+  instead of dealing a second helping.
+* **The One Die** ($47, Epic) answers the rerolls themselves (user request: "add
+  a card, 'The One Die' (epic): 'When you gain a reroll, lose two rerolls. When
+  you lose a reroll, gain two rerolls if you have 10 rerolls or less. At run
+  start, gain +1 mult for each reroll you have.' (unplayable)", comment
+  "rerolling dice since 13,800,000,000 BCE."). Its four numbers are the
+  `MAGNITUDES.ONE_DIE_*` figures, and each rule hangs on a door every reroll
+  already goes through:
+  * **gaining** — `Game._adopt_action`, the one method every action joins the
+    player through (a reroll mechanic's deal, a pack's pick, a shelf's sale), so
+    no gain door can miss it. One DEAL is one gain, however many cards it deals:
+    `_spawn_reroll_cards` silences that per-card door while its loop runs and
+    reports the whole deal once, so a Fresh block handing over three costs two
+    rather than six.
+  * **losing** — `Game._discard_item`, the one door an item leaves the player
+    for good through (a Reroll card used up, thrown away or folded away). It
+    answers after the card is gone, so the `ONE_DIE_REROLL_CAP` question is
+    asked of the count the player is left holding. A retry taking a run's own
+    rerolls back is not a loss (it forgets them without discarding, see
+    `_take_back_run_rerolls`), and neither is a sale (`_sell_selected_action`
+    trades the card for cash) — otherwise either would mint rerolls.
+  * **the die does not answer itself** (`Game._one_die_answers`): its own
+    two-card swings go through those same doors, so they are made with
+    `one_die_busy` set and both hooks skip them. Without that the rules would
+    answer each other for ever (a gain loses two, the loss gains two, and so on)
+    and the loss rule would net to nothing at all.
+  * **the payoff** — `Game.reroll_card_count` is the one count of "the rerolls
+    you have" (the owned Reroll actions, whether they are in hand or waiting in
+    the deck), and `cards._apply_one_die` pays `ONE_DIE_MULT_PER_REROLL` mult for
+    each of them where every other start-of-run card pays — so a Blueprint
+    copies it and a Card cutter trial silences it. Every figure stacks per copy,
+    exactly as Joker's or Battery's does: two dice take four back, hand four
+    over, and pay twice at the start of a run.
+* **Every card and every scorer carries a MAGNITUDE.** User request: "Give all
+  cards and scorers a magnitude. All quantities of a card/scorer that can be
+  changed without affecting the functionality of that item should be converted
+  into a magnitude. The item can have multiple numbers that are magnitudes. Make
+  the 'strength' and 'cleansing' cards affect these magnitudes. The magnitudes
+  of effects should also be affected by strength and cleansing ... I plan to add
+  more of these modifier cards that affect item magnitude like this."
+  * **What a magnitude is** — a number the item PAYS WITH (+4 mult, a One Die's
+    "lose 2", a Battery's point of energy) rather than a rule it obeys (its
+    energy cost, its targets, its uses). One record per slot,
+    `components.ItemMagnitude` (key, label, base, unit), and one table per kind:
+    `Card.MAGNITUDES` (every measured card's RATIO, plus every utility card's
+    numbers) and `Action.MAGNITUDES` (every action's own magnitude, and
+    Multicard's second one). Every base is read from `MAGNITUDES`, so a number is
+    still typed once.
+  * **Where the values live** — on the item, in `items.Modifiable._magnitudes`
+    (created on first use, exactly like `_modifiers`), with the item's existing
+    primary fields serving as two slots of their own: `amount` (a block's
+    scorer, an action's magnitude, a passive's payoff) and `effect:<n>` (a
+    block's strength for one effect, see `effect_amounts`). So two copies of one
+    card can carry different numbers, and a save writes only the slots that
+    differ (`save_system._serialize_item`).
+  * **One reader, one scaler** — `components.item_magnitude(item, key)` reads a
+    slot, `Game.card_magnitude(value, key)` sums the live copies of a card (the
+    door every card payoff now reads its numbers through, so a second copy still
+    stacks and a Card cutter still silences one), and
+    `Game.scale_item_magnitudes(item, factor)` multiplies every slot an item
+    declares (whole numbers staying whole: 4 -> 6, 10 -> 15).
+  * **Strength and Cleansing are the same card at two factors** —
+    `Game._magnify_target` is the one body: it scales EVERY slot on the target
+    (a card's numbers, a block's scorer AND its effect strengths, an action's
+    magnitude, an effect or scorer component's own), at x1.5 / x3 for Strength
+    and x1.5 / x2.5 for Cleansing. Both now accept a whole CARD as a target
+    (`is_action_target` already allowed one), and a target with no magnitude at
+    all (a shape, a structure, a card that pays nothing like Anchor) is refused
+    by name rather than silently doing nothing. An ACTION is still never a
+    target — that is Lacquer's rule alone — even though its number is a magnitude
+    like any other.
+  * **The box tells the truth** — a slot that still reads its catalogue base
+    needs no row (the item's own line states it), while a slot a card has CHANGED
+    gets a `Magnitudes` row with its deviation ("Rerolls the loss rule covers
+    15 (+5)"). And in ANY item's info box the numbers that ARE its magnitudes are
+    UNDERLINED (user request: "in any item's info box, underline that item's
+    magnitude number") — `components.magnitude_number_texts` gives the words the
+    item's current values are written as (a measured card's ratio is written as
+    the payoff it buys, so a Joker underlines its "4"), and
+    `ui._draw_description_line` rules a line under each.
+  * **Covered now** — every block scorer and effect (they always were per-item),
+    every action, and every whole card whose numbers live in `MAGNITUDES`
+    (the 23 measured cards plus Smelly Socks, Bounty, Battery, Bulk Order,
+    Prospector, Dealer, Contractor, Marble Bag, Tinkerer, Wholesaler, Shopkeeper,
+    Satoru Gojo, Tesseract, Gate, Essence, Conquistador, Inferno, Odyssey,
+    The One Die, Mineshaft, Market, Challenger, Doppelganger, Concert, Hoard,
+    1000-handed, Compound Interest, Coupon, Factory, Brain Loop, Earthquake,
+    Garden, Rigged Casino and Pedestal). Procrastination's rewind length and
+    Infinity's curve anchor are left as rules: scaling either one would change
+    what the card does rather than how well it does it.
 * **Every reroll mechanic deals the Reroll card** (user request: "make all
   reroll mechanics spawn this card on the board when triggered"). Free shop
   rerolls had nothing to spend them on once the shelf stopped selling, so:
@@ -1535,13 +1638,15 @@ Conventions worth knowing before editing:
   `components.Pack.SHELF_KINDS`; a bare shape is not sold any more) and
   `SHOP_STRUCTURE_PACKS` (3) item packs (`Shop.roll_pack_offer`, whose type is
   drawn by `Pack.RARITIES`). Buying goes
-  through the shelf's own `Game._buy_shop_item`, so prices, the Coupon discount,
+  through the shelf's own `Game._buy_shop_item`, so prices (rolled around their
+  catalogue values per deal — see the price bullet below), the Coupon discount,
   the duplicate/ownership refusals and the hand-over all behave exactly as they
   did; a bought offer leaves the counter. REROLL deals ten fresh ones for
-  `Game.refresh_cost()` (or spends a free reroll, and grows the Tesseract
-  bonus), REROLL (CARD) does the same for nothing by spending a Reroll card the
-  player has in hand (the button only exists while one is held — see
-  `Game.can_reroll_with_card`), and a click off the panel — or ESC — closes it.
+  `Game.refresh_cost()` (this counter's own rolled price, see below; or spends a
+  free reroll, and grows the Tesseract bonus), REROLL (CARD) does the same for
+  nothing by spending a Reroll card the player has in hand (the button only
+  exists while one is held — see `Game.can_reroll_with_card`), and a click off
+  the panel — or ESC — closes it.
   It is a BUILD-phase shop (it refuses to open mid-roll, when the overlay would
   take the keyboard away from a flying marble), the counter is not saved (a load
   comes back with it shut), and it is not the board's shelf: the level's own
@@ -1572,6 +1677,44 @@ Conventions worth knowing before editing:
   whatever is open (`Game._refresh_what_is_open`) — which is the only route
   while a pack is open, since the overlay owns every click and the player cannot
   select a card behind it.
+* **Every shop prices itself, and shows by how much.** User request: "for each
+  shop, make each offer have a randomized price in the same way that effect
+  magnitudes are randomized. Also make that shop's reroll cost random in the
+  same way. The reroll cost should stay the same for an individual shop, but may
+  change across shops. Display the increase/decrease of the cost of an item or
+  reroll below the item/reroll's original cost in the same way an effect does:
+  red if it increases, green if it is lower than normal."
+  * **The draw** — `rolling.roll_price(average)` is `roll_magnitude` applied to
+    whole dollars: one step is a tenth of the price, deviations thin out as
+    `1/(x^2 + MAGNITUDE_SPREAD)`, and the result is rounded to the nearest dollar
+    and never below $1 (a free thing stays free). So a $20 offer is as likely to
+    be $18 as $23, and now and then much dearer or much cheaper — the same
+    distribution the effects on the blocks are rolled with, which is what the
+    request asked for.
+  * **Each offer** — `Game._roll_offer_prices` runs over every deal the counter
+    makes (the first one, a paid reroll, a Reroll card's free refresh), so the
+    offers are priced afresh each time. The first roll also records the
+    catalogue price as `offer.base_price`, and every later roll is taken from
+    that base rather than from the last roll, so repeated rerolls cannot compound
+    into runaway prices. `base_price` rides through a save
+    (`save_system._serialize_item`), so a bought item keeps the price it was sold
+    at instead of being re-rolled on load.
+  * **Each shop** — `Game.open_shop` rolls THIS counter's reroll price once,
+    into `shop_reroll_cost`, and `Game.refresh_cost()` charges it for as long as
+    the counter is open (before inflation and the legacy discount, which still
+    apply on top). A pack opened away from the counter is charged the ordinary
+    `SHOP_REFRESH_COST`, because only the counter carries a rolled one.
+  * **Saying it** — `Game.offer_price_deviation(item)` and
+    `Game.shop_reroll_deviation()` give the token ("(+3)" dearer, "(-4)"
+    cheaper, "" on an exact roll), and the shop tile, the counter's REROLL
+    button and the item's info box print it directly UNDER the price it belongs
+    to (`ui.draw_shop_overlay`, `ui.draw_item_info` — whose layout reserves the
+    extra line, see `ui.info_layout` / `ui.info_description_rows`). A price is
+    coloured by the OPPOSITE rule to a magnitude: a dearer roll is worse, so
+    `ui._price_deviation_color` paints an increase RED and a saving GREEN
+    (`ui._deviation_color` keeps green-up for the magnitudes themselves). A
+    banked free reroll says "REROLL (FREE)" and gets no token, and a free offer
+    has nothing to compare.
 * **The golem combines instead of paying out.** It is the one structure whose
   reward is not fixed in the table: `Structure.RESULTS[GOLEM]` says
   `("merge", 2)` for EVERY verb (it is a workbench, not a lock, so any tool
@@ -2053,6 +2196,7 @@ produces.
 | `test_ui.py` | The HUD, sidebar, panels, info boxes, fonts, popups, particles and the CRT filter. |
 | `test_shadows.py` | The board's shadows (user request: "add a shadow under and on the right sides of each item and locked square if there is an empty, unlocked board square there ... make the shadow simple, geometric, and composed of 5 shade layers instead of continuous gradient"). The SHAPE: five flat alphas getting lighter away from the item, the depth being five steps, and the cached bands. The CORNER: the staircase that joins the bottom and right bands (each step-square as dark as the darker band it continues, so it fades both ways). The BOARD: a block casting below and to its right (five distinct steps, darkest nearest, stopping after the depth), never shadowing its own square, two items standing together casting nothing on each other, nothing cast into a locked square, a LOCKED square casting onto the open board, an item that is not a block casting too, a block's shadow following the rect it is drawn at (a cable car rides its lane), the corner filled only when both edges are shadowed (one edge alone leaves the diagonal flat across), the window frame staying crisp, and the shadows really being drawn by `draw()` and lying UNDER the items. The SILHOUETTE (user requests: "make the shadows of items be based on the item's shape, not the edges of the unit it is in", "make sure the bottom and right edges or curved surfaces of an item with any shape have a shadow, and are not just reflected over the edges of the unit they are in" and "continuous straight edges should have a continuous shadow. for example, two rects adjacent to each other should have 1 shadow"): the art swept a step at a time and cut out of its own shadow, the fall following the light (never up or left) and stopping at its own depth, a straight edge's band starting flush at its own corner, two blocks side by side (and two stacked) sharing one unbroken band with no seam between them, a spinning block quantising to a 15-degree step, a bordered block cut again, a foe/START/FINISH/NONE face keeping its square, and — on the board — a square block keeping the plain band with nothing on its own square, a circle casting a crescent round its arc (in the corners of its own square and only where the arc reaches the square below, never over its face), a peg casting its own small shadow though it never touches its square's edge, a shelf shadowing level with itself, a spike shadowing down at its base, and a card casting its own face. |
 | `test_shop.py` | The shop, prices and rarity, buying and selling (on a shelf a test stocks by hand, since the game deals nothing now), assembly/disassembly, the economy — and the FREQUENCY RULE (`component_weight` is a part's tier weight, a block's odds the product of its parts', a bonus slot's structure drawn by `Structure.RARITIES`, the counter's kinds by `Pack.RARITIES` and the packs it deals by theirs — one table, `Rarity.WEIGHTS`, behind every pool). |
+| `test_shop_prices.py` | Randomized shop prices (user request: "for each shop, make each offer have a randomized price in the same way that effect magnitudes are randomized. Also make that shop's reroll cost random in the same way ... Display the increase/decrease of the cost of an item or reroll below the item/reroll's original cost ... red if it increases, green if it is lower than normal"). The DRAW: `rolling.roll_price` rolling around the catalogue price inside the documented band, never below $1, staying a whole number of dollars, and leaving a free thing free; every priced counter offer rolling and remembering its catalogue `base_price`, a re-roll taken from that base and never compounding, a free offer left at $0 with no token; the rolled price being what the tile shows AND what the till charges (with the inflation trial still on top). The TOKENS: "(+n)" dearer, "(-n)" cheaper, nothing on an exact or never-rolled offer, whole dollars. The REROLL COST: rolled once when the shop opens and held for the whole shop (the button's label and the cash charged), differing across shops and coming back to `SHOP_REFRESH_COST` when it shuts, a pack reroll charged the ordinary price, and the free reroll and the legacy discount still working. The COLOURS: red up and green down for a PRICE (`ui._price_deviation_color`) against green up and red down for a magnitude. The PAINT: the shop tile and the counter's REROLL button really drawing their token (and drawing none when nothing deviated or the reroll is free), and the info box growing by one line and painting the token under the price. The SAVE: a bought item keeping its rolled price and its base across a load. |
 | `test_deck.py` | The deck, the hand drawn from it, buying into the deck and the DECK overlay — including the end-of-run refresh: the hand's non-blocks go back into the deck (not destroyed) while the blocks the player placed keep their squares, and the fresh draw is the player's `hand_size` (6 at the start, widened by Foresight and the Dealer card). |
 | `test_structures.py` | Structures and the tools that open them (the pit, crystal pool, mirror and golem, plus the ten PACK structures: quarry, shrine, vault, workbench, depot, library, cabinet, mint, rift and shed; shovel, flashlight, screwdriver, hammer, brick, match), the wrong-verb refusals, one structure per pack handing over that pack's goods (so every item in the game is obtainable), the golem's combining and the tiers it leaves (golden, then diamond at 4x; two Lanterns make one that draws four and two Concretes one that pays 60 — every item carries an amount), every tool discarded to the deck by its opening (and a reusable one opening structure after structure), the run's energy bar, and the Cleansing action. |
 | `test_structure_tools.py` | The bugs the player reported, pinned down: a tool is never knocked into the deck by another item being placed on it (moving onto an occupied square swaps, building a block on a tool seats it, a load that re-places a structure under one seats it, a round of moves leaves the deck empty), an opened structure stays opened through a board edit, R, T, an unlock and a save round trip (and the next level or a new game gets its own four), pressing T leaves the level's props, structures, cast and the player's own squares exactly where they were, opening one hands the reward its square, marks that square spent and cannot be opened twice, opening every one costs a tool apiece but destroys none (each comes back to the deck), and every structure draws its own icon inside its tile (14 distinct tiles, art never falling back to the glyph). |
@@ -2101,6 +2245,9 @@ wreckage, and with no Magnitude row to read), and the real keys working; and its
 | `test_multicard.py` | Multicard (1 energy, 1 target, Epic, reusable out of the box) and the keyword THEFT it introduced (user requests: "add a card, 'Multicard' (epic): 'discard selected card, draw 1 card, gain 1 energy. 1/3 chance to gain "break", "fix", "reveal", or "dig" when used if target card contains that keyword.' (1 target, costs 1 energy. reusable). comment: 'takes 1 more AP than you.'" and "when multitool gains a keyword from a card with break, fix, reveal, dig, remove that keyword from the card that multitool copied from"): its catalogue row (the name, that comment, the Epic tier its price band gives it, one target, one energy, no upgrade and no version tag, its icon art and its codex entry) and the three figures it names (`MULTICARD_DRAWS`, `MULTICARD_ENERGY`, `MULTICARD_VERB_CHANCE`, the line generated from them, and that the line still fits the codex box); that it is REUSABLE from the start (the word, the rule, and a use leaving it where it was); the cycle half (the card back in the deck and one drawn out, the energy handed back so a use is free, out of energy keeping it, a placed block cycled as the item it was built from, an action never being a target, the level's own blocks refused, and a card plus a structure being two targets); the THEFT (a won roll teaching the card and stripping the card it ate — a hammer left unplayable with no ability — a missed roll leaving it alone, only the verb that was learned coming off a two-verb brick, a verb it already knows neither rolled nor taken, a card with no verbs teaching nothing, the stripped tool no longer opening its door, and both halves riding through a save); the open half (no learned verb refused and kept, a learned verb opening the pit, a verb the door does not answer refused by name, the golem refused, and the structure's `Opened by` row naming the card and its verb); and the box (the `Keywords` row carrying the words with no duplicate modifier row, and the card's own line with no Version or Upgrade row). |
 | `test_energy_cards.py` | The two cards that move the run's energy: Lightning in a Bottle (3 energy, one structure, Epic) and DeepSeek (0 energy, one card, Uncommon). Catalogue rows (both names and comments, the Epic and Uncommon tiers their prices give them, their icons, the 3-energy and 0-energy uses, the free card's `consume` word, and DeepSeek having no upgrade); the number Lightning carries (`LIGHTNING_ENERGY` as both the energy it gives and the cards it draws, its generated line fitting the codex box, its upgrade doubling both figures, and its two verbs break/dig in that order); what Lightning does (a pit dug and paid out 4 energy for the 3 it cost with four cards drawn, a mirror broken, a shrine it cannot open refused, the golem refused, out of energy keeping it, and a short deck drawing what is there); and DeepSeek making a tool and an action cheaper (the badge and the keyword following the price, the discounted price being what a later use really charges, ONE copy refusing a second time on the same card while THREE copies take a 3-energy card to nothing, an already-free card refused, a whole card/a block/a part refused, the discount and the memory riding through a save, and a copy of the card being a different card by id). |
 | `test_buffs.py` | The six "+BUFF" cards (0 energy, one target each — +Chips, +Mult, +Break, +Fix, +Dig, +Reveal) and the verb generalisation they brought (user request: "add a bunch of new cards that cost 0 energy and require 1 target, which gives the target certain buffs... Add one buff for each keyword break, fix, dig, reveal"): the family's rows (names, comments, Common tier, 0 energy, one target, the `consume` word, the stacks they pour, every line fitting the codex box, and an icon each); the two payoffs (`+30 chips` and `+4 mult` as `MAGNITUDES`, paid at the start of a run for a block, a whole card, a tool and a deck item alike, two stacks paying twice); the four verbs (a block that learns break opening a mirror and STAYING on the board with its item, a hammer that learns dig and digs a pit, a Lantern that learns dig and still works bare, and a Multicard eating a buffed verb back off a block); what a buff will and will not take (a whole card taking a payoff but refused a verb, a structure and a part refused, an action accepted); and both halves riding through a save. |
+| `test_gambler.py` | Compulsive Gambler ($46, Epic, unplayable) and the DRAWN trigger it introduced (user request: "add a card, 'Compulsive Gambler' (epic): when this card is drawn, create rerolls equal to energy you have. (unplayable). Comment: 'AGAIN! AGAIN! AGAIN!'"): its catalogue row (the name, that comment, the Epic tier its own price band gives it, its glyph and colour, its icon art, and the `unplayable` word an owned whole card wears); the trigger itself (`Trigger.DRAWN` in the vocabulary with a name and a description, the card listed in `Card.DRAWN`, its pair reading "(drawn -> ...)" with the timing stated ONCE, and every other utility card still wearing `always`); and what a draw hands over (the run's hand dealing one Reroll card per point of the energy BAR, a Battery raising that count, a mid-run draw and an Eyeball's chosen pick dealing them too, an owned-but-undrawn copy paying nothing, a message that names the card, the run OWING what it dealt so a retry takes the cards back, the cards being real Reroll actions on the board, and one `_settle_drawn_cards` hook running Smelly Socks and the Gambler side by side). |
+| `test_one_die.py` | The One Die ($47, Epic, unplayable) and the reroll bookkeeping it introduced (user request: "add a card, 'The One Die' (epic): 'When you gain a reroll, lose two rerolls. When you lose a reroll, gain two rerolls if you have 10 rerolls or less. At run start, gain +1 mult for each reroll you have.' (unplayable). Comment: 'rerolling dice since 13,800,000,000 BCE.'"): its catalogue row (the name, that comment, the Epic tier its own price band gives it, every one of its four numbers stated in its line, the line fitting the codex box, its icon art, the `unplayable` word and the `(always -> ...)` pair it wears); the GAIN rule (a deal of three costing two, one deal answered once however many cards it hands over, taking only what is there, a single card gained through `_adopt_action` costing two as well, nothing taken without the card, the die never answering its own swing, a second copy being another die, a silenced copy taking nothing, and the spawner still reporting what it dealt); the LOSS rule (two handed back at five in hand, a second copy handing four, exactly ten still paying, eleven paying nothing, a used card counting as a loss, a retry's take-back and a sale both counting as none, and throwing away something that is not a reroll doing nothing); and the run-start payoff (one mult per reroll held, each copy paying its own, nothing at all with no rerolls, one particle, a silenced copy paying nothing, a reroll waiting in the deck still counting, and a Compulsive Gambler's deal answered once with both cards named in the message). |
+| `test_magnitudes.py` | The item MAGNITUDE system every card and scorer now carries (user request: "Give all cards and scorers a magnitude ... Make the 'strength' and 'cleansing' cards affect these magnitudes. The magnitudes of effects should also be affected by strength and cleansing"), and the UNDERLINED magnitude numbers in the info box (user request: "in any item's info box, underline that item's magnitude number"): what an item declares (a measured card's ratio slot, every measured card present in the table, The One Die's four numbers, an action's own magnitude, a block's scorer AND effect slots, and nothing at all for a role block or a shape); writing the primary slot ("amount") back into the field the rest of the game reads; what the player's live copies carry (nothing when unowned, copies stacking, a silenced copy contributing nothing, each copy keeping its own value); what Strength and Cleansing do (every number on a card scaled together, Cleansing's own factor, Strength v2 at x3, a magnified Joker paying +6 instead of +4, a magnified One Die really taking three and capping at fifteen, a block's effects scaled with its scorer, a shape and a numberless card refused without spending the card, and a level enemy left alone); the box (no Magnitudes row for a plain item, a magnified one stating its new numbers with deviations, the item's own line still reading the catalogue); the underlined numbers (the words an item's magnitudes are written as, a measured card stating its payoff rather than its ratio, a block's own scorer, deviation tokens and other numbers left alone, an actual line drawn under the matched word, and a magnified card stating its new number); and the magnitudes riding through a save. |
 | `test_picky.py` | The two changes of this turn side by side. Enemy halving: a foe deals the marble's whole `chips x mult` and then HALVES both, so the second blow lands for a quarter (a marble that was worth nothing stays at nothing), and the enemy's own row says "…and both are then halved". Picky's reward: two triggers buy one structure and its count is permanent; the structure stands free on an open square as `is_level_structure` (opened with a real tool); the roll is a NEW random structure every run (`_reroll_bonus_structures`); one standing keeps its square through a layout pass; one opened stays gone for the level visit (`spent_bonus_structures`) and a new level deals them again; two never share a square; the count and the roll ride through a save and a load, and a save still counting `bonus_slots` reads them as structures; and both the scorer's text and the readout under the cash line say "structure". |
 | `test_board_camera.py` | The infinite board: screen/square conversion, dragging the view, squares far outside the window, and the top bar's furniture, which is COMPACT: every piece inside the shorter bar and off its bottom edge, no two pieces overlapping, the buttons sharing the lower row with MAIN MENU lined up, the two-line message clearing the energy bar's caption, the score readout (and three rows of resource points) fitting, the run/round dots actually DRAWN on the bar (they used to be painted over by its backplate), and the shelf's slot grid unchanged by the shorter bar. |
 | `test_item_copies.py` | Several copies of one item: copies are items of their own, one object is never owned twice, a block and its item are one existence, and portal/key groups share their count. Also the reserved square: the spot a placed block came from is kept for it, nothing is laid out on it (`_first_free_cell` skips it), and an item standing there — a screwdriver the player moved onto it, or one caught there when the block was placed elsewhere — steps aside to a free square instead of being knocked off the board into the deck (user report), while a square a block really stands on still returns the item to the deck. |

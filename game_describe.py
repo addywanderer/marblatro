@@ -64,6 +64,8 @@ from components import (
     effect_component_price,
     effect_description,
     effect_magnitude_floor,
+    item_magnitude,
+    item_magnitude_slots,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -178,7 +180,8 @@ class DescribeMixin:
             return (f"Gives +{amount * units:g} chips "
                     f"({amount:g} x {units} unlocked units)")
         if scorer == Scorer.SEED:
-            per_seed = amount * (2 if self._has_card(Card.GARDEN) else 1)
+            per_seed = amount * (self.card_magnitude(Card.GARDEN, "multiplier")
+                                 or 1)
             units = self._seed_units()
             return (f"Gives +{per_seed * units:g} mult "
                     f"({per_seed:g} x {units} Seed block{_s(units)})")
@@ -697,6 +700,7 @@ class DescribeMixin:
             # pair) — so nothing it does is left to the word "card" to imply.
             rows = [(f"Card - {Card.name(item.value)}",
                      card_description(item.value, getattr(item, "amount", 0)))]
+            rows += self._magnitude_rows(item)
             rows += self._keyword_rows(item)
             if live:
                 rows.append(live)
@@ -746,6 +750,7 @@ class DescribeMixin:
                 # nothing — see Action.states_magnitude) has none to read out.
                 rows.append(("Magnitude",
                              f"{self._particle_amount_text(item.amount)} a use"))
+            rows += self._magnitude_rows(item)
             rows.append(("Comment", Action.comment(item.value)))
             return rows
         if item.kind == Component.SHAPE:
@@ -766,6 +771,43 @@ class DescribeMixin:
         #     return [(f"Condition - {Condition.name(item.value)}",
         #              condition_description(item.value))]
         return []
+
+    def _magnitude_rows(self, item):
+        """The numbers an item carries that its own line does not state.
+
+        A slot still reading its catalogue base needs no row: the item's own
+        line already says it (a Joker's "Adds 4 mult", a One Die's "lose 2").
+        A slot a card has CHANGED - a Strength, a Cleansing, a golem's fold -
+        is stated here instead, with its deviation from the base, so a
+        magnified item can never describe itself as the plain one (user
+        request: "Give all cards and scorers a magnitude ... Make the
+        'strength' and 'cleansing' cards affect these magnitudes").
+        """
+        parts = []
+        for slot in item_magnitude_slots(item):
+            value = item_magnitude(item, slot.key)
+            if value == slot.base:
+                continue
+            if slot.key == "ratio":
+                parts.append(self._ratio_payoff_text(item, slot, value))
+                continue
+            parts.append(f"{slot.label} {slot.text(value)}{slot.deviation(value)}")
+        return [("Magnitudes", " | ".join(parts))] if parts else []
+
+    def _ratio_payoff_text(self, item, slot, value):
+        """A measured card's ratio stated as the PAYOFF it now buys.
+
+        A player reads a Joker as "+4 mult", not as a ratio of 1.0, so a
+        magnified one says "+6 mult (+2)" here — the same number its underlined
+        line and its particle would state (see ui._is_magnitude_word, which
+        underlines exactly these words).
+        """
+        meta = Card.NAMED.get(getattr(item, "value", None))
+        if meta is None:
+            return f"{slot.label} {slot.text(value)}{slot.deviation(value)}"
+        scorer = meta[1]
+        paid = components.magnitude_payoff(scorer, value, 1)
+        return components.payoff_text(*paid)
 
     def _keyword_rows(self, item):
         """An item's KEYWORDS, as the one row of words the info box shows.

@@ -210,10 +210,12 @@ class PayoffsMixin:
             return {"chips": random.random() < 1 / 3,
                     "cash": random.random() < 1 / 9}
         roll = random.random()
-        if self._has_card(Card.RIGGED_CASINO):
-            reward = 0 if roll < 1 / 13 else (1 if roll < 4 / 13 else 2)
-        else:
-            reward = 0 if roll < 1 / 3 else (1 if roll < 2 / 3 else 2)
+        # The odds multiplier: each step up the ladder (chips -> mult -> xMult)
+        # is this much likelier than the one below, and the shares are
+        # normalised. Even thirds without the card (odds 1), then 1:3:9.
+        odds = self.card_magnitude(Card.RIGGED_CASINO, "odds") or 1.0
+        total = 1 + odds + odds * odds
+        reward = 0 if roll < 1 / total else (1 if roll < (1 + odds) / total else 2)
         return {"reward": reward}
 
     def _run_random_result(self, item, scorer):
@@ -666,9 +668,8 @@ class PayoffsMixin:
             # touched block counts itself). The Garden card doubles the
             # per-seed mult (+3 -> +6).
             seed_count = self._seed_units()
-            per_seed = amount
-            if self._has_card(Card.GARDEN):
-                per_seed *= 2
+            per_seed = amount * (self.card_magnitude(Card.GARDEN,
+                                                     "multiplier") or 1)
             gained = per_seed * seed_count
             if gained > 0:
                 self.score_mult += gained

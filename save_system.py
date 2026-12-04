@@ -186,6 +186,18 @@ def _serialize_item(item):
     data = _serialize_item_fields(item)
     data["modifiers"] = _serialize_modifiers(item)
     data["uid"] = item_uid(item)
+    # The magnitudes the item carries of its own (a Strength-magnified card, a
+    # golem-doubled action) — one helper here so no item kind can forget them,
+    # exactly as mods and the uid are added here.
+    magnitudes = getattr(item, "_magnitudes", None)
+    if magnitudes:
+        data["magnitudes"] = {str(key): value for key, value in magnitudes.items()}
+    # The catalogue price this item's PRICE rolled against (see
+    # Game._roll_offer_prices), so a loaded item still shows the same deviation
+    # token instead of being re-rolled. Absent for anything never sold.
+    base_price = getattr(item, "base_price", None)
+    if base_price is not None:
+        data["base_price"] = int(base_price)
     return data
 
 
@@ -436,6 +448,18 @@ def _deserialize_item(data):
     the same one after a load.
     """
     item = _restore_modifiers(_deserialize_item_kind(data), data)
+    if item is not None:
+        # The magnitudes the item carried of its own — a card a Strength has
+        # magnified, a One Die with one number raised (see items.Modifiable).
+        # Absent in an older save, which reads the catalogue's bases instead.
+        stored = data.get("magnitudes")
+        if stored:
+            item._magnitudes = {str(key): value for key, value in stored.items()}
+        # The catalogue price its price rolled against, so the deviation token it
+        # showed in the shop (see Game.offer_price_deviation) survives the load.
+        base_price = data.get("base_price")
+        if base_price is not None:
+            item.base_price = int(base_price)
     uid = data.get("uid")
     if uid is not None and item is not None:
         claim_item_uid(item, uid)

@@ -246,16 +246,22 @@ class InventoryMixin:
         # the assigned CELL it was tracked by is stale once it is gone.
         self.assigned_toolbox_indexes.pop(item, None)
         self.inaccessible.append(item)
+        # What it will pay is decided NOW, from the Odyssey card the player owns
+        # at this moment (see _bank_value): the message already promises the
+        # figure, so a card sold while the item is away still pays what it
+        # promised.
+        item.banked_value = self._bank_value(item)
         self._forget_item(item)
         self._set_shop_message(
             f"Odyssey: {self._item_name(item)} waits out this run "
-            f"(${self._bank_value(item)} when it returns)")
+            f"(${item.banked_value} when it returns)")
         sounds.play_coin()
         return True
 
     def _bank_value(self, item):
         """The cash a banked item pays when it comes back (half its sell price)."""
-        return int(self._sell_price(item) * ODYSSEY_CASH_FRACTION)
+        return int(self._sell_price(item)
+                   * self.card_magnitude(Card.ODYSSEY, "fraction"))
 
     def _return_inaccessible(self):
         """Give every Odyssey-banked item back after a run, and pay for each.
@@ -263,8 +269,8 @@ class InventoryMixin:
         Called once a finished run is COMMITTED (see _continue_run), so a retry
         neither returns the items nor pays — the same rule every other per-run
         gain follows. An item comes back into the inventory (which is unbounded,
-        so it always fits: see Toolbox) and pays ODYSSEY_CASH_FRACTION of its
-        sell price. Returns the cash paid.
+        so it always fits: see Toolbox) and pays what it was promised when it
+        went away (see _bank_selected_item). Returns the cash paid.
         """
         if not self.inaccessible:
             return 0
@@ -272,7 +278,7 @@ class InventoryMixin:
         for item in list(self.inaccessible):
             self.toolbox.add(item)
             self.inaccessible.remove(item)
-            paid += self._bank_value(item)
+            paid += getattr(item, "banked_value", self._bank_value(item))
         if paid:
             self.cash += paid
         self._set_shop_message(f"Odyssey returned your item(s): ${paid}")
@@ -391,7 +397,7 @@ class InventoryMixin:
         Half normally; the Market whole card raises it to 75%. The Death action
         has its own multipliers (1.5x / 6x) and deliberately does not read this.
         """
-        return MARKET_SELL_FRACTION if self._has_card(Card.MARKET) else 0.5
+        return self.card_magnitude(Card.MARKET, "fraction") or 0.5
 
     def _sell_price(self, item):
         """The cash a plain sale refunds for an item (its price x _sell_fraction)."""

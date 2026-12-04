@@ -156,8 +156,10 @@ class DeckMixin:
         self.ensure_board_cells()
         self.deck_drawn = dealt
         # A card that costs something to draw charges it now (Smelly Socks hands
-        # a cardmate back to the deck -- see _settle_smelly_socks).
-        self._settle_smelly_socks(dealt)
+        # a cardmate back to the deck -- see _settle_smelly_socks), and a card
+        # that pays on the draw pays it now (Compulsive Gambler -- see
+        # _settle_drawn_cards).
+        self._settle_drawn_cards(dealt)
         return dealt
 
     def _draw_one_item(self, cell=None, pool=None):
@@ -182,7 +184,7 @@ class DeckMixin:
             self.set_item_cell(item, cell)
         else:
             self._on_item_gained(item)
-        self._settle_smelly_socks([item])
+        self._settle_drawn_cards([item])
         return item
 
     def deck_blocks(self):
@@ -218,6 +220,52 @@ class DeckMixin:
         """
         return [item for item in self.deck_items()
                 if not Modifier.stacks(item, Modifier.FORGOTTEN)]
+
+    # --- What a DRAW sets off: one hook, one method per card ---------------
+
+    def _settle_drawn_cards(self, drawn):
+        """Run every "when this card is drawn" rule over what a draw dealt.
+
+        Two cards act on the DRAW rather than on a use or a collision: Smelly
+        Socks makes the hand pay for it (see _settle_smelly_socks) and Compulsive
+        Gambler turns the energy bar into Reroll cards (see
+        _settle_compulsive_gambler). Every door that deals items -- the run's
+        hand (draw_deck_hand), a mid-run draw (_draw_one_item) and an Eyeball's
+        chosen pick (_draw_deck_card) -- calls this one method, so a third such
+        card is a line here instead of a third call site in each door.
+        """
+        self._settle_smelly_socks(drawn)
+        self._settle_compulsive_gambler(drawn)
+        return drawn
+
+    def _settle_compulsive_gambler(self, drawn):
+        """A drawn Compulsive Gambler deals Reroll cards equal to the energy bar.
+
+        User request: "when this card is drawn, create rerolls equal to energy
+        you have. (unplayable)". The hand is dealt BETWEEN runs (see
+        _cycle_deck), where the finished run's leftovers are still sitting in
+        Game.energy and the next run has not refilled it yet — so "the energy you
+        have" is read as the run's ENERGY BAR (Game.max_energy: MAX_ENERGY plus
+        the Batteries and Inaction the player has bought), which is what a run
+        really starts with, rather than as a leftover that is usually nothing.
+
+        The Reroll cards are run-granted, exactly like a Fresh trigger's: the
+        card is drawn again by every run's hand, so a retry takes the last draw's
+        cards back with it instead of dealing a second helping (see
+        _take_back_run_rerolls).
+        """
+        for item in list(drawn or ()):
+            if getattr(item, "kind", None) != "card":
+                continue
+            if getattr(item, "value", None) != Card.COMPULSIVE_GAMBLER:
+                continue
+            self._spawn_reroll_cards(self.max_energy, run_granted=True)
+            # The deal has already said what it dealt (and The One Die, if it is
+            # owned, what it took back — see Game._settle_one_die_gain), so the
+            # card only says that it is the one that dealt it.
+            self._set_shop_message(
+                f"{self._item_name(item)}: {self.shop_message}")
+        return drawn
 
     # --- Smelly Socks: what a draw costs while it is in the hand ------------
 
@@ -364,8 +412,8 @@ class DeckMixin:
         board has no free square), leaving it where it was.
 
         The deck's own rules apply to the draw itself: a card drawn this way
-        still counts as drawn, so Smelly Socks hands a handmate back (see
-        _settle_smelly_socks).
+        still counts as drawn, so Smelly Socks hands a handmate back and a
+        Compulsive Gambler deals its Reroll cards (see _settle_drawn_cards).
         """
         if item is None or not self.owns_item(item):
             return False
@@ -377,7 +425,7 @@ class DeckMixin:
             # rather than leave it in limbo (it would never be drawn again).
             self._to_deck(item)
             return False
-        self._settle_smelly_socks([item])
+        self._settle_drawn_cards([item])
         return True
 
     def _finish_deck_pick(self, drawn):

@@ -122,9 +122,11 @@ class EndingMixin:
         # A Debt block that triggered this run cancels the interest entirely:
         # the run pays nothing for the cash the player holds. The Compound
         # Interest whole card doubles what is left.
-        interest = 0 if self.debt_run_triggered else self.cash // 10
-        if self._has_card(Card.COMPOUND_INTEREST):
-            interest *= 2
+        interest = (0 if self.debt_run_triggered
+                    else self.cash // MAGNITUDES.INTEREST_PER)
+        # The Compound Interest whole card multiplies what is left (that is its
+        # magnitude: x2 at the catalogue's $2 per $10).
+        interest *= self.card_magnitude(Card.COMPOUND_INTEREST, "multiplier") or 1
         # Cash earned by Cash-scorer cards this run is paid out here, folded
         # into the run's end-of-run award. Retrying the run undoes the whole
         # award, so that cash only sticks after a run.
@@ -137,7 +139,7 @@ class EndingMixin:
         self.run_cash_gained = 0
         # The Essence whole card pays a flat sum at the end of every run (it is
         # part of the award, so a retry takes it back with the rest).
-        essence_cash = ESSENCE_RUN_CASH if self._has_card(Card.ESSENCE) else 0
+        essence_cash = self.card_magnitude(Card.ESSENCE, "cash")
         award = score_gain + base_cash + interest + card_cash + essence_cash
         self.cash += award
         # The run's "cash gained" covers every dollar the run earned: the whole
@@ -300,14 +302,15 @@ class EndingMixin:
             drilled = self._grant_board_units(self.drill_run_units,
                                               announce=False)
             self.drill_run_units = 0
-        conquered = (self._grant_board_units(
-                         MAGNITUDES.BOARD_UNITS_PER_CONQUISTADOR, announce=False)
-                     if self._has_card(Card.CONQUISTADOR) else 0)
+        conquered = self._grant_board_units(
+            self.card_magnitude(Card.CONQUISTADOR, "units"), announce=False)
         self._announce_board_expansion(blasted, drilled, conquered)
         # 1000-handed: after every run, its thousand hands fetch one random
         # action (the same grant the Ideas conversion gives; a full action area
         # refuses it, and the offer is simply withheld).
-        if self._has_card(Card.THOUSAND_HANDED) and self._grant_random_action():
+        if (self._has_card(Card.THOUSAND_HANDED)
+                and self.card_magnitude(Card.THOUSAND_HANDED, "actions")
+                and self._grant_random_action()):
             self._set_shop_message(
                 f"1000-handed grants {self._item_name(self.actions[-1])}")
         # Odyssey: every item the card put away for the finished run comes back

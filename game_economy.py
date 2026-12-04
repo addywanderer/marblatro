@@ -250,13 +250,22 @@ class EconomyMixin:
         remembered so that retrying or restarting the run deals them back with
         it (see _take_back_run_rerolls). A card bought with cash (Brainstorm)
         is the player's whatever happens to the run.
+
+        The deal is ONE gain, however many cards it is: The One Die answers it
+        once (see _settle_one_die_gain — the flag keeps the per-card door in
+        _adopt_action quiet while the cards are being dealt).
         """
         made = []
-        for _ in range(max(0, int(count))):
-            card = ActionItem(Action.REROLL, Action.PRICES[Action.REROLL])
-            self._adopt_action(card)
-            self._discover_action(Action.REROLL)
-            made.append(card)
+        previous = getattr(self, "one_die_busy", False)
+        self.one_die_busy = True
+        try:
+            for _ in range(max(0, int(count))):
+                card = ActionItem(Action.REROLL, Action.PRICES[Action.REROLL])
+                self._adopt_action(card)
+                self._discover_action(Action.REROLL)
+                made.append(card)
+        finally:
+            self.one_die_busy = previous
         if not made:
             return made
         if run_granted:
@@ -266,7 +275,111 @@ class EconomyMixin:
             f"{len(made)} Reroll card{plural} — select one and a structure, "
             "then press S")
         sounds.play_coin()
+        self._settle_one_die_gain(len(made))
         return made
+
+    def reroll_card_count(self):
+        """How many Reroll cards the player holds, waiting in the deck or in hand.
+
+        The one count of "the rerolls you have" (see The One Die): a Reroll card
+        is an ACTION the player owns (see _spawn_reroll_cards), so every one of
+        them is in Game.actions — the ones waiting in the deck included, because
+        the deck is the player's collection and a card in it can still be drawn
+        and used (see Game.deck_items).
+        """
+        return sum(1 for item in self.actions
+                   if getattr(item, "value", None) == Action.REROLL)
+
+    # --- The One Die: the rerolls it takes and the ones it hands back -------
+
+    def _one_die_answers(self):
+        """How many copies of The One Die answer what has just happened (0 = none).
+
+        The die answers events it did NOT cause: its own two-reroll swings go
+        through the same doors every other reroll does (a card is gained through
+        _adopt_action and lost through _discard_item), so they are made with
+        ``one_die_busy`` set and the two hooks below skip them. Without that the
+        rules would answer each other for ever — a gain would lose two, the loss
+        would gain two, and so on.
+
+        The count is the live copies (see Game._card_count), so the die stacks
+        like every other whole card: two copies take four back and hand four
+        over. A copy a Card cutter trial has silenced is not counted.
+        """
+        if getattr(self, "one_die_busy", False):
+            return 0
+        return self._card_count(Card.THE_ONE_DIE)
+
+    def _settle_one_die_gain(self, gained):
+        """The One Die takes two rerolls back for every one the player gains.
+
+        User request: "When you gain a reroll, lose two rerolls." One gain (a
+        deal of three cards, a pack's single card) is answered ONCE, so a Fresh
+        card that hands over three costs two rather than six. Returns how many
+        the die really took — it takes what is there, so gaining a reroll while
+        holding none costs only that one.
+        """
+        copies = self._one_die_answers()
+        if not gained or not copies:
+            return 0
+        lost = self._one_die_take(
+            self.card_magnitude(Card.THE_ONE_DIE, "gain_cost"))
+        if not lost:
+            return 0
+        self._set_shop_message(
+            f"{self.shop_message} — {Card.name(Card.THE_ONE_DIE)} takes "
+            f"{lost} back")
+        return lost
+
+    def _settle_one_die_loss(self, lost):
+        """The One Die hands two rerolls back for one the player loses, at 10 or fewer.
+
+        User request: "When you lose a reroll, gain two rerolls if you have 10
+        rerolls or less." Read AFTER the loss (the card is already gone), which
+        is what "have" means here: the count the player is left holding decides.
+        Returns how many it dealt.
+        """
+        copies = self._one_die_answers()
+        if not lost or not copies:
+            return 0
+        if self.reroll_card_count() > self.card_magnitude(Card.THE_ONE_DIE,
+                                                          "cap"):
+            return 0
+        previous = getattr(self, "one_die_busy", False)
+        self.one_die_busy = True
+        try:
+            made = self._spawn_reroll_cards(
+                self.card_magnitude(Card.THE_ONE_DIE, "loss_gain"))
+        finally:
+            self.one_die_busy = previous
+        # The deal sets its own message; name the card that dealt it.
+        if made:
+            self._set_shop_message(
+                f"{self.shop_message} ({Card.name(Card.THE_ONE_DIE)})")
+        return len(made)
+
+    def _one_die_take(self, count):
+        """Throw away up to ``count`` Reroll cards without the die answering.
+
+        The cards leave through the ordinary discard door (see _discard_item),
+        so the board and the action area stay consistent and the run counts
+        them, but the die is busy for the duration: what it takes is not a LOSS
+        the die may hand rerolls back for.
+        """
+        taken = 0
+        previous = getattr(self, "one_die_busy", False)
+        self.one_die_busy = True
+        try:
+            for item in list(self.actions):
+                if taken >= count:
+                    break
+                if getattr(item, "value", None) != Action.REROLL:
+                    continue
+                if self._discard_item(item):
+                    taken += 1
+        finally:
+            self.one_die_busy = previous
+        return taken
 
     def _take_back_run_rerolls(self):
         """Undo the Reroll cards a discarded run dealt (see _spawn_reroll_cards).
@@ -317,15 +430,21 @@ class EconomyMixin:
                                f"{self._v2_shelf_note()}")
 
     def refresh_cost(self):
-        """The cash a shelf refresh costs right now.
+        """The cash a counter reroll costs right now.
 
-        The inflation trial inflates it (see _inflated) and a legacy discount
-        (see reroll_discount) scales it, rounded to the nearer dollar and never
-        below $1. Nothing calls this from the interface any more — a reroll is
-        the Reroll card, not a refresh — but a save carries the discount, so
-        the price stays computable.
+        The price was rolled when THIS shop opened (see open_shop) and stays with
+        it, so one shop's reroll is cheap and the next one's dear (user request:
+        "make that shop's reroll cost random in the same way. The reroll cost
+        should stay the same for an individual shop, but may change across
+        shops"). The inflation trial inflates it (see _inflated) and a legacy
+        discount (see reroll_discount) scales it, rounded to the nearer dollar and
+        never below $1. With no counter open — a pack's own reroll button on the
+        board — the ordinary price is charged.
         """
-        cost = self._inflated(SHOP_REFRESH_COST) * self.reroll_discount
+        base = SHOP_REFRESH_COST
+        if self.shop_open:
+            base = getattr(self, "shop_reroll_cost", 0) or SHOP_REFRESH_COST
+        cost = self._inflated(base) * self.reroll_discount
         return max(1, int(cost + 0.5))
 
     def _tesseract_reroll_note(self):
@@ -347,7 +466,7 @@ class EconomyMixin:
         """
         if not self._has_card(Card.TESSERACT):
             return ""
-        self.tesseract_bonus += TESSERACT_REROLL_XMULT
+        self.tesseract_bonus += self.card_magnitude(Card.TESSERACT, "xmult")
         return f" — Tesseract x{self.tesseract_bonus:.1f}"
 
     def _trim_shop_for_trial(self):
@@ -512,7 +631,7 @@ class EconomyMixin:
         """
         if not self._has_card(Card.FACTORY):
             return RESOURCE_THRESHOLD
-        return RESOURCE_THRESHOLD / 2
+        return RESOURCE_THRESHOLD * self.card_magnitude(Card.FACTORY, "factor")
 
     def _grant_random_component(self):
         """Grant a random shape/effect/scorer component to the toolbox.
@@ -802,6 +921,13 @@ class EconomyMixin:
         area and everything else the toolbox — and a Portal or Key/Lock block
         takes its partner with it, because neither half can exist alone.
 
+        A REROLL card thrown away this way is a reroll the player has LOST, which
+        is what THE ONE DIE answers (see _settle_one_die_loss). A retry taking
+        the run's own rerolls back is not one of these (see
+        _take_back_run_rerolls, which forgets them without discarding), and
+        neither is a sale (see _sell_selected_action): the card was traded, not
+        lost.
+
         Returns True when the item is gone.
         """
         if item is None:
@@ -835,6 +961,8 @@ class EconomyMixin:
         self.assigned_toolbox_indexes.pop(item, None)
         self._forget_item(item)
         self._count_discard()
+        if getattr(item, "value", None) == Action.REROLL:
+            self._settle_one_die_loss(1)
         return True
 
     def _count_discard(self):

@@ -13,6 +13,7 @@ the rest of the code and the tests call them as before.
 
 import sys
 
+import components
 from components import (
     MAGNITUDES,
     UNIT_CARD_SCORERS,
@@ -96,6 +97,10 @@ def apply_cards(game):
             # than through a measured row (see _apply_smelly_socks).
             _apply_smelly_socks(game, card)
             continue
+        if value == Card.THE_ONE_DIE:
+            # ...and so is a card that pays per REROLL held (see _apply_one_die).
+            _apply_one_die(game, card)
+            continue
         apply_card_start(game, card, value)
 
 
@@ -110,11 +115,29 @@ def _apply_smelly_socks(game, card):
     through effective_card_value) and the Card cutter trial stops it, exactly as
     it stops every other start-of-run card.
     """
-    chips = MAGNITUDES.SMELLY_SOCKS_CHIPS
-    mult = MAGNITUDES.SMELLY_SOCKS_MULT
+    chips = components.item_magnitude(card, "chips")
+    mult = components.item_magnitude(card, "mult")
     game.score_chips += chips
     game.score_mult += mult
     game._spawn_card_particle(card, game._particle_amount_text(chips), GREEN)
+    game._spawn_card_particle(card, game._particle_amount_text(mult), BLUE)
+
+
+def _apply_one_die(game, card):
+    """The One Die pays +1 mult for each Reroll card the run starts with.
+
+    User request: "At run start, gain +1 mult for each reroll you have." It is
+    read here, beside Smelly Socks, because one measured row (Card.NAMED) pays
+    one fixed scorer, and this pays a per-reroll figure instead. The count is the
+    one the card's own rerolls are counted by (Game.reroll_card_count), so what
+    the rerolls are WORTH and what the die TAKES BACK can never disagree — and a
+    Blueprint beside it copies it, while a Card cutter trial silences it, exactly
+    as with every other start-of-run card.
+    """
+    mult = components.item_magnitude(card, "mult") * game.reroll_card_count()
+    if not mult:
+        return
+    game.score_mult += mult
     game._spawn_card_particle(card, game._particle_amount_text(mult), BLUE)
 
 
@@ -298,6 +321,11 @@ def _apply_named_card(game, card, value, fx=None, fy=None, units=None):
     if meta is None:
         return False
     _phase, scorer, ratio, measure = meta
+    # The RATIO is the card's own magnitude now (see Card.MAGNITUDES): a Joker
+    # reads 1.0 and pays +4 mult, and the same Joker after a Cleansing reads 1.5
+    # and pays +6. ``card`` is the item that fires (a Blueprint copies its
+    # neighbour), so a magnified copy is magnified for itself.
+    ratio = components.item_magnitude(card, "ratio") or ratio
     if units is None:
         units = _named_card_units(game, measure)
     if not units:
@@ -671,9 +699,8 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
     elif scorer == Scorer.SEED:
         # Seed: the card pays per Seed block on the board, exactly as the block
         # scorer does (the Garden card doubles the per-seed mult).
-        per_seed = amount
-        if game._has_card(Card.GARDEN):
-            per_seed *= 2
+        per_seed = amount * (game.card_magnitude(Card.GARDEN, "multiplier")
+                             or 1)
         gained = per_seed * sum(1 for b in game.board_blocks()
                                 if b.scorer == Scorer.SEED)
         if gained <= 0:

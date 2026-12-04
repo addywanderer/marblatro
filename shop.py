@@ -258,9 +258,7 @@ class Shop:
         """
         if self.game is None or not hasattr(self.game, "cards"):
             return 1.0
-        if self.game._has_card(Card.EARTHQUAKE):
-            return EARTHQUAKE_MAGNITUDE_FACTOR
-        return 1.0
+        return 1.0 + self.game.card_magnitude(Card.EARTHQUAKE, "bonus")
 
     def _quake(self, value, average):
         """One magnitude this roller rolls, raised by the Earthquake whole card.

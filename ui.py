@@ -196,6 +196,7 @@ from components import (
     marble_pack_copies,
     marble_rarity,
     item_energy_cost,
+    magnitude_number_texts,
     shade,
 )
 
@@ -1513,6 +1514,9 @@ def draw_pack_overlay(game):
         pygame.draw.rect(game.screen, WHITE, rect, 2, border_radius=6)
         label = font("tiny").render(pack_button_label(game, name), True,
                                     (255, 255, 255))
+        # A pack's reroll is charged the ORDINARY price (see Game.refresh_cost:
+        # only the counter carries a rolled one), so its button has no deviation
+        # to show.
         game.screen.blit(label, label.get_rect(center=rect.center))
 
 
@@ -1522,7 +1526,11 @@ def draw_pack_overlay(game):
 SHOP_OVERLAY_CELL = 132
 SHOP_OVERLAY_GAP = 12
 SHOP_OVERLAY_HEADER = 44
-SHOP_OVERLAY_FOOTER = 46
+SHOP_OVERLAY_FOOTER = 52
+# The footer buttons are tall enough for a label AND the price deviation under
+# it (two tiny lines with a pixel of padding above and between), so a rolled
+# price never spills out of its own button.
+SHOP_OVERLAY_BUTTON_HEIGHT = 34
 
 
 def shop_panel_rect(game):
@@ -1584,7 +1592,8 @@ def shop_footer_rects(game):
     total = len(names) * width + (len(names) - 1) * gap
     left = panel.centerx - total // 2
     top = panel.bottom - SHOP_OVERLAY_FOOTER + 10
-    return {name: pygame.Rect(left + index * (width + gap), top, width, 28)
+    return {name: pygame.Rect(left + index * (width + gap), top, width,
+                              SHOP_OVERLAY_BUTTON_HEIGHT)
             for index, name in enumerate(names)}
 
 
@@ -1656,7 +1665,18 @@ def draw_shop_overlay(game):
         tag = font("tiny").render(
             f"${price}" if affordable else f"need ${price}", True,
             YELLOW if affordable else RED)
-        game.screen.blit(tag, tag.get_rect(midtop=(rect.centerx, y + 1)))
+        tag_rect = tag.get_rect(midtop=(rect.centerx, y + 1))
+        game.screen.blit(tag, tag_rect)
+        # How this offer's price rolled against the catalogue's sits directly
+        # UNDER the price (user request: "Display the increase/decrease of the
+        # cost of an item or reroll below the item/reroll's original cost ... red
+        # if it increases, green if it is lower than normal").
+        deviation = game.offer_price_deviation(offer)
+        if deviation:
+            token = font("tiny").render(deviation, True,
+                                        _price_deviation_color(deviation))
+            game.screen.blit(token, token.get_rect(midtop=(rect.centerx,
+                                                           tag_rect.bottom)))
     for name, rect in shop_footer_rects(game).items():
         hovered = rect.collidepoint(mouse)
         pygame.draw.rect(game.screen,
@@ -1664,7 +1684,24 @@ def draw_shop_overlay(game):
                          rect, border_radius=6)
         pygame.draw.rect(game.screen, WHITE, rect, 2, border_radius=6)
         label = font("tiny").render(shop_button_label(game, name), True, WHITE)
-        game.screen.blit(label, label.get_rect(center=rect.center))
+        # THIS shop's reroll was priced when it opened (see Game.open_shop), so
+        # the button says what it costs and, under it, how that sits against the
+        # ordinary price — red dearer, green cheaper (user request: "Display the
+        # increase/decrease of the cost of an item or reroll below the
+        # item/reroll's original cost ... red if it increases, green if it is
+        # lower than normal"). Without a difference the label stays centred.
+        # A banked free reroll means the button costs nothing, so there is no
+        # price for a deviation to sit under.
+        deviation = (game.shop_reroll_deviation()
+                     if name == "reroll" and game.free_rerolls <= 0 else "")
+        if not deviation:
+            game.screen.blit(label, label.get_rect(center=rect.center))
+            continue
+        game.screen.blit(label, label.get_rect(midtop=(rect.centerx, rect.y + 1)))
+        token = font("tiny").render(deviation, True,
+                                    _price_deviation_color(deviation))
+        game.screen.blit(token, token.get_rect(midtop=(rect.centerx,
+                                                       rect.y + 17)))
 
 
 # ---------------------------------------------------------------------------
@@ -3346,6 +3383,26 @@ def _build_whole_card_art(card):
         r(6, 16, 28, 5)                 # the blindfold over his eyes
         c(13, 29, 6, 2)                 # the infinity's two rings...
         c(27, 29, 6, 2)                 # ...drawn as marbles
+    elif card == Card.COMPULSIVE_GAMBLER:     # a die, and the arrow that goes round
+        # AGAIN! AGAIN! AGAIN!: one more roll of the die, and the two arrows
+        # chasing each other round it -- the card that keeps handing you another
+        # go.
+        r(9, 9, 22, 22)                 # the die's face
+        punch_circle(15, 15, 2)         # one pip...
+        punch_circle(25, 15, 2)         # ...two...
+        punch_circle(20, 20, 2)         # ...three...
+        punch_circle(15, 25, 2)         # ...four...
+        punch_circle(25, 25, 2)         # ...five
+        _arc(3, 3, 34, 34, 100, 200)    # the arrow round the die...
+        p([(3, 20), (8, 15), (8, 25)])  # ...and its head
+    elif card == Card.THE_ONE_DIE:            # one die, one pip, rolled for ever
+        # rerolling dice since 13,800,000,000 BCE: a hollow die showing its one
+        # pip, with the two rolls that came before it fading off to the corner —
+        # the same throw, over and over.
+        rr(14, 6, 20, 20, 4)            # the die's face
+        c(24, 16, 3.5)                  # the one
+        c(9, 29, 2)                     # ...the roll before it...
+        c(4, 34, 1)                     # ...and the one before that
     return art
 
 
@@ -6506,6 +6563,8 @@ def info_description_rows(game, item, rect, source):
     y += group_badge_height(group_badge(game, item))
     if getattr(item, "price", 0) > 0:
         y += 20
+        if game.offer_price_deviation(item):
+            y += 16
         if game._total_price(item) is not None:
             y += 20
     rows = []
@@ -6853,6 +6912,8 @@ def info_layout(game, item, source):
             height += RARITY_TAG_HEIGHT + RARITY_TAG_GAP
     if getattr(item, "price", 0) > 0:
         height += 20
+        if game.offer_price_deviation(item):
+            height += 16
         if game._total_price(item) is not None:
             height += 20
     # A keyword row is drawn as chips rather than as a line of text, so it
@@ -7016,6 +7077,16 @@ def draw_item_info(game, item, source, mouse_pos, rect=None):
         price = game.small_font.render(f"${item.price}", True, WHITE)
         game.screen.blit(price, (x, y))
         y += 20
+        # ...and, under it, how that price rolled against the catalogue's (a
+        # counter offer is priced by the magnitude draw — see
+        # Game._roll_offer_prices). Dearer is red, cheaper is green: the price's
+        # own rule, the other way round from a magnitude's.
+        deviation = game.offer_price_deviation(item)
+        if deviation:
+            token = game.tiny_font.render(
+                deviation, True, _price_deviation_color(deviation))
+            game.screen.blit(token, (x, y - 3))
+            y += 16
         # Blocks with trigger upgrades also show their total price.
         total = game._total_price(item)
         if total is not None:
@@ -7024,6 +7095,7 @@ def draw_item_info(game, item, source, mouse_pos, rect=None):
             y += 20
 
     hovered = None
+    magnitudes = magnitude_number_texts(item)
     for line, kind, row_y in rows:
         if kind == "label" and line == KEYWORD_ROW_LABEL:
             # The words are CHIPS: each one is its own little box, and the one
@@ -7040,7 +7112,8 @@ def draw_item_info(game, item, source, mouse_pos, rect=None):
         else:
             color = WHITE
         indent = 0 if kind == "label" else 8
-        _draw_description_line(game, line, color, x + indent, row_y)
+        _draw_description_line(game, line, color, x + indent, row_y,
+                               magnitudes=magnitudes)
 
     # The hover boxes last, so they lie over everything they explain.
     if hovered is not None:
@@ -7221,6 +7294,19 @@ def _draw_group_badge(game, item, rect):
     return box
 
 
+def _price_deviation_color(text):
+    """The colour for a PRICE deviation token like "(+2)", or None.
+
+    The opposite rule to `_deviation_color`: on a magnitude, more is better, but
+    on a PRICE the dearer roll is the worse one — so an increase is RED and a
+    saving is GREEN (user request: "red if it increases, green if it is lower
+    than normal").
+    """
+    if not text:
+        return None
+    return RED if text.lstrip().startswith("(+") else GREEN
+
+
 def _deviation_color(word):
     """The colour for a magnitude deviation token like "(+2)", or None.
 
@@ -7242,11 +7328,16 @@ def _deviation_color(word):
     return GRAY if inner == "0" else None
 
 
-def _draw_description_line(game, line, color, x, y, font=None):
+def _draw_description_line(game, line, color, x, y, font=None, magnitudes=None):
     """Draw one description line, colouring any deviation token in it.
 
     ``font`` defaults to the sidebar's small_font; the collection screen passes
     its own tiny font so its descriptions follow the same colouring rule.
+
+    ``magnitudes`` is the set of number words this item's magnitudes are written
+    as (see components.magnitude_number_texts): each is UNDERLINED, so a card's
+    own numbers stand out from the prose around them (user request: "in any
+    item's info box, underline that item's magnitude number").
     """
     font = font or game.small_font
     space = font.size(" ")[0]
@@ -7254,7 +7345,26 @@ def _draw_description_line(game, line, color, x, y, font=None):
         tint = _deviation_color(word) or color
         surface = font.render(word, True, tint)
         game.screen.blit(surface, (x, y))
+        if _is_magnitude_word(word, magnitudes):
+            bottom = y + surface.get_height() - 1
+            pygame.draw.line(game.screen, tint, (x, bottom),
+                             (x + surface.get_width() - 1, bottom), 1)
         x += surface.get_width() + space
+
+
+def _is_magnitude_word(word, magnitudes):
+    """True when this word IS one of the item's magnitude numbers.
+
+    Punctuation around it is ignored ("+30," and "30" are the same number) and a
+    deviation token — the "(+2)" the box prints after a rolled magnitude — is
+    never underlined: it is a difference, not the magnitude itself.
+    """
+    if not magnitudes or word.startswith("("):
+        return False
+    token = word.strip(".,;:!?()[]").lstrip("+$")
+    if token in magnitudes:
+        return True
+    return token.endswith("%") and token in magnitudes
 
 
 def _draw_difficulty_picker(game):

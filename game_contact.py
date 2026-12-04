@@ -255,9 +255,10 @@ class ContactMixin:
         if not self._has_card(Card.GATE):
             return
         card = next((c for c in self.cards if c.value == Card.GATE), None)
-        self.score_chips += GATE_PASS_CHIPS
+        chips = self.card_magnitude(Card.GATE, "chips")
+        self.score_chips += chips
         self._spawn_card_particle(card,
-                                  self._particle_amount_text(GATE_PASS_CHIPS),
+                                  self._particle_amount_text(chips),
                                   GREEN, block=block)
 
     def _contact_normal(self, marble, block):
@@ -456,7 +457,7 @@ class ContactMixin:
             self._forget_item(enemy)
             self._release_block_item(enemy)
         self.enemies_defeated += 1
-        bounty = MAGNITUDES.BOUNTY_CASH * self._card_count(Card.BOUNTY)
+        bounty = self.card_magnitude(Card.BOUNTY, "cash")
         if bounty > 0:
             self.cash += bounty
             self.run_cash_gained += bounty
@@ -622,7 +623,8 @@ class ContactMixin:
                     # score that does not consume another trigger (the same
                     # shape as the 8 ball's retrigger below).
                     if (self._has_card(Card.PEDESTAL)
-                            and block in self.run_first_blocks[:PEDESTAL_RETRIGGERS]):
+                            and block in self.run_first_blocks[
+                                :int(self.card_magnitude(Card.PEDESTAL, "blocks"))]):
                         self._apply_block_score_effect(marble, block)
                     # The 8 ball has a 1/4 chance to retrigger the block's
                     # scoring effect on collision — a free second score that

@@ -113,7 +113,7 @@ class CardRarityTests(GameTestCase):
         # Measured through the real draw, per CARD: each tier's draw count split
         # across the cards that carry it follows the weights, 1 : 0.7 : 0.5 :
         # 0.3 : 0.2 (user request: "make the frequency of finding an item in a
-        # pack higher if it has a lower rarity"). The tiers hold 50/16/15/7/5
+        # pack higher if it has a lower rarity"). The tiers hold 50/16/15/9/5
         # pool entries, so a count-driven draw would NOT look like this.
         random.seed(90210)
         draws = [main.random_card_option_value() for _ in range(60000)]
@@ -121,8 +121,8 @@ class CardRarityTests(GameTestCase):
         entries = {tier: sum(1 for entry in main.card_offer_entries()
                              if main.Card.rarity(entry) == tier)
                    for tier in components.Rarity.ORDER}
-        # 64 whole cards + 29 groups (one per real effect), very unevenly sized.
-        self.assertEqual(sum(entries.values()), 93)
+        # 66 whole cards + 29 groups (one per real effect), very unevenly sized.
+        self.assertEqual(sum(entries.values()), 95)
         self.assertEqual(entries[components.Rarity.COMMON], 50)
         self.assertGreater(entries[components.Rarity.COMMON],
                            3 * entries[components.Rarity.LEGENDARY])

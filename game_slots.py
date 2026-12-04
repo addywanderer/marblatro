@@ -54,6 +54,7 @@ from components import (
     effect_component_price,
     effect_description,
     effect_magnitude_floor,
+    item_magnitude,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -160,7 +161,8 @@ class SlotsMixin:
         limit = getattr(item, "trigger_limit", 1)
         if item in self.trial_debuffed_blocks:
             return max(0, limit - TRIAL_TRIGGER_PENALTY)
-        bonus = CONCERT_TRIGGER_BONUS if self._concert_boosts(item) else 0
+        bonus = (self.card_magnitude(Card.CONCERT, "triggers")
+                 if self._concert_boosts(item) else 0)
         return limit + bonus
 
     def _trigger_upgrade_cost(self, item):
@@ -349,6 +351,28 @@ class SlotsMixin:
         return sum(1 for c in self.cards
                    if c.value == value and not self._card_disabled(c))
 
+    def card_magnitude(self, value, key):
+        """What the player's LIVE copies of a card carry for one magnitude slot.
+
+        The one door every card payoff reads its numbers through (user request:
+        "Give all cards and scorers a magnitude ... Make the 'strength' and
+        'cleansing' cards affect these magnitudes"). It is the sum over the
+        copies that apply right now, so:
+
+        * a card that stacks per copy pays for each one (a second Battery is
+          another point of energy, a second Smelly Socks another 15 chips);
+        * each copy carries its OWN value (see components.item_magnitude), so a
+          Strength aimed at one card never touches the other;
+        * a card the trial silenced contributes nothing, exactly as _has_card
+          says (see _card_disabled).
+
+        A card the player does not own answers 0, which is what a payoff site
+        wants when it asks "how much does this pay me?" rather than "is it on?"
+        (for that, ask _has_card).
+        """
+        return sum(item_magnitude(card, key) for card in self.cards
+                   if card.value == value and not self._card_disabled(card))
+
     def _card_activations(self, value):
         """The card-area indexes at which a card of ``value`` ACTIVATES, in order.
 
@@ -376,7 +400,7 @@ class SlotsMixin:
         it — so the cap is simply the card's own count: a second Hoard pins a
         second structure. See Game._toggle_shop_lock and Game.is_hoarded.
         """
-        return self._card_count(Card.HOARD)
+        return int(self.card_magnitude(Card.HOARD, "offers"))
 
     def hold_key(self, item):
         """How the Hoard card names the thing it pins: the square it stands on.
@@ -471,7 +495,7 @@ class SlotsMixin:
         draw, the saved-hand restore and the DECK button all widen together —
         they all read hand_size.
         """
-        return MAGNITUDES.DEALER_DRAWS if self._has_card(Card.DEALER) else 0
+        return self.card_magnitude(Card.DEALER, "draws")
 
     def action_slot_room(self):
         """How many more action slots could be won.

@@ -442,7 +442,9 @@ class RunsMixin:
             # Start block, drifting sideways so the two do not overlap from
             # the first frame. Both must reach the FINISH before the run ends.
             if self._has_card(Card.DOPPELGANGER):
-                self._release_start_marble(start_block, vx=DOPPELGANGER_START_VX)
+                self._release_start_marble(
+                    start_block,
+                    vx=self.card_magnitude(Card.DOPPELGANGER, "vx"))
         # Spirit tokens fire once at the start of each run they still cover,
         # after the marbles exist (the scorer path reads the run's marble).
         self._apply_tokens()
@@ -539,8 +541,9 @@ class RunsMixin:
             for start_block in starts:
                 self._release_start_marble(start_block)
                 if self._has_card(Card.DOPPELGANGER):
-                    self._release_start_marble(start_block,
-                                               vx=DOPPELGANGER_START_VX)
+                    self._release_start_marble(
+                        start_block,
+                        vx=self.card_magnitude(Card.DOPPELGANGER, "vx"))
             self._apply_tokens()
         return True
 
@@ -891,7 +894,7 @@ class RunsMixin:
         copies = max(0, int(copies))
         if not copies or not self._has_card(Card.SATORU_GOJO):
             return copies
-        return copies * MAGNITUDES.GOJO_MARBLE_MULTIPLIER
+        return copies * self.card_magnitude(Card.SATORU_GOJO, "multiplier")
 
     def marble_column_free(self):
         """How many more marbles the column can take (see MARBLE_COLUMN_CAPACITY).
@@ -1234,7 +1237,8 @@ class RunsMixin:
         size = None
         if self._has_card(Card.PROSPECTOR):
             size = min(BALL_PACK_MAX_SIZE,
-                       BALL_PACK_BASE_SIZE + MAGNITUDES.PROSPECTOR_SIZE_BONUS)
+                       BALL_PACK_BASE_SIZE
+                       + int(self.card_magnitude(Card.PROSPECTOR, "size")))
         pack = roll_ball_pack(size=size)
         self._adopt_pack(pack)
         self._on_item_gained(pack)
@@ -1263,7 +1267,8 @@ class RunsMixin:
         # Satoru Gojo doubles what any door hands over (see marble_grant_count),
         # and lifts the column's capacity whole (see marble_column_free), so the
         # bag's copies are the only thing left to withhold.
-        copies = min(self.marble_grant_count(MAGNITUDES.MARBLE_BAG_COPIES),
+        copies = min(self.marble_grant_count(
+                         int(self.card_magnitude(Card.MARBLE_BAG, "copies"))),
                      self.marble_column_free())
         if copies <= 0:
             return []
@@ -2043,7 +2048,7 @@ class RunsMixin:
         Read through _has_card, so the Card cutter restores the full price like
         it restores every other card effect.
         """
-        return CHALLENGER_COST_FACTOR if self._has_card(Card.CHALLENGER) else 1.0
+        return self.card_magnitude(Card.CHALLENGER, "factor") or 1.0
 
     def _click_trial_display(self, pos):
         """Buy a new trial (left half) or no trial (right half) for cash.
@@ -2448,7 +2453,7 @@ class RunsMixin:
         # The Inferno whole card raises the exponent itself, so it multiplies
         # the whole run's score by the chips x mult base raised to 0.07.
         if self._has_card(Card.INFERNO):
-            exponent += INFERNO_EXPONENT_BONUS
+            exponent += self.card_magnitude(Card.INFERNO, "exponent")
         # The total stays a float internally (chips and mult can be
         # fractional); the UI rounds it to a tenth for display. Coerce to a
         # PLAIN Python float: _score_factors() returns numpy scalars, and a
@@ -2508,7 +2513,8 @@ class RunsMixin:
             return
         if not block.has_effect(Effect.STICKY):
             return
-        if self.run_rng.random() < BRAIN_LOOP_ACTION_CHANCE:
+        if self.run_rng.random() < self.card_magnitude(Card.BRAIN_LOOP,
+                                                       "chance"):
             self._grant_random_action()
 
     def _gondola_axis(self, block):

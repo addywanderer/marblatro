@@ -59,6 +59,10 @@ from components import (
     effect_description,
     effect_magnitude_floor,
     item_energy_cost,
+    item_magnitude,
+    item_magnitude_slots,
+    scale_magnitude,
+    set_item_magnitude,
     item_uid,
     magnitude_precision,
     magnitude_step,
@@ -1066,54 +1070,16 @@ class ActionsMixin:
         return True
 
     def _action_cleansing(self, action, subject):
-        """Cleansing multiplies a piece's MAGNITUDE by 1.5 (v1) or 2.5 (v2).
+        """Cleansing multiplies every magnitude on a target: x1.5, or x2.5 (v2).
 
-        It works on any piece that HAS a magnitude the game reads: a block
-        (its scorer amount and every effect strength), an effect component or a
-        scorer component. A shape has no magnitude and is refused, and so is a
-        block whose scorer and effects are all inert — there is nothing to
-        clean.
+        The gentler of the two magnifiers (see _action_strength), and the one
+        that has always worked on parts as well as blocks: an effect or a scorer
+        component carries its own amount, a whole card its own numbers, so the
+        same door serves all of them (see scale_item_magnitudes).
         """
-        if subject is None:
-            self._set_shop_message("Cleansing needs a block, effect or scorer")
-            return False
-        if isinstance(subject, Block):
-            if self.grid.get((subject.x, subject.y)) is not subject:
-                self._set_shop_message("Action target is not on the board")
-                return False
-        elif not self.owns_item(subject):
-            self._set_shop_message("Action target is not owned")
-            return False
-        kind = getattr(subject, "kind", None)
-        factor = 2.5 if action.version >= 2 else 1.5
-        if kind in (Component.EFFECT, Component.SCORER):
-            subject.amount = round(subject.amount * factor, 2)
-            self._set_shop_message(
-                f"{action.name} raised {self._item_name(subject)} to "
-                f"{self._particle_amount_text(subject.amount)}")
-            sounds.play_mech()
-            return True
-        if not (isinstance(subject, Block) or kind == "block"):
-            self._set_shop_message("Cleansing works on a block, effect or scorer")
-            return False
-        cleaned = False
-        if getattr(subject, "scorer", Scorer.NONE) not in (Scorer.NONE,
-                                                           Scorer.START,
-                                                           Scorer.FINISH):
-            subject.scorer_amount = self._clean_amount(subject.scorer_amount,
-                                                       factor)
-            cleaned = True
-        amounts = getattr(subject, "effect_amounts", None)
-        if amounts:
-            subject.effect_amounts = {k: self._clean_amount(v, factor)
-                                      for k, v in amounts.items()}
-            cleaned = True
-        if not cleaned:
-            self._set_shop_message("There is nothing on that block to clean")
-            return False
-        self._set_shop_message(f"{action.name} strengthened {self._item_name(subject)}")
-        sounds.play_mech()
-        return True
+        return self._magnify_target(action, subject,
+                                    2.5 if action.version >= 2 else 1.5,
+                                    "Cleansing")
 
     @staticmethod
     def _clean_amount(amount, factor):
@@ -1996,42 +1962,100 @@ class ActionsMixin:
             self.structure_rerolls[index] = new_value
         self._forget_item(structure)
 
-    def _action_strength(self, action, subject):
-        """Strength raises a block's scorer amount: +50% (v1) or x3 (v2).
+    def scale_item_magnitudes(self, item, factor):
+        """Multiply every magnitude ``item`` declares by ``factor``.
 
-        Whole-number amounts stay whole (+4 mult -> +6) and fractional ones stay
-        fractional (xMult 1.5 -> 2.25), so the scorer keeps its kind. Blocks
-        with nothing to strengthen are refused: the roles (which pay nothing)
-        and a scorerless block (whose amount is never read).
+        The ONE rule behind every "make this item stronger" card — Strength,
+        Cleansing, and the magnifiers still to come (user request: "Make the
+        'strength' and 'cleansing' cards affect these magnitudes. The magnitudes
+        of effects should also be affected by strength and cleansing ... I plan
+        to add more of these modifier cards that affect item magnitude like
+        this"). A whole card's numbers, a block's scorer AND each of its effect
+        strengths, an action's magnitude, an effect or scorer component's own:
+        every slot the item declares is scaled, whole numbers staying whole and
+        fractions keeping two places (see components.scale_magnitude).
+
+        Returns the (slot, before, after) tuples it really changed, so a card
+        can say what it did — and an empty list means the item carries no
+        magnitude at all, which is how a magnifier refuses a shape, a structure
+        or a card that pays nothing (see _magnify_target).
         """
+        changed = []
+        for slot in item_magnitude_slots(item):
+            before = item_magnitude(item, slot.key)
+            after = scale_magnitude(before, factor)
+            if after == before:
+                continue
+            set_item_magnitude(item, slot.key, after)
+            changed.append((slot, before, after))
+        return changed
+
+    def _magnify_target(self, action, subject, factor, verb):
+        """Scale every magnitude on a target, or refuse it by name.
+
+        The shared body of Strength and Cleansing: both are "multiply what this
+        item is worth", and they differ only in the factor and the word they
+        report (see _action_strength / _action_cleansing). A block has to be the
+        one standing on its square (or the item in hand that builds one);
+        everything else has to be owned. Anything without a magnitude — a shape,
+        a structure, a pack, a card that pays nothing — is refused, because
+        there is nothing there to make stronger.
+        """
+        if subject is None:
+            self._set_shop_message(f"{verb} needs a card, block or part to use on")
+            return False
         if isinstance(subject, Block):
             if self.grid.get((subject.x, subject.y)) is not subject:
                 self._set_shop_message("Action target is not on the board")
                 return False
-        elif getattr(subject, "kind", None) == "block":
-            if subject not in self.toolbox.items:
-                self._set_shop_message("Action target is not owned")
-                return False
-        else:
-            self._set_shop_message("Strength targets a block")
+        elif not self.owns_item(subject):
+            self._set_shop_message("Action target is not owned")
             return False
-        if subject.scorer in (Scorer.START, Scorer.FINISH):
-            self._set_shop_message("Role blocks have no scorer to strengthen")
+        if self.is_enemy_item(subject):
+            self._set_shop_message(
+                f"The level's {self._item_name(subject)} is not yours to change")
             return False
-        if subject.scorer == Scorer.NONE:
-            self._set_shop_message("That block has no scorer to strengthen")
+        changed = self.scale_item_magnitudes(subject, factor)
+        if not changed:
+            self._set_shop_message(
+                f"{self._item_name(subject)} has no magnitude to {verb.lower()}")
             return False
-        amount = subject.scorer_amount
-        factor = 3.0 if action.version >= 2 else 1.5
-        raised = amount * factor
-        if isinstance(amount, int):
-            raised = int(raised + 0.5)
-        subject.scorer_amount = raised
+        said = ", ".join(
+            f"{slot.label} {slot.text(after)}"
+            for slot, _before, after in changed[:3])
+        more = "" if len(changed) <= 3 else f" (+{len(changed) - 3} more)"
         self._set_shop_message(
-            f"{action.name} raised {self._item_name(subject)} to "
-            f"{self._particle_amount_text(raised)}")
+            f"{action.name} raised {self._item_name(subject)}: {said}{more}")
         sounds.play_mech()
         return True
+
+    def _action_strength(self, action, subject):
+        """Strength multiplies EVERY magnitude its target carries: x1.5, or x3 (v2).
+
+        User request: "Make the 'strength' and 'cleansing' cards affect these
+        magnitudes. The magnitudes of effects should also be affected by
+        strength and cleansing." Strength used to raise a block's scorer amount
+        and nothing else; it is now the same rule Cleansing is — every slot the
+        target declares, its effect strengths included — at a heavier factor.
+        So a Joker reads +4 mult and a Strength makes it +6, a One Die's four
+        numbers all move, and a Bouncy block's bounce gets stronger with its
+        chips.
+        """
+        return self._magnify_target(action, subject,
+                                    3.0 if action.version >= 2 else 1.5,
+                                    "Strength")
+
+    def _action_cleansing(self, action, subject):
+        """Cleansing multiplies every magnitude on a target: x1.5, or x2.5 (v2).
+
+        The gentler of the two magnifiers (see _action_strength), and the one
+        that has always worked on parts as well as blocks: an effect or a scorer
+        component carries its own amount, a whole card its own numbers, so the
+        same door serves all of them (see scale_item_magnitudes).
+        """
+        return self._magnify_target(action, subject,
+                                    2.5 if action.version >= 2 else 1.5,
+                                    "Cleansing")
 
     def _action_spirit(self, action, subject):
         """Spirit destroys a block and keeps its scorer firing for later runs.

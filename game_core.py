@@ -208,7 +208,7 @@ class CoreMixin:
     @property
     def max_energy(self):
         return (MAX_ENERGY
-                + MAGNITUDES.BATTERY_ENERGY * self._card_count(Card.BATTERY)
+                + self.card_magnitude(Card.BATTERY, "energy")
                 + MAGNITUDES.INACTION_ENERGY
                 * (self.inaction_used // INACTION_USES_PER_ENERGY))
 
@@ -1265,11 +1265,20 @@ class CoreMixin:
         self._on_item_gained(item)
 
     def _adopt_action(self, item):
-        """Take ownership of an action and deal it a square at once."""
+        """Take ownership of an action and deal it a square at once.
+
+        Every door that hands an action over comes through here (a reroll
+        mechanic's deal, a pack's pick, a shop's purchase), so this is where
+        THE ONE DIE hears that a reroll was gained (see
+        Game._settle_one_die_gain). A deal hands over several cards at once and
+        answers once, so it silences this door while its loop runs.
+        """
         if self.owns_item(item):
             return
         self.actions.append(item)
         self._on_item_gained(item)
+        if getattr(item, "value", None) == Action.REROLL:
+            self._settle_one_die_gain(1)
 
     def _adopt_pack(self, pack):
         """Take ownership of a PACK: it is a portable item like any other.
@@ -1680,9 +1689,8 @@ class CoreMixin:
         BOARD UNIT button and every "unlock this square" message read this
         method, so the displayed and charged prices always agree.
         """
-        if self._has_card(Card.MINESHAFT):
-            return MINESHAFT_BOARD_UNIT_PRICE
-        return BOARD_UNIT_PRICE
+        price = int(self.card_magnitude(Card.MINESHAFT, "price"))
+        return price or BOARD_UNIT_PRICE
 
     def _reset_profile_popup(self):
         """Close any profile popup (create/rename/delete/unlock) and reset its fields."""

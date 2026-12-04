@@ -54,6 +54,7 @@ from components import (
     effect_component_price,
     effect_description,
     effect_magnitude_floor,
+    magnitude_deviation,
     magnitude_precision,
     magnitude_step,
     marble_rarity,
@@ -160,9 +161,10 @@ class StoreMixin:
         and actions on offer. The inflation trial then applies on top (see
         _inflated).
         """
-        if not self._has_card(Card.COUPON):
+        discount = self.card_magnitude(Card.COUPON, "discount")
+        if not discount:
             return amount
-        return int(amount * COUPON_PRICE_FACTOR)
+        return int(amount * max(0.0, 1.0 - discount))
 
     def _consume_shop_offer(self, item, keep_cell=False):
         """Take a bought offer off the shelf — it was never the player's stock.
@@ -542,8 +544,9 @@ class StoreMixin:
 
     def _upgrade_price(self, amount):
         """A size upgrade's price after the WHOLESALER card, then Inflation."""
-        if self._has_card(Card.WHOLESALER):
-            amount = int(amount * (1.0 - MAGNITUDES.WHOLESALER_DISCOUNT))
+        discount = self.card_magnitude(Card.WHOLESALER, "discount")
+        if discount:
+            amount = int(amount * max(0.0, 1.0 - discount))
         return self._inflated(amount)
 
     def _upgrade_pack_size(self):
@@ -608,8 +611,8 @@ class StoreMixin:
         picks are left" asks this instead of the item's own field, so the shelf
         tile, the hover text, the pick message and the pack closing all agree.
         """
-        return int(pack.keep) + (MAGNITUDES.BULK_ORDER_KEEP
-                                 * self._card_count(Card.BULK_ORDER))
+        return int(pack.keep) + int(
+            self.card_magnitude(Card.BULK_ORDER, "keep"))
 
     def pack_remaining(self, pack):
         """How many picks are still to be made from ``pack`` (see pack_keep)."""
@@ -655,13 +658,20 @@ class StoreMixin:
         "shopkeeper: the shop counter ... its first reroll each run is free"): the
         credit is run state through FREE_REROLLS_RUN_GAIN's own bookkeeping, so a
         run cannot carry it into the next one (see reset_run).
+
+        THIS shop's reroll price is rolled here, once, and stays with the counter
+        for as long as it is open (user request: "make that shop's reroll cost
+        random in the same way. The reroll cost should stay the same for an
+        individual shop, but may change across shops") — see refresh_cost.
         """
         self.shop_open = True
+        self.shop_reroll_cost = rolling.roll_price(SHOP_REFRESH_COST)
         self.shop_offers = []
         self._deal_shop_offers()
         if self._has_card(Card.SHOPKEEPER):
-            self.free_rerolls += MAGNITUDES.SHOPKEEPER_REROLLS
-            self.free_rerolls_run_gain += MAGNITUDES.SHOPKEEPER_REROLLS
+            rerolls = int(self.card_magnitude(Card.SHOPKEEPER, "rerolls"))
+            self.free_rerolls += rerolls
+            self.free_rerolls_run_gain += rerolls
         sounds.play_coin()
         self._set_shop_message(
             f"The shop is open — {len(self.shop_offers)} offers, "
@@ -686,12 +696,61 @@ class StoreMixin:
             self.shop_offers.append(offer)
         for _ in range(SHOP_STRUCTURE_PACKS):
             self.shop_offers.append(self.shop.roll_pack_offer(0, 0))
-        extra = (MAGNITUDES.SHOPKEEPER_OFFERS
-                 if self._has_card(Card.SHOPKEEPER) else 0)
+        extra = int(self.card_magnitude(Card.SHOPKEEPER, "offers"))
         for _ in range(extra):
             offer = self.shop.roll_shelf_offer(0, 0, used=used)
             self.shop_offers.append(offer)
+        self._roll_offer_prices(self.shop_offers)
         return self.shop_offers
+
+    def _roll_offer_prices(self, offers):
+        """Roll each counter offer's PRICE around its catalogue price.
+
+        User request: "for each shop, make each offer have a randomized price in
+        the same way that effect magnitudes are randomized." So every deal of the
+        counter — the first one, a paid reroll, a Reroll card's free refresh —
+        prices its offers afresh with the magnitude draw (see rolling.roll_price),
+        and each offer remembers the catalogue price it rolled from as
+        ``base_price``: the tile and the info box show the difference under the
+        price (red dearer, green cheaper), and a RE-roll of one offer can never
+        compound the last roll.
+        """
+        for offer in offers:
+            base = getattr(offer, "base_price", None)
+            if base is None:
+                base = getattr(offer, "price", 0) or 0
+                offer.base_price = base
+            offer.price = rolling.roll_price(base)
+        return offers
+
+    def offer_price_deviation(self, item):
+        """How a counter offer's rolled price sits against the catalogue's.
+
+        Returns the token the shop tile and the info box print under the price —
+        "(+3)" when it rolled dearer, "(-4)" when it rolled cheaper, "" when it
+        landed on the catalogue price (or was never rolled). The COLOUR is the
+        price's own rule rather than a magnitude's: dearer is worse, so it is red
+        (see ui._price_deviation_color).
+        """
+        base = getattr(item, "base_price", 0) or 0
+        price = getattr(item, "price", 0) or 0
+        if not base or not price or price == base:
+            return ""
+        return magnitude_deviation(base, price, precision=0).strip()
+
+    def shop_reroll_deviation(self):
+        """How THIS shop's reroll price sits against the normal one, as "(+2)".
+
+        The counter's own price is rolled when it opens and kept (see open_shop /
+        refresh_cost), so this token stays the same for as long as the shop is
+        open — and is blank when the roll landed on the ordinary price.
+        """
+        if not self.shop_open:
+            return ""
+        rolled = getattr(self, "shop_reroll_cost", 0) or 0
+        if not rolled or rolled == SHOP_REFRESH_COST:
+            return ""
+        return magnitude_deviation(SHOP_REFRESH_COST, rolled, precision=0).strip()
 
     def shop_offer_at(self, pos):
         """Which counter offer a screen position is over, or None."""
