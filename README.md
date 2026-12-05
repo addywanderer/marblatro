@@ -930,13 +930,25 @@ Conventions worth knowing before editing:
   drawn, clicked and selected there. `Game.ensure_board_cells` keeps the hand on
   UNLOCKED squares only (an item never stands on a locked one) and no longer
   deals a square to everything: an item with no square is simply in the deck. A
-  block that is placed owns its square and hides its item. `Game._cycle_deck`
-  puts the hand's NON-BLOCKS back in the deck when a run is committed and deals a
-  fresh hand, while the blocks the player BUILT stay standing, so the next run is
-  played on the machine they have been building (user request: "after all marbles
-  reach the finish, discard all items that are not blocks and draw new items
-  equal to the player's hand size, which starts at 6"); the START and FINISH
-  blocks and Spirit tokens are never dealt, and the shop's offers are laid out
+  block that is placed owns its square and hides its item. Two boundaries re-deal
+  the hand, and they are deliberately different (user request: "Between each
+  roll, discard all items except for blocks and draw new ones equal to hand size.
+  After each level, discard all items INCLUDING blocks and draw new ones equal to
+  hand size"):
+  * a **ROLL** — one marble (`Game.start_roll` / `_end_roll`; a different marble
+    is the next roll) — re-deals the hand's NON-BLOCKS and leaves the BUILD
+    standing exactly as the roll left it, spent triggers and damaged foes
+    included (`Game._cycle_hand_between_rolls`, called at the end of `_end_roll`);
+  * a **LEVEL** — one trial, any number of rolls, ended by Y — takes the build
+    with it: `Game._cycle_deck` sweeps the board (`Game._sweep_board_into_deck`)
+    so every block comes off it and back into the deck beside the rest of the
+    hand, and then deals a fresh hand. What still stands afterwards is the START
+    and FINISH blocks and the level's own furniture, and the next level rebuilds
+    that furniture for itself (see `_begin_level`). RETRY never cycles the deck,
+    so the board a retry re-runs is the one the player built.
+  The START and FINISH
+  blocks, Spirit tokens and the packs a run is supplied with are never dealt at
+  all (see `Game._stays_out_of_the_deck`), and the shop's offers are laid out
   beside the hand. The draw is `Game.hand_size` items
   (`Game.draw_deck_hand`, remembered in `deck_drawn`), and that is the number the
   DECK button reports — the role blocks and whatever the run bought or was
@@ -954,10 +966,23 @@ Conventions worth knowing before editing:
   `Game._return_hand_to_deck` hands the WHOLE hand back — everything but the role
   blocks and the tokens — and `_reset_board_to_start` (a brand-new game) and the
   Horseshoe's mid-run discard use it, so a new game's opening hand is a real DRAW
-  rather than whatever happened to be standing on the board. The end of a run is
-  narrower on purpose: `Game._return_hand_cards_to_deck` takes only the hand's
-  non-blocks, so the player's blocks — and the BlockItems they stand for — keep
-  their squares from run to run.
+  rather than whatever happened to be standing on the board. `_return_hand_cards_to_deck`
+  is the ROLL boundary's half of it: it takes only the hand's non-blocks, so the
+  build — and the BlockItems the placed blocks stand for — keeps its squares from
+  roll to roll.
+* **A level is what Y ends; a roll is one marble.** User request: "Define a
+  'level' to be separated by when the player presses y. There is one trial per
+  level, for example. Define a 'roll' to be separated by each marble rolled. When
+  a new, different marble is rolled, that counts as a separation between a
+  previous roll and a new one." The words were already the game's (a `run` IS a
+  level), so what changed is what RESETS where: a level's FIRST roll lays the
+  level out and hands back everything a level owns — its trial, its layout, the
+  full energy bar, the per-level counters and every standing block's triggers
+  (`Game.reset_run`, reached from `start_roll`), and a ROLL boundary resets none
+  of it (user request: "do not reset blocks each ROLL"). `_continue_run` and
+  `_begin_endless_play` clear `run_started` as they advance, so the next level's
+  first T really is a first roll; without that the second level onwards skipped
+  `reset_run` entirely and played on the last level's energy and banked score.
 * **The card area holds ANY NUMBER of cards, and the two "slot" actions pay in run
   bonuses instead.** User requests: "make the player able to have any number of
   cards. after using 2 of the 'inaction' card, make the player gain 1 max energy.
@@ -1057,7 +1082,7 @@ Conventions worth knowing before editing:
     `MAGNITUDES.HORSESHOE_EXTRA_DRAWS` (3) — a mulligan with a bonus, never a
     sacrifice, because a discard in this game puts an item back in the deck (the
     answer Smelly Socks' discard gave is the rule for all of them). The sweep is
-    `Game._sweep_board_into_deck`, the very rule the end of a run uses
+    `Game._sweep_board_into_deck`, the very rule the LEVEL boundary uses
     (`Game._cycle_deck`), so the two cannot drift: placed blocks come off the
     board with their items, the START and FINISH blocks stay where the player put
     them and a Spirit token stays for its run (see `_stays_out_of_the_deck`), and
@@ -1176,21 +1201,30 @@ Conventions worth knowing before editing:
     second use is refused and KEPT. The ids ride through a save with the item, a
     duplicated DeepSeek starts with none (see `items.owned_copy`), and a card
     that already costs nothing is refused rather than wasted.
-  * **The six "+BUFF" cards** (an action each, 0 energy, one target — +Chips,
-    +Mult, +Break, +Fix, +Dig, +Reveal) are one FAMILY: each pours a permanent
-    gift onto a single item the player owns (user request: "add a bunch of new
-    cards that cost 0 energy and require 1 target, which gives the target certain
-    buffs. Ex '+mult': gives target block or card 'run start -> +4 mult'.
-    '+chips': gives target block or card 'run start -> +30 chips'. Add one buff
-    for each keyword break, fix, dig, reveal."). A buff is a MODIFIER, so it
-    saves with the item and shows in its box (`Action.BUFFS` is the one table
-    saying which card pours which):
+  * **The nine "+BUFF" cards** (an action each, 0 energy, one target — +Chips,
+    +Mult, +Break, +Fix, +Dig, +Reveal, and the three that finish the family,
+    +xMult, +Reroll and +Cash) are one FAMILY: each pours a permanent gift onto a
+    single item the player owns (user request: "add a bunch of new cards that
+    cost 0 energy and require 1 target, which gives the target certain buffs. Ex
+    '+mult': gives target block or card 'run start -> +4 mult'. '+chips': gives
+    target block or card 'run start -> +30 chips'. Add one buff for each keyword
+    break, fix, dig, reveal."). A buff is a MODIFIER, so it saves with the item
+    and shows in its box (`Action.BUFFS` is the one table saying which card pours
+    which):
     * **+Chips** and **+Mult** graft a START-OF-RUN payoff (`Modifier.BUFF_CHIPS`
       / `BUFF_MULT`, `MAGNITUDES.BUFF_CHIPS` = 30 and `BUFF_MULT` = 4 a stack).
       Any item can carry one — a block in the deck, a whole card, a tool — and it
       pays at the same moment a passive item's payoff does
       (`Game._apply_item_buffs`, called from `reset_run` beside
-      `_apply_passive_items`);
+      `_apply_passive_items`). A block that is STANDING on the board is a block
+      built FROM its item, so a graft is written on both (`Game._add_item_modifier`,
+      the same "one existence" rule a golem's tier follows in `_set_quality`) and
+      paid once: the ITEM is what pays, and a block pays for itself only when no
+      owned item stands behind it (`Game._buff_carriers`, which is what a Mime's
+      copy is). User report: "the action '+mult' don't work. I tried using it on a
+      pipe splitter +mult block and it had no effect of that block when used on
+      it" — the graft was landing on the block alone, so the payoff, which walks
+      the items the player owns, never saw it;
     * **+Break**, **+Fix**, **+Dig** and **+Reveal** teach a VERB, and a taught
       verb is a real one: `Verb.of` reads an item's own verbs PLUS the ones its
       modifiers hold, `Ability.of` gives any verb-carrying item the OPEN ability,
@@ -1207,6 +1241,26 @@ Conventions worth knowing before editing:
       a passive item are refused a verb — they are never played, so they have
       nothing to open a door with — and the family's magnitude is the STACKS it
       pours, so a golem-folded or upgraded card pours two.
+    * **+xMult**, **+Reroll** and **+Cash** FINISH the family (user request:
+      "finish the payoff family. These are +xMult, +reroll, and +cash"), one per
+      unit a run can pay in, and each pays where its unit BELONGS rather than all
+      of them at run start: an **+xMult** graft (`Modifier.BUFF_XMULT`,
+      `MAGNITUDES.BUFF_XMULT` = 0.25 a stack) BANKS ×1.25 a stack at the start of
+      every run, through `Game._apply_xmult`, so it lands with every other start
+      multiplier when the run settles — and two grafts on two items compound like
+      two xMult cards (1.25 × 1.25) while two stacks on one item read as one ×1.5
+      graft; an **+Reroll** graft (`BUFF_REROLL`, one card a stack) really deals
+      the Reroll card at the start of every run through `Game._spawn_reroll_cards`
+      — run-granted like a Fresh hit's, so a retry takes it back — which is what
+      feeds The One Die, the Compulsive Gambler and the Tesseract; and a
+      **+Cash** graft (`BUFF_CASH`, $2 a stack) pays at the END of every run, in
+      `Game._award_cash`, because a run's money is counted when the run settles
+      (it has its own `+Cash buffs` row in the cash breakdown, and a retry takes
+      it back with the rest of the award). One sentence describes any of them —
+      `components.buff_payoff_text` — so the card's line, the tile's box and the
+      message a use prints cannot disagree. They are priced into the bands their
+      rarity wants (`Rarity.BANDS`): +Cash is Unusual, +Reroll Rare, and the
+      permanent slice of the multiplier Epic.
   * **Stormcloud** (an action, 1 energy) is the one ACTION with a tool's reach
     (user request: "add a card, 'stormcloud' (break, fix, dig, or reveal, and
     destroy 1 random structure. costs 1 energy)"). It is aimed at a structure
@@ -1229,6 +1283,30 @@ Conventions worth knowing before editing:
     no number left to read out) and the handler reads the version rather than the
     magnitude — while `V2_DESCRIPTIONS` states the new line, templated with the
     energy it costs so that figure is still typed once.
+  * **Modifier Packs** hand the same grafts over as ITEMS (user request: "add
+    'modifier packs', which have modifiers in them. add a structure that gives a
+    modifier pack. add all modifiers, the pack, and the structure to the
+    collection"). `Pack.MODIFIER` is an eleventh pack type — Rare, sold on the
+    counter, in `Pack.DEALABLE` and in a Rift's sources — and its options are
+    `items.ModifierItem`s rather than things to own: keeping one puts a GRAFT in
+    the inventory, and it is used like a tool (select it, select the item, press
+    S) except that the pour SPENDS it (`Ability.ENCHANT` →
+    `Game._apply_modifier_item`). The table decides everything else:
+    `Modifier.PACKABLE` is what a pack may deal (the four curses are not gifts,
+    and the two TIERS are earned at a golem or an anvil, where a fold pays for
+    them with an item), `Modifier.PRICES` puts each graft in a price band so
+    `Modifier.rarity` is the one dearer-means-rarer rule every drawn item obeys
+    and the pack's draw is weighted by it (a Break gift is the ordinary find, the
+    xMult buff the Epic one), and `Modifier.APPLIES_TO` / `Modifier.can_apply`
+    say what a graft fits and REFUSE a pour that would change nothing — a v2 on
+    an action that cannot be upgraded, a discount on a block, a verb an item
+    already knows, a second tier rung. The grafts are the ones the +BUFF cards
+    pour (chips, mult, xMult, reroll, cash) plus the four verbs, Reusable,
+    Retrigger, Discount, v2 and one more use, so a board can be tuned without a
+    card existing for every combination; the door is
+    **`Structure.RELIQUARY`** (reveal it, Rare), and every modifier KIND — the
+    curses and the tiers included — is a codex entry of its own, revealed the
+    first time one is kept (`collection.discover_modifier`).
   * **Floor plans** (an action, 1 energy) deals the BLOCKS a run is built from
     (user request: "add a new card, 'floor plans' (draw 5 blocks. costs 1
     energy)"). It is the Lantern's narrower cousin: where the Lantern draws any
@@ -1607,6 +1685,7 @@ Conventions worth knowing before editing:
   | **Mint** | dig | Resource Pack |
   | **Rift** | any tool | Random Pack |
   | **Shed** | reveal | Tool Pack (every tool that is not starting kit, and the passive items) |
+  | **Reliquary** | reveal | Modifier Pack (grafts to pour onto items you already own — see below) |
   | **Shop** | reveal | its COUNTER: ten offers to buy for cash, a paid reroll and a free one for a Reroll card (see below) |
 
   SHAPES are the one thing no structure hands over (user request: "make shapes
@@ -1622,8 +1701,45 @@ Conventions worth knowing before editing:
   up (the plain doors are Common and the rift the Epic, so a shelf's odds and its
   stripes are one number — see the rarity note above), and the levels author them
   so every structure turns up in play — the last
-  level authors all fifteen, which is what lets its plan deal any of them
+  level authors all twenty-five, which is what lets its plan deal any of them
   (`Shop._level_structures` reads the level's AUTHORED kinds).
+* **Nine more doors, one per reward the game had none of.** User request (the
+  structure design pass): "add all of them. Make dice tower give 3-4 rerolls and
+  survey stone give 5-10 board units." Everything above paid in an ITEM, was
+  free and was opened in the build phase, which left four currencies with no door
+  (a marble, a reroll, cash, Board Units), no door that ever ASKED the player for
+  something, almost no door that cared which verb opened it, and nothing on the
+  board for the marble to do. The new rows in `Structure.RESULTS` close those
+  gaps, and every number lives in `MAGNITUDES`:
+
+  | Structure | Opens with | Hands over | Tier |
+  |---|---|---|---|
+  | **Spring** | dig | a **marble pack** — the run's fuel, and the one reward `Pack.RANDOM_SOURCES` cannot reach | Unusual |
+  | **Dice Tower** | reveal | **3-4 Reroll cards** (`DICE_TOWER_REROLLS_MIN..MAX`) | Unusual |
+  | **Chest** | break | **$20-30** (`CHEST_CASH_MIN..MAX`), counted as the run's earnings | Common |
+  | **Survey Stone** | reveal | **5-10 Board Units** (`SURVEY_STONE_UNITS_MIN..MAX`) | Unusual |
+  | **Wishing Well** | dig | a **Giga Random pack**, but it asks for **$25** first (`Structure.COSTS` / `PACK_SIZES`) | Rare |
+  | **Sinkhole** | dig | a **Random pack** for **one of your own items** (a `"trade"` result: the item is discarded) | Rare |
+  | **Oracle** | reveal / break | reveal = **Card pack**; break = **2 Scorer packs** and **one of your blocks shatters** (`PACK_COUNTS` / `SHATTERS`) | Unusual |
+  | **Anvil** | fix | **one of your items rises a quality tier** (a `"gild"` result: magnitudes double, exactly as a golem fold does) | Epic |
+  | **Bellows** | **the marble** | a **Random pack** after **3 strikes** (`MARBLE_OPENS`) | Unusual |
+
+  Three rules come with them. **A price is for the OPENING, not the tile**:
+  `Structure.PRICES` is still all zeroes, and `Game._structure_ready` checks the
+  wallet before a single point of energy is spent, so a refused bargain costs
+  nothing. **A bargain is not a reward**: `Game._structure_subject` asks the
+  player to bring the one item a trade or a gild works on, exactly as the golem
+  asks for its pair, and `Game._sweep_structures` passes such a door by rather
+  than opening it unasked. **The marble gets a door**: a bellows answers no VERB
+  at all (`Structure.verbs` is empty for it, so every tool is refused),
+  `Game._update_marble_structures` counts a strike each time a marble comes into
+  its square — edge-triggered, so one pass is one blow — and the last one pays
+  through the same `Game._pay_structure_reward` every other door uses. Its box
+  says "the marble (3 strikes)", shows the count so far, and wears no
+  (trigger -> effect) pair, because USE would be a lie. That shared payout is
+  also what makes a verb-carrying CARD, a wrecking bar's sweep and a marble blow
+  all pay out identically: one function reads the door's row and hands over an
+  item, cash, units, rerolls, a marble pack, a trade or a gild.
 * **The SHOP structure puts the game's old shelf back up.** User request: "add a
   new structure, the 'shop'. when the right tool is used on it, it shows a
   pop-up with the original shop from before the game restructure: 10 items plus a
@@ -1940,7 +2056,12 @@ Conventions worth knowing before editing:
   vodka puts 3 stacks of *forgotten* on a card and is spent for it), the sidebar
   prints a `Modifier - Forgotten x3` row per kind, `ui._draw_modifier_marks`
   puts the tier frame and an `F3`/`T` plate on the tile, and
-  `save_system` writes the bag as `"modifiers"`.
+  `save_system` writes the bag as `"modifiers"`. A placed block and the item it
+  was built from are ONE existence, so a graft is written on both
+  (`Game._add_item_modifier`) and the board-meaning ones ride onto the block when
+  it is placed (`Modifier.BLOCK_TRANSFER`): a block built from a buffed item
+  shows the gift and can open a door, while the item's own states (forgotten,
+  flipped, a token) stay the item's.
 * **Every item belongs to one GROUP, and wears it under its name.**
   `components.Group` is the family table — Block, Part, **Cards**, Structure,
   Pack, Passive, Token, Resource, plus the level's own Foe and Prop — and each
@@ -1986,7 +2107,9 @@ Conventions worth knowing before editing:
   one group (user request: "move the combined group into the same area of the
   collection") — then the components a block is made of (shapes, effects,
   scorers), then packs, trials, the fifteen MARBLES a run is rolled with and the
-  remaining kinds that are items in their own right, PASSIVES and STRUCTURES.
+  remaining kinds that are items in their own right, PASSIVES, STRUCTURES and the
+  MODIFIERS a Modifier Pack grafts onto an item (one entry per kind, the curses
+  and the tiers included — see `_receive_pack_item` -> `_discover_modifier`).
   Each is revealed by the thing that hands it over: a kept tool or passive from a
   Tool Pack (`_receive_pack_item` ->
   `_discover_tool_or_passive`), an opened structure (`_consume_structure` ->
@@ -2034,7 +2157,7 @@ Conventions worth knowing before editing:
   text are the whole of it. A locked cell draws nothing, so the box can never
   leak what the codex is hiding.
 * **The level's blocks are never the player's.** Its props and enemies are
-  blocks, but nothing refunds them: the end-of-run sweep skips them
+  blocks, but nothing refunds them: the level boundary's sweep skips them
   (`Game._cycle_deck`), `_unplace_block` refuses them, and a player's own
   key/portal pair cannot delete the level's (`_delete_paired_key` /
   `_delete_paired_portal`). Each new level builds its own anyway.
@@ -2197,7 +2320,11 @@ produces.
 | `test_shadows.py` | The board's shadows (user request: "add a shadow under and on the right sides of each item and locked square if there is an empty, unlocked board square there ... make the shadow simple, geometric, and composed of 5 shade layers instead of continuous gradient"). The SHAPE: five flat alphas getting lighter away from the item, the depth being five steps, and the cached bands. The CORNER: the staircase that joins the bottom and right bands (each step-square as dark as the darker band it continues, so it fades both ways). The BOARD: a block casting below and to its right (five distinct steps, darkest nearest, stopping after the depth), never shadowing its own square, two items standing together casting nothing on each other, nothing cast into a locked square, a LOCKED square casting onto the open board, an item that is not a block casting too, a block's shadow following the rect it is drawn at (a cable car rides its lane), the corner filled only when both edges are shadowed (one edge alone leaves the diagonal flat across), the window frame staying crisp, and the shadows really being drawn by `draw()` and lying UNDER the items. The SILHOUETTE (user requests: "make the shadows of items be based on the item's shape, not the edges of the unit it is in", "make sure the bottom and right edges or curved surfaces of an item with any shape have a shadow, and are not just reflected over the edges of the unit they are in" and "continuous straight edges should have a continuous shadow. for example, two rects adjacent to each other should have 1 shadow"): the art swept a step at a time and cut out of its own shadow, the fall following the light (never up or left) and stopping at its own depth, a straight edge's band starting flush at its own corner, two blocks side by side (and two stacked) sharing one unbroken band with no seam between them, a spinning block quantising to a 15-degree step, a bordered block cut again, a foe/START/FINISH/NONE face keeping its square, and — on the board — a square block keeping the plain band with nothing on its own square, a circle casting a crescent round its arc (in the corners of its own square and only where the arc reaches the square below, never over its face), a peg casting its own small shadow though it never touches its square's edge, a shelf shadowing level with itself, a spike shadowing down at its base, and a card casting its own face. |
 | `test_shop.py` | The shop, prices and rarity, buying and selling (on a shelf a test stocks by hand, since the game deals nothing now), assembly/disassembly, the economy — and the FREQUENCY RULE (`component_weight` is a part's tier weight, a block's odds the product of its parts', a bonus slot's structure drawn by `Structure.RARITIES`, the counter's kinds by `Pack.RARITIES` and the packs it deals by theirs — one table, `Rarity.WEIGHTS`, behind every pool). |
 | `test_shop_prices.py` | Randomized shop prices (user request: "for each shop, make each offer have a randomized price in the same way that effect magnitudes are randomized. Also make that shop's reroll cost random in the same way ... Display the increase/decrease of the cost of an item or reroll below the item/reroll's original cost ... red if it increases, green if it is lower than normal"). The DRAW: `rolling.roll_price` rolling around the catalogue price inside the documented band, never below $1, staying a whole number of dollars, and leaving a free thing free; every priced counter offer rolling and remembering its catalogue `base_price`, a re-roll taken from that base and never compounding, a free offer left at $0 with no token; the rolled price being what the tile shows AND what the till charges (with the inflation trial still on top). The TOKENS: "(+n)" dearer, "(-n)" cheaper, nothing on an exact or never-rolled offer, whole dollars. The REROLL COST: rolled once when the shop opens and held for the whole shop (the button's label and the cash charged), differing across shops and coming back to `SHOP_REFRESH_COST` when it shuts, a pack reroll charged the ordinary price, and the free reroll and the legacy discount still working. The COLOURS: red up and green down for a PRICE (`ui._price_deviation_color`) against green up and red down for a magnitude. The PAINT: the shop tile and the counter's REROLL button really drawing their token (and drawing none when nothing deviated or the reroll is free), and the info box growing by one line and painting the token under the price. The SAVE: a bought item keeping its rolled price and its base across a load. |
-| `test_deck.py` | The deck, the hand drawn from it, buying into the deck and the DECK overlay — including the end-of-run refresh: the hand's non-blocks go back into the deck (not destroyed) while the blocks the player placed keep their squares, and the fresh draw is the player's `hand_size` (6 at the start, widened by Foresight and the Dealer card). |
+| `test_buff_payoffs.py` | The three payoff cards that FINISH the +BUFF family (user request: "finish the payoff family. These are +xMult, +reroll, and +cash"): their rows (names, comments, the Unusual/Rare/Epic tiers their prices band into, 0 energy, one target, the `consume` word, the stacks they pour, every line fitting the codex box, an icon each, and an action being a legal target); the figures (`0.25` / `1` / `2`) and the one sentence that quotes them; the xMult graft (×1.25 a stack banked at run start, ×1.5 for two stacks on one item, 1.25 × 1.25 across two grafts, landing on the multiplier only when the run settles, and riding a whole card); the Reroll graft (a card per stack, run-granted and taken back by a retry, and really dealt at a run's start from the deck); the cash graft (paid in the award, its own breakdown row, and rolled back with the rest by a retry); and all three riding through a save beside the six they join. |
+| `test_deck.py` | The deck, the hand drawn from it, buying into the deck and the DECK overlay — including the two boundaries that re-deal: a ROLL keeps the build standing and takes only the hand's non-blocks (`_cycle_hand_between_rolls` / `_return_hand_cards_to_deck`), and a LEVEL sweeps the board but for the START and FINISH blocks (`_cycle_deck`), each drawing the player's `hand_size` (6 at the start, widened by Foresight and the Dealer card). |
+| `test_rolls_and_levels.py` | The two nested boundaries (user request: "Define a 'level' to be separated by when the player presses y ... Define a 'roll' to be separated by each marble rolled ... Reset everything on the board, excluding the start and finish blocks, each level. Between each roll, discard all items except for blocks and draw new ones equal to hand size. After each level, discard all items INCLUDING blocks"): that a roll is one marble and a level is the Y press (the level number and its trial unchanged by a roll, changed by Y); that the build stands between rolls with its spent triggers still spent and a foe's damage kept, while the hand is re-dealt to the hand size and neither duplicates nor loses an item; that the level boundary clears everything but the role blocks, puts every block's item back in the deck and can deal a block straight back; that a level plays one trial however many rolls it takes; that a rebuilt block starts a new level with its triggers (the level's `reset_run`), that the next level lays its cast out at full health, and that a retry keeps both the board and the hand. |
+| `test_new_structures.py` | The nine doors that pay in something other than an item (user request: "add all of them. Make dice tower give 3-4 rerolls and survey stone give 5-10 board units"): their rows (every table, a description and a codex line each, all still free, and each drawing an icon of its own); the currencies (a marble pack from the Spring, 3-4 Reroll cards from the Dice Tower, $20-30 that counts as the run's earnings from the Chest, 5-10 Board Units from the Survey Stone); the bargains (the Wishing Well charging its $25 and refusing a player who cannot pay without spending their energy, the Sinkhole swallowing exactly one of the player's items, the Anvil doubling a block's magnitude and refusing a diamond); the Oracle's two halves (a Card pack for revealing, two Scorer packs and a shattered block for breaking, never the only Start or Finish block); and the Bellows (refused by every tool, opened on the third marble strike, one pass counting once, and its box naming the marble and the count so far). |
+| `test_modifier_packs.py` | Modifier packs and the grafts inside them (user request: "add 'modifier packs', which have modifiers in them. add a structure that gives a modifier pack. add all modifiers, the pack, and the structure to the collection"): the tables (a title, a mark, a colour and a price for every modifier KIND, the dealt set being the gift kinds while the four curses and the two tiers are not in it, each graft's rarity being its price's band, the pack joining `ORDER`/`DEALABLE`/`RANDOM_SOURCES` at Rare with a real base price, and the Reliquary being the pack's door and being offered by a level); the draw (a pack dealing graft items only, a Giga pack never showing the same graft twice, the shares matching `Rarity.WEIGHTS` with the Break gift beating the xMult buff, and a Random pack able to hold a graft); keeping one (it joins the inventory, it is revealed in the codex once, and the Reliquary really deals a modifier pack); the pour (a payoff written onto the item and the graft spent, a two-stack graft pouring two, a verb making a block aimable at doors, Reusable/Discount/v2 landing where they mean something, Retrigger adding a trigger, every no-op refused and KEPT, the two tiers climbing the ladder and doubling magnitudes, exactly one target needed, the level's own furniture refused, and the ability/pair/box all naming it); the codex (every modifier is an entry, hidden until kept, with the pack and the door listed, and every entry drawing); and a graft riding through a save. |
 | `test_structures.py` | Structures and the tools that open them (the pit, crystal pool, mirror and golem, plus the ten PACK structures: quarry, shrine, vault, workbench, depot, library, cabinet, mint, rift and shed; shovel, flashlight, screwdriver, hammer, brick, match), the wrong-verb refusals, one structure per pack handing over that pack's goods (so every item in the game is obtainable), the golem's combining and the tiers it leaves (golden, then diamond at 4x; two Lanterns make one that draws four and two Concretes one that pays 60 — every item carries an amount), every tool discarded to the deck by its opening (and a reusable one opening structure after structure), the run's energy bar, and the Cleansing action. |
 | `test_structure_tools.py` | The bugs the player reported, pinned down: a tool is never knocked into the deck by another item being placed on it (moving onto an occupied square swaps, building a block on a tool seats it, a load that re-places a structure under one seats it, a round of moves leaves the deck empty), an opened structure stays opened through a board edit, R, T, an unlock and a save round trip (and the next level or a new game gets its own four), pressing T leaves the level's props, structures, cast and the player's own squares exactly where they were, opening one hands the reward its square, marks that square spent and cannot be opened twice, opening every one costs a tool apiece but destroys none (each comes back to the deck), and every structure draws its own icon inside its tile (14 distinct tiles, art never falling back to the glyph). |
 | `test_info_box.py` | The info box's readings (user requests: keyword rules on hover, the energy/targets boxes in the corner, the tier as a tag, the group's meaning only on hover, and the `(trigger -> effect)` pair). The PAIR: the flashlight reads `(use -> reveal)` and the Concrete `(start -> +30 chips)` (and `+60` when a golem folded two), a block fires on collision with its scorer and effects in the second half (the START block on `start`), actions/tools/packs/structures on `use`, a marble on collision with its own one-clause rule, every item of every kind wearing a well-formed pair whose trigger is the one `components.Trigger.of` answers, the pair leading the box under the item's name, and no pair on a readout. The words: the chips and the one-line keyword list come from the same pairs (`Keyword.tokens`), a counted keyword carries its number, the box no longer spells a rule out as its own row (no `Consume`/`Passive` rows, and the rules are not in the text), every word is a chip inside the box with no two overlapping, the rows under them start below the chips, and the box is tall enough for them; hovering a chip draws that word's rule box (its border and text come from `Keyword.description`) while the same box drawn with the pointer elsewhere draws none, and a rule box with no room below flips above its chip and stays on screen. The corner: a tool shows targets then energy, the targets box directly left of the energy box on the box's top row, right against its inner edge and never over the card face; the box is wide enough for them; a brick shows 0 energy, a whole card shows none, an action shows its own (a target-free one reads `0`) and the optional-target one reads `0-1`; an item with no face gives the pair a row of its own above the name; and they are really painted. The TIER: a tag in the tier's own colour beside the card face (never over the corner boxes), right under the name for an item with no face and clear of the group's box, measured into the box, and no longer a `Rarity` row. The GROUP: the box carries the family's name and is one line tall however long its meaning is, that meaning is not a row of the box, and it appears only while the box is hovered (`ui.hover_tooltip_layout` in `Group.color`). The PLACE: every box is anchored in the screen's bottom-left corner with a 10px margin (user request), whatever the pointer is doing and however tall its content is, a short item and a long one sharing that corner; and the PIN: the box stays at the very rect it was drawn at while the pointer is inside it (so a chip or the group box can be hovered), an ITEM standing under that corner still wins over the pinned box, a chip under the pointer wins over the item, and the box goes away when the pointer leaves both. |
@@ -2244,7 +2371,7 @@ wreckage, and with no Magnitude row to read), and the real keys working; and its
 | `test_jug.py` | Jug of Infinite Liquids (1 energy, no target, 2 uses) and the EXHAUST keyword it introduced (user request: "add a card, 'Jug of Infinite Liquids' (legendary): 'Discard all items on the board, including blocks. Draw items equal to twice the number of items discarded.' (Exhaust 2, 0 targets, 1 energy)... 'exhaust [number]' means that after it is used [number] amount of times, this card cannot be redrawn or used again"): its catalogue row (the name, the comment, the Legendary tier its price band gives it, its two uses, no target, one energy, its icon art and its codex entry) and the magnitude it carries (`JUG_DRAWS_PER_DISCARD`, its text generated from it, and the v2 text drawing four for each one); the keyword itself (a fresh card reading "exhaust 2", the count falling to 1, an ordinary card never wearing it however many stacks it carries, and the one-line meaning); what a use does (the whole board poured back into the deck and twice as many drawn out of the deck it just filled, the placed blocks going with the rest, a v2 drawing four for each one, and a refusal — the card, its energy and its use kept — when the board and the deck are both empty); and the two uses that are all it gets (the first keeps the card and spends a use, the second destroys it for good, a REUSABLE one still dying on its last use, and the uses it has left riding through a save) plus what the box says (the `Keywords` row carrying the uses left, and an exhausted card saying nothing about exhausting). |
 | `test_multicard.py` | Multicard (1 energy, 1 target, Epic, reusable out of the box) and the keyword THEFT it introduced (user requests: "add a card, 'Multicard' (epic): 'discard selected card, draw 1 card, gain 1 energy. 1/3 chance to gain "break", "fix", "reveal", or "dig" when used if target card contains that keyword.' (1 target, costs 1 energy. reusable). comment: 'takes 1 more AP than you.'" and "when multitool gains a keyword from a card with break, fix, reveal, dig, remove that keyword from the card that multitool copied from"): its catalogue row (the name, that comment, the Epic tier its price band gives it, one target, one energy, no upgrade and no version tag, its icon art and its codex entry) and the three figures it names (`MULTICARD_DRAWS`, `MULTICARD_ENERGY`, `MULTICARD_VERB_CHANCE`, the line generated from them, and that the line still fits the codex box); that it is REUSABLE from the start (the word, the rule, and a use leaving it where it was); the cycle half (the card back in the deck and one drawn out, the energy handed back so a use is free, out of energy keeping it, a placed block cycled as the item it was built from, an action never being a target, the level's own blocks refused, and a card plus a structure being two targets); the THEFT (a won roll teaching the card and stripping the card it ate — a hammer left unplayable with no ability — a missed roll leaving it alone, only the verb that was learned coming off a two-verb brick, a verb it already knows neither rolled nor taken, a card with no verbs teaching nothing, the stripped tool no longer opening its door, and both halves riding through a save); the open half (no learned verb refused and kept, a learned verb opening the pit, a verb the door does not answer refused by name, the golem refused, and the structure's `Opened by` row naming the card and its verb); and the box (the `Keywords` row carrying the words with no duplicate modifier row, and the card's own line with no Version or Upgrade row). |
 | `test_energy_cards.py` | The two cards that move the run's energy: Lightning in a Bottle (3 energy, one structure, Epic) and DeepSeek (0 energy, one card, Uncommon). Catalogue rows (both names and comments, the Epic and Uncommon tiers their prices give them, their icons, the 3-energy and 0-energy uses, the free card's `consume` word, and DeepSeek having no upgrade); the number Lightning carries (`LIGHTNING_ENERGY` as both the energy it gives and the cards it draws, its generated line fitting the codex box, its upgrade doubling both figures, and its two verbs break/dig in that order); what Lightning does (a pit dug and paid out 4 energy for the 3 it cost with four cards drawn, a mirror broken, a shrine it cannot open refused, the golem refused, out of energy keeping it, and a short deck drawing what is there); and DeepSeek making a tool and an action cheaper (the badge and the keyword following the price, the discounted price being what a later use really charges, ONE copy refusing a second time on the same card while THREE copies take a 3-energy card to nothing, an already-free card refused, a whole card/a block/a part refused, the discount and the memory riding through a save, and a copy of the card being a different card by id). |
-| `test_buffs.py` | The six "+BUFF" cards (0 energy, one target each — +Chips, +Mult, +Break, +Fix, +Dig, +Reveal) and the verb generalisation they brought (user request: "add a bunch of new cards that cost 0 energy and require 1 target, which gives the target certain buffs... Add one buff for each keyword break, fix, dig, reveal"): the family's rows (names, comments, Common tier, 0 energy, one target, the `consume` word, the stacks they pour, every line fitting the codex box, and an icon each); the two payoffs (`+30 chips` and `+4 mult` as `MAGNITUDES`, paid at the start of a run for a block, a whole card, a tool and a deck item alike, two stacks paying twice); the four verbs (a block that learns break opening a mirror and STAYING on the board with its item, a hammer that learns dig and digs a pit, a Lantern that learns dig and still works bare, and a Multicard eating a buffed verb back off a block); what a buff will and will not take (a whole card taking a payoff but refused a verb, a structure and a part refused, an action accepted); and both halves riding through a save. |
+| `test_buffs.py` | The six "+BUFF" cards (0 energy, one target each — +Chips, +Mult, +Break, +Fix, +Dig, +Reveal) and the verb generalisation they brought (user request: "add a bunch of new cards that cost 0 energy and require 1 target, which gives the target certain buffs... Add one buff for each keyword break, fix, dig, reveal"): the family's rows (names, comments, Common tier, 0 energy, one target, the `consume` word, the stacks they pour, every line fitting the codex box, and an icon each); the two payoffs (`+30 chips` and `+4 mult` as `MAGNITUDES`, paid at the start of a run for a block, a whole card, a tool and a deck item alike, two stacks paying twice); the four verbs (a block that learns break opening a mirror and STAYING on the board with its item, a hammer that learns dig and digs a pit, a Lantern that learns dig and still works bare, and a Multicard eating a buffed verb back off a block); what a buff will and will not take (a whole card taking a payoff but refused a verb, a structure and a part refused, an action accepted); both halves riding through a save; and a payoff grafted onto a block STANDING on the board (user report: "the action '+mult' don't work. I tried using it on a pipe splitter +mult block and it had no effect of that block when used on it"): the gift written on the block AND the item behind it, a real level start banking the +4 mult, `+Chips` paying exactly once rather than twice, two grafts on one block paying both, a block with no item of its own (a Mime's copy) paying for itself, a buffed ITEM carrying its gift and its verb onto the block it builds, and the item's own states (`forgotten`) staying off the block. |
 | `test_gambler.py` | Compulsive Gambler ($46, Epic, unplayable) and the DRAWN trigger it introduced (user request: "add a card, 'Compulsive Gambler' (epic): when this card is drawn, create rerolls equal to energy you have. (unplayable). Comment: 'AGAIN! AGAIN! AGAIN!'"): its catalogue row (the name, that comment, the Epic tier its own price band gives it, its glyph and colour, its icon art, and the `unplayable` word an owned whole card wears); the trigger itself (`Trigger.DRAWN` in the vocabulary with a name and a description, the card listed in `Card.DRAWN`, its pair reading "(drawn -> ...)" with the timing stated ONCE, and every other utility card still wearing `always`); and what a draw hands over (the run's hand dealing one Reroll card per point of the energy BAR, a Battery raising that count, a mid-run draw and an Eyeball's chosen pick dealing them too, an owned-but-undrawn copy paying nothing, a message that names the card, the run OWING what it dealt so a retry takes the cards back, the cards being real Reroll actions on the board, and one `_settle_drawn_cards` hook running Smelly Socks and the Gambler side by side). |
 | `test_one_die.py` | The One Die ($47, Epic, unplayable) and the reroll bookkeeping it introduced (user request: "add a card, 'The One Die' (epic): 'When you gain a reroll, lose two rerolls. When you lose a reroll, gain two rerolls if you have 10 rerolls or less. At run start, gain +1 mult for each reroll you have.' (unplayable). Comment: 'rerolling dice since 13,800,000,000 BCE.'"): its catalogue row (the name, that comment, the Epic tier its own price band gives it, every one of its four numbers stated in its line, the line fitting the codex box, its icon art, the `unplayable` word and the `(always -> ...)` pair it wears); the GAIN rule (a deal of three costing two, one deal answered once however many cards it hands over, taking only what is there, a single card gained through `_adopt_action` costing two as well, nothing taken without the card, the die never answering its own swing, a second copy being another die, a silenced copy taking nothing, and the spawner still reporting what it dealt); the LOSS rule (two handed back at five in hand, a second copy handing four, exactly ten still paying, eleven paying nothing, a used card counting as a loss, a retry's take-back and a sale both counting as none, and throwing away something that is not a reroll doing nothing); and the run-start payoff (one mult per reroll held, each copy paying its own, nothing at all with no rerolls, one particle, a silenced copy paying nothing, a reroll waiting in the deck still counting, and a Compulsive Gambler's deal answered once with both cards named in the message). |
 | `test_magnitudes.py` | The item MAGNITUDE system every card and scorer now carries (user request: "Give all cards and scorers a magnitude ... Make the 'strength' and 'cleansing' cards affect these magnitudes. The magnitudes of effects should also be affected by strength and cleansing"), and the UNDERLINED magnitude numbers in the info box (user request: "in any item's info box, underline that item's magnitude number"): what an item declares (a measured card's ratio slot, every measured card present in the table, The One Die's four numbers, an action's own magnitude, a block's scorer AND effect slots, and nothing at all for a role block or a shape); writing the primary slot ("amount") back into the field the rest of the game reads; what the player's live copies carry (nothing when unowned, copies stacking, a silenced copy contributing nothing, each copy keeping its own value); what Strength and Cleansing do (every number on a card scaled together, Cleansing's own factor, Strength v2 at x3, a magnified Joker paying +6 instead of +4, a magnified One Die really taking three and capping at fifteen, a block's effects scaled with its scorer, a shape and a numberless card refused without spending the card, and a level enemy left alone); the box (no Magnitudes row for a plain item, a magnified one stating its new numbers with deviations, the item's own line still reading the catalogue); the underlined numbers (the words an item's magnitudes are written as, a measured card stating its payoff rather than its ratio, a block's own scorer, deviation tokens and other numbers left alone, an actual line drawn under the matched word, and a magnified card stating its new number); and the magnitudes riding through a save. |

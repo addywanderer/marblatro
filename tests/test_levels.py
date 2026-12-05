@@ -345,9 +345,9 @@ class StructureOfferingTests(LevelCase):
                 if len(level.authored_structures) <= main.STRUCTURES_PER_RUN:
                     self.assertEqual(set(level.structures),
                                      set(level.authored_structures))
-        level = main.LEVELS[2]                      # pit, pool, pit, pool
+        level = main.LEVELS[2]                      # pit, pool, chest, pit
         self.assertEqual(tuple(level.authored_structures),
-                         (level.structures[0], level.structures[1]))
+                         tuple(level.structures[:len(level.authored_structures)]))
 
     def test_a_run_lays_out_all_four(self):
         level, structures = self._structures(0)

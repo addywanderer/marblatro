@@ -108,7 +108,9 @@ class ActionsTests(GameTestCase):
                           main.Action.DEEPSEEK,
                           main.Action.PLUS_CHIPS, main.Action.PLUS_MULT,
                           main.Action.PLUS_BREAK, main.Action.PLUS_FIX,
-                          main.Action.PLUS_DIG, main.Action.PLUS_REVEAL])
+                          main.Action.PLUS_DIG, main.Action.PLUS_REVEAL,
+                          main.Action.PLUS_XMULT, main.Action.PLUS_REROLL,
+                          main.Action.PLUS_CASH])
         # Deja Vu's two versions add triggers: +1, then +100.
         self.assertIn("+1 trigger", main.Action.description(main.Action.DEJA_VU, 1))
         self.assertIn("+100 triggers", main.Action.description(main.Action.DEJA_VU, 2))

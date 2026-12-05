@@ -152,8 +152,10 @@ class PickyStructureTests(GameTestCase):
         self.assertTrue(getattr(extra, "is_level_structure", False))
         self.assertIn(cell, self.game.unlocked_cells,
                       "it is standing on a square the player cannot use")
-        # ...and it is scenery like any other: free, and opened with a tool.
-        self.assertTrue(main.Structure.verbs(extra.value))
+        # ...and it is scenery like any other: free, and opened its own way — a
+        # verb a tool carries, or the marble (see Structure.MARBLE_OPENS).
+        self.assertTrue(main.Structure.verbs(extra.value)
+                        or main.Structure.marble_strikes(extra.value))
 
     def test_a_new_random_structure_is_generated_every_run(self):
         # One permanent point, twelve runs: the structure on the board is not

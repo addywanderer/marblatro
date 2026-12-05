@@ -40,6 +40,7 @@ from components import (
     Difficulty,
     Effect,
     MarbleType,
+    Modifier,
     Pack,
     Passive,
     Rarity,
@@ -81,6 +82,7 @@ from items import (
     CardItem,
     ItemPack,
     MarbleItem,
+    ModifierItem,
     PassiveItem,
     ResourceOption,
     ScorerToken,
@@ -140,7 +142,17 @@ class EndingMixin:
         # The Essence whole card pays a flat sum at the end of every run (it is
         # part of the award, so a retry takes it back with the rest).
         essence_cash = self.card_magnitude(Card.ESSENCE, "cash")
-        award = score_gain + base_cash + interest + card_cash + essence_cash
+        # The +Cash buff pays here rather than at the run's start (user request:
+        # "finish the payoff family. These are +xMult, +reroll, and +cash"): one
+        # graft is MAGNITUDES.BUFF_CASH dollars at the END of every run, for
+        # every stack on any item the player owns — or on a block that is its own
+        # item (see _buff_carriers). It is part of the award, so a RETRY takes it
+        # back with everything else (see _retry_run).
+        buff_cash = int(sum(Modifier.stacks(item, Modifier.BUFF_CASH)
+                            for item in self._buff_carriers())
+                        * MAGNITUDES.BUFF_CASH)
+        award = (score_gain + base_cash + interest + card_cash + essence_cash
+                 + buff_cash)
         self.cash += award
         # The run's "cash gained" covers every dollar the run earned: the whole
         # award PLUS the scorer cash already paid out mid-run, so the display
@@ -153,6 +165,7 @@ class EndingMixin:
             "cards": card_cash,
             "scorers": scorer_cash,
             "essence": essence_cash,
+            "buff": buff_cash,
             # True when a Debt block cancelled this run's interest, so the
             # breakdown can say why it is $0.
             "debt": bool(self.debt_run_triggered),
@@ -329,6 +342,15 @@ class EndingMixin:
         self.awaiting_after_run = False
         self.run_complete = False
         self.run_cleared = False
+        # The LEVEL that just finished has had its rolls. The next one has rolled
+        # NOTHING yet, and saying so is what makes its first T a first roll: that
+        # is the door the level's own reset comes through (see reset_run) — the
+        # energy back to full, the per-level counters at zero, the level laid out
+        # and every standing block's triggers handed back. Left set, the second
+        # level onwards would skip all of it and play on the last level's numbers
+        # (user request: "Define a 'level' to be separated by when the player
+        # presses y").
+        self.run_started = False
         # The finished run is COMMITTED, so the marbles it rolled are spent for
         # good and its last roll is no longer a do-over: the run's own two
         # ledgers go with it — the snapshot R restores (which the board-edit
@@ -382,14 +404,13 @@ class EndingMixin:
         self.shop.refresh()
         # Slim pickings removes two random shop options for this run.
         self._trim_shop_for_trial()
-        # The committed run is over, so its HAND is put away and a fresh one
-        # drawn: every non-block item the hand was holding goes back into the
-        # deck and a new hand of Game.hand_size items is drawn where the shop's
-        # new offers are laid out, while the BLOCKS the player built stay
-        # standing for the next run (user request: "after all marbles reach the
-        # finish, discard all items that are not blocks and draw new items equal
-        # to the player's hand size, which starts at 6"). A RETRY never comes
-        # here, so retrying keeps the board it re-runs.
+        # The LEVEL is over, so the board is cleared and a fresh hand drawn: every
+        # item the player owns — the hand's non-blocks AND the blocks they built —
+        # goes back into the deck, and a new hand of Game.hand_size items is
+        # dealt (user request: "Reset everything on the board, excluding the
+        # start and finish blocks, each level." and "After each level, discard all
+        # items INCLUDING blocks and draw new ones equal to hand size"). A RETRY
+        # never comes here, so retrying keeps the board it re-runs.
         self._cycle_deck()
         self.run_number += 1
         # Once the player has clicked CONTINUE on a game-over screen, the
@@ -453,6 +474,11 @@ class EndingMixin:
         self.run_in_round = self.run_number % RUNS_PER_ROUND
         self.target_forced = False
         self._refresh_run_target()
+        # The level about to be played has rolled nothing, exactly as the next
+        # level after a CONTINUE has not (see _continue_run): its first T is what
+        # lays it out from the top and hands back the energy, the per-level
+        # counters and the blocks' triggers (see reset_run).
+        self.run_started = False
         # The deck was already cycled by the _continue_run that ended the game
         # (it does that before it decides win or loss), so the hand this run was
         # built from is the one that is on the board: cycling again here would
@@ -778,6 +804,18 @@ class EndingMixin:
             d = collection.is_trial_discovered(value)
             entries.append(("trial", value, Trial.name(value) if d else "???",
                             Trial.description(value) if d else "???", True, d))
+        # The MODIFIERS (user request: "add all modifiers ... to the collection"):
+        # one entry per kind, revealed the first time the player keeps a graft of
+        # that kind out of a Modifier Pack (see Game._discover_modifier). The
+        # kinds a pack never deals are here too — the two tiers, the block states
+        # and the curses — because the codex lists what a modifier IS, whether or
+        # not that one can be found in a pack.
+        for value in Modifier.ORDER:
+            d = collection.is_modifier_discovered(value)
+            entries.append(("modifier", value,
+                            Modifier.title(value) if d else "???",
+                            Modifier.description(value) if d else "???",
+                            True, d))
         return entries
 
     def collection_entry_at(self, pos):
@@ -855,6 +893,10 @@ class EndingMixin:
             # box states under "Copies".
             rarity = marble_rarity(value)
             return MarbleItem(value, marble_pack_copies(rarity))
+        if kind == "modifier":
+            # A graft is not sold either: a Modifier Pack hands one over, and its
+            # info box describes the modifier itself (see _describe_item_parts).
+            return ModifierItem(value, Modifier.PRICES.get(value, 0))
         return None
 
     def _toggle_crt_filter(self):

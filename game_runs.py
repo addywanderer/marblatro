@@ -559,18 +559,28 @@ class RunsMixin:
         return bool(self.marbles_owned) or self.hole_marble is not None
 
     def _end_roll(self):
-        """The roll in flight is over: spend its marble, keep the run going.
+        """The roll in flight is over: spend its marble, keep the level going.
 
-        User request: "once the roll ends, the marble is consumed." The run is
-        NOT over — its enemies keep the damage this roll did, its score is
-        banked, and the player can press T again (or give up with Y). The level
-        is cleared by the roll that finishes its last enemy, and that is the roll
-        that ends the run (see _handle_block_contacts).
+        User request: "once the roll ends, the marble is consumed." The LEVEL is
+        NOT over — it is more than one roll (user request: "Define a 'level' to be
+        separated by when the player presses y ... Define a 'roll' to be separated
+        by each marble rolled") — so its enemies keep the damage this roll did,
+        its score is banked, the BUILD stays standing exactly as the roll left it,
+        and the player can press T again (or end the level with Y). The level is
+        cleared by the roll that finishes its last enemy, and that is the roll
+        that ends the level (see _handle_block_contacts).
 
         The marble the roll spent leaves the column's front slot empty, and the
         marbles behind it SLIDE up into that space on the next frame (user request:
         "the other marbles drop to fill its space" — see sync_marble_column), so
         T is ready for the next roll without the player doing anything.
+
+        The roll boundary is also where the HAND is re-dealt (user request:
+        "Between each roll, discard all items except for blocks and draw new ones
+        equal to hand size"): the hand's cards, actions, tools and parts go back
+        into the deck and a fresh hand is drawn, while the blocks keep their
+        squares AND their spent triggers — nothing about the build is reset here,
+        because a roll is not a level (see _cycle_hand_between_rolls).
         """
         # The roll's own payoff joins the run's: each roll scores on its own
         # (its marble starts at the run's base pair again), so the run's total is
@@ -581,14 +591,17 @@ class RunsMixin:
         self.roll_marble = None
         self.armed_quick.clear()
         self.sync_marble_column()
+        # The next roll's hand, dealt now so the player can use it before T.
+        self._cycle_hand_between_rolls()
         if self.hole_marble is None:
             self._set_shop_message(
                 "The roll is over and the marble is spent — out of marbles. "
                 "Press Y to give up on this level")
         else:
             self._set_shop_message(
-                "The roll is over — the next marble slid into place. Press T "
-                "to roll it, or Y to give up on this level")
+                "The roll is over — a new hand was drawn, and the next marble "
+                "slid into place. Press T to roll it, or Y to give up on this "
+                "level")
 
     def reset_roll(self):
         """R: put the board back to how it was when the last roll started.
@@ -1880,6 +1893,59 @@ class RunsMixin:
         in step -- a doubled target is a level with twice the health.
         """
         return max(0, int(getattr(self, "required_score", 0) or 0))
+
+    def _update_marble_structures(self, dt=0.0):
+        """Let the marble work on the structures only IT can open (the bellows).
+
+        User request (the structure design pass): doors the marble opens rather
+        than a tool. A bellows takes its strikes in all, not per run (see
+        Structure.MARBLE_OPENS), and a strike is EDGE-triggered — the marble has
+        to come into the square — so one roll over a bellows is one blow and a
+        marble resting against it is not a drill. The whole thing lives here
+        rather than in the block contacts because a structure is furniture, not a
+        block: it has no hitbox for the physics to bounce off.
+        """
+        for item in list(self.shop.items):
+            if getattr(item, "kind", None) != "structure":
+                continue
+            needed = Structure.marble_strikes(item.value)
+            if not needed:
+                continue
+            cell = self.item_cell(item)
+            if cell is None:
+                continue
+            rect = self._board_item_rect(*cell)
+            inside = getattr(item, "_marble_inside", None)
+            if inside is None:
+                inside = item._marble_inside = set()
+            for marble in self.marbles:
+                if not rect.collidepoint(marble.position):
+                    inside.discard(marble)
+                    continue
+                if marble in inside:
+                    continue
+                inside.add(marble)
+                if self._strike_marble_structure(item, needed):
+                    break
+
+    def _strike_marble_structure(self, structure, needed):
+        """One marble blow on a marble-opened door; opens it on the last one.
+
+        Returns True when the door OPENED (so the caller stops looking at it —
+        it is off the board now).
+        """
+        strikes = int(getattr(structure, "strikes", 0)) + 1
+        was = self._item_name(structure).lower()
+        sounds.play_mech()
+        if strikes < needed:
+            structure.strikes = strikes
+            self._set_shop_message(f"The {was} takes the blow — {strikes}/{needed}")
+            return False
+        origin = self.item_cell(structure)
+        self._consume_structure(structure)
+        made = self._pay_structure_reward(structure, None, None, origin)
+        self._set_shop_message(f"The {was} is opened — {made}")
+        return True
 
     def _update_enemies(self, dt):
         """Let every enemy on the board move for a frame.

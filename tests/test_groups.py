@@ -69,6 +69,7 @@ class ItemGroupTests(GameTestCase):
             (main.Group.TOKEN, main.ScorerToken(token_block)),
             (main.Group.RESOURCE,
              main.ResourceOption(main.Scorer.CHIPS_ADD, 30, 3)),
+            (main.Group.MODIFIER, main.ModifierItem(main.Modifier.BUFF_CHIPS)),
         ]
 
     def test_every_player_item_lands_in_its_group(self):

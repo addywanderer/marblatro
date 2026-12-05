@@ -28,7 +28,8 @@ class AbilityTableTests(GameTestCase):
     def test_the_order_covers_every_ability_exactly_once(self):
         rows = [main.Ability.OPEN, main.Ability.APPLY,
                 main.Ability.OPEN_PACK, main.Ability.DISCARD,
-                main.Ability.MODIFY, main.Ability.DRAW_TOOL]
+                main.Ability.MODIFY, main.Ability.DRAW_TOOL,
+                main.Ability.ENCHANT]
         self.assertEqual(sorted(main.Ability.ORDER), sorted(rows))
         self.assertEqual(len(set(main.Ability.ORDER)), len(main.Ability.ORDER))
 
@@ -60,6 +61,7 @@ class AbilityTableTests(GameTestCase):
             main.Ability.DISCARD: self._wasteful_block(),
             main.Ability.MODIFY: main.ToolItem(main.Tool.VODKA),
             main.Ability.DRAW_TOOL: self._mime_block(),
+            main.Ability.ENCHANT: main.ModifierItem(main.Modifier.BUFF_CHIPS),
         }
         self.assertEqual(sorted(samples), sorted(main.Ability.ORDER))
         for ability, item in samples.items():

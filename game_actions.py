@@ -52,6 +52,7 @@ from components import (
     Shape,
     Trial,
     block_price_for,
+    buff_payoff_text,
     card_description,
     card_price_for,
     card_scorer,
@@ -95,6 +96,7 @@ from items import (
     make_card_item,
     offer_key,
     resource_point_label,
+    roll_marble_pack,
 )
 from marble import Marble, _configure_marble_type
 from physics import PhysicsEngine
@@ -260,6 +262,10 @@ class ActionsMixin:
         if ability == Ability.MODIFY:
             return bool([item for item in self.selected_targets()
                          if getattr(item, "kind", None) == "card"])
+        if ability == Ability.ENCHANT:
+            # A graft needs ONE other item of the player's to be poured onto
+            # (see _apply_modifier_item, which says why it was refused).
+            return bool([item for item in self.selected_targets() if item is not actor])
         if ability == Ability.DISCARD:
             return bool([item for item in self.selected_targets()
                          if item is not actor])
@@ -1579,14 +1585,19 @@ class ActionsMixin:
                 f"The {self._item_name(structure).lower()} needs a tool and two "
                 f"items, not a card — kept")
             return False
+        # A card can open the doors that ask for something too: the price is its
+        # own (the card's energy) plus whatever the door names (see
+        # _structure_ready), and a trade or a gild takes the item the player
+        # brought along with it.
+        subject = None
+        if not self._structure_ready(structure, verb, action):
+            return False
+        if kind in ("trade", "gild"):
+            subject = self._structure_subject(action, structure, verb)
         was = self._item_name(structure).lower()
         origin = self.item_cell(structure)
-        rewards = self._structure_rewards(kind, value)
         self._consume_structure(structure)
-        self._adopt_rewards(rewards, origin)
-        made = Pack.name(value) if kind == "pack" else Action.name(value)
-        if len(rewards) > 1:
-            made = f"{len(rewards)}x {made}"
+        made = self._pay_structure_reward(structure, verb, None, origin, subject)
         self._set_shop_message(
             f"{action.name} {Verb.done(verb)} the {was} — {made}")
         sounds.play_mech()
@@ -1633,7 +1644,10 @@ class ActionsMixin:
                 f"A {kind} is never used, so it cannot learn a verb — kept")
             return False
         stacks = max(1, int(getattr(action, "amount", 0) or 1))
-        Modifier.add(subject, buff, stacks)
+        # ONE existence: the block the player aimed at and the item behind it
+        # both carry the gift, so the payoff (which walks the items the player
+        # owns) really pays it (see _add_item_modifier).
+        self._add_item_modifier(subject, buff, stacks)
         if buff in Modifier.VERB_MODIFIERS.values():
             verb = next(verb for verb, modifier in Modifier.VERB_MODIFIERS.items()
                         if modifier == buff)
@@ -1641,12 +1655,13 @@ class ActionsMixin:
                 f"{action.name}: {stair} can now {Verb.name(verb)} — aim it at "
                 f"a structure and press S")
         else:
-            paid = (MAGNITUDES.BUFF_CHIPS if buff == Modifier.BUFF_CHIPS
-                    else MAGNITUDES.BUFF_MULT)
+            # ONE sentence for every payoff graft (see
+            # components.buff_payoff_text): the figure, the unit and the moment
+            # it pays all come from the table, so a new payoff cannot describe
+            # itself differently from how it pays.
             self._set_shop_message(
-                f"{action.name}: {stair} now gives +{paid * stacks:g} "
-                f"{'chips' if buff == Modifier.BUFF_CHIPS else 'mult'} at the "
-                f"start of every run")
+                f"{action.name}: {stair} now gives "
+                f"{buff_payoff_text(buff, stacks)}")
         sounds.play_mech()
         return True
 
@@ -2331,6 +2346,14 @@ class ActionsMixin:
             self._set_shop_message(
                 "The shop opens between rolls — finish this one first")
             return False
+        # What the door asks for — its price, and the item a trade or a gild
+        # works on — is settled BEFORE the energy is spent, so a refused opening
+        # costs nothing (see _structure_ready).
+        if not self._structure_ready(structure, verb, tool):
+            return False
+        subject = None
+        if kind in ("trade", "gild"):
+            subject = self._structure_subject(tool, structure, verb)
         origin = self.item_cell(structure)
         if kind == "merge":
             if not is_tool:
@@ -2373,24 +2396,21 @@ class ActionsMixin:
                 made = "its counter"
                 swept = self._sweep_structures(tool, sweep_targets)
             else:
-                made = Pack.name(value) if kind == "pack" else Action.name(value)
                 # The reward REPLACES the structure (user request: "remove the
                 # structure and put the reward in its place", the same way a
                 # bought offer keeps the tile it was bought from -- see
-                # _unlock_offer): it is built first, seated on the square the
-                # structure gives up, and only then adopted, so the square is
+                # _unlock_offer): the structure gives its square up first, then
+                # the reward is built, seated there and adopted, so the square is
                 # claimed before gaining an item can deal it another (see
-                # _on_item_gained). The tool shapes what comes out (see
-                # _structure_rewards: a chisel's pack sizes or extra copies, a
-                # gilding cloth's tiers); a reward that came out as SEVERAL
-                # copies seats the first and deals the rest their own squares.
-                rewards = self._structure_rewards(kind, value, tool)
+                # _on_item_gained). What the opening pays is _pay_structure_reward's
+                # business, and it is the same door a verb-carrying CARD and a
+                # sweeping tool go through.
                 self._spend_tool_energy(tool)
                 self._consume_structure(structure)
-                self._adopt_rewards(rewards, origin)
-                if len(rewards) > 1:
-                    made = f"{len(rewards)}x {made}"
-                # ...and they are opened for the one swing already paid for.
+                made = self._pay_structure_reward(structure, verb, tool, origin,
+                                                  subject)
+                # ...and the neighbours are opened for the one swing already paid
+                # for.
                 swept = self._sweep_structures(tool, sweep_targets)
         message = (f"The {self._item_name(structure).lower()} is "
                    f"{Verb.done(verb)} — {made}")
@@ -2439,12 +2459,74 @@ class ActionsMixin:
         modifier, stacks = pour
         card = cards[0]
         self._spend_tool_energy(tool)
-        Modifier.add(card, modifier, stacks)
+        self._add_item_modifier(card, modifier, stacks)
         held = Modifier.stacks(card, modifier)
         message = (f"{self._item_name(card)} now has "
                    f"{Modifier.name(modifier)} ({held} "
                    f"stack{'' if held == 1 else 's'})")
         message += self._use_up_tool(tool)
+        self._set_shop_message(message)
+        sounds.play_mech()
+        return True
+
+    def _apply_modifier_item(self, actor=None):
+        """Use a MODIFIER item: pour its graft onto one of your own items.
+
+        User request: "add 'modifier packs', which have modifiers in them." The
+        graft is the actor and the item it changes is everything selected behind
+        it — exactly the shape a vodka's pour has (see _apply_modifier_tool) —
+        except that the target is ANY of the player's own items rather than a
+        card, because that is what the modifier table says each graft fits (see
+        Modifier.can_apply).
+
+        The pour is free: a modifier pack's pick is what the graft cost. What it
+        spends is the ITEM itself, which is used up rather than put back in the
+        deck (see _discard_item) — a graft is applied once and that is the end of
+        it. A refused pour spends nothing at all, so the player can pick up the
+        right target and try again.
+        """
+        item = actor
+        if item is None or not self.owns_item(item):
+            self._set_shop_message("Select a modifier first")
+            return False
+        modifier = getattr(item, "value", None)
+        if modifier not in Modifier.ORDER:
+            self._set_shop_message(
+                f"{self._item_name(item)} has nothing to pour")
+            return False
+        targets = [target for target in self.selection if target is not item]
+        if len(targets) != 1:
+            self._set_shop_message(
+                f"{self._item_name(item)} needs 1 of your own items — "
+                f"{len(targets)} selected")
+            return False
+        subject = targets[0]
+        if not self._is_player_opener(subject):
+            self._set_shop_message(
+                f"{self._item_name(item)} works on your own items")
+            return False
+        if not Modifier.can_apply(modifier, subject):
+            self._set_shop_message(
+                f"{self._item_name(item)} does not fit "
+                f"{self._item_name(subject)} — {Modifier.applies_to_text(modifier).lower()}")
+            return False
+        stacks = max(1, int(getattr(item, "amount", 1) or 1))
+        stair = self._item_name(subject)
+        if modifier in (Modifier.GOLDEN, Modifier.DIAMOND):
+            # The two TIERS are the ladder a golem fold climbs (see Quality):
+            # the pour doubles the item's magnitudes and raises it a rung, which
+            # is what the anvil does with a subject it was handed (see
+            # _pay_structure_reward).
+            self._add_item_magnitudes(subject, self._item_magnitudes(subject))
+            tier = Quality.combines_into(Quality.of(subject))
+            self._set_quality(subject, tier)
+            message = f"{stair} is {Quality.name(tier)} now"
+        else:
+            self._add_item_modifier(subject, modifier, stacks)
+            message = (f"{stair}: {Modifier.graft_text(modifier, stacks)}")
+            if modifier in Modifier.VERB_MODIFIERS.values():
+                message += " — aim it at a structure and press S"
+        self._discard_item(item)
         self._set_shop_message(message)
         sounds.play_mech()
         return True
@@ -2574,12 +2656,18 @@ class ActionsMixin:
             self.set_item_cell(structure, None)
         self.assigned_toolbox_indexes.pop(structure, None)
 
-    def _structure_rewards(self, kind, value, tool=None):
+    def _structure_rewards(self, kind, value, tool=None, structure=None,
+                           verb=None):
         """The items a structure holds, built and NOT yet the player's.
 
         A pit hands over a pack of parts at a randomly rolled size (like any pack
         the shop sells, so a pit can be a small handful or a big one); a crystal
         pool and a mirror hand over the action their table names.
+
+        A door that names a SIZE deals that size rather than rolling one (see
+        Structure.PACK_SIZES: a wishing well's promise is worth a Giga pack), and
+        a door that names a COUNT deals that many packs (Structure.PACK_COUNTS:
+        the oracle's broken half pays twice).
 
         The TOOL that opened it can shape what comes out (see Tool.AMOUNT_EFFECT):
         a chisel pushes a pack's size up the ladder, and a gilding cloth hands the
@@ -2597,10 +2685,13 @@ class ActionsMixin:
         """
         shape = Tool.amount_effect(getattr(tool, "value", None))
         if kind == "pack":
-            size = random.choice(Pack.SIZE_ORDER)
-            if shape == "pack_size":
-                size = Tool.bigger_pack_size(size, tool.amount)
-            rewards = [self.shop._roll_pack(value, size)]
+            size = Structure.pack_size(getattr(structure, "value", None), verb)
+            if size is None:
+                size = random.choice(Pack.SIZE_ORDER)
+                if shape == "pack_size":
+                    size = Tool.bigger_pack_size(size, tool.amount)
+            count = Structure.pack_count(getattr(structure, "value", None), verb)
+            rewards = [self.shop._roll_pack(value, size) for _ in range(count)]
         else:
             copies = 1
             if shape == "pack_size":
@@ -2610,6 +2701,151 @@ class ActionsMixin:
         for reward in rewards:
             self._shape_reward_quality(reward, tool)
         return rewards
+
+    def _structure_ready(self, structure, verb, opener):
+        """Check what an opening asks for before anything is spent.
+
+        A door's price (Structure.COSTS — the wishing well's silver) has to be
+        in the wallet, and a door that works on one of the player's items (a
+        sinkhole's trade, an anvil's gild) has to be handed that item. Everything
+        is checked BEFORE the opener's energy is spent, so a refused opening
+        costs nothing at all.
+        """
+        cost = Structure.cost(structure.value)
+        if cost and self.cash < cost:
+            self._set_shop_message(
+                f"The {self._item_name(structure).lower()} asks for ${cost} — "
+                f"you hold ${self.cash}")
+            return False
+        kind, _value = Structure.result(structure.value, verb)
+        if kind in ("trade", "gild"):
+            return self._structure_subject(opener, structure, verb) is not None
+        return True
+
+    def _structure_subject(self, opener, structure, verb):
+        """The one item of the player's an opening works on, or None (and why).
+
+        A sinkhole swallows an item and an anvil gilds one, so the player brings
+        it in the selection exactly as they bring a golem's pair (see
+        _golem_pair): everything selected besides the opener and the structure
+        must be one of the player's own items. The anvil also refuses a diamond,
+        which has no tier left to rise to.
+        """
+        items = [item for item in self.selection
+                 if item is not opener and item is not structure]
+        if len(items) != 1:
+            self._set_shop_message(
+                f"The {self._item_name(structure).lower()} works on 1 of your "
+                f"items — {len(items)} selected")
+            return None
+        item = items[0]
+        if not (isinstance(item, Block) or self.owns_item(item)):
+            self._set_shop_message(
+                f"The {self._item_name(structure).lower()} works on your own "
+                f"items")
+            return None
+        kind, _value = Structure.result(structure.value, verb)
+        if kind == "gild" and Quality.combines_into(Quality.of(item)) is None:
+            self._set_shop_message(
+                f"{self._item_name(item)} is a "
+                f"{Quality.name(Quality.of(item)).lower()} item and cannot rise "
+                f"any higher")
+            return None
+        return item
+
+    def _pay_structure_reward(self, structure, verb, tool=None, origin=None,
+                              subject=None):
+        """Pay one opening out, once it has been paid for and the door is spent.
+
+        The ONE place a door's reward is built, whatever it is: an ITEM (a pack
+        or an action, rolled and shaped by the tool that opened it), or one of
+        the payments that are not items at all — a marble pack out of a spring, a
+        fistful of Reroll cards out of a dice tower, cash out of a chest, Board
+        Units out of a survey stone — or a result that works on something the
+        player brought (a sinkhole's trade, an anvil's gild). ``subject`` is that
+        item, already checked by _structure_ready. Returns the words the caller
+        puts in its message.
+        """
+        # A door the MARBLE opens has no verb to read: what it pays is its own
+        # row (see Structure.marble_result), which is why ``verb`` may be None.
+        kind, value = (Structure.marble_result(structure.value) if verb is None
+                       else Structure.result(structure.value, verb))
+        cost = Structure.cost(structure.value)
+        if cost:
+            self.cash -= cost
+        self._shatter_for_structure(structure, verb)
+        if kind in ("pack", "action"):
+            rewards = self._structure_rewards(kind, value, tool, structure, verb)
+            self._adopt_rewards(rewards, origin)
+            made = Pack.name(value) if kind == "pack" else Action.name(value)
+            if len(rewards) > 1:
+                made = f"{len(rewards)}x {made}"
+            return made
+        if kind == "marble":
+            # A marble pack the player opens like any other: the run's fuel, and
+            # the one reward no pack door could reach (see Pack.RANDOM_SOURCES).
+            pack = roll_marble_pack(value)
+            self._adopt_rewards([pack], origin)
+            return "a marble pack"
+        if kind == "rerolls":
+            count = random.randint(MAGNITUDES.DICE_TOWER_REROLLS_MIN,
+                                   MAGNITUDES.DICE_TOWER_REROLLS_MAX)
+            self._spawn_reroll_cards(count)
+            return f"{count} Reroll card{'' if count == 1 else 's'}"
+        if kind == "cash":
+            amount = random.randint(MAGNITUDES.CHEST_CASH_MIN,
+                                    MAGNITUDES.CHEST_CASH_MAX)
+            self.cash += amount
+            self.run_cash_gained += amount
+            return f"${amount}"
+        if kind == "board_units":
+            count = random.randint(MAGNITUDES.SURVEY_STONE_UNITS_MIN,
+                                   MAGNITUDES.SURVEY_STONE_UNITS_MAX)
+            self._grant_board_units(count)
+            return f"{count} Board Units"
+        if kind == "trade" and subject is not None:
+            # The sinkhole's bargain: the item is swallowed and a pack takes its
+            # place. It leaves through the ordinary discard door, so the run
+            # counts it (the Trash Can card pays for those).
+            was = self._item_name(subject)
+            self._discard_item(subject)
+            rewards = self._structure_rewards("pack", value, tool, structure, verb)
+            self._adopt_rewards(rewards, origin)
+            return f"a {Pack.name(value)} for {was}"
+        if kind == "gild" and subject is not None:
+            # The anvil raises the item a tier and DOUBLES its magnitudes, which
+            # is exactly what a golem fold does to one (see _combine_items): the
+            # ladder is the same, the anvil just does not need a matching pair.
+            was = self._item_name(subject)
+            self._add_item_magnitudes(subject, self._item_magnitudes(subject))
+            tier = Quality.combines_into(Quality.of(subject))
+            self._set_quality(subject, tier)
+            return f"{was} is {Quality.name(tier)} now"
+        return "nothing"
+
+    def _shatter_for_structure(self, structure, verb):
+        """Bring down the blocks an opening costs the player (Structure.SHATTERS).
+
+        The oracle's broken half is the only opening that hurts: it takes a
+        random block the player BUILT — never a level prop, never an enemy, and
+        never the only Start or Finish they have, so a level can never be made
+        unwinnable by asking a door to pay. Returns the blocks it brought down.
+        """
+        count = Structure.shatters(structure.value, verb)
+        if not count:
+            return []
+        roles = (Scorer.START, Scorer.FINISH)
+        candidates = [(cell, block) for cell, block in self.grid.items()
+                      if not getattr(block, "is_level_prop", False)
+                      and not self.is_level_enemy(block)
+                      and getattr(block, "scorer", None) not in roles]
+        broken = []
+        for cell, block in random.sample(candidates, min(count, len(candidates))):
+            self.grid.pop(cell, None)
+            self.run_blocks_destroyed += 1
+            self._release_block_item(block)
+            broken.append(block)
+        return broken
 
     def _shape_reward_quality(self, reward, tool):
         """Tier a reward up when the opening tool says so (the gilding cloth).
@@ -2626,30 +2862,32 @@ class ActionsMixin:
     def _sweep_structures(self, tool, targets):
         """Open the structures next to a sweeping tool's target; name what came out.
 
-        The neighbours are opened exactly like the target was -- each reward takes
+        The neighbours are opened exactly like the target was — each reward takes
         the square its structure gave up and is adopted, each structure is spent
         for the level visit (see _consume_structure) and revealed in the
-        collection -- and none of them costs energy: one swing is one price. The
+        collection — and none of them costs energy: one swing is one price. The
         targets are found by _sweep_targets BEFORE the first structure is spent.
+
+        A door that wants something BEFORE it pays is passed over by a sweep: a
+        golem's pair, a sinkhole's item, an anvil's item and the wishing well's
+        silver all need the player to bring them, so a wrecking bar takes the
+        plain doors around it and leaves the ones that ask.
         """
         names = []
-        for other, (kind, value) in targets:
+        for other, verb in targets:
             cell = self.item_cell(other)
-            rewards = self._structure_rewards(kind, value, tool)
             self._consume_structure(other)
-            self._adopt_rewards(rewards, cell)
-            name = Pack.name(value) if kind == "pack" else Action.name(value)
-            names.append(name if len(rewards) == 1
-                         else f"{len(rewards)}x {name}")
+            names.append(self._pay_structure_reward(other, verb, tool, cell))
         return names
 
     def _sweep_targets(self, tool, structure):
-        """The structures a sweeping tool opens alongside the one it was used on.
+        """The (structure, verb) pairs a sweeping tool opens beside its target.
 
         A wrecking bar takes the whole neighbourhood with it (user request): every
         structure in the four squares around its target that answers one of the
-        tool's verbs. A golem is skipped -- its opening is a MERGE of the
-        player's own items, not a reward it can hand over unasked.
+        tool's verbs. A door that asks the player for something first — a golem's
+        two items, a sinkhole's or an anvil's one, a wishing well's cash — is
+        skipped: its opening is a bargain, not a reward it can hand over unasked.
         """
         if not Tool.sweeps(getattr(tool, "value", None)):
             return []
@@ -2662,12 +2900,16 @@ class ActionsMixin:
             other = self.item_at_cell((cell[0] + dx, cell[1] + dy))
             if not self.is_structure(other):
                 continue
-            result = next((Structure.result(other.value, verb) for verb in verbs
-                           if Structure.result(other.value, verb) is not None),
-                          None)
-            if result is None or result[0] == "merge":
+            verb = next((candidate for candidate in verbs
+                         if Structure.result(other.value, candidate) is not None),
+                        None)
+            if verb is None:
                 continue
-            found.append((other, result))
+            kind, _value = Structure.result(other.value, verb)
+            if (kind == "merge" or Structure.cost(other.value)
+                    or kind in ("trade", "gild")):
+                continue
+            found.append((other, verb))
         return found
 
     def _golem_pair(self, tool, structure, count):
@@ -2828,6 +3070,38 @@ class ActionsMixin:
             block = self.grid.get(cell)
             if block is not None and getattr(block, "source_item", None) is item:
                 block.quality = quality
+
+    def _add_item_modifier(self, item, modifier, stacks=1):
+        """Give an item — and the block standing for it — a modifier.
+
+        A placed block and the inventory item it was built from are ONE
+        existence: the block is a fresh object built FROM the item (see
+        _place_block_at), so its marks are its own. Writing a graft on only one
+        of them loses it: `Game.owned_items` is the item, and that is what a
+        start-of-run payoff reads (see _apply_item_buffs), while the block is
+        what the board draws (see ui._draw_modifier_marks). So a graft is written
+        on both, exactly as a golem's tier is (see _set_quality).
+
+        User report: "the action '+mult' doesn't work. I tried using it on a pipe
+        splitter +mult block and it had no effect on that block when used on it."
+        The graft was landing on the BLOCK alone, so the payoff — which walks the
+        items the player owns — never saw it, and the card was spent for nothing.
+
+        An ORPHAN block (one whose item the player no longer owns) has nothing to
+        write to but itself, and Game._buff_carriers pays such a block for
+        itself, so the graft is not lost there either.
+        """
+        if item is None:
+            return
+        Modifier.add(item, modifier, stacks)
+        source = getattr(item, "source_item", None)  # a block -> its item
+        if source is not None:
+            Modifier.add(source, modifier, stacks)
+        cell = getattr(item, "placed_cell", None)    # an item -> its block
+        if cell is not None:
+            block = self.grid.get(cell)
+            if block is not None and getattr(block, "source_item", None) is item:
+                Modifier.add(block, modifier, stacks)
 
     def is_wasteful(self, item):
         """True when ``item`` is a block wearing the WASTEFUL effect.

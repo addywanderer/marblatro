@@ -26,23 +26,24 @@ class PackDataTests(GameTestCase):
     """The pack and size tables, and what they say."""
 
     def test_every_pack_type_is_defined(self):
-        self.assertEqual(len(main.Pack.ORDER), 10)
+        self.assertEqual(len(main.Pack.ORDER), 11)
         expected = ["Shape Pack", "Effect Pack", "Scorer Pack", "Part Pack",
                     "Block Pack", "Card Pack", "Action Pack", "Resource Pack",
-                    "Random Pack", "Tool Pack"]
+                    "Random Pack", "Tool Pack", "Modifier Pack"]
         self.assertEqual([main.Pack.name(t) for t in main.Pack.ORDER], expected)
         for pack_type in main.Pack.ORDER:
             with self.subTest(pack=main.Pack.name(pack_type)):
                 self.assertTrue(main.Pack.description(pack_type))
                 self.assertIn(pack_type, main.Pack.COLORS)
                 self.assertIn(pack_type, main.Pack.GLYPHS)
-        # The ten types are one constant each, numbered from zero.
+        # The eleven types are one constant each, numbered from zero.
         self.assertEqual(sorted({main.Pack.SHAPE, main.Pack.EFFECT,
                                  main.Pack.SCORER, main.Pack.PART,
                                  main.Pack.BLOCK, main.Pack.CARD,
                                  main.Pack.ACTION, main.Pack.RESOURCE,
-                                 main.Pack.RANDOM, main.Pack.TOOL}),
-                         list(range(10)))
+                                 main.Pack.RANDOM, main.Pack.TOOL,
+                                 main.Pack.MODIFIER}),
+                         list(range(11)))
 
     def test_the_five_sizes_deal_and_keep_what_the_user_asked_for(self):
         # normal (choose 1 of 3), big (1 of 4), jumbo (1 of 5), mega (2 of 5),
@@ -307,11 +308,12 @@ class PackRollTests(GameTestCase):
             pack = self.game.shop._roll_pack(main.Pack.RANDOM, main.Pack.GIGA)
             kinds |= {option.kind for option in pack.options}
         # Everything but a pack itself: components (incl. a part pack's mix),
-        # blocks, cards, actions and resource points — and no SHAPE, since no
-        # pack a structure can yield deals one.
+        # blocks, cards, actions, resource points and the modifier pack's grafts
+        # — and no SHAPE, since no pack a structure can yield deals one.
         self.assertEqual(kinds, {main.Component.EFFECT,
                                  main.Component.SCORER, "block", "card",
-                                 "action", "resource", "tool", "passive"})
+                                 "action", "resource", "tool", "passive",
+                                 "modifier"})
 
     def test_a_pack_deals_a_rarer_item_less_often(self):
         # User request: "make the frequency of finding an item in a pack higher
@@ -494,11 +496,21 @@ class PackShopTests(GameTestCase):
             sources.append(main.Pack.TOOL)
             return tool_roll(shop, used)
 
+        modifier_roll = main.Shop._roll_modifier_option
+
+        def spy_modifier(shop, used=None):
+            # ...and a MODIFIER pack, whose options are grafts (see
+            # items.ModifierItem).
+            sources.append(main.Pack.MODIFIER)
+            return modifier_roll(shop, used)
+
         shop = main.Shop(main.SHOP_COORDS)
         with mock.patch.object(main.Shop, "_offer_of", spy), \
                 mock.patch.object(main.Shop, "_roll_resource_option",
                                   spy_resource), \
-                mock.patch.object(main.Shop, "_roll_tool_option", spy_tool):
+                mock.patch.object(main.Shop, "_roll_tool_option", spy_tool), \
+                mock.patch.object(main.Shop, "_roll_modifier_option",
+                                  spy_modifier):
             for _ in range(2000):
                 shop._roll_pack_option(main.Pack.RANDOM, set())
         self.assertTrue(sources)

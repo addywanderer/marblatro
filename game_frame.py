@@ -263,6 +263,9 @@ class FrameMixin:
                     # _release_block_item), so nothing is left to place twice.
                     self._release_block_item(block)
             self._handle_block_contacts(self.board_blocks())
+            # Structures the MARBLE opens (the bellows) are struck by it as it
+            # rolls over their square — edge-triggered, so one pass is one blow.
+            self._update_marble_structures(DT)
             # A marble that touched a block this frame is not airborne: its
             # air streak was read at the fresh contact above (block scorers /
             # Airball cards), so end it so the next air segment starts fresh.

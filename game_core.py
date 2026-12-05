@@ -42,6 +42,7 @@ from components import (
     Difficulty,
     Effect,
     MarbleType,
+    Modifier,
     Pack,
     Passive,
     Rarity,
@@ -1804,6 +1805,8 @@ class CoreMixin:
             collection.discover_marble(value)
         for value in Trial.ORDER:
             collection.discover_trial(value)
+        for value in Modifier.ORDER:
+            collection.discover_modifier(value)
 
     @property
     def in_hand(self):

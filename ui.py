@@ -110,6 +110,7 @@ ActionItem = _ui_source.ActionItem
 Block = _ui_source.Block
 BlockItem = _ui_source.BlockItem
 CardItem = _ui_source.CardItem
+ModifierItem = _ui_source.ModifierItem
 PassiveItem = _ui_source.PassiveItem
 StructureItem = _ui_source.StructureItem
 ToolItem = _ui_source.ToolItem
@@ -182,6 +183,7 @@ from components import (
     Group,
     KEYWORD_ROW_LABEL,
     Keyword,
+    Modifier,
     Pack,
     Quality,
     Rarity,
@@ -883,6 +885,8 @@ def draw_shop_item(screen, item, rect):
         draw_tool(screen, item, rect)
     elif getattr(item, "kind", None) == "passive":
         draw_passive(screen, item, rect)
+    elif getattr(item, "kind", None) == "modifier":
+        draw_modifier(screen, item, rect)
     # A combined item wears its tier (see components.Quality): a frame in the
     # tier's colour and a gem in the corner, so a golden or diamond item is
     # picked out of the board at a glance. A block is marked by draw_block,
@@ -953,6 +957,55 @@ def draw_passive(screen, item, rect, label=True):
     if label:
         text = font("tiny").render("PASSIVE", True, (30, 30, 30))
         screen.blit(text, text.get_rect(midbottom=(rect.centerx, rect.bottom - 2)))
+
+
+def draw_modifier(screen, item, rect, label=True):
+    """Draw a MODIFIER item: the graft's colour, its mark, and its name.
+
+    User request: "add 'modifier packs', which have modifiers in them." A graft
+    is used like a tool but it is not one — it is a change waiting for a target —
+    so its tile wears the modifier's own colour and mark (see
+    Modifier.TILE_COLORS / GLYPHS) with a dashed inner border, which is the one
+    thing on the board that says "this is poured onto something" rather than
+    "this does something by itself".
+    """
+    color = Modifier.tile_color(item.value)
+    pygame.draw.rect(screen, color, rect, border_radius=3)
+    pygame.draw.rect(screen, WHITE, rect, 2, border_radius=3)
+    _draw_dashed_border(screen, rect.inflate(-6, -6), _shade(color, 0.55))
+    icon_size = int(min(rect.width, rect.height) * 0.56)
+    centre = (rect.centerx, rect.centery - (3 if label else 0))
+    glyph = font("glyph").render(Modifier.glyph(item.value), True, WHITE)
+    if glyph.get_width() > icon_size or glyph.get_height() > icon_size:
+        glyph = pygame.transform.smoothscale(
+            glyph, (max(1, icon_size), max(1, icon_size)))
+    screen.blit(glyph, glyph.get_rect(center=centre))
+    if label and rect.height >= 26:
+        text = font("tiny").render(item.name.upper(), True, (238, 232, 246))
+        # Only as much of the name as the tile holds: "RETRIGGER" is wider than
+        # one square, and a label that spilled would sit on its neighbours.
+        area = pygame.Rect(0, 0, min(text.get_width(), max(1, rect.width - 4)),
+                           text.get_height())
+        screen.blit(text, (rect.x + 2, rect.bottom - 2 - text.get_height()),
+                    area=area)
+
+
+def _draw_dashed_border(screen, rect, color, dash=3, gap=3):
+    """A dashed outline inside a rectangle (see draw_modifier)."""
+    if rect.width < 6 or rect.height < 6:
+        return
+    x, y, w, h = rect.x, rect.y, rect.width, rect.height
+    step = dash + gap
+    for offset in range(0, w, step):
+        length = min(dash, w - offset)
+        pygame.draw.line(screen, color, (x + offset, y), (x + offset + length, y))
+        pygame.draw.line(screen, color, (x + offset, y + h - 1),
+                         (x + offset + length, y + h - 1))
+    for offset in range(0, h, step):
+        length = min(dash, h - offset)
+        pygame.draw.line(screen, color, (x, y + offset), (x, y + offset + length))
+        pygame.draw.line(screen, color, (x + w - 1, y + offset),
+                         (x + w - 1, y + offset + length))
 
 
 def draw_structure(screen, item, rect):
@@ -1129,6 +1182,108 @@ def _draw_structure_icon(screen, value, rect):
         box(x + u, cy - u // 2, w - u * 2, u // 2, mid)
         box(x + u * 2, cy + u, w - u * 4, h - u * 5, mid)
         disc(cx, cy + u * 2, max(1, u // 2), ink)
+        return True
+    if value == Structure.SPRING:
+        # A bubbling spring: a stone ring with water rising out of it.
+        ring(cx, cy + u, u * 2, mid, max(2, u // 3))
+        disc(cx, cy + u, max(2, u * 2 - u // 2), ink)
+        for step, height in enumerate((u * 3, u * 4, u * 2)):
+            left = cx - u + step * u
+            top = max(y + u, cy + u - height)
+            pygame.draw.line(screen, light, (left, cy),
+                             (left, top), 2)
+        return True
+    if value == Structure.DICE_TOWER:
+        # A tower with a die tumbling out of its door.
+        box(cx - u * 2, y + u, u * 4, h - u * 3, mid, radius=u // 2)
+        box(cx - u, y + u * 2, u * 2, u * 2, ink)
+        box(cx - u * 2, y + u * 4, u * 4, u, light)
+        box(x + u, cy + u, u * 2, u * 2, light, radius=u // 2)
+        disc(x + u + u, cy + u + u, max(1, u // 3), ink)
+        return True
+    if value == Structure.CHEST:
+        # A banded chest: a rounded lid on a body, with a latch.
+        box(x + u, y + u * 3, w - u * 2, h - u * 5, mid, radius=u // 2)
+        box(x + u, y + u, w - u * 2, u * 2, light, radius=u // 2)
+        pygame.draw.line(screen, ink, (x + u, y + u * 3), (x + w - u, y + u * 3), 2)
+        box(cx - u // 2, y + u * 3, u, u * 2, ink)
+        return True
+    if value == Structure.SURVEY_STONE:
+        # A standing stone with a surveyor's mark, and a plotted square beside it.
+        box(cx - u * 2, y + u, u * 3, h - u * 2, mid, radius=u // 2)
+        pygame.draw.line(screen, ink, (cx - u * 2, y + u * 3),
+                         (cx + u, y + u * 3), 2)
+        pygame.draw.line(screen, ink, (cx - u // 2, y + u * 2),
+                         (cx - u // 2, y + u * 5), 2)
+        box(x + w - u * 3, cy, u * 2, u * 3, light)
+        pygame.draw.line(screen, ink, (x + w - u * 3, cy + u * 2),
+                         (x + w - u, cy + u * 2), 1)
+        return True
+    if value == Structure.WISHING_WELL:
+        # A well: a round mouth under two posts and a little pitched roof.
+        pygame.draw.polygon(screen, light,
+                            [(cx, y + u), (x + w - u, cy - u), (x + u, cy - u)])
+        box(x + u, cy - u, u // 2 + 1, u * 2, mid)
+        box(x + w - u - u // 2, cy - u, u // 2 + 1, u * 2, mid)
+        ring(cx, cy + u, u * 2, mid, max(2, u // 2))
+        disc(cx, cy + u, max(2, u * 2 - u // 2), ink)
+        return True
+    if value == Structure.SINKHOLE:
+        # A hole with the ground spiralling down into it.
+        disc(cx, cy + u, u * 3, ink)
+        for step in range(3):
+            angle = step * u
+            pygame.draw.arc(screen, mid,
+                            pygame.Rect(cx - u * 3 + step * u, cy + u - u * 3 + step * u,
+                                        u * 6 - step * u * 2, u * 6 - step * u * 2),
+                            angle, angle + 2.2, 2)
+        disc(cx, cy + u, max(1, u), ink)
+        return True
+    if value == Structure.ORACLE:
+        # A tripod bowl with three sparks rising out of it.
+        pygame.draw.polygon(screen, mid,
+                            [(cx - u * 2, cy + u * 2), (cx + u * 2, cy + u * 2),
+                             (cx, cy + u * 3)])
+        box(cx - u * 2, cy + u, u * 4, u, light)
+        for dx, dy, size in ((-u, -u * 2, max(1, u // 2)), (0, -u * 3, u // 3),
+                             (u, -u, max(1, u // 3))):
+            disc(cx + dx, cy + dy, max(1, size), light)
+        return True
+    if value == Structure.ANVIL:
+        # An anvil: a heavy waist, a horn and a foot.
+        pygame.draw.polygon(screen, mid,
+                            [(x + u, cy - u), (x + w - u * 2, cy - u),
+                             (x + w - u, cy), (cx + u, cy + u),
+                             (cx + u * 2, cy + u * 3),
+                             (cx - u * 2, cy + u * 3), (cx - u, cy + u),
+                             (x + u, cy + u)])
+        box(x + u, cy + u * 3, w - u * 2, u, mid)
+        pygame.draw.line(screen, ink, (x + u, cy - u), (x + w - u * 2, cy - u), 2)
+        return True
+    if value == Structure.BELLOWS:
+        # A pair of bellows: two boards on a hinge, with a nozzle.
+        pygame.draw.polygon(screen, mid,
+                            [(x + u, cy - u * 2), (x + w - u * 3, cy - u * 3),
+                             (x + w - u * 3, cy + u * 3), (x + u, cy + u * 2)])
+        pygame.draw.polygon(screen, light,
+                            [(x + u, cy - u * 2), (x + w - u * 3, cy - u),
+                             (x + w - u * 3, cy + u), (x + u, cy + u * 2)])
+        box(x + w - u * 3, cy - u // 2, u * 2, u, ink)
+        pygame.draw.line(screen, ink, (x + u * 2, cy - u * 3 + 1),
+                         (x + u * 2, cy + u * 3 - 1), 1)
+        return True
+    if value == Structure.RELIQUARY:
+        # A shrine box of grafts: a little case with a lid, and a mark floating
+        # above it — the one door whose contents are written rather than made.
+        box(x + u * 2, cy - u, w - u * 4, u * 4 + u, mid, radius=u // 2)
+        box(x + u, cy - u * 2, w - u * 2, u, light, radius=u // 2)
+        pygame.draw.line(screen, ink, (x + u * 2, cy + u * 2),
+                         (x + w - u * 2, cy + u * 2), 1)
+        box(cx - u // 4, cy, u // 2 + 1, u * 2, light)
+        box(cx - u, cy + u * 3 // 4, u * 2, u // 2 + 1, light)
+        pygame.draw.polygon(screen, light,
+                            [(cx, y + u), (cx + u // 2, y + u * 2),
+                             (cx, y + u * 3), (cx - u // 2, y + u * 2)])
         return True
     return False
 
@@ -2187,7 +2342,8 @@ def _build_action_art(action):
         l(29, 31, 34, 31, 2)
     elif action in (Action.PLUS_CHIPS, Action.PLUS_MULT,
                     Action.PLUS_BREAK, Action.PLUS_FIX,
-                    Action.PLUS_DIG, Action.PLUS_REVEAL):
+                    Action.PLUS_DIG, Action.PLUS_REVEAL,
+                    Action.PLUS_XMULT, Action.PLUS_REROLL, Action.PLUS_CASH):
         # The six +BUFF cards are one family, so they share one picture: a card
         # drawn as an OUTLINE with a PLUS on it, and the little sign of what the
         # plus hands over beside it — two coins (chips), an "x" (mult), a crack
@@ -2221,6 +2377,16 @@ def _build_action_art(action):
             l(25, 22, 25, 24, 2)        # ...with three rays about it
             l(18, 25, 20, 26, 2)
             l(30, 25, 32, 26, 2)
+        elif action == Action.PLUS_XMULT:
+            l(19, 26, 31, 36, 3)        # the "x", larger than +Mult's...
+            l(31, 26, 19, 36, 3)
+            p([(25, 18), (29, 22), (21, 22)])   # ...with a caret above it: MORE
+        elif action == Action.PLUS_REROLL:
+            arc(18, 24, 14, 14, 40, 330, 2)     # a ring, open at its top...
+            p([(30, 22), (34, 28), (27, 28)])   # ...and the arrowhead that turns it
+        elif action == Action.PLUS_CASH:
+            rr(18, 25, 14, 10, 2)       # a banknote...
+            punch_circle(25, 30, 2)     # ...and the hole a coin sits in
     return art
 
 
@@ -3693,6 +3859,11 @@ def _build_pack_art(pack_type):
         p([(9, 21), (3, 15), (3, 5), (11, 3), (16, 9), (21, 15)])
         l(17, 23, 30, 10, 5)
         c(31, 8, 6, 4)
+    elif pack_type == Pack.MODIFIER:          # a plus with four marks around it
+        r(17, 8, 6, 24)
+        r(8, 17, 24, 6)
+        for px, py in ((7, 7), (33, 7), (7, 33), (33, 33)):
+            c(px, py, 2)
     return art
 
 
@@ -7602,6 +7773,11 @@ def draw_collection_icon(game, kind, value, rect):
         return
     if kind == "passive":
         draw_passive(game.screen, PassiveItem(value), rect, label=False)
+        return
+    if kind == "modifier":
+        # A modifier's icon is its own tile face: the graft's colour and mark
+        # (see draw_modifier), with no label at this size.
+        draw_modifier(game.screen, ModifierItem(value), rect, label=False)
         return
     if kind == "structure":
         draw_structure(game.screen, StructureItem(value, 0), rect)

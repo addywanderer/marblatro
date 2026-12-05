@@ -164,12 +164,12 @@ class DeckTests(GameTestCase):
         cells = [self.game.item_cell(item) for item in hand]
         self.assertEqual(len(cells), len(set(cells)))
 
-    def test_a_placed_block_stays_on_the_board_when_the_run_is_continued(self):
-        # User request: "after all marbles reach the finish, discard all items
-        # that are not blocks and draw new items equal to the player's hand
-        # size, which starts at 6". The build is not part of the hand, so a wall
-        # the player put down stays exactly where they put it — and so does the
-        # Start block — while only the hand's non-blocks are put away.
+    def test_a_placed_block_stays_standing_between_rolls(self):
+        # User request: "Between each roll, discard all items except for blocks
+        # and draw new ones equal to hand size." A roll is one marble, so what
+        # separates two rolls is the HAND: a wall the player put down stays
+        # exactly where they put it — with the triggers the roll spent, not
+        # refilled — while only the hand's non-blocks are put away.
         self.game.cash = 100000
         self._own(4)
         start = self._start_block_item()
@@ -181,22 +181,59 @@ class DeckTests(GameTestCase):
         self.game._equip_block(wall)
         self.game._place_block_at(5, 5)
         placed_wall = self.game.grid[(5, 5)]
+        placed_wall.triggers_left = 0
 
-        self.game._cycle_deck()
+        self.game._cycle_hand_between_rolls()
 
-        # Both blocks are still standing on the squares they were built on.
+        # Both blocks are still standing on the squares they were built on...
         self.assertEqual(self.game.grid[(3, 3)].scorer, main.Scorer.START)
         self.assertIs(self.game.grid[(5, 5)], placed_wall)
+        # ...with the trigger the roll spent still spent: a roll is not a level,
+        # so nothing about the build is reset here.
+        self.assertEqual(self.game.grid[(5, 5)].triggers_left, 0)
         # The block's ITEM still stands for that block: it is not in the deck and
         # it is not a second copy in the hand.
         self.assertEqual(self.game.item_cell(wall), (5, 5))
         self.assertNotIn(wall, self.game.deck_items())
         self.assertNotIn(wall, self.game.drawn_items())
 
-    def test_the_run_end_discards_the_hands_non_blocks_into_the_deck(self):
-        # The other half of the same request: the cards, actions, tools and parts
-        # the hand was holding are put away — back into the DECK, where the next
-        # draw can deal them again, not destroyed.
+    def test_the_level_end_clears_the_board_but_for_the_role_blocks(self):
+        # User request: "Reset everything on the board, excluding the start and
+        # finish blocks, each level" and "After each level, discard all items
+        # INCLUDING blocks and draw new ones equal to hand size". Y ends a level,
+        # so the level's door takes the BUILD with it: the wall comes off the
+        # board and its item goes back into the deck, while the Start block stays
+        # where the player put it and a fresh hand is dealt.
+        self.game.cash = 100000
+        self._own(8)
+        start = self._start_block_item()
+        self.game._equip_block(start)
+        self.game._place_block_at(3, 3)
+        wall = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.CHIPS_ADD, 10, 20, "B")
+        self.game.toolbox.add(wall)
+        self.game._equip_block(wall)
+        self.game._place_block_at(5, 5)
+        self.assertIn((5, 5), self.game.grid)
+
+        self.game._cycle_deck()
+
+        # The build is gone; only the role blocks are left standing.
+        self.assertNotIn((5, 5), self.game.grid)
+        self.assertEqual(self.game.grid[(3, 3)].scorer, main.Scorer.START)
+        self.assertTrue(all(block.scorer in (main.Scorer.START, main.Scorer.FINISH)
+                            for block in self.game.board_blocks()))
+        # ...and the block's ITEM is still the player's: it went into the DECK,
+        # where a later draw can deal it again (nothing is destroyed).
+        self.assertTrue(self.game.owns_item(wall))
+        self.assertIsNone(self.game.item_cell(wall))
+        self.assertIn(wall, self.game.deck_items())
+
+    def test_the_roll_end_discards_the_hands_non_blocks_into_the_deck(self):
+        # User request: "Between each roll, discard all items except for blocks
+        # and draw new ones equal to hand size." The cards, actions, tools and
+        # parts the hand was holding are put away — back into the DECK, where the
+        # next draw can deal them again, not destroyed.
         hand_card = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
         self.game._adopt_card(hand_card)
         hand_tool = main.ToolItem(main.Tool.SHOVEL, 0)

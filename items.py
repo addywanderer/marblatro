@@ -495,6 +495,44 @@ class MarbleItem(Modifiable):
         self.name = MarbleType.name(value)
 
 
+class ModifierItem(Modifiable):
+    """A GRAFT: one modifier, ready to be poured onto an item of the player's own.
+
+    User request: "add 'modifier packs', which have modifiers in them." A
+    modifier pack deals these: what a pick hands over is not a thing to own but a
+    CHANGE to something the player already has (see components.Modifier), and it
+    is used the way a tool is — select it, select the item, press S (see
+    Ability.ENCHANT and Game._apply_modifier_item) — except that it is spent by
+    the use rather than returned to the deck.
+
+    ``value`` is the modifier KIND and ``amount`` is how many STACKS the graft
+    pours, which is the item's own magnitude like everywhere else: a golem that
+    folds two Break gifts into one pours two verbs' worth at once (nothing reads
+    the second stack of a verb, so the fold is worth more for the numbered
+    grafts than for the verbs).
+    """
+    kind = "modifier"
+
+    def __init__(self, value, price=0, col=0, row=0, amount=1):
+        self.value = value      # a Modifier constant
+        self.price = price
+        self.col = col
+        self.row = row
+        self.board_cell = None
+        self.amount = max(1, int(amount))
+        self.name = Modifier.title(value)
+
+    @property
+    def keywords(self):
+        """A graft's text: nothing (it is used up, which is no rule of its own)."""
+        return ()
+
+    @property
+    def stacks(self):
+        """How many stacks of the modifier one use pours (its amount)."""
+        return max(1, int(self.amount or 1))
+
+
 class OfferPack(Modifiable):
     """A pack whose options are not the shop's goods: a BALL or a MARBLE pack.
 

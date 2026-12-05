@@ -226,6 +226,111 @@ class BuffPayoffTests(BuffCase):
         self.assertEqual(self.game.score_chips, main.MAGNITUDES.BUFF_CHIPS)
 
 
+class BuffedPlacedBlockTests(BuffCase):
+    """A payoff grafted onto a block that is STANDING on the board.
+
+    User report: "the action '+mult' don't work. I tried using it on a pipe
+    splitter +mult block and it had no effect of that block when used on it." A
+    placed block is a block BUILT from the item, so the graft was landing on the
+    block alone while the payoff walks the items the player OWNS (see
+    Game._apply_item_buffs / _buff_carriers) — the card was spent for nothing.
+    """
+
+    def test_mult_on_a_placed_block_pays_at_the_start_of_the_run(self):
+        card = self._buff(main.Action.PLUS_MULT)
+        block_item = self._block_item()
+        block = self._placed_block(block_item)
+
+        self.assertTrue(self._use(card, block))
+
+        # The gift is on the block AND on the item it was built from — one
+        # existence, so the tile wears it and the payoff can read it.
+        self.assertEqual(main.Modifier.stacks(block, main.Modifier.BUFF_MULT), 1)
+        self.assertEqual(main.Modifier.stacks(block_item,
+                                             main.Modifier.BUFF_MULT), 1)
+        self.game.score_mult = 1
+        self.game._apply_item_buffs()
+        self.assertEqual(self.game.score_mult, 1 + main.MAGNITUDES.BUFF_MULT)
+
+    def test_a_real_level_start_banks_it(self):
+        card = self._buff(main.Action.PLUS_MULT)
+        block = self._placed_block(self._block_item())
+        self.assertTrue(self._use(card, block))
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.marbles_owned = [main.MarbleType.VANILLA]
+        self.game.hole_marble = None
+        self.game.sync_marble_column()
+
+        self.assertTrue(self.game.start_roll())
+
+        self.assertEqual(self.game._base_mult,
+                         main.RUN_BASE_MULT + main.MAGNITUDES.BUFF_MULT)
+
+    def test_a_placed_block_pays_once_not_twice(self):
+        # The block and its item both carry the graft, so a payoff that simply
+        # walked the board AND the items would pay double (see _buff_carriers).
+        card = self._buff(main.Action.PLUS_CHIPS)
+        block = self._placed_block(self._block_item())
+        self.assertTrue(self._use(card, block))
+
+        self.game.score_chips = 0
+        self.game._apply_item_buffs()
+
+        self.assertEqual(self.game.score_chips, main.MAGNITUDES.BUFF_CHIPS)
+
+    def test_two_grafts_on_one_placed_block_pay_both(self):
+        block = self._placed_block(self._block_item())
+        self.assertTrue(self._use(self._buff(main.Action.PLUS_MULT), block))
+        self.assertTrue(self._use(self._buff(main.Action.PLUS_MULT), block))
+
+        self.game.score_mult = 0
+        self.game._apply_item_buffs()
+
+        self.assertEqual(self.game.score_mult, 2 * main.MAGNITUDES.BUFF_MULT)
+
+    def test_a_block_with_no_item_of_its_own_pays_for_itself(self):
+        # A block an EFFECT put down — a Mime's copy — has no inventory item
+        # behind it (see _release_block_item), so the block IS the existence the
+        # graft is written on and the one that pays it (see _buff_carriers).
+        block = main.Block(5, 5, shape=main.Shape.RECT,
+                           scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
+        self.game.grid[(5, 5)] = block
+        self.assertIsNone(getattr(block, "source_item", None))
+
+        self.assertTrue(self._use(self._buff(main.Action.PLUS_CHIPS), block))
+
+        self.game.score_chips = 0
+        self.game._apply_item_buffs()
+        self.assertEqual(self.game.score_chips, main.MAGNITUDES.BUFF_CHIPS)
+
+    def test_a_buffed_item_carries_its_gift_onto_the_block_it_builds(self):
+        # The other direction: buff the item in hand, then build it. The block
+        # that stands for it wears the same marks, so a verb it learned really
+        # opens a door and the gift shows on the tile (see Modifier.BLOCK_TRANSFER).
+        item = self._block_item()
+        self.assertTrue(self._use(self._buff(main.Action.PLUS_BREAK), item))
+        self.assertTrue(self._use(self._buff(main.Action.PLUS_MULT), item))
+
+        block = self._placed_block(item)
+
+        self.assertEqual(main.Verb.of(block), [main.Verb.BREAK])
+        self.assertEqual(main.Modifier.stacks(block, main.Modifier.BUFF_MULT), 1)
+        self.game.score_mult = 0
+        self.game._apply_item_buffs()
+        self.assertEqual(self.game.score_mult, main.MAGNITUDES.BUFF_MULT)
+
+    def test_only_board_marks_ride_onto_the_block(self):
+        # A block cannot be forgotten or flipped, so the item's own states stay
+        # the item's (see Modifier.BLOCK_TRANSFER).
+        item = self._block_item()
+        main.Modifier.add(item, main.Modifier.FORGOTTEN, 2)
+
+        block = self._placed_block(item)
+
+        self.assertEqual(main.Modifier.stacks(item, main.Modifier.FORGOTTEN), 2)
+        self.assertEqual(main.Modifier.stacks(block, main.Modifier.FORGOTTEN), 0)
+
+
 class BuffVerbTests(BuffCase):
     """The four verbs: the target really opens a door with it."""
 

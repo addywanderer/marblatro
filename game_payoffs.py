@@ -122,6 +122,25 @@ class PayoffsMixin:
             elif scorer == Scorer.MULT_MUL:
                 self._apply_xmult(amount)
 
+    def _buff_carriers(self):
+        """Every object a start-of-run graft can ride on, ONCE each.
+
+        A graft is written on the item the player OWNS and on the block that
+        stands for it (see Game._add_item_modifier), so walking both would pay it
+        twice: the ITEM is what pays, and a block only pays for ITSELF when no
+        owned item stands behind it — a block an effect put down (a Mime's copy)
+        or an orphan whose item the player has since lost (see
+        Game._release_block_item). User report: "the action '+mult' doesn't work.
+        I tried using it on a pipe splitter +mult block and it had no effect on
+        that block" — the graft reached the block and nothing was reading it.
+        """
+        carriers = list(self.owned_items())
+        for block in self.board_blocks():
+            source = getattr(block, "source_item", None)
+            if source is None or not self.owns_item(source):
+                carriers.append(block)
+        return carriers
+
     def _apply_item_buffs(self):
         """Pay every start-of-run BUFF the player owns, at the start of the run.
 
@@ -131,14 +150,41 @@ class PayoffsMixin:
         can carry one — a block in the deck, a card, a tool — and it pays for as
         many stacks as it holds, at the same moment a passive item's payoff and a
         card's start effect fire (see _apply_passive_items / cards.apply_cards).
+
+        The two payoffs that complete the family pay here too, because a run
+        START is when both of them are worth having (user request: "finish the
+        payoff family. These are +xMult, +reroll, and +cash"): an xMult graft
+        BANKS its factor (see _apply_xmult, so it lands with every other start
+        multiplier at the run's end) and a Reroll graft really deals the Reroll
+        card, through the one door every reroll mechanic uses (see
+        _spawn_reroll_cards). The cash graft is the odd one out: money is counted
+        when a run SETTLES, so it pays in _award_cash instead.
+
+        What is walked is _buff_carriers — the items the player owns plus the
+        blocks that are their own item — so a graft on a BUILT block pays without
+        a block and its item ever paying twice.
         """
-        for item in self.owned_items():
+        rerolls = 0
+        for item in self._buff_carriers():
             chips = Modifier.stacks(item, Modifier.BUFF_CHIPS)
             if chips:
                 self.score_chips += MAGNITUDES.BUFF_CHIPS * chips
             mult = Modifier.stacks(item, Modifier.BUFF_MULT)
             if mult:
                 self.score_mult += MAGNITUDES.BUFF_MULT * mult
+            xmult = Modifier.stacks(item, Modifier.BUFF_XMULT)
+            if xmult:
+                # One graft is ×(1 + 0.25), so two on different items compound
+                # exactly as two xMult cards do, and two stacks on one item read
+                # as one ×1.5 graft.
+                self._apply_xmult(1.0 + MAGNITUDES.BUFF_XMULT * xmult)
+            rerolls += int(MAGNITUDES.BUFF_REROLL
+                           * Modifier.stacks(item, Modifier.BUFF_REROLL))
+        if rerolls:
+            # Run-granted, like a Fresh hit's cards: a run that is retried or
+            # restarted gives them back rather than keeping them (see
+            # _take_back_run_rerolls), and the next run's start deals them again.
+            self._spawn_reroll_cards(rerolls, run_granted=True)
 
     def _apply_xmult(self, factor):
         """Bank a run-END xMult reward: the multiplier is multiplied by it later.

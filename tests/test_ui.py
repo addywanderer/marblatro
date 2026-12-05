@@ -262,7 +262,7 @@ class UiTests(GameTestCase):
         self.assertEqual([label for label, _ in rows],
                          ["Base cash", "Interest", "Beat the required score",
                           "Cash cards", "Cash/Lucky scorers", "Essence",
-                          "Total"])
+                          "+Cash buffs", "Total"])
         body = " ".join(text for _, text in rows)
         # The Essence line is always shown (a run without the card pays $0),
         # and its prose names the flat amount the card itself would add.

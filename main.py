@@ -112,6 +112,7 @@ from items import (                      # noqa: F401
     CardItem,
     ItemPack,
     MarbleItem,
+    ModifierItem,
     OfferPack,
     PassiveItem,
     ResourceOption,

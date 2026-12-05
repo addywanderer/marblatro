@@ -39,6 +39,7 @@ from components import (
     Difficulty,
     Effect,
     MarbleType,
+    Modifier,
     Pack,
     Passive,
     Rarity,
@@ -1009,6 +1010,15 @@ class StoreMixin:
             self.toolbox.add(option)
             self._discover_tool_or_passive(option)
             return True, f"Kept {option.name}"
+        if kind == "modifier":
+            # A GRAFT (see the MODIFIER pack): it joins the inventory like a
+            # tool, because that is how it is used -- pick it up, pick the item
+            # it should change, press S (see Game._apply_modifier_item). Its own
+            # codex entry is the MODIFIER, not the pack it came out of.
+            self.toolbox.add(option)
+            self._discover_modifier(option.value)
+            return True, (f"Kept {option.name} — select it and the item it should "
+                          f"change, then press S")
         if kind == "pack":
             # A BALL PACK's pick is another pack (user request: "ball packs give
             # 1 of 5 options, where each option is a pack that contains marbles
@@ -1068,6 +1078,18 @@ class StoreMixin:
             if collection.discover_passive(item.value):
                 self._push_popup("New item", Passive.name(item.value),
                                  (152, 152, 152))
+
+    def _discover_modifier(self, value):
+        """Discover a graft kept from a Modifier Pack; pop it up if it is new.
+
+        The codex lists ONE entry per modifier KIND (see Game._collection_entries),
+        so the first Break gift the player keeps is what reveals "Break Gift" —
+        and the pack it arrived in is an entry of its own as well (see
+        collection.discover_pack).
+        """
+        if collection.discover_modifier(value):
+            self._push_popup("New modifier", Modifier.title(value),
+                             Modifier.tile_color(value))
 
     def _discover_structure(self, value):
         """Discover a structure the player has just opened; pop it up if new.

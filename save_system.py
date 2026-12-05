@@ -47,6 +47,7 @@ Enemy = _save_source.Enemy
 GREEN = _save_source.GREEN
 ItemPack = _save_source.ItemPack
 MarbleItem = _save_source.MarbleItem
+ModifierItem = _save_source.ModifierItem
 OfferPack = _save_source.OfferPack
 Mode = _save_source.Mode
 PassiveItem = _save_source.PassiveItem
@@ -549,6 +550,13 @@ def _deserialize_item_kind(data):
             PassiveItem(data["value"], data.get("price", 0),
                         col=data.get("col", 0), row=data.get("row", 0),
                         amount=data.get("amount")), data)
+    if data["kind"] == "modifier":
+        # A GRAFT kept from a Modifier Pack (see items.ModifierItem): its amount
+        # is how many stacks it pours, which a golem fold can have doubled.
+        return _restore_board_cell(
+            ModifierItem(data["value"], data.get("price", 0),
+                         col=data.get("col", 0), row=data.get("row", 0),
+                         amount=data.get("amount", 1)), data)
     if data["kind"] == "block":
         if data.get("placed"):
             if data.get("enemy_type") is not None:

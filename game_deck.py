@@ -9,15 +9,25 @@ HAND_SIZE at the start). An item is "in the deck" when
 it has no board square (see Game.item_cell); drawing it gives it one, and
 returning it takes that square away.
 
-At the end of a run the hand's NON-BLOCKS are put back in the deck and a fresh
-hand is drawn, while the blocks the player BUILT stay standing, so a run is
-played on the machine they have been building (see _return_hand_cards_to_deck).
+Two BOUNDARIES re-deal the hand, and they are different (user request: "Between
+each roll, discard all items except for blocks and draw new ones equal to hand
+size. After each level, discard all items INCLUDING blocks and draw new ones
+equal to hand size"):
+
+* a ROLL — one marble rolled (see Game.start_roll) — keeps the BUILD: everything
+  the hand is holding except the blocks goes back into the deck and a fresh hand
+  is drawn, while every block stays standing with the triggers the roll spent
+  (see _cycle_hand_between_rolls);
+* a LEVEL — what one Y press ends, with its one trial — takes the build with it:
+  every block comes off the board and back into the deck beside the rest of the
+  hand, and a fresh hand is drawn (see _cycle_deck). Only the START and FINISH
+  blocks stay where the player put them, so the next level is built from
+  nothing.
 
 Two kinds of item never leave the board: the START and FINISH blocks, which stay
-where the player put them so a run can always begin, and the four TOOLS, which
-are the verbs a structure is opened with (see Structure / Game._apply_tool) and
-so have to be in reach every run. Spirit tokens stay too: they are live for the
-run they were made in.
+where the player put them so a run can always begin, and the packs a run is
+supplied with (the ball and marble packs — see _stays_out_of_the_deck). Spirit
+tokens stay too: they are live for the run they were made in.
 """
 
 import random
@@ -506,11 +516,12 @@ class DeckMixin:
         the run they were made in, so a run can always begin.
 
         Two rules read this: the Horseshoe's discard (see
-        Game._action_horseshoe) and the brand-new game's first deal (see
-        _reset_board_to_start), so "the board shows a hand" is one behaviour
-        rather than two. The run that ENDS does not use it: a committed run puts
-        only the hand's non-blocks away, so the player's build survives into the
-        next run (see _return_hand_cards_to_deck). ``keep`` is the item being
+        Game._action_horseshoe), the brand-new game's first deal (see
+        _reset_board_to_start), and the LEVEL boundary, where a level ends and
+        the next one is built from nothing (see _cycle_deck) — so that rule is
+        spelled once. A ROLL boundary does not use it: between two rolls only the
+        hand's non-blocks go back, so the player's build survives from roll to
+        roll (see _return_hand_cards_to_deck). ``keep`` is the item being
         used, which stays on its square. Returns the items it took off the board
         (see _return_hand_to_deck).
         """
@@ -536,22 +547,23 @@ class DeckMixin:
         return self._return_hand_to_deck(keep)
 
     def _return_hand_cards_to_deck(self):
-        """Put the run's HAND away at the end of a run, keeping the BLOCKS.
+        """Put the hand's NON-BLOCKS away: the ROLL boundary's discard.
 
-        User request: "after all marbles reach the finish, discard all items that
-        are not blocks and draw new items equal to the player's hand size, which
-        starts at 6". The BUILD is what a run is played on, so every block stays
-        exactly where the player put it — its item keeps the square its block
-        stands on (see BlockItem.placed_cell), and the next run refills its
-        triggers, resets its spin and closes its locks (see reset_run). Everything
-        else the hand was holding — a card, an action, a tool, a part — goes back
+        User request: "Between each roll, discard all items except for blocks and
+        draw new ones equal to hand size." A roll is one marble rolled (see
+        Game.start_roll), and between two of them the BUILD is what carries over:
+        every block stays exactly where the player put it — its item keeps the
+        square its block stands on (see BlockItem.placed_cell) — while everything
+        else the hand was holding (a card, an action, a tool, a part) goes back
         into the DECK (see _to_deck), where the next draw can deal it again.
         Nothing is destroyed: the deck IS the player's collection.
 
-        The items that never leave the board are left alone, exactly as the
-        hand-sweeping rule this replaces left them: the START and FINISH blocks,
-        Spirit tokens and the packs a run always needs (see _stays_out_of_the_deck).
-        Returns the items it took OFF the board (the part of the hand it emptied).
+        The LEVEL boundary is wider than this and takes the blocks too (see
+        _cycle_deck). The items that never leave the board are left alone by
+        both, exactly as the hand-sweeping rule this replaced left them: the
+        START and FINISH blocks, Spirit tokens and the packs a run is supplied
+        with (see _stays_out_of_the_deck). Returns the items it took OFF the
+        board (the part of the hand it emptied).
         """
         moved = []
         for item in list(self.owned_items()):
@@ -567,24 +579,48 @@ class DeckMixin:
             self._to_deck(item)
         return moved
 
-    def _cycle_deck(self):
-        """End of a committed run: the hand is put away, then a fresh one drawn.
+    def _cycle_hand_between_rolls(self):
+        """Between two ROLLS: re-deal the hand, and leave the build standing.
 
-        User request: "after all marbles reach the finish, discard all items that
-        are not blocks and draw new items equal to the player's hand size, which
-        starts at 6". So the BLOCKS standing on the board stay where the player
-        built them (see _return_hand_cards_to_deck), while the hand's cards,
-        actions, tools and parts go back into the deck for a fresh draw of
-        Game.hand_size items. A TOOL goes back in like everything else: the draw
-        may deal it, and a run that does not draw one opens its structures next
-        time (user request). A RETRY never comes here, so retrying keeps the board
-        it re-runs.
+        User request: "Between each roll, discard all items except for blocks and
+        draw new ones equal to hand size." A roll is one marble rolled, and this
+        is what separates it from the next one: the roll comes home, the hand's
+        cards, actions, tools and parts go back into the deck, and a fresh hand
+        is drawn where the player can use it before pressing T again.
+
+        The BUILD stays exactly as the roll left it: a spent trigger stays spent,
+        a shattered fragile block stays shattered (a LEVEL reset is what hands
+        those back — see reset_run) and the level's foes keep their damage. The
+        blocks' ITEMS stay too, so the hand does not shrink by the size of the
+        build (see _return_hand_cards_to_deck).
+        """
+        self._clear_toolbox_selection()
+        self._return_hand_cards_to_deck()
+        self.ensure_board_cells()
+        self.draw_deck_hand()
+
+    def _cycle_deck(self):
+        """End of a LEVEL: the board is cleared and a fresh hand drawn.
+
+        User request: "Reset everything on the board, excluding the start and
+        finish blocks, each level" and "After each level, discard all items
+        INCLUDING blocks and draw new ones equal to hand size". A LEVEL is what
+        one Y press ends (it plays one trial, and any number of rolls), so this
+        is the wide door: every block comes off the board and back into the deck
+        beside the rest of the hand, and then a fresh hand of Game.hand_size
+        items is drawn. What still stands afterwards is the START and FINISH
+        blocks and the level's own furniture — and the next level rebuilds that
+        furniture for itself (see _begin_level).
+
+        The ROLL boundary is narrower than this: it takes the hand's non-blocks
+        and leaves the build standing (see _cycle_hand_between_rolls). A RETRY
+        never comes here, so retrying keeps the board it re-runs.
         """
         self._clear_toolbox_selection()
         # The finished run's marbles belong to the board that is coming apart;
         # the next run releases its own from the Start block it is built with.
         self.marbles = []
-        self._return_hand_cards_to_deck()
+        self._sweep_board_into_deck()
         self.ensure_board_cells()
         self.draw_deck_hand()
 

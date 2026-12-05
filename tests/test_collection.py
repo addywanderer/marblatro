@@ -65,7 +65,7 @@ class CollectionCoverageTests(GameTestCase):
         kinds = self._values_by_kind()
         for kind in ("card", "match_group", "action", "shape", "effect",
                      "scorer", "tool", "passive", "structure", "pack", "marble",
-                     "trial"):
+                     "trial", "modifier"):
             with self.subTest(kind=kind):
                 self.assertIn(kind, kinds, "this kind can never be seen")
 

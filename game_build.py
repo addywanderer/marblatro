@@ -39,6 +39,7 @@ from components import (
     Difficulty,
     Effect,
     MarbleType,
+    Modifier,
     Pack,
     Quality,
     Rarity,
@@ -282,6 +283,18 @@ class BuildMixin:
             if source is not None and self.toolbox.contains(source):
                 placed.source_item = source
                 source.placed_cell = (gx, gy)
+        # A placed block and its item are ONE existence (see _set_quality), so the
+        # marks the item carries ride onto the block: a block built from a buffed
+        # item can open a door (see Verb.of / Ability.of) and its tile wears the
+        # gift (see ui._draw_modifier_marks). What is copied is what means
+        # something ON THE BOARD (see Modifier.BLOCK_TRANSFER) — the item's own
+        # states (forgotten, flipped, a token) stay the item's.
+        source = getattr(placed, "source_item", None)
+        if source is not None:
+            for modifier in Modifier.BLOCK_TRANSFER:
+                stacks = Modifier.stacks(source, modifier)
+                if stacks:
+                    placed.set_modifier_stacks(modifier, stacks)
         # Moving a placed block removes it from its original cell.
         if moving_placed and (item.x, item.y) != (gx, gy):
             self.grid.pop((item.x, item.y), None)

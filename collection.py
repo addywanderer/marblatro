@@ -50,7 +50,8 @@ def _empty():
 
     Every kind of item the game can put in a player's hands has a set of its
     own -- the components a block is made of, whole cards, match groups,
-    actions, packs, trials, the MARBLES a run is rolled with, and the three
+    actions, packs, trials, the MARBLES a run is rolled with, the MODIFIERS a
+    modifier pack grafts onto an item, and the three
     kinds that are items in their own right: TOOLS (the verbs), PASSIVES
     (unplayable items) and STRUCTURES (what the level stands on the board). A
     kind with no set here could never appear in the collection, which is what
@@ -65,7 +66,7 @@ def _empty():
     return {"cards": set(), "actions": set(), "components": set(),
             "match_groups": set(), "packs": set(), "trials": set(),
             "tools": set(), "passives": set(), "structures": set(),
-            "marbles": set()}
+            "marbles": set(), "modifiers": set()}
 
 
 def _load():
@@ -87,6 +88,7 @@ def _load():
         _DATA["passives"] = set(data.get("passives", []))
         _DATA["structures"] = set(data.get("structures", []))
         _DATA["marbles"] = set(data.get("marbles", []))
+        _DATA["modifiers"] = set(data.get("modifiers", []))
     except (OSError, ValueError):
         pass
 
@@ -106,6 +108,7 @@ def _save():
             "passives": sorted(_DATA["passives"]),
             "structures": sorted(_DATA["structures"]),
             "marbles": sorted(_DATA["marbles"]),
+            "modifiers": sorted(_DATA["modifiers"]),
         }, f)
 
 
@@ -282,6 +285,21 @@ def discover_marble(value):
     return True
 
 
+def discover_modifier(value):
+    """Record a graft kept from a Modifier Pack; returns True if it is new.
+
+    One entry per modifier KIND (see components.Modifier): the codex lists what
+    a graft DOES, not which pack it came out of — two Chips Buffs are the same
+    entry, exactly as two copies of a card are.
+    """
+    _load()
+    if value in _DATA["modifiers"]:
+        return False
+    _DATA["modifiers"].add(value)
+    _save()
+    return True
+
+
 def is_tool_discovered(value):
     _load()
     return value in ALWAYS_DISCOVERED_TOOLS or value in _DATA["tools"]
@@ -300,3 +318,8 @@ def is_structure_discovered(value):
 def is_marble_discovered(value):
     _load()
     return value in ALWAYS_DISCOVERED_MARBLES or value in _DATA["marbles"]
+
+
+def is_modifier_discovered(value):
+    _load()
+    return value in _DATA["modifiers"]

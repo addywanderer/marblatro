@@ -549,8 +549,14 @@ class DescribeMixin:
             # can open one is listed — the tools by the verb each carries, and
             # the actions whose tables say they open structures (Dynamite,
             # Stormcloud) — so the row can never leave out a way in.
-            openers = [f"{Tool.name(Tool.for_verb(verb))} ({Verb.name(verb)})"
-                       for verb in Structure.verbs(item.value)]
+            openers = []
+            strikes = Structure.marble_strikes(item.value)
+            if strikes:
+                # A door the marble opens is not the build phase's to open, so
+                # it names the marble before any tool (see Structure.MARBLE_OPENS).
+                openers.append(f"the marble ({strikes} strikes)")
+            openers += [f"{Tool.name(Tool.for_verb(verb))} ({Verb.name(verb)})"
+                        for verb in Structure.verbs(item.value)]
             for value in Action.OPENS:
                 if any(Structure.result(item.value, verb) is not None
                        for verb in Action.opens_with(value)):
@@ -563,11 +569,28 @@ class DescribeMixin:
                            if Structure.result(item.value, verb) is not None]
                 if learned:
                     openers.append(f"{card.name} ({', '.join(learned)})")
+            cost = Structure.cost(item.value)
+            if strikes:
+                how = (f"Free — roll a marble into it {strikes} times; nothing "
+                       f"else opens it")
+            elif cost:
+                how = (f"Free to find, but the opening asks for ${cost} (and the "
+                       f"opening card's energy) — aim a card that opens "
+                       f"structures at it and press S")
+            elif Structure.takes_an_item(item.value):
+                how = ("Free — select one of your own items beside it as well, "
+                       "then aim a card that opens structures at it and press S")
+            else:
+                how = ("Free — aim a card that opens structures at it and "
+                       "press S; the opening costs that card's energy")
             rows = [(f"Structure - {Structure.name(item.value)}",
                      Structure.description(item.value)),
                     ("Opened by", ", ".join(openers) or "nothing"),
-                    ("Cost", ("Free — aim a card that opens structures at it and "
-                              "press S; the opening costs that card's energy"))]
+                    ("Cost", how)]
+            if strikes:
+                rows.append(("Strikes",
+                             f"{int(getattr(item, 'strikes', 0))} of {strikes} "
+                             f"so far"))
             comment = Structure.comment(item.value)
             if comment:
                 rows.append(("Note", comment))
@@ -753,6 +776,23 @@ class DescribeMixin:
             rows += self._magnitude_rows(item)
             rows.append(("Comment", Action.comment(item.value)))
             return rows
+        if getattr(item, "kind", None) == "modifier":
+            # A GRAFT (user request: "add 'modifier packs'"): what the modifier
+            # DOES to the item it lands on, what it will land on at all (see
+            # Modifier.APPLIES_TO), and how many stacks this one pours. Its
+            # ability row below says how it is used, like every other item's.
+            stacks = max(1, int(getattr(item, "amount", 1) or 1))
+            rows = [(f"Modifier - {Modifier.title(item.value)}",
+                     Modifier.description(item.value)),
+                    ("Applies to", Modifier.applies_to_text(item.value)),
+                    ("Graft", (f"{Modifier.graft_text(item.value, stacks)}"
+                               + ("" if stacks == 1 else
+                                  f", {stacks} stacks at once")))]
+            if item.value in Modifier.PACKABLE:
+                rows.append(
+                    ("Rarity", (f"{Rarity.name(Modifier.rarity(item.value))} — "
+                                "from a Modifier Pack")))
+            return rows
         if item.kind == Component.SHAPE:
             return [(f"Shape - {Shape.name(item.value)}", shape_description(item.value))]
         if item.kind == Component.EFFECT:
@@ -877,6 +917,8 @@ class DescribeMixin:
             ("Essence", (f"${rows.get('essence', 0)} — the flat "
                           f"${ESSENCE_RUN_CASH} the Essence card pays at the "
                           "end of every run")),
+            ("+Cash buffs", (f"${rows.get('buff', 0)} — what the items carrying "
+                             "a +Cash buff paid at the end of the run")),
             ("Total", f"${self.last_run_cash_gained} earned on the last run"),
         ]
 
@@ -1003,11 +1045,14 @@ class DescribeMixin:
                     "along the row to change the order the marbles fall")
         if source == "energy":
             # The bar is a resource, not an item: its hint is the one thing the
-            # player needs to know when it runs dry.
+            # player needs to know when it runs dry. It is a LEVEL's budget — a
+            # level is what Y ends and a roll spends none of it (see
+            # Game.reset_run) — so it comes back at the next level, not at the
+            # next roll.
             if self.energy <= 0:
-                return "No energy left this run — it refills at the next run"
+                return "No energy left this level — it refills at the next one"
             return (f"{self.energy} opening{'' if self.energy == 1 else 's'} left "
-                    "this run | one per tool use, refilled every run")
+                    "this level | one per tool use, refilled at the next level")
         if source == "board":
             if getattr(item, "kind", None) == "structure":
                 return Structure.description(item.value)

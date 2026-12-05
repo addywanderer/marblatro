@@ -28,10 +28,15 @@ class StructureDataTests(GameTestCase):
                 # Structures are free (user request), so nothing is charged.
                 self.assertEqual(main.Structure.PRICES[structure], 0)
                 self.assertTrue(main.Structure.description(structure))
-                self.assertTrue(main.Structure.verbs(structure))
+                # Every door has a way in: a verb a tool can carry, or the MARBLE
+                # (see Structure.MARBLE_OPENS — the bellows answers no verb).
+                self.assertTrue(main.Structure.verbs(structure)
+                                or main.Structure.marble_strikes(structure))
         # One structure per pack comes after the four the game opened with (see
         # the PACK STRUCTURES test below), in Pack.ORDER's own order, and the
-        # SHOP the pack structures close with (it deals a counter, not a pack).
+        # SHOP the pack structures close with (it deals a counter, not a pack);
+        # the nine that pay in something other than an item follow them, and the
+        # modifier pack's reliquary comes last.
         self.assertEqual(list(main.Structure.ORDER),
                          [main.Structure.PIT, main.Structure.CRYSTAL_POOL,
                           main.Structure.MIRROR, main.Structure.GOLEM,
@@ -40,7 +45,12 @@ class StructureDataTests(GameTestCase):
                           main.Structure.DEPOT, main.Structure.LIBRARY,
                           main.Structure.CABINET, main.Structure.MINT,
                           main.Structure.RIFT, main.Structure.SHED,
-                          main.Structure.SHOP])
+                          main.Structure.SHOP,
+                          main.Structure.SPRING, main.Structure.DICE_TOWER,
+                          main.Structure.CHEST, main.Structure.SURVEY_STONE,
+                          main.Structure.WISHING_WELL, main.Structure.SINKHOLE,
+                          main.Structure.ORACLE, main.Structure.ANVIL,
+                          main.Structure.BELLOWS, main.Structure.RELIQUARY])
 
     def test_a_structure_only_answers_to_its_own_verbs(self):
         # The table is explicit: a pit can be dug and nothing else, the pool
@@ -540,6 +550,7 @@ class PackStructureTests(ToolCase):
         main.Pack.ACTION: ("action",),
         main.Pack.RESOURCE: ("resource",),
         main.Pack.TOOL: ("tool", "passive"),
+        main.Pack.MODIFIER: ("modifier",),
     }
 
     def _structure_for(self, pack_type):
@@ -571,6 +582,14 @@ class PackStructureTests(ToolCase):
     def test_every_structure_opens_with_a_tool_that_exists(self):
         for structure in main.Structure.ORDER:
             with self.subTest(structure=main.Structure.name(structure)):
+                # A door the MARBLE opens answers no verb at all (see
+                # Structure.MARBLE_OPENS): its way in is the physics loop, not a
+                # tool, so it is exempt from this rule and held to the other.
+                if main.Structure.marble_strikes(structure):
+                    self.assertEqual(main.Structure.verbs(structure), [])
+                    self.assertIsNotNone(
+                        main.Structure.marble_result(structure))
+                    continue
                 self.assertTrue(main.Structure.verbs(structure))
                 for verb in main.Structure.verbs(structure):
                     self.assertIsNotNone(main.Tool.for_verb(verb))
