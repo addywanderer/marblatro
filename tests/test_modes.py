@@ -251,6 +251,7 @@ class EndlessSaveTests(GameTestCase):
         # the Finish sends it home, and the score the settled marbles add up to
         # is what passes the run — no foe is involved anywhere.
         self.game.unlocked_cells = set()
+        self.game.grid.clear()      # a bare board, no role blocks but these two
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.grid[(0, 10)] = main.Block(0, 10, scorer=main.Scorer.FINISH)
         self.game.marbles_owned = []
@@ -281,6 +282,7 @@ class EndlessSaveTests(GameTestCase):
     def _endless_board(self, *marbles):
         """A wave with a Start and a Finish, and these marbles in the column."""
         self.game.unlocked_cells = set()
+        self.game.grid.clear()      # a bare wave: the two roles and nothing else
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.grid[(0, 10)] = main.Block(0, 10, scorer=main.Scorer.FINISH)
         self.game.marbles_owned = list(marbles[1:])

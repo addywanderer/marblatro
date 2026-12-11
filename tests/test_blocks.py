@@ -270,16 +270,16 @@ class BlocksTests(GameTestCase):
 
 
     def test_leaving_before_a_run_finishes_keeps_the_resource_bank(self):
-        # The save / quit / MAIN MENU paths call _retry_run() while the player
-        # is still building, where there is no finished run to undo: the bench
-        # of banked points must survive that.
+        # The save / quit / MAIN MENU paths call _settle_finished_run() while
+        # the player is still building, where there is no finished run to
+        # settle: the bench of banked points must survive that.
         self.game.shred_points = 3
         self.game.rubble_points = 1
         self.game.idea_points = 2
         self.game.option_points = 1
         self.game.run_complete = False
         self.game.awaiting_after_run = False
-        self.game._retry_run()
+        self.game._settle_finished_run()
         self.assertEqual(self.game.shred_points, 3)
         self.assertEqual(self.game.rubble_points, 1)
         self.assertEqual(self.game.idea_points, 2)
@@ -987,15 +987,6 @@ class BlocksTests(GameTestCase):
         play.assert_called_once()
 
 
-    def test_e_key_resets_the_run_with_a_sound(self):
-        # E is the run reset's own key (user request: "pressing e resets the
-        # run"), so it answers even in the build phase.
-        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
-        with mock.patch("main.sounds.play_reset") as play:
-            self._press(main.pygame.K_e)
-        play.assert_called_once()
-
-
     def test_plain_block_contact_rings_only_the_neutral_effect_sound(self):
         block = main.Block(0, 0, scorer=main.Scorer.NONE)
         self.game.run_active = True
@@ -1491,21 +1482,21 @@ class BlocksTests(GameTestCase):
         self.assertEqual((p.x, p.y), (block.rect.centerx, block.rect.centery))
 
 
-    def test_key_during_post_run_retries(self):
+    def test_key_during_post_run_does_not_undo_the_run(self):
         self.game.cash = 100
         self._complete_run(10000)
         self.assertTrue(self.game.awaiting_after_run)
 
-        self._press(main.pygame.K_t)  # any key during the post-run state retries
+        self._press(main.pygame.K_t)  # no key undoes a finished run any more
 
-        self.assertEqual(self.game.run_results, [])
-        self.assertEqual(self.game.runs_cleared, 0)
-        self.assertEqual(self.game.cash, 100)
-        self.assertFalse(self.game.awaiting_after_run)
-        self.assertFalse(self.game.run_complete)
+        self.assertEqual(self.game.run_results, [True])
+        self.assertEqual(self.game.runs_cleared, 1)
+        self.assertGreater(self.game.cash, 100)
+        self.assertTrue(self.game.awaiting_after_run)
+        self.assertTrue(self.game.run_complete)
 
 
-    def test_placing_block_during_post_run_retries_then_places(self):
+    def test_placing_block_during_post_run_continues_instead(self):
         self.game.toolbox.items.clear()
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.CHIPS_ADD, 10, 20, "B")
@@ -1515,17 +1506,20 @@ class BlocksTests(GameTestCase):
         self._complete_run(10000)
         self.assertTrue(self.game.awaiting_after_run)
 
-        self._click(self._grid_pos(1, 1))  # place a block during the post-run state
+        self._click(self._grid_pos(1, 1))  # a click during the post-run state
 
-        self.assertFalse(self.game.awaiting_after_run)  # retried first
-        self.assertEqual(self.game.run_results, [])
-        self.assertIn((1, 1), self.game.grid)  # then the action played out
+        # The click moves the finished run on (see _continue_run), and nothing
+        # is placed: the run that just ended is committed, not undone.
+        self.assertFalse(self.game.awaiting_after_run)
+        self.assertEqual(self.game.run_results, [True])
+        self.assertNotIn((1, 1), self.game.grid)
 
 
     def test_y_key_gives_up_on_an_active_level(self):
         # A level cannot be LOST by playing, so Y abandons it at any time and
-        # the level counts as lost: the run ends uncleared, waiting for the
-        # player's RETRY/CONTINUE, and the run number does not move yet.
+        # the level counts as lost; the next level is laid out in the same press
+        # (user request: "the only thing y should do is move on to the next
+        # level").
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run(False)
         self.assertTrue(self.game.run_active)
@@ -1533,12 +1527,10 @@ class BlocksTests(GameTestCase):
         self._press(main.pygame.K_y)
 
         self.assertFalse(self.game.run_active)
-        self.assertTrue(self.game.run_complete)
-        self.assertFalse(self.game.run_cleared)
-        self.assertTrue(self.game.awaiting_after_run)
+        self.assertFalse(self.game.awaiting_after_run)
         self.assertEqual(self.game.run_results, [False])
         self.assertEqual(self.game.failed_runs, 1)
-        self.assertEqual(self.game.run_number, 0)
+        self.assertEqual(self.game.run_number, 1)
 
 
     def test_y_key_continues_after_run_completes(self):
@@ -1636,6 +1628,7 @@ class BlocksTests(GameTestCase):
 
     def test_effect_magnitudes_round_trip_through_a_save(self):
         self.game.cash = 100
+        self.game.save_slot = 1
         placed = main.Block(2, 2, shape=main.Shape.RECT,
                             effects=[main.Effect.PISTON],
                             effect_amounts={main.Effect.PISTON: 1800},

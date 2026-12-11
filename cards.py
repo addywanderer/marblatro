@@ -271,7 +271,7 @@ def _named_card_units(game, measure):
     if measure == "pipe_streak":
         # Counted as the run goes (the contacts that make a streak happen long
         # before the run ends), never re-derived here: the streak is over by the
-        # time this is read, and a run that is retried replays the same touches
+        # time this is read, and a replay rolls the same touches
         # (see Game.reset_run).
         return getattr(game, "pipe_streak_run_units", 0)
     if measure == "inside_time":
@@ -652,21 +652,22 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         # Parts cards bank one component per point of their own magnitude.
         # Like the Cash cards above, the grant is deferred: nothing reaches the
         # toolbox until the player continues the run (see Game._continue_run),
-        # so a retried run hands nothing over.
+        # so a replayed run hands nothing over.
         game.parts_run_gain += max(1, int(amount))
         text, color = "Component", ORANGE
     elif scorer == Scorer.FRESH:
         # Fresh cards deal their own magnitude in Reroll cards onto the board
-        # (see Game._spawn_reroll_cards), and the run owes them: a retry takes
-        # them back with the run it is undoing.
+        # (see Game._spawn_reroll_cards), and the run owes them: a roll reset
+        # takes
+        # them back with the run it is replaying.
         rerolls = max(1, int(amount))
         game._spawn_reroll_cards(rerolls, run_granted=True)
         text, color = f"{rerolls}", ORANGE
     elif scorer == Scorer.RANDOM:
         # Random cards pick one of three rewards; the pick is chosen BEFORE
         # the run (see Game._roll_run_random_outputs) and kept on the card, so
-        # every trigger of the card gives the same reward and retrying the run
-        # replays it.
+        # every trigger of the card gives the same reward and a replay plays it
+        # again.
         reward = game._run_random_result(card, Scorer.RANDOM)["reward"]
         if reward == 0:
             game.score_chips += MAGNITUDES.RANDOM_CHIPS
@@ -728,12 +729,13 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         game.drill_run_units += units
         text, color = game._particle_amount_text(units), ORANGE
     elif scorer == Scorer.PACKED:
-        # Packed: the inventory gains slots when the card fires, for good (see
-        # Game._grant_inventory_slots). The count this run grants is remembered
-        # so a retry takes back only what the discarded run won.
-        slots = max(1, round(amount))
-        game._grant_inventory_slots(slots)
-        text, color = f"+{slots}", ORANGE
+        # Packed: the next roll's build phase gets extra energy (user request:
+        # "make the 'packed' scorer give the player 1 extra energy on the next
+        # roll"). The card banks it exactly as the block does (see
+        # Game._pay_next_roll_energy).
+        extra = max(1, round(amount))
+        game.next_roll_energy += extra
+        text, color = f"+{extra}", ORANGE
     elif scorer == Scorer.UNDERTAKER:
         # Undertaker: mult for each block destroyed this run.
         gained = amount * game.run_blocks_destroyed
@@ -893,9 +895,12 @@ def _fire_block_payoff(game, card, scorer, amount, block, marble=None, air=None,
         # Echo re-fires the reference block's own scorer (a card has no "block
         # touched before it", so it copies the block its condition is about).
         # Roles, None and other Echo blocks are skipped so copies can't chain.
+        # The card's own magnitude is the FACTOR the copy is paid at, exactly as
+        # a block's echo magnitude is (see Game._apply_block_score_effect).
         if (block.scorer not in (Scorer.NONE, Scorer.START, Scorer.FINISH,
                                  Scorer.ECHO)):
-            game._apply_block_score_effect(target_marble(game, marble), block)
+            game._apply_block_score_effect(target_marble(game, marble), block,
+                                           magnitude=amount or 1)
         return
     # Scorer.BOMB: prime the reference block's cell, exactly like a Bomb block.
     game.bomb_cells.add((block.x, block.y))
@@ -917,11 +922,6 @@ def _pop(game, card, text, color, block=None, fx=None, fy=None):
         game._spawn_score_particle(fx, fy, text, color)
 
 
-def _real_effect_count(block):
-    """The number of real (non-None) effects on a block."""
-    return sum(1 for e in block.effects if e != Effect.NONE)
-
-
 def _fire_quick_card(game, card, speed, fx=None, fy=None):
     """A Quick card's payoff: chips from the speed of a block contact.
 
@@ -938,18 +938,23 @@ def _fire_quick_card(game, card, speed, fx=None, fy=None):
 
 
 def _fire_effective(game, card, block, fx=None, fy=None, amount=None):
-    """Effective scorer payoff: xMult if the block has 2+ effects.
+    """Effective scorer payoff: +0.4 xMult for each effect that block has.
 
     Called on a card trigger that involves a block (a matching collision hit, a
     fragile break, the run's first block for a Start-condition card, or the
-    run's last block for an End-condition card). Grants nothing (and pops no
-    particle) when the block has fewer than two real effects. ``amount`` is the
-    card's own magnitude: Effective's average is 2.0 (x2 = +1 xMult), so a
-    rolled 3.0 triples instead.
+    run's last block for an End-condition card). The factor is
+    ``1 + amount x effects`` — a one-effect block multiplies by 1.4 at the
+    average, a two-effect one by 1.8 (user request: "make the 'effective'
+    scorer give +0.4 xmult for each effect its block has"). Grants nothing (and
+    pops no particle) when the block has no real effect at all. ``amount`` is
+    the card's own magnitude, so a rolled-down card pays less per effect; the
+    count comes from the game (see Game._effective_units), so the card, the
+    block and the info box can never measure different numbers.
     """
-    if _real_effect_count(block) < 2:
+    units = game._effective_units(block)
+    if not units:
         return
-    factor = amount or Scorer.DEFAULT_AMOUNT.get(Scorer.EFFECTIVE, 0)  # +1 xMult at the average
+    factor = 1 + (amount or Scorer.DEFAULT_AMOUNT.get(Scorer.EFFECTIVE, 0)) * units
     text = game._particle_amount_text(game._apply_xmult(factor))
     color = RED
     if fx is None:
@@ -958,26 +963,20 @@ def _fire_effective(game, card, block, fx=None, fy=None, amount=None):
         game._spawn_score_particle(fx, fy, text, color)
 
 
-def _summit_rows(block):
-    """How many units (rows) above the bottom row a grid block sits.
-
-    The bottom row is y = GRID_HEIGHT - 1 (0 units above); the top row is y = 0
-    (GRID_HEIGHT - 1 units above).
-    """
-    return max(0, (GRID_HEIGHT - 1) - block.y)
-
-
 def _fire_summit(game, card, block, fx=None, fy=None, amount=None):
-    """Summit scorer payoff: its amount in mult per row above the bottom.
+    """Summit scorer payoff: its amount in mult per row above the Start block.
 
-    A block on the bottom row grants nothing (and pops no particle); a block
-    higher up grants the card's own amount (0.75 mult at the average) for every
-    row it sits above the bottom row. Called on a card trigger that involves a
-    block (a matching collision hit, a fragile break, the run's first block for
-    a Start-condition card, or the run's last block for an End-condition card).
+    The measure is the game's own (see Game._summit_units): the rows the block
+    stands above the bottommost START block, so a card and a Summit block can
+    never disagree about where the mountain starts. A block on the Start's own
+    row grants nothing (and pops no particle); one higher up grants the card's
+    own amount (0.75 mult at the average) for every row between them. Called on a
+    card trigger that involves a block (a matching collision hit, a fragile
+    break, the run's first block for a Start-condition card, or the run's last
+    block for an End-condition card).
     """
     gained = (amount or Scorer.DEFAULT_AMOUNT.get(Scorer.SUMMIT, 0)) \
-        * _summit_rows(block)
+        * game._summit_units(block)
     if gained <= 0:
         return
     game.score_mult += gained
@@ -1202,7 +1201,8 @@ def on_fragile_broken(game, block):
     The Wrecking Ball card permanently grows its saved bonus by +3 mult a break
     (its table row: ratio 0.75 of the +4 mult base — see components.Card.NAMED).
     The gain applies live to the running score and is banked into the per-run
-    gain, which only becomes permanent when the run is continued — retrying
+    gain, which only becomes permanent when the run is continued —
+    a replay
     discards it (main._commit_wrecking_run_gain / _reset_wrecking_run_gain). A
     Blueprint copy plays the card it sits next to, so it banks a second +3.
     """

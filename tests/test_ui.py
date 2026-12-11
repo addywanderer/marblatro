@@ -766,10 +766,14 @@ class UiTests(GameTestCase):
         rows = self.game._describe_item(item)
         # ...then the group the whole item is in last (see components.Group).
         # Its TIER is not a row: it is the tag beside the item's name (see
-        # ui.draw_rarity_tag).
+        # ui.draw_rarity_tag). Its keywords are one row, because every block is
+        # persistent (user request: "add a keyword, 'persistent': not discarded
+        # after each roll. give all blocks this keyword").
         self.assertEqual([label for label, _ in rows],
                          ["Shape - Curved Slope", "Triggers", "Effect - Gravity",
-                          "Scorer - +Chips", "Trigger", "Group - Block"])
+                          "Scorer - +Chips", "Keywords", "Trigger",
+                          "Group - Block"])
+        self.assertIn("persistent", dict(rows)["Keywords"])
         self.assertIn("arc", main.shape_description(item.shape))
         self.assertIn("gravity", main.effect_description(item.effect).lower())
         self.assertIn("10", main.scorer_description(item.scorer, item.scorer_amount))
@@ -1011,7 +1015,8 @@ class UiTests(GameTestCase):
         rows = self.game._describe_item(block)
         self.assertEqual([label for label, _ in rows],
                          ["Shape - Curved Slope", "Triggers", "Effect - Gravity",
-                          "Scorer - +Chips", "Trigger", "Group - Block"])
+                          "Scorer - +Chips", "Keywords", "Trigger",
+                          "Group - Block"])
         # The pair says when a block pays and what it pays for.
         self.assertEqual(dict(rows)["Triggers"],
                          "(collision -> +10 chips, gravity)")
@@ -1325,9 +1330,15 @@ class UiTests(GameTestCase):
             bound = main.ui.font(role)
             self.assertIs(bound, main.ui.FONTS[role])
             wanted = max(1, int(size * main.FONT_SCALE))
-            self.assertEqual(bound.size("Hxg1"),
-                             pygame.font.Font(main.GARET_FONT_PATH,
-                                              wanted).size("Hxg1"))
+            upright = pygame.font.Font(main.GARET_FONT_PATH, wanted)
+            if role == "italic":
+                # The sidebar's COMMENT face (see Game.__init__): the same
+                # garet-heavy at the same size, SLANTED — a pygame italic is a
+                # flag on the instance, and it does move the glyph metrics.
+                self.assertTrue(bound.get_italic())
+                self.assertFalse(upright.get_italic())
+                continue
+            self.assertEqual(bound.size("Hxg1"), upright.size("Hxg1"))
             # ...which is not what the default font would have drawn for it.
             self.assertNotEqual(bound.size("Hxg1"),
                                 pygame.font.Font(None, wanted).size("Hxg1"))

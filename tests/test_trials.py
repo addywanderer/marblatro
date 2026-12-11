@@ -220,11 +220,10 @@ class NewTrialTests(GameTestCase):
         self._run_under(main.Trial.DEAL_BREAKER)
         self.assertFalse(self.game._deal_breaker_gags())
 
-    def test_the_release_rides_through_a_continue_and_a_retry(self):
-        # The two paths that rebuild a run's trial state are CONTINUE (the
-        # next run applies its own trial) and RETRY (the finished run is
-        # undone), and neither can take the sale away: it is the player's for
-        # the rest of the game.
+    def test_the_release_rides_through_a_continue(self):
+        # The path that rebuilds a run's trial state is CONTINUE (the next
+        # run applies its own trial), and it cannot take the sale away: it is
+        # the player's for the rest of the game.
         marble = self._run_under(main.Trial.DEAL_BREAKER)
         card = main.CardItem(main.Card.COUPON, 40)
         self.game.cards.append(card)
@@ -246,12 +245,7 @@ class NewTrialTests(GameTestCase):
         with mock.patch("main.random.randrange", return_value=0):
             self.game._apply_trial()
         self.assertFalse(self.game._deal_breaker_gags())
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        with mock.patch("main.random.random", return_value=0.9):
-            self.game._retry_run()
         self.assertTrue(self.game.card_sold)
-        self.assertFalse(self.game._deal_breaker_gags())
         # ...and the gag itself is untouched by either path.
         self.game.card_sold = False
         self.assertTrue(self.game._deal_breaker_gags())
@@ -850,7 +844,7 @@ class TrialsTests(GameTestCase):
         self.assertEqual(self.game.current_trial, main.Trial.LONG_RUN)
         self.assertEqual(self.game.cash, 1000)
         self.assertIn("while building", self.game.shop_message)
-        # The post-run RETRY/CONTINUE state is out too.
+        # The post-run CONTINUE state is out too.
         self.game.run_active = False
         self.game.run_complete = True
         self.game.awaiting_after_run = True
@@ -1127,7 +1121,7 @@ class TrialsTests(GameTestCase):
                 self.assertTrue(self.game.run_cleared)
                 self.assertTrue(collection.is_trial_discovered(trial))
                 # Commit the run, so the next trial starts from a clean
-                # post-run state (reset_run refuses while RETRY/CONTINUE is up).
+                # post-run state (reset_run refuses while CONTINUE is up).
                 self.game._continue_run()
         # ...and both show up in the collection's TRIAL entries, not a category
         # of their own.

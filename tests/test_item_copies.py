@@ -288,23 +288,26 @@ class ItemCopyTests(GameTestCase):
         # The block it stood on kept the square it moved to.
         self.assertIn((7, 6), self.game.grid)
 
-    def test_moving_an_item_onto_a_reserved_square_hops_it_aside(self):
+    def test_moving_an_item_onto_a_reserved_square_takes_it(self):
         # The same reservation, met from the other side: the player moves a tool
         # onto the empty square a placed block came from. The square is free to
-        # look at, so the move happens -- and the layout pass then gives the tool
-        # another square instead of dropping it into the deck.
+        # look at, so the tool LIVES there now — a kept spot is reserved against
+        # automatic seating, never against the player (user report: "when only
+        # one board unit is empty, I can't place items there, but I can place
+        # blocks there") — and the block's item takes the square the tool left,
+        # so the trade costs it nothing.
         item = self._buy_block()
         home = self.game.item_cell(item)
         self._place(item, 6, 6)
         tool = self._tool()
+        was = self.game.item_cell(tool)
 
         self.assertTrue(self.game._move_item_to(tool, *home))
 
+        self.assertEqual(self.game.item_cell(tool), home)
+        self.assertEqual(self.game._item_home(item), was,
+                         "the block's item should keep a spot: the tool's")
         self.assertTrue(self.game.owns_item(tool))
-        cell = self.game.item_cell(tool)
-        self.assertIsNotNone(cell)
-        self.assertNotIn(tool, self.game.deck_items())
-        self.assertNotEqual(cell, home)
         self.assertIn(tool, self.game.toolbox.items)
 
     def test_two_items_never_stand_on_one_square(self):

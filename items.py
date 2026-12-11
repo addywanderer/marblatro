@@ -596,10 +596,15 @@ def roll_marble_pack(rarity, options=None, keep=None):
     """A marble pack of the given tier: its options, drawn from its own pool.
 
     The copies come from the tier (see components.MARBLE_PACK_COPIES) and every
-    option is a type from that tier's pool. A pool shorter than the option count
-    repeats its types — what the user's own rule says ("a pack's options repeat a
-    type when that rarity's pool is short") — and the order is shuffled so a
-    repeated type does not read as a bug.
+    option is a type from that tier's pool, DRAWN at random from it. A pool
+    shorter than the option count repeats its types — what the user's own rule
+    says ("a pack's options repeat a type when that rarity's pool is short") —
+    and the order is shuffled so a repeated type does not read as a bug.
+
+    The draw is what makes every type in a tier obtainable: a Common pack offers
+    3 of its 4 kinds, and taking the pool's first three in table order instead
+    left the fourth out of every pack for good (user report: "I cannot obtain
+    the antigravity ball through common marble packs").
 
     ``options``/``keep`` are what a BALL PACK's size says the pack deals (user
     request: "make all marble packs the player can get from a ball pack have the
@@ -612,9 +617,13 @@ def roll_marble_pack(rarity, options=None, keep=None):
     count = marble_pack_option_count(rarity) if options is None else int(options)
     copies = marble_pack_copies(rarity)
     picks = BALL_PACK_KEEP if keep is None else int(keep)
-    options = [MarbleItem(pool[index % len(pool)], copies)
-               for index in range(count)]
-    random.shuffle(options)
+    count = max(0, count)
+    if count <= len(pool):
+        chosen = random.sample(pool, count)
+    else:
+        chosen = pool + [random.choice(pool) for _ in range(count - len(pool))]
+        random.shuffle(chosen)
+    options = [MarbleItem(value, copies) for value in chosen]
     return OfferPack("marble", options, marble_pack_name(rarity), rarity=rarity,
                      keep=picks, size=count)
 

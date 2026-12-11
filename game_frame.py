@@ -114,13 +114,12 @@ class FrameMixin:
         The save is SILENT: the autosave is not something the player did, and a
         message every 30 seconds would sit over the shop. It is also only taken
         while no marble is FLYING and no finished run is waiting for its
-        RETRY/CONTINUE choice (see _autosave_ready) — but it never RESETS
+        CONTINUE choice (see _autosave_ready) — but it never RESETS
         anything. A run is rolled more than once now (see Game.start_roll), so
         the phase between its rolls is the build phase and is exactly the state
         to save: its banked score, its damaged enemies, its spent marbles and its
-        resource gains all ride through. `_retry_run` is called only to leave a
-        FINISHED run out of the save, and does nothing when nothing is awaiting
-        (user report: "when the game autosaves, it resets the run").
+        resource gains all ride through (user report: "when the game autosaves,
+        it resets the run").
         """
         if self.save_slot is None:
             return
@@ -130,14 +129,13 @@ class FrameMixin:
         if not self._autosave_ready():
             return
         self.autosave_timer = 0.0
-        self._retry_run()
         save_system.save_game(self, announce=False)
 
     def _autosave_ready(self):
         """True when the game is in a state an autosave may capture.
 
         The build phase between rolls and between runs: a marble in flight is
-        being played, and a finished run awaiting RETRY/CONTINUE holds a result
+        being played, and a finished run awaiting CONTINUE holds a result
         the player has not committed yet — a timer must never take either away.
         A run that is merely BETWEEN its rolls is already in this state, and its
         progress is exactly what the save keeps (see _tick_autosave).

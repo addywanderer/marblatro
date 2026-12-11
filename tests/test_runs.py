@@ -38,10 +38,10 @@ class RunsTests(GameTestCase):
 
 
     def test_saving_mid_build_keeps_the_committed_runs_cash_and_result(self):
-        # The save (P) / quit / MAIN MENU paths call _retry_run() while the
-        # player is building, where the finished run was already COMMITTED by
-        # CONTINUE: its cash award, its result entry and its win/loss all have
-        # to survive that (only the results screen's RETRY takes them back).
+        # The save (P) / quit / MAIN MENU paths call _settle_finished_run()
+        # while the player is building, where the finished run was already
+        # COMMITTED by CONTINUE: its cash award, its result entry and its
+        # win/loss all have to survive that.
         self.game.cash = 100
         self.game.score_total = 10000
         self.game.required_score = 1
@@ -54,7 +54,7 @@ class RunsTests(GameTestCase):
         self.game.run_complete = False
         self.game.awaiting_after_run = False   # CONTINUE was already clicked
 
-        self.game._retry_run()                 # the save/quit/menu path
+        self.game._settle_finished_run()       # the save/quit/menu path
 
         self.assertEqual(self.game.cash, cash_after_award)
         self.assertEqual(self.game.last_run_cash_gained, awarded)
@@ -105,23 +105,6 @@ class RunsTests(GameTestCase):
         self.assertEqual(self.game._resource_display(), [(1, "block")])
 
 
-    def test_retry_keeps_the_pre_rolled_random_outcome(self):
-        # Retrying a run replays it, so the pre-rolled result must survive the
-        # retry (which resets the run back to build state).
-        block = main.Block(0, 0, scorer=main.Scorer.RANDOM)
-        self.game.grid[(0, 0)] = block
-        self.game.score_chips = 100
-        self.game.score_mult = 1
-        with mock.patch("main.random.random", return_value=0.0):  # +35 chips
-            self.game._roll_run_random_outputs()
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        with mock.patch("main.random.random", return_value=0.9):
-            self.game._retry_run()  # must NOT re-roll
-        self.assertEqual(block.random_rolls.get("reward"), 0)
-        self._touch_block(block, 0.9)
-        self.assertEqual(self.game.score_chips, 135)
-        self.assertEqual(self.game.score_mult, 1)
 
 
     def test_random_items_entering_mid_run_roll_on_first_use(self):
@@ -443,9 +426,11 @@ class RunsTests(GameTestCase):
         self.assertFalse(self.game.run_complete)
 
 
-    def test_a_level_is_not_cleared_while_an_enemy_stands(self):
+    def test_a_level_short_of_its_score_is_not_cleared_while_an_enemy_stands(self):
         # A level is won by clearing its enemies and getting every marble home,
-        # so a huge score does not save a run that leaves an enemy alive.
+        # or by its score reaching the contract's target (see
+        # Game.score_beats_target). This run leaves an enemy alive AND its score
+        # short of a target set out of reach, so it is lost.
         marble = self._add_marble()
         marble.distance = 100.0
         marble.finished = True
@@ -454,6 +439,7 @@ class RunsTests(GameTestCase):
         self.game.run_time = 3.0
         self.game.score_chips = 1000000
         self.game.score_mult = 100
+        self.game.required_score = 10 ** 18
         # A level that owes a kill it did not get: the foe is still standing and
         # the debt is unpaid (see Game.enemies_owed).
         self.game.level_enemies_required = self.game.enemies_defeated + 1
@@ -632,17 +618,6 @@ class RunsTests(GameTestCase):
                          + len(main.Scorer.ORDER) + 2)
 
 
-    def test_retry_sounds_the_reset_but_other_rollbacks_do_not(self):
-        # A real retry (a finished run being undone) rings; the save/quit/menu
-        # rollback while building does not.
-        with mock.patch("main.sounds.play_reset") as play:
-            self.game._retry_run()
-        play.assert_not_called()
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        with mock.patch("main.sounds.play_reset") as play:
-            self.game._retry_run()
-        play.assert_called_once()
 
 
     def test_zipper_lets_a_marble_through_only_the_open_way(self):
@@ -1084,33 +1059,8 @@ class RunsTests(GameTestCase):
         self.assertEqual(other.cash, 50 + expected_gain)
 
 
-    def test_retry_undoes_cleared_run(self):
-        self.game.cash = 100
-        self._complete_run(10000)
-        self.assertTrue(self.game.awaiting_after_run)
-        self.assertEqual(self.game.runs_cleared, 1)
-
-        self.game._retry_run()
-
-        self.assertEqual(self.game.run_results, [])
-        self.assertEqual(self.game.runs_cleared, 0)
-        self.assertEqual(self.game.last_run_cash_gained, 0)
-        self.assertAlmostEqual(self.game.cash, 100)  # award undone
-        self.assertEqual(self.game.run_number, 0)
-        self.assertEqual(self.game.required_score, main.REQUIRED_SCORES[0])
-        self.assertFalse(self.game.awaiting_after_run)
-        self.assertFalse(self.game.run_complete)
 
 
-    def test_retry_undoes_failed_run(self):
-        self._complete_run(100, cleared=False)
-        self.assertEqual(self.game.failed_runs, 1)
-
-        self.game._retry_run()
-
-        self.assertEqual(self.game.failed_runs, 0)
-        self.assertEqual(self.game.run_results, [])
-        self.assertFalse(self.game.run_complete)
 
 
     def test_continue_advances_to_next_run(self):

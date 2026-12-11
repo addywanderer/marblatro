@@ -38,6 +38,7 @@ from components import (
     Component,
     Difficulty,
     Effect,
+    Keyword,
     MarbleType,
     Mode,
     Pack,
@@ -103,7 +104,7 @@ class InputMixin:
             if event.type == pygame.QUIT:
                 # Autosave the current game to its slot before closing.
                 if self.save_slot is not None:
-                    self._retry_run()
+                    self._settle_finished_run()
                     save_system.save_game(self)
                 self.running = False
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_F2:
@@ -294,30 +295,27 @@ class InputMixin:
                     if event.key in (pygame.K_ESCAPE, pygame.K_s):
                         self.close_shop()
                     continue
-                # Any key during the post-run state acts as RETRY first (undo
-                # the run), then the key's normal action plays out. Y is the
-                # CONTINUE key, so it must NOT retry — it moves on instead.
-                if (self.run_complete and self.awaiting_after_run
-                        and event.key != pygame.K_y):
-                    self._retry_run()
+                # No key undoes a finished run any more: a run's result is
+                # COMMITTED the moment it settles, and Y is the only way past it
+                # (user request: "Currently the player has some ways to restart
+                # the level, for example by pressing y once and then r in endless
+                # mode. Remove these mechanics and only allow the player to
+                # restart the roll. The only thing r should do is restart the
+                # roll, and the only thing y should do is move on to the next
+                # level.").
                 if event.key == pygame.K_a:
                     self.current_block_angle = (self.current_block_angle + 90) % 360
                     self._announce_rotation()
                 elif event.key == pygame.K_SPACE:
                     self.paused = not self.paused
                 elif event.key == pygame.K_r:
-                    # R resets the ROLL (user request: "make it so that pressing
-                    # r resets the roll, and pressing e resets the run"): the
-                    # marble goes back to the front slot and the roll's damage is
+                    # R restarts the ROLL and nothing more (user request: "the
+                    # only thing r should do is restart the roll"): the marble
+                    # goes back to the front slot and the roll's damage is
                     # undone, while the trial, the build and the run's earlier
-                    # rolls all stay (see reset_roll).
+                    # rolls all stay (see reset_roll). A run that has already
+                    # settled is past restarting — there is no roll to redo.
                     if self.reset_roll():
-                        sounds.play_reset()
-                elif event.key == pygame.K_e:
-                    # E resets the RUN: it is thrown away and laid out from the
-                    # top, with its last roll's marble left in the front slot so
-                    # it can be rolled again straight away (see restart_run).
-                    if self.restart_run():
                         sounds.play_reset()
                 elif event.key == pygame.K_t:
                     # T rolls the marble in the front slot — which is also what
@@ -328,11 +326,13 @@ class InputMixin:
                     # Move every placed block back onto the board as a portable
                     # block instead of deleting it (erasing each cell refunds it
                     # as a block lying on its own square). The items that are not
-                    # blocks are left where the player laid them out.
+                    # blocks are left where the player laid them out, and so is
+                    # anything IMMOBILE — a prop or the Start block is not the
+                    # player's to pick up (see Keyword.immobile).
                     for cell, item in list(self.grid.items()):
                         if (isinstance(item, Block)
                                 and not self.is_level_enemy(item)
-                                and not getattr(item, "is_level_prop", False)):
+                                and not Keyword.immobile(item)):
                             self._erase_block_at(*cell)
                     self.marbles = []
                     self.run_active = False
@@ -378,9 +378,12 @@ class InputMixin:
                     # D pays cash to raise the selected block's trigger limit.
                     self._upgrade_trigger_limit()
                 elif event.key == pygame.K_y:
-                    # Y moves on: past a finished run it continues the game, and
-                    # anywhere else in a level it gives up on it, which counts the
-                    # level as lost (see _give_up_level).
+                    # Y moves on to the NEXT LEVEL, and that is all it does
+                    # (user request: "the only thing y should do is move on to
+                    # the next level"). A run that has settled is continued, and
+                    # a level still in play is given up on — which counts the
+                    # level as lost (see _give_up_level) — and the next one is
+                    # laid out in the same press.
                     #
                     # Giving up works BETWEEN the rolls too. A run is rolled more
                     # than once now (see start_roll), so after a roll comes home
@@ -391,11 +394,11 @@ class InputMixin:
                     if not self.game_over:
                         if self.awaiting_after_run:
                             self._continue_run()
-                        else:
-                            self._give_up_level()
+                        elif self._give_up_level():
+                            self._continue_run()
                 elif event.key == pygame.K_p:
                     # Save the current game to the active save slot.
-                    self._retry_run()
+                    self._settle_finished_run()
                     save_system.save_game(self)
 
             elif event.type == pygame.MOUSEBUTTONDOWN:
@@ -459,8 +462,6 @@ class InputMixin:
                             # can be carried along the row, so the player
                             # decides which marble the next T spends.
                             continue
-                        if (self.run_complete and self.awaiting_after_run):
-                            self._retry_run()
                         # Every item on the board — the player's, and the shop's
                         # locked offers (see Game.ensure_board_cells) — is found
                         # by the square it lies on.

@@ -302,15 +302,15 @@ class CashPayoffTests(PayoffBuffCase):
 
         self.assertEqual(self.game.last_run_cash_breakdown["buff"], 0)
 
-    def test_it_is_part_of_the_award_a_retry_takes_back(self):
+    def test_it_is_part_of_the_award(self):
         block = self._block_item()
         self.assertTrue(self._use(self._buff(main.Action.PLUS_CASH), block))
         self.game.cash = 0
 
         self._award()
 
-        # Every dollar of the award is what a RETRY hands back (see _retry_run),
-        # so the buff's share has to be inside it rather than paid on the side.
+        # The buff's share is inside the run's award, so the breakdown and the
+        # run's own cash record both account for it.
         self.assertEqual(self.game.last_run_cash_breakdown["buff"], 2)
         self.assertEqual(self.game.last_run_cash_gained, self.game.cash)
         self.assertEqual(self.game.last_run_cash_gained,
@@ -359,6 +359,7 @@ class PayoffBuffRuleTests(PayoffBuffCase):
         self.assertEqual(main.Modifier.stacks(target, main.Modifier.BUFF_XMULT), 1)
 
     def test_every_gift_rides_through_a_save(self):
+        self.game.save_slot = 1
         block = self._block_item()
         self.assertTrue(self._use(self._buff(main.Action.PLUS_XMULT), block))
         self.assertTrue(self._use(self._buff(main.Action.PLUS_REROLL), block))

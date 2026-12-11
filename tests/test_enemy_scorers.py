@@ -564,9 +564,12 @@ class EnemyHandlingTests(GameTestCase):
         self.assertFalse(rebuilt.alive)
 
     def test_the_level_is_not_cleared_by_taking_its_enemy_apart(self):
+        # Taking a foe apart leaves the kill OWED (see Game.enemies_owed); the
+        # score is short of the target too, so the run is lost.
         self._start_level()
         self._disassemble(self.game.live_enemies()[0])
         self.game.score_total = 10 ** 9
+        self.game.required_score = 10 ** 9
         for marble in self.game.marbles:
             marble.finished = True
         # This is the run's LAST roll: with a marble left in the tray the run

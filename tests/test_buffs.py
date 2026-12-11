@@ -263,8 +263,15 @@ class BuffedPlacedBlockTests(BuffCase):
 
         self.assertTrue(self.game.start_roll())
 
-        self.assertEqual(self.game._base_mult,
-                         main.RUN_BASE_MULT + main.MAGNITUDES.BUFF_MULT)
+        # The graft is a magnitude, so it is paid at the block's HEIGHT: the
+        # block stands above the Start block this test laid down, and every row
+        # above it is worth HEIGHT_MAGNITUDE_MULTIPLIER more (see
+        # Game.height_factor).
+        factor = self.game.height_factor(block)
+        self.assertGreater(factor, 1.0)
+        self.assertAlmostEqual(self.game._base_mult,
+                               main.RUN_BASE_MULT
+                               + main.MAGNITUDES.BUFF_MULT * factor)
 
     def test_a_placed_block_pays_once_not_twice(self):
         # The block and its item both carry the graft, so a payoff that simply
@@ -344,7 +351,9 @@ class BuffVerbTests(BuffCase):
         self.assertTrue(self._use(card, block))
 
         self.assertEqual(main.Verb.of(block), [main.Verb.BREAK])
-        self.assertEqual(main.Keyword.line(block), "break")
+        # The verb it learned, then the word every block wears (user request:
+        # "give all blocks this keyword, because that is how they behave").
+        self.assertEqual(main.Keyword.line(block), "break, persistent")
         self.assertEqual(main.Ability.of(block), main.Ability.OPEN)
         mirror = self._structure(main.Structure.MIRROR)
         self.game.energy = 2

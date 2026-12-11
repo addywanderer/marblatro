@@ -79,6 +79,22 @@ class KeywordChipTests(InfoBoxCase):
         self.assertEqual(words[main.Keyword.DRAW],
                          f"draw {main.Tool.draws(main.Tool.MATCH):g}")
 
+    def test_a_structure_wears_the_words_it_is_kept_by(self):
+        # User request: "structures are persistent, so show that in their info
+        # pop-up." A structure is owned like a card, so its box lists its words
+        # exactly as a tool's or a card's does.
+        structure = self._seat(main.StructureItem(main.Structure.LIBRARY, 0))
+
+        rows = dict(self.game._describe_item_rows(structure)[1])
+
+        self.assertIn(main.KEYWORD_ROW_LABEL, rows)
+        self.assertEqual(rows[main.KEYWORD_ROW_LABEL],
+                         main.Keyword.line(structure))
+        words = rows[main.KEYWORD_ROW_LABEL].split(", ")
+        self.assertIn(main.Keyword.name(main.Keyword.PERSISTENT).lower(),
+                      words)
+        self.assertIn(main.Keyword.name(main.Keyword.TEMPORARY).lower(), words)
+
     def test_the_info_box_no_longer_spells_the_rules_out(self):
         # User request: the whole description of each keyword is NOT in the box
         # any more; the words are, and a word says its rule when hovered.
@@ -116,8 +132,9 @@ class KeywordChipTests(InfoBoxCase):
             self.assertFalse(first.colliderect(second))
 
     def test_the_box_is_tall_enough_for_the_chips(self):
-        # The chips are drawn in place of one line of text, so the row under
-        # them starts BELOW them: the walk and the measurement agree.
+        # The chips are drawn in place of one line of text, so the box measures
+        # them instead: what follows the keyword row starts BELOW them, and the
+        # row that has nothing below it still clears the chips inside the box.
         card = self._card()
         rect = self._box(card)
         rows = main.ui.info_description_rows(self.game, card, rect, "board")
@@ -125,8 +142,10 @@ class KeywordChipTests(InfoBoxCase):
                      if kind == "label" and label == main.KEYWORD_ROW_LABEL)
         _chips, chips_height = main.ui.keyword_chip_layout(
             self.game, card, main.ui.INFO_TEXT_MAX_WIDTH)
-        self.assertGreaterEqual(rows[index + 1][2] - rows[index][2],
-                                chips_height)
+        if index + 1 < len(rows):
+            self.assertGreaterEqual(rows[index + 1][2] - rows[index][2],
+                                    chips_height)
+        self.assertGreaterEqual(rect.bottom - rows[index][2], chips_height)
         self.assertLessEqual(rows[-1][2] + 17, rect.bottom)
 
     def test_hovering_a_chip_shows_that_word_s_rule(self):

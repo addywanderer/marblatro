@@ -124,6 +124,10 @@ class NewToolPlayTests(GameTestCase):
 
     def _start_block(self):
         game = self.game
+        existing = [block for block in game.board_blocks()
+                    if block.scorer == main.Scorer.START]
+        if existing:
+            return (existing[0].x, existing[0].y)
         cell = next(c for c in sorted(game.unlocked_cells)
                     if game.item_at_cell(c) is None and c not in game.grid)
         game.grid[cell] = main.Block(cell[0], cell[1], scorer=main.Scorer.START)
@@ -495,12 +499,20 @@ class SheerLuckTests(GameTestCase):
         self.assertTrue(main.Tool.comment(tool))
         self.assertIn(tool, main.Tool.COLORS)
         self.assertIn(tool, main.Tool.GLYPHS)
-        # A free tool, so its tile says "consume" (see Tool.states_fate): the
-        # fate is the deck, like every other tool's.
-        self.assertTrue(main.Tool.states_fate(tool))
-        self.assertEqual(main.Keyword.line(main.ToolItem(tool)),
-                         "break, fix, consume")
+        # A free tool, but its tile says nothing about its fate: its own line
+        # already says where a use leaves it, and a tool is only ever DISCARDED
+        # (user request: "remove the 'consume' keyword from the sheer luck
+        # card" — see Tool.QUIET_FATE).
+        self.assertFalse(main.Tool.states_fate(tool))
+        self.assertIn(tool, main.Tool.QUIET_FATE)
+        self.assertEqual(main.Keyword.line(main.ToolItem(tool)), "break, fix")
         self.assertIn("goes back in the deck", main.Tool.description(tool))
+        # ...and being free, nothing can make it reusable either (user request:
+        # "make all current items not able to make 0-energy items reusable").
+        item = main.ToolItem(tool)
+        main.Modifier.add(item, main.Modifier.REUSABLE, 1)
+        self.assertFalse(main.Keyword.survives(item))
+        self.assertNotIn(main.Keyword.REUSABLE, main.Keyword.of(item))
 
     def test_it_has_an_icon_of_its_own(self):
         art = main.ui._tool_art(main.Tool.SHEER_LUCK)

@@ -96,17 +96,6 @@ class ShopTests(GameTestCase):
         self.assertEqual(self.game.last_run_cash_gained,
                          sum(breakdown.values()))
         self.assertEqual(self.game.cash, 100 + 20 + 10 + score_cash + 15)
-        # A real retry (the results screen's RETRY) undoes the run, so its
-        # breakdown goes with it. The save / quit / MAIN MENU paths call
-        # _retry_run() too, but while building there is no finished run to
-        # undo, so only this awaiting-after-run call rolls anything back.
-        cash_before_retry = self.game.cash
-        awarded = self.game.last_run_cash_gained
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._retry_run()
-        self.assertEqual(self.game.last_run_cash_breakdown, {})
-        self.assertEqual(self.game.cash, cash_before_retry - awarded)
 
 
     def test_cash_breakdown_empty_before_the_first_run(self):
@@ -301,52 +290,8 @@ class ShopTests(GameTestCase):
         # ...so a Common door really does come up more often than the rift.
         self.assertGreater(counts[main.Structure.PIT], counts[main.Structure.RIFT])
 
-    def test_retrying_a_run_takes_back_only_the_cards_that_run_dealt(self):
-        # A retry is a do-over of the FINISHED run, so exactly the Reroll cards
-        # that run's Fresh hits dealt come off the board — a card from an
-        # earlier run is not the retried run's to lose.
-        older = main.ActionItem(main.Action.REROLL, 26)
-        self.game.actions.append(older)  # kept from an earlier run
-        self._fresh_hit()
-        dealt = [card for card in self._reroll_cards() if card is not older]
-        self.assertEqual(len(dealt), 1)
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-
-        self.game._retry_run()
-
-        self.assertEqual([card for card in self._reroll_cards()
-                          if card is not older], [], "the run kept its card")
-        self.assertIn(older, self.game.actions, "an older card was taken back")
-        self.assertEqual(self.game.reroll_cards_run_gain, [])
-        # A later mid-build call (the save/quit/menu path) can't take them
-        # again: the finished run is already undone.
-        self.game._retry_run()
-        self.assertIn(older, self.game.actions)
 
 
-    def test_a_used_card_is_not_un_spent_by_a_retry(self):
-        # Using a Reroll before retrying does not put it back: the card is gone,
-        # and the ledger simply has nothing left to take.
-        structure = main.StructureItem(main.Structure.PIT,
-                                       main.Structure.PRICES[main.Structure.PIT])
-        self.game.shop.items.append(structure)
-        self.game.set_item_cell(structure, self.game._first_free_cell())
-        for _ in range(2):
-            self._fresh_hit()
-        cards = self._reroll_cards()
-        self.assertEqual(len(cards), 2)
-        self.game.selection = [cards[0], structure]
-        self.game._refresh_actor()
-        self.assertTrue(self.game._apply_action())
-        self.assertNotIn(cards[0], self.game.actions)
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-
-        self.game._retry_run()
-
-        # Only the card still in hand could be taken back, and it was.
-        self.assertEqual(self._reroll_cards(), [])
 
 
     def test_a_committed_run_keeps_its_rerolls_through_the_next_reset(self):
@@ -387,20 +332,20 @@ class ShopTests(GameTestCase):
 
     def test_leaving_before_a_run_finishes_keeps_its_cards(self):
         # Same rule as the point banks: saving/quitting/menu while building has
-        # no finished run to undo, so a dealt Reroll card survives it.
+        # no finished run to settle, so a dealt Reroll card survives it.
         card = main.ActionItem(main.Action.REROLL, 26)
         self.game.actions.append(card)
         self.game.run_complete = False
         self.game.awaiting_after_run = False
 
-        self.game._retry_run()
+        self.game._settle_finished_run()
 
         self.assertIn(card, self.game.actions)
 
 
     def test_a_new_run_keeps_the_rerolls(self):
-        # Only a RETRY empties the ledger; starting the next run (or restarting
-        # the current one) leaves an owned card alone, like the resource points.
+        # Only a roll reset empties the ledger; starting the next run leaves an
+        # owned card alone, like the resource points.
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         card = main.ActionItem(main.Action.REROLL, 26)
         self.game.actions.append(card)
@@ -517,9 +462,14 @@ class ShopTests(GameTestCase):
         self.assertIn(main.Scorer.ECHO, main.Scorer.ORDER)
         self.assertIn(main.Scorer.ECHO, main.Scorer.SHOP_ORDER)
         self.assertEqual(main.Scorer.name(main.Scorer.ECHO), "Echo")
-        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.ECHO], 0)
+        # Its magnitude is the FACTOR the copied scorer is paid at (user
+        # request: "make the echo's magnitude an underlined 1, which means it
+        # multiplies the magnitude of the scorer it is copying by 1").
+        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.ECHO], 1)
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.ECHO)], 0)
-        self.assertIn("before it", main.scorer_description(main.Scorer.ECHO))
+        self.assertIn("previous block", main.scorer_description(main.Scorer.ECHO))
+        self.assertIn("multiplied by 1",
+                      main.scorer_description(main.Scorer.ECHO))
 
 
     def test_powerline_scorer_is_defined_and_shop_available(self):
@@ -781,11 +731,12 @@ class ShopTests(GameTestCase):
 
 
     def test_mineshaft_makes_board_units_cost_five(self):
-        self.assertEqual(self.game._board_unit_price(), 8)
+        self.assertEqual(self.game._board_unit_price(), main.BOARD_UNIT_PRICE)
 
         self.game.cards.append(main.CardItem(main.Card.MINESHAFT, 28))
 
-        self.assertEqual(self.game._board_unit_price(), 5)
+        self.assertEqual(self.game._board_unit_price(),
+                         main.MINESHAFT_BOARD_UNIT_PRICE)
         self.game.cash = 5
         self.game._buy_board_unit()
         self.assertEqual(self.game.board_units, 1)
@@ -1174,9 +1125,10 @@ class ShopTests(GameTestCase):
         self.assertIn(main.Scorer.EFFECTIVE, main.Scorer.ORDER)
         self.assertIn(main.Scorer.EFFECTIVE, main.Scorer.SHOP_ORDER)
         self.assertEqual(main.Scorer.name(main.Scorer.EFFECTIVE), "Effective")
-        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.EFFECTIVE], 2.5)
+        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.EFFECTIVE], 0.4)
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.EFFECTIVE)], 0)
-        self.assertIn("2 or more effects", main.scorer_description(main.Scorer.EFFECTIVE))
+        self.assertIn("for each effect",
+                      main.scorer_description(main.Scorer.EFFECTIVE))
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -2001,10 +1953,10 @@ class ShopTests(GameTestCase):
         self.assertEqual(main.Scorer.name(main.Scorer.SUMMIT), "Summit")
         self.assertAlmostEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.SUMMIT], 0.75)
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.SUMMIT)], 0)
-        self.assertIn("above the bottom row",
+        self.assertIn("above the lowest start block",
                       main.scorer_description(main.Scorer.SUMMIT, 0.75).lower())
         # Summit is also a card scorer: every match group can offer it (the card
-        # measures the triggering block's row).
+        # measures how far the triggering block stands above the Start block).
         self.assertIn(main.Scorer.SUMMIT, components.CARD_SCORERS)
         self.assertIn(main.Scorer.SUMMIT, components.FLAT_CARD_SCORERS)
         group = main.match_group_for_shape(main.Shape.PIPE)

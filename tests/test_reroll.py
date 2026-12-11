@@ -245,9 +245,11 @@ class RerollCardTests(GameTestCase):
         self.assertNotIn(action, self.game.actions)
         self.assertIn("the counter", self.game.shop_message)
 
-    def test_a_reusable_reroll_survives_the_free_refresh(self):
-        # The fate rule is the keyword's alone: a REUSABLE Reroll refreshes what
-        # is open and stays in hand (see Keyword.survives).
+    def test_a_free_reroll_can_never_stay_in_hand(self):
+        # The fate rule is the keyword's alone, and a Reroll costs no energy, so
+        # it can never be made REUSABLE (user request: "make all current items
+        # not able to make 0-energy items reusable"). Adding the modifier
+        # straight onto a free card does nothing: the card is spent as usual.
         pack = self._open_pack()
         action = self._reroll()
         main.Modifier.add(action, main.Modifier.REUSABLE, 1)
@@ -256,8 +258,10 @@ class RerollCardTests(GameTestCase):
         self.assertTrue(self._use_bare(action))
 
         self.assertNotEqual(pack.options, first)
-        self.assertIn(action, self.game.actions, "a reusable card was destroyed")
-        self.assertIn("stays in hand", self.game.shop_message)
+        self.assertFalse(main.Keyword.has(action, main.Keyword.REUSABLE))
+        self.assertNotIn(action, self.game.actions,
+                         "a free card was kept in hand")
+        self.assertNotIn("stays in hand", self.game.shop_message)
 
     def test_it_is_refused_and_kept_when_there_is_nothing_else_to_roll(self):
         # A catalogue of one structure has nothing to reroll into: nothing
@@ -466,30 +470,7 @@ class RerollMechanicsTests(GameTestCase):
 
     # --- what a retry takes back -------------------------------------------
 
-    def test_retrying_takes_back_the_cards_the_run_dealt(self):
-        self._fresh_hit()
-        self.assertEqual(len(self._reroll_cards()), 1)
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
 
-        self.game._retry_run()
-
-        self.assertEqual(self._reroll_cards(), [],
-                         "the retried run kept the card it dealt")
-
-    def test_a_card_already_used_is_not_un_spent(self):
-        self._fresh_hit()
-        card = self._reroll_cards()[0]
-        structure = self.game.level_structures()[0]
-        self.game.selection = [card, structure]
-        self.game._refresh_actor()
-        self.assertTrue(self.game._apply_action())
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-
-        self.game._retry_run()
-
-        self.assertEqual(self.game.reroll_cards_run_gain, [])
 
     def test_a_continued_run_keeps_the_card_it_dealt(self):
         self._fresh_hit()
@@ -502,17 +483,6 @@ class RerollMechanicsTests(GameTestCase):
                          "the committed run lost the card it earned")
         self.assertEqual(self.game.reroll_cards_run_gain, [])
 
-    def test_a_bought_reroll_survives_a_retry(self):
-        action = main.ActionItem(main.Action.BRAINSTORM, 25)
-        self.game._adopt_action(action)
-        self._use_action(action)
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-
-        self.game._retry_run()
-
-        self.assertEqual(len(self._reroll_cards()), main.BRAINSTORM_REROLLS,
-                         "a bought card was taken back with the run")
 
 
 class FreshTextTests(GameTestCase):

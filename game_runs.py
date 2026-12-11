@@ -109,19 +109,27 @@ from toolbox import Toolbox
 # and `armed_quick` is copied shallowly — it holds the player's own card ITEMS,
 # whose identity must survive a reset.
 #
+# ``cash`` is deliberately NOT here (user report: "after I opened a chest, I
+# gained $20. then, after moving on to a different roll, my cash reset from $80
+# back to $60, which was what I started with"): a snapshot that carried the whole
+# WALLET handed back money the discarded roll never earned — a chest opened
+# between two rolls, a shop purchase made in the build phase — while the door it
+# opened stayed open. What the roll itself paid is its ``run_cash_gained``, and
+# _restore_roll takes exactly that back out of the wallet.
+#
 # The MARBLES are deliberately NOT here: the tray, the front slot and what a run has
 # spent are kept in one place, by Game.start_roll / _spend_roll_marble, and a
 # reset hands the roll's marble back through that same place (see
 # Game.reset_roll). A snapshot that also carried them made the bookkeeping
 # count the same marble twice — the front slot got it back AND the spent list kept it
-# — which is what let a retry mint marbles.
+# — which is what let a reset mint marbles.
 ROLL_STATE_FIELDS = (
-    "cash", "run_cash_gained", "score_total", "score_banked", "run_time",
+    "run_cash_gained", "score_total", "score_banked", "run_time",
     "black_hole_time", "inside_block_time", "inside_locked_time",
     "inside_locked_no_phase_time", "pipe_streak_run_units", "run_fresh_touches",
     "card_cash_run_gain", "parts_run_gain", "shred_run_gain", "rubble_run_gain",
     "idea_run_gain", "option_run_gain", "free_rerolls", "free_rerolls_run_gain",
-    "inventory_slots_won", "inventory_slots_run_gain", "drill_run_units",
+    "next_roll_energy", "roll_energy_paid", "drill_run_units",
     "wrecking_run_gain", "spent_enemies", "enemies_defeated", "bomb_cells",
     "fire_intensity", "run_xmult_bonus", "run_xmult_pending", "visited_cells",
     "armed_quick",
@@ -151,13 +159,14 @@ class RunsMixin:
         The run is stopped at the game-over/after-run states and needs a START
         block to release from. ``marble`` is handed in by start_roll (which took
         it out of the tray) and is recorded as SPENT here, so the run knows what a
-        retry owes back; a run begun any other way (a retry, E, a test) passes
+        roll reset owes back; a run begun any other way (a reset_run, a test)
+        passes
         none, rolls the save's own marble type and spends nothing. Nothing else
         touches the tray: the marbles are start_roll's alone (see
         _spend_roll_marble).
 
-        Laying a run out always hands its ENERGY back: a run that begins, is
-        undone by E or is retried is a fresh budget ("energy resets to max each
+        Laying a run out always hands its ENERGY back: a run that begins or is
+        laid out again is a fresh budget ("energy resets to max each
         run"). A BOARD EDIT no longer comes through here at all — an edit resets
         the ROLL it invalidated and nothing else (see _reset_roll_for_edit), which
         is what keeps a placement from minting energy (user report: "when I fixed
@@ -169,6 +178,15 @@ class RunsMixin:
         starts = [block for block in self.board_blocks()
                   if block.scorer == Scorer.START]
         if not starts:
+            # A run has nothing to release its marble from, and silence here is
+            # what made T look broken on a brand-new save (user report: "when I
+            # first create a new save and try to press t to start a roll, nothing
+            # happens"). A new save now opens with its Start block built (see
+            # _stand_role_blocks), so this only ever answers a player who took
+            # theirs up.
+            self._set_shop_message(
+                "A run needs a Start block — select the Start Block item, place "
+                "it on the board, then press T")
             return False
 
         # A fresh run leaves a fresh trail (old dots are discarded).
@@ -188,8 +206,8 @@ class RunsMixin:
         # that was under way is over (see Game.begin_marble_drag).
         self.marble_drag_slot = None
         self.marble_drag_from = None
-        # The marbles this run rolls are spent for good once it counts, and come
-        # back if it is thrown away (see _retry_run).
+        # The marbles this run rolls are spent for good once it counts; a roll
+        # that is reset hands its own marble back (see reset_roll).
         self.roll_marbles_spent = []
         # A run that starts is no place to still be choosing cards from the
         # deck: an Eyeball pick armed before it is dropped with its overlay (the
@@ -221,13 +239,13 @@ class RunsMixin:
         # rather than a stale marble's.
         self.marbles = []
         # The run's own dice are reset here, so replaying the run (R, T, a
-        # retry) rolls the same luck it had the first time round instead of a
+        # load) rolls the same luck it had the first time round instead of a
         # fresh set (see run_rng / _choose_trial). This has to happen BEFORE the
         # trial and the random-output rolls below, which draw on it.
         self.run_rng.seed(self.run_seed)
         # The trial is chosen BEFORE the run starts (see _choose_trial, called
         # at game start and after each run); starting the run applies its
-        # effects to the current board. Restarts, board edits, and retries keep
+        # effects to the current board. Restarts, board edits, and loads keep
         # the already-applied trial — and its decided random picks — so neither
         # the trial nor what it debuffs can be rerolled by replaying the run.
         if choose_trial and self.trials_enabled:
@@ -241,11 +259,11 @@ class RunsMixin:
         # A fresh run starts with no cash earned by Cash/Lucky scorer blocks
         # yet (it accumulates as the run's blocks trigger) — but this run
         # already PAID that cash into the wallet as it triggered, so the money
-        # comes back out along with the counter. Restarting the run (R),
-        # starting a fresh one (T), and editing the board mid-run all discard
-        # the run, so none of them may leave behind what the discarded run was
-        # paid. Money already spent is not clawed back: the wallet never goes
-        # below $0 (the same rule the Fresh rerolls below follow).
+        # comes back out along with the counter. Resetting the roll (R),
+        # starting a fresh run (T), a board edit and a load all discard the
+        # run's accumulated gain, so none of them may leave behind what the
+        # discarded roll was paid. Money already spent is not clawed back: the
+        # wallet never goes below $0 (the same rule the Fresh rerolls follow).
         self.cash = max(0, self.cash - self.run_cash_gained)
         self.run_cash_gained = 0
         # Fresh run: no resource points earned yet (Shreds/Rubble/Ideas/Picky
@@ -259,21 +277,20 @@ class RunsMixin:
         # THIS run's Fresh hits already banked come back off the bank, for the
         # same reason the scorer cash above does: the discarded run did not
         # earn them. A reroll already spent is not un-spent (the bank simply
-        # can't go below zero), and a run that was COMMITTED rather than
-        # restarted has its counter cleared by _continue_run, so this rollback
-        # only ever touches a run that is being thrown away.
+        # can't go below zero), and a run that was COMMITTED has its counter
+        # cleared by _continue_run, so this rollback
+        # only ever touches a run that is being replayed.
         self.free_rerolls = max(0, self.free_rerolls - self.free_rerolls_run_gain)
         self.free_rerolls_run_gain = 0
         # The Reroll cards that run dealt come off the board for the same
         # reason (see _spawn_reroll_cards): the discarded run did not earn them.
         self._take_back_run_rerolls()
-        # The inventory slots THIS run's Packed blocks won come back off the
-        # total for the same reason: the discarded run did not earn them. They
-        # are kept once the run is continued (see _continue_run), so a committed
-        # run's slots are never clawed back here.
-        self.inventory_slots_won = max(0, self.inventory_slots_won
-                                       - self.inventory_slots_run_gain)
-        self.inventory_slots_run_gain = 0
+        # The energy this run's Packed blocks banked for a next roll that will
+        # not come (user request: "make the 'packed' scorer give the player 1
+        # extra energy on the next roll"): a run laid out from the top banks
+        # nothing, and its bar is handed back whole a few lines below anyway.
+        self.next_roll_energy = 0
+        self.roll_energy_paid = 0
         # Fresh run: no xMult banked yet. This bank holds what the xMult CARDS
         # and multiplier tokens leave behind (a scorer pays its xMult with the
         # touch that fires it and never banks, see _apply_xmult_now), and the
@@ -290,9 +307,9 @@ class RunsMixin:
         # gives +4 mult), so they apply right after the mult resets to 1. A
         # card disabled by the Card cutter trial is skipped. Every random
         # OUTPUT scorer (Lucky, Random) also picks its result for this run
-        # here, before anything can trigger, so retrying the run replays the
+        # here, before anything can trigger, so replaying the run rolls the
         # same outcome (see _roll_run_random_outputs). Resetting to build state
-        # after a board edit or a retry (choose_trial False) keeps the run's
+        # after a board edit or a load (choose_trial False) keeps the run's
         # already-chosen results.
         if choose_trial:
             self._roll_run_random_outputs()
@@ -325,7 +342,7 @@ class RunsMixin:
         # Fresh run: the TOOLS are back to full energy (user request: "energy
         # resets to max each run"). Every use of a tool spends one (see
         # _apply_tool), so this is what makes opening structures a per-run
-        # decision, and restarting (E) or retrying a run gives the same budget
+        # decision, and laying the run out again gives the same budget
         # back — the run being thrown away did not keep what it spent.
         #
         # A BOARD EDIT does not come through here at all: it resets the ROLL it
@@ -432,8 +449,8 @@ class RunsMixin:
         # is rolled once per MARBLE (user request: "players can drag marbles into
         # a hole, then press t to start the 'roll' with the marble that is in the
         # hole"). `start_roll` passes it in and it is recorded as SPENT before the
-        # snapshot, so a retry can hand it back and R can take it back. A caller
-        # that begins a run without one — a retry, a board edit, a test — rolls
+        # snapshot, so R can hand it back. A caller
+        # that begins a run without one — a reset_run, a test — rolls
         # the save's own marble type and spends nothing at all.
         self._spend_roll_marble(marble)
         for start_block in starts:
@@ -463,12 +480,12 @@ class RunsMixin:
         the 'roll' with the marble that is in the hole. once the roll ends, the
         marble is consumed." The marble leaves the column's front slot here and
         is listed in ``roll_marbles_spent`` for the rest of the run, which is the
-        one record of what the run has burned: a RETRY hands the list back (a run
-        that was undone never happened) and R takes this roll's marble out of it
+        one record of what the run has burned: the list is cleared when the run
+        is COMMITTED (see _continue_run) and R takes this roll's marble out of it
         again (see Game.reset_roll). Nothing else may add to or clear the list.
 
         ``marble`` is None when the run is begun by something other than T (a
-        retry, E, a test): it then rolls the save's own marble type and
+        reset_run, a test): it then rolls the save's own marble type and
         spends nothing, which is how the tray can never be charged twice for one
         roll.
         """
@@ -496,6 +513,13 @@ class RunsMixin:
         spends it (see sync_marble_column).
         """
         if self.game_over or self.awaiting_after_run or self.run_complete:
+            # A finished run has no marble to release: T says so rather than
+            # answering with silence. The level's own result is on the score
+            # panel (CLEARED, or the foes it still wants) and in the cash the
+            # run earned; Y is what moves the game on (see _continue_run).
+            if self.run_complete and not self.game_over:
+                self._set_shop_message(
+                    "The run is over — press Y to move on")
             return False
         if self.run_active:
             self._set_shop_message("The marble is still rolling")
@@ -526,6 +550,9 @@ class RunsMixin:
                       if block.scorer == Scorer.START]
             if not starts:
                 self.hole_marble = marble
+                self._set_shop_message(
+                    "A run needs a Start block — select the Start Block item, "
+                    "place it on the board, then press T")
                 return False
             self.marbles = []
             # The run's banked xMult (Grace's v1 bonus above all — see
@@ -593,25 +620,57 @@ class RunsMixin:
         self.sync_marble_column()
         # The next roll's hand, dealt now so the player can use it before T.
         self._cycle_hand_between_rolls()
+        # ...and the energy Packed banked belongs to THIS build phase, which is
+        # the next roll's: it is paid into the bar now, once, before the player
+        # can spend it (see _pay_next_roll_energy).
+        banked = self._pay_next_roll_energy()
+        extra = (f" Packed banked +{banked} energy for the next roll."
+                 if banked else "")
         if self.hole_marble is None:
             self._set_shop_message(
                 "The roll is over and the marble is spent — out of marbles. "
-                "Press Y to give up on this level")
+                f"Press Y to give up on this level{extra}")
         else:
             self._set_shop_message(
                 "The roll is over — a new hand was drawn, and the next marble "
-                "slid into place. Press T to roll it, or Y to give up on this "
-                "level")
+                f"slid into place. Press T to roll it, or Y to give up on this "
+                f"level{extra}")
+
+    def _pay_next_roll_energy(self):
+        """Hand the bar the energy Packed banked during the roll that just ended.
+
+        User request: "make the 'packed' scorer give the player 1 extra energy on
+        the next roll." A Packed touch happens mid-roll, when there is nothing to
+        spend energy on, so it banks the amount in ``next_roll_energy``
+        (see _apply_block_score_effect / cards' flat-card firing) and this —
+        called from _end_roll, the moment the roll is over and the build phase
+        begins — pays it into the run's bar. A run that ends instead of rolling
+        again never reaches here, and reset_run clears the bank: energy that no
+        next roll can use is not owed to anybody.
+
+        What this roll PAID is remembered in ``roll_energy_paid`` so that
+        resetting the roll (R, a board edit) can take it back off the bar before
+        the roll is replayed — the bank itself is part of the roll's snapshot
+        (see ROLL_STATE_FIELDS), and a roll reset for free would mint energy.
+
+        Returns the amount paid (0 when nothing was banked).
+        """
+        extra = int(getattr(self, "next_roll_energy", 0))
+        self.next_roll_energy = 0
+        if extra <= 0:
+            return 0
+        self.energy += extra
+        self.roll_energy_paid += extra
+        return extra
 
     def reset_roll(self):
         """R: put the board back to how it was when the last roll started.
 
-        User request: "make it so that pressing r resets the roll, and pressing e
-        resets the run." So R is a do-over of the ROLL in flight (or of the one
-        that just ended), never of the run: the damage it did is undone, its
-        marble is handed back to the FRONT SLOT (user request: "when either the
-        run or roll is reset, keep the marble that was used for that roll in the
-        hole"),
+        User request: "the only thing r should do is restart the roll." So R is a
+        do-over of the ROLL in flight (or of the one that just ended), never of
+        the run: the damage it did is undone, its marble is handed back to the
+        FRONT SLOT (user request: "when either the run or roll is reset, keep the
+        marble that was used for that roll in the hole"),
         and the trial, the level's other rolls and the player's build all stay
         exactly as they are. The board goes back whole, the FOES included: a
         drifter returns up its lane and a Coward back to the spot it fled from,
@@ -621,7 +680,10 @@ class RunsMixin:
         rather than a roll, so it stays where they put it.
 
         A run that has not rolled yet has nothing to reset, and nothing here may
-        throw the run away: that is E's job (see restart_run).
+        undo a finished run either: once a run has settled, the next T is the
+        next run's, so R has nothing left to put back (user request: "Currently
+        the player has some ways to restart the level, for example by pressing y
+        once and then r in endless mode. Remove these mechanics").
 
         This is the one place the marbles a reset hands back are accounted for:
         the roll's marble comes out of `roll_marbles_spent` and back into the
@@ -630,13 +692,20 @@ class RunsMixin:
         all, so nothing here can be counted twice — and a roll that has already
         been reset is not reset again, so holding R cannot mint marbles either.
         """
+        if self.awaiting_after_run:
+            # The run is over and its result is COMMITTED (see _continue_run):
+            # there is no roll left to replay, and R must not be a way back into
+            # a level the player has already finished.
+            self._set_shop_message(
+                "Nothing to reset — the run is over: press Y to move on")
+            return False
         snapshot = getattr(self, "_roll_undo", None)
         if snapshot is None:
             # Nothing has been rolled since the board was last laid out, so
             # there is no roll to put back: the run, the build phase and the
             # marble in the front slot are all left exactly as they are.
             self._set_shop_message(
-                "Nothing to reset — no roll has started yet (E resets the run)")
+                "Nothing to reset — no roll has started yet")
             return False
         if getattr(self, "_roll_undo_done", False):
             self._set_shop_message(
@@ -664,43 +733,6 @@ class RunsMixin:
             "roll's damage is undone")
         return True
 
-    def restart_run(self):
-        """E: throw the run away and lay it out from the top.
-
-        User request: "pressing e resets the run." Everything the run did goes
-        back — every roll's damage and score, the triggers it spent, its layout
-        and its enemies (see reset_run) — exactly as a retry of a finished run
-        does, and the SAME trial is played again rather than rolled fresh:
-        reset_run is passed choose_trial=False for the reason a retry does, so
-        replaying a run can never reroll its trial.
-
-        The marble the LAST roll used does not go back to the tray with the
-        others: it is put back on the column's front slot (user request: "when
-        either the run or roll is reset, keep the marble that was used for that
-        roll in the hole"), so the run can be rolled again straight away with T.
-        A run that has not rolled yet keeps whichever marble was in front.
-        """
-        spent = list(getattr(self, "roll_marbles_spent", []))
-        used = spent[-1] if spent else None
-        waiting = self.hole_marble
-        if not self.reset_run(False):
-            return False
-        self._discard_run()
-        # Every marble the run rolled is the player's again, except the one the
-        # last roll used: the front slot holds ONE marble, so a marble that had
-        # already slid into it gives it up and goes back to the FRONT of the
-        # tray, where it stood.
-        self.marbles_owned[0:0] = spent[:-1] if used is not None else spent
-        if used is not None:
-            if waiting is not None:
-                self.marbles_owned.insert(0, waiting)
-            self.hole_marble = used
-        self.sync_marble_column()
-        self._set_shop_message(
-            "Run reset — the level is laid out again, and the marble of its last "
-            "roll is at the front of the column: press T to roll it")
-        return True
-
     def _reset_roll_for_edit(self):
         """A board edit makes the roll in flight invalid, so the ROLL is reset.
 
@@ -714,8 +746,8 @@ class RunsMixin:
         undone with the roll.
 
         A build phase with nothing rolled has nothing to reset, so this is a
-        quiet no-op there — E is the key that throws a run away (see
-        restart_run), and an edit must never do that by accident.
+        quiet no-op there — nothing here may ever throw the run away, and an edit
+        must never do that by accident.
         """
         if getattr(self, "_roll_undo", None) is None:
             return False
@@ -760,7 +792,7 @@ class RunsMixin:
 
         Nothing is picked up during a roll or after the run has finished: the
         marbles a roll is between are the ones it will spend, and a run waiting
-        for RETRY/CONTINUE is about to hand its marbles back anyway. A press on
+        for CONTINUE has already spent its marbles for good. A press on
         an EMPTY socket picks nothing up (there is no marble there).
         """
         if self.game_over or self.awaiting_after_run or self.run_active:
@@ -810,8 +842,8 @@ class RunsMixin:
         self.marble_drag_from = None
         inside = (pos is not None
                   and self.marble_column.rect.collidepoint(pos))
-        # A run that finished under the drag has its marbles handed back by the
-        # retry anyway, so it is a cancel like a release outside the column.
+        # A run that finished under the drag has already spent its marbles, so
+        # it is a cancel like a release outside the column.
         if not inside or self.game_over or self.awaiting_after_run:
             if origin != index:
                 self._move_column_marble(index, origin)
@@ -854,8 +886,8 @@ class RunsMixin:
     def sync_marble_column(self):
         """Keep the column matching the tray (it is a view, not the record).
 
-        Called after anything that changes `marbles_owned` (a pack's copies, a
-        retry handing marbles back) and once a frame. The column's FRONT slot is
+        Called after anything that changes `marbles_owned` (a pack's copies, R
+        handing a marble back) and once a frame. The column's FRONT slot is
         the marble the next roll uses (user request: "the bottom one is used for
         the run and the other marbles drop to fill its space"), so an empty
         front slot is filled from the tray here: that is what makes the marbles
@@ -987,7 +1019,43 @@ class RunsMixin:
             "blocks": self._take_roll_marble_state(),
             "fields": fields,
             "roll_marble": self.roll_marble,
+            # The HAND the roll was played with: every item the player owned and
+            # the square it lay on, plus the draw that dealt them (see
+            # _restore_hand). The roll boundary re-deals the hand when the roll
+            # ends (see _end_roll / _cycle_hand_between_rolls), and R is meant to
+            # take the player back to the roll they are undoing — the same items,
+            # not the fresh ones (user request: "when the player presses r, undo
+            # the items that were discarded and redrawn: the player should have
+            # the same items as in the previous roll, instead of new ones").
+            "hand": [(item, self.item_cell(item)) for item in self.owned_items()],
+            "drawn": list(getattr(self, "deck_drawn", ())),
         }
+
+    def _restore_hand(self, snapshot):
+        """Put the ROLL's hand back: the same items on the same squares.
+
+        User request: "when the player presses r, undo the items that were
+        discarded and redrawn: the player should have the same items as in the
+        previous roll, instead of new ones." A roll ending re-deals the hand (see
+        _cycle_hand_between_rolls), so undoing that roll has to re-deal the hand
+        it had: every item the snapshot lists is put back on the square it lay
+        on, and the DRAW is put back too (the DECK button and drawn_items read
+        it).
+
+        Only items the player still OWNS are restored: a tool used up, a card
+        thrown away or an item destroyed since the snapshot had already left the
+        game, and the rewind is not a resurrection. An item GAINED during the
+        roll keeps the square it was given (it is not in the snapshot at all),
+        and any square two of them now claim is settled by ensure_board_cells,
+        which steps one aside rather than dropping it into the deck.
+        """
+        for item, cell in snapshot.get("hand", ()):
+            if not self.owns_item(item):
+                continue
+            self.set_item_cell(item, cell)
+        self.deck_drawn = [item for item in snapshot.get("drawn", ())
+                           if self.owns_item(item)]
+        self.ensure_board_cells()
 
     def _restore_roll(self, snapshot):
         """Put the board and the run's bookkeeping back as the snapshot has it.
@@ -995,7 +1063,24 @@ class RunsMixin:
         The MARBLES are not part of this: they are handed back by the caller (see
         reset_roll), which is the only place the tray, the front slot and the spent
         list are written outside start_roll / _end_roll.
+
+        The WALLET is not part of it either, only the money THIS ROLL paid (see
+        ROLL_STATE_FIELDS): what the discarded roll's own counter gained since the
+        snapshot comes back out, and everything the player did around it — a
+        chest opened between two rolls, a purchase made in the build phase, a
+        structure's opening cost — stays exactly as it was. Money already spent
+        is never refunded, so the wallet does not go below $0.
+
+        The BAR works the same way for Packed: an ended roll has already paid the
+        energy it banked into the bar (see _pay_next_roll_energy), and the bank
+        itself is restored below — so replaying that roll hands that energy back
+        out of the bar first. A reset must never mint energy.
         """
+        roll_paid = self.run_cash_gained - snapshot["fields"].get(
+            "run_cash_gained", self.run_cash_gained)
+        self.cash = max(0, self.cash - max(0, roll_paid))
+        self.energy = max(0, self.energy - int(
+            getattr(self, "roll_energy_paid", 0)))
         self.grid = dict(snapshot["grid"])
         for cell, state in snapshot["blocks"].items():
             block = self.grid.get(cell)
@@ -1031,29 +1116,15 @@ class RunsMixin:
         for name, value in snapshot["fields"].items():
             setattr(self, name, set(value) if isinstance(value, set)
                     else _copy.deepcopy(value))
+        # ...and the HAND the roll was played with (see _restore_hand): an ended
+        # roll has already re-dealt it (see _end_roll), so undoing the roll puts
+        # the items that were discarded and redrawn back where they were.
+        self._restore_hand(snapshot)
         self.marbles = []
         self.run_active = False
         self.run_complete = False
         self.armed_quick.clear()
         self.roll_marble = None
-
-    def _discard_run(self):
-        """Go back to building: the run in flight is thrown away with its marble.
-
-        User request: "create a marble only when the player presses t to start
-        the run. delete the marble when the run is reset." A marble lives exactly
-        as long as the run it is playing: reset_run releases it, and every path
-        that throws a run away — E, a retry — takes it away again, so the build
-        phase never shows a marble nobody is playing with.
-
-        There is no roll left to reset either: the snapshot reset_run took would
-        only replay a board nobody has rolled on, and would take the FRONT
-        slot's marble away with it (see reset_roll).
-        """
-        self.marbles = []
-        self.run_active = False
-        self._roll_undo = None
-        self._roll_undo_done = False
 
     # --- levels ---------------------------------------------------------
 
@@ -1063,7 +1134,7 @@ class RunsMixin:
         An ENDLESS save has no level to walk (see components.Mode): its run
         plays a random WAVE of structures and enemies on the board the player has
         already unlocked, rolled once for that run and kept in
-        ``Game.endless_plan`` so a retry, a board edit and a load all deal the
+        ``Game.endless_plan`` so a board edit, an R and a load all deal the
         same wave (see _endless_level).
         """
         if self.is_endless():
@@ -1103,11 +1174,11 @@ class RunsMixin:
     def _endless_plan_for_run(self):
         """The wave this run of an endless save plays, rolled once.
 
-        A run keeps the wave it was dealt: starting it, retrying it (R) and
-        loading the save all deal the same squares (the plan is saved with the
-        game), so the random layout can neither be rerolled by a retry nor turn
-        into a different one behind the player's back. Only advancing to a new
-        run rolls a new one (``run_number`` changes).
+        A run keeps the wave it was dealt: starting it, resetting the roll (R)
+        and loading the save all deal the same squares (the plan is saved with
+        the game), so the random layout can neither be rerolled by a reset nor
+        turn into a different one behind the player's back. Only advancing to a
+        new run rolls a new one (``run_number`` changes).
 
         A wave's foes are stripped on the way in (user request: "in endless mode,
         remove enemies for now"): a save written while waves still dealt a cast
@@ -1194,7 +1265,7 @@ class RunsMixin:
         """
         level = self.current_level()
         # A DIFFERENT level replaces everything the previous one laid out; the
-        # SAME level (a run start, a retry, a load) keeps what is standing, so
+        # SAME level (a run start, a load) keeps what is standing, so
         # nothing about it can move.
         same_level = getattr(self, "level_number", None) == level.number
         if not same_level:
@@ -1216,10 +1287,26 @@ class RunsMixin:
             # disassembled enemy still owed (see enemies_owed).
             self.enemies_defeated = 0
         self.level_number = level.number
+        # The big number starts a run at zero. A level is cleared by its SCORE
+        # reaching the target (see score_beats_target), so a run must not open —
+        # or be laid out for a new one — holding the last run's total, and the
+        # readout above it belongs to the run being played.
+        self.score_total = 0.0
         self._open_level_region(level.cells)
         self._place_level_props(level)
         self._place_level_structures(level, keep=same_level)
         self._place_level_enemies(level, keep=same_level)
+        if not same_level and not self.is_endless():
+            # A NEW level begins somewhere else (user request: "In adventure,
+            # make the start block be fixed in a different part of the level map
+            # for each level"): the START block is taken up and put down on the
+            # square this level fixes it on. An R and a load re-lay the
+            # SAME level and leave it exactly where it stands.
+            self._fix_start_block(level)
+        # The board's heights are read against the START block, so every block's
+        # factor is derived again once the layout (and the Start's square) is
+        # settled (see height_factor / _refresh_height_factors).
+        self._refresh_height_factors()
         if deal_pack and not same_level:
             # Every RUN deals a ball pack (user request: "each run, a 'ball pack'
             # appears on the board"): it is the run's supply of marble packs, and
@@ -1228,7 +1315,7 @@ class RunsMixin:
             # — the packs the save holds come back with its items).
             self._place_ball_pack()
             # The MARBLE BAG's marbles are handed over here too, for the same
-            # reason: this block runs once per LEVEL VISIT, so a retry, a board
+            # reason: this block runs once per LEVEL VISIT, so a board
             # edit, an R and a load never deal the bag a second time.
             self._deal_marble_bag()
 
@@ -1240,7 +1327,12 @@ class RunsMixin:
         each option is a pack that contains marbles of a different rarity." It is
         the player's item, not the level's: it takes a free square the way any
         gained pack does, is opened with S like any pack, and its pick puts a
-        MARBLE pack on the board (see Game._receive_pack_item).
+        MARBLE pack on the board (see Game._receive_pack_item). From there on it
+        is an ORDINARY item — one the player leaves a roll or a level without
+        opening is discarded into the deck like anything else, rather than
+        staying on the board beside the pack the next run is dealt (user request:
+        "Currently, ball packs are never discarded. remove this mechanic."; see
+        _stays_out_of_the_deck).
 
         The PROSPECTOR card deals it one rung up its ladder (user request:
         "prospector: the run's ball pack is dealt one size bigger"), so a
@@ -1271,7 +1363,7 @@ class RunsMixin:
         hands over nothing.
 
         Called from _begin_level's once-per-level block, next to the ball pack: a
-        retry, a board edit and a load all leave the bag alone, so the card
+        board edit, an R and a load all leave the bag alone, so the card
         cannot mint marbles by being reset.
         """
         if not self._has_card(Card.MARBLE_BAG):
@@ -1405,7 +1497,7 @@ class RunsMixin:
         built on does not shrink the offer: the structure moves to the free
         square nearest the one the level picked. A structure the level ALREADY
         has keeps the square it stands on — the plan is filled in, never
-        re-decided — so starting or retrying a run cannot shuffle them.
+        re-decided — so starting a run again cannot shuffle them.
 
         A structure the player REROLLED is the plan's own entry in another
         shape (see Game.structure_rerolls): the plan deals what the reroll made
@@ -1424,7 +1516,16 @@ class RunsMixin:
             index = len(level.structure_spawns)
             planned.append((index, rerolled.get(index, extra[0]), extra[1], extra[2]))
         still_needed = {}
-        for _index, value, _dx, _dy in planned:
+        # A plan entry the player has already OPENED is no longer owed: it does
+        # not count towards what the level still has to lay out, and the pass
+        # below never deals it again (user report: "when I opened a chest and then
+        # began a roll, the chest reappeared on the board"). The record names the
+        # ENTRY, so this holds however far the structure was moved before it was
+        # spent (see _spent_structure_entry).
+        spent_entries = self._spent_structure_entries()
+        for index, value, _dx, _dy in planned:
+            if index in spent_entries:
+                continue
             still_needed[value] = still_needed.get(value, 0) + 1
         # What the level already has stays, and takes one of its plan's entries;
         # anything over belongs to a level (or a run) that is over. A structure
@@ -1449,6 +1550,8 @@ class RunsMixin:
                  | {self.item_cell(item) for item in kept}
                  | {cell for cell in bonus_cells if cell is not None})
         for index, value, dx, dy in planned:
+            if index in spent_entries:
+                continue
             if still_needed.get(value, 0) <= 0:
                 continue
             still_needed[value] -= 1
@@ -1456,14 +1559,16 @@ class RunsMixin:
             # A structure the player has already OPENED this level visit stays
             # gone, wherever it stood: laying the level out again (a board edit,
             # an R, a T) must not hand out another pack (user report: moving the
-            # tool used to put the structure back).
-            if self._structure_is_spent(value, cell):
+            # tool used to put the structure back). The entries above are the
+            # plan's own answer; this square check is what an OLD save's record
+            # (value and square, no entry) still reads.
+            if self._structure_is_spent(value, cell, index):
                 continue
             if cell not in self.unlocked_cells or cell in taken:
                 cell = self._free_level_cell(level, taken, dx, dy)
                 if cell is None:
                     continue
-                if self._structure_is_spent(value, cell):
+                if self._structure_is_spent(value, cell, index):
                     continue
             # The structure's square is the level's, but the item standing on it
             # is the PLAYER's: it steps aside to another square rather than
@@ -1498,7 +1603,7 @@ class RunsMixin:
         User request: "contractor: every run lays out one more structure." It is
         one more entry of the level's OWN plan — the level's next authored kind,
         on the first of its squares the plan does not already use — so it is
-        DERIVED rather than rolled: a retry, an R, a board edit and a load all
+        DERIVED rather than rolled: an R, a board edit and a load all
         land the same structure on the same square, and nothing needs saving.
         """
         if not self._has_card(Card.CONTRACTOR):
@@ -1614,14 +1719,68 @@ class RunsMixin:
             self.shop.items.append(item)
             taken.add(cell)
 
-    def _structure_is_spent(self, value, cell):
-        """True when this structure was already opened on this square.
+    def _structure_is_spent(self, value, cell, plan_index=None):
+        """True when this structure was already opened on this level visit.
 
-        The level visit's record of spents is `(value, x, y)` (see
-        Game.spent_structures / _consume_structure): a structure is a thing the
-        player OPENED, not a reward to be re-dealt by the next layout pass.
+        The level visit's record of spents is `(value, plan entry, x, y)` (see
+        Game.spent_structures / _spent_structure_entry): a structure is a thing
+        the player OPENED, not a reward to be re-dealt by the next layout pass.
+
+        The PLAN ENTRY is what decides it, not the square (user report: "when I
+        opened a chest and then began a roll, the chest reappeared on the
+        board"). A structure is the player's to MOVE before opening it, so the
+        square it was opened on need not be the square its plan names — and the
+        level's layout pass reads the plan, which would deal the same entry
+        again. Matching the entry keeps a used structure gone wherever it was
+        spent, whatever the entry had been rerolled into when it was opened.
+        Entries written by an older save name no entry (-1), and a caller may
+        only know the square; both fall back to matching the value and the
+        square.
         """
-        return (value, cell[0], cell[1]) in self.spent_structures
+        for entry in self.spent_structures:
+            if len(entry) > 3:
+                entry_value, entry_index, x, y = entry
+            else:
+                entry_value, x, y = entry
+                entry_index = -1
+            if plan_index is not None and entry_index == plan_index >= 0:
+                return True
+            if (entry_value == value and cell is not None
+                    and (x, y) == (cell[0], cell[1])):
+                return True
+        return False
+
+    def _spent_structure_entries(self):
+        """The PLAN ENTRIES this level visit has already opened.
+
+        The layout pass reads this to know which of the level's structures it no
+        longer owes (see _place_level_structures): an entry the player opened is
+        spent for the visit however far they moved it first. Entries written by
+        an older save name no plan entry (-1), so they are not listed here and
+        the square check in _structure_is_spent answers for them.
+        """
+        entries = set()
+        for entry in getattr(self, "spent_structures", ()):
+            if len(entry) > 3 and entry[1] >= 0:
+                entries.add(entry[1])
+        return entries
+
+    def _spent_structure_entry(self, structure, cell):
+        """The record an opened structure leaves for the level visit.
+
+        ``(value, plan entry, x, y)``: the value is what the collection learns
+        was opened, the ENTRY is what the plan must not deal again, and the
+        square is where it stood (the player can see that much). An item with no
+        plan entry of its own (one that is not the level's, or a caller that
+        built it by hand) records -1, and one with no board square records
+        (-1, -1) — the entry still keeps it out of the plan, which is the whole
+        point of the record.
+        """
+        index = getattr(structure, "plan_index", None)
+        if not isinstance(index, int):
+            index = -1
+        x, y = cell if cell is not None else (-1, -1)
+        return (structure.value, index, x, y)
 
     def _free_level_cell(self, level, taken, dx, dy):
         """The free square of a level closest to (dx, dy), or None if it has none.
@@ -1691,7 +1850,7 @@ class RunsMixin:
         reach it once the player buys that square or phases into it.
 
         An enemy already standing is RESET rather than rebuilt (see Enemy.reset),
-        so laying the level out again — the start of a run, a retry, a load —
+        so laying the level out again — the start of a run, an R, a load —
         puts the same enemy back on the same square with its whole share of health
         instead of re-deciding where the cast goes. (A LOAD immediately puts the
         damage the run had already done back on top: see
@@ -1904,7 +2063,28 @@ class RunsMixin:
         marble resting against it is not a drill. The whole thing lives here
         rather than in the block contacts because a structure is furniture, not a
         block: it has no hitbox for the physics to bounce off.
+
+        The marble is tested by the PATH it took this frame, not by the point it
+        ended on (user report: "bellows can't collide with the marble"): a fast
+        marble covers up to MAX_MARBLE_SPEED / 60 = 100 px between two frames —
+        two and a half squares — so a door it flew straight through took no blow
+        at all. See _marble_enters_structure.
+
+        The square is the BOARD's, in world pixels (see _board_cell_rect), just
+        like the marble's own position: the rect an item is DRAWN in has the
+        camera taken off, so testing against that one slid the door's square
+        sideways whenever the player panned the board — a marble could cross the
+        bellows it could see and take no blow (user report: "it still works
+        inconsistently, not recognizing collision with the bellows every time").
         """
+        # Where each marble stood at the end of the last frame: the entry test
+        # needs the start of this frame's move. Read once for the whole pass, so
+        # every door is judged against the same path.
+        paths = {}
+        for marble in self.marbles:
+            paths[marble] = getattr(marble, "_structure_path", None)
+            marble._structure_path = (float(marble.position[0]),
+                                      float(marble.position[1]))
         for item in list(self.shop.items):
             if getattr(item, "kind", None) != "structure":
                 continue
@@ -1914,19 +2094,63 @@ class RunsMixin:
             cell = self.item_cell(item)
             if cell is None:
                 continue
-            rect = self._board_item_rect(*cell)
-            inside = getattr(item, "_marble_inside", None)
-            if inside is None:
-                inside = item._marble_inside = set()
+            rect = self._board_cell_rect(*cell)
             for marble in self.marbles:
-                if not rect.collidepoint(marble.position):
-                    inside.discard(marble)
+                if not self._marble_enters_structure(marble, rect,
+                                                     paths.get(marble)):
                     continue
-                if marble in inside:
-                    continue
-                inside.add(marble)
                 if self._strike_marble_structure(item, needed):
                     break
+
+    @staticmethod
+    def _marble_enters_structure(marble, rect, previous=None):
+        """True when the marble has just COME INTO the door's square this frame.
+
+        Two things this has to get right:
+
+        * the move from ``previous`` (where the marble stood at the end of last
+          frame) to where it stands now is SWEPT, so a door the marble flew
+          straight through between two frames still counts as entered. Testing
+          the position alone missed exactly that, which is how a fast marble
+          could pass through a bellows without a blow (user report: "bellows
+          can't collide with the marble");
+        * it is an ENTRY, not a presence: a marble that was already in the square
+          last frame has not entered again, so one pass is one blow and a marble
+          resting against the door is not a drill.
+
+        The square is grown by the marble's RADIUS, so a marble whose body
+        reaches into the door counts as being in it. ``rect`` is the square's
+        WORLD rect (see _board_cell_rect): the marble's position is in world
+        pixels too, so a camera that has been panned over the board cannot move
+        the door's square out from under it.
+        """
+        here = (float(marble.position[0]), float(marble.position[1]))
+        if previous is None:
+            return RunsMixin._marble_reaches_square(marble, rect, here)
+        if RunsMixin._marble_reaches_square(marble, rect, previous):
+            return False                      # it was already in the square
+        if RunsMixin._marble_reaches_square(marble, rect, here):
+            return True
+        # It crossed the square between the two frames: sweep the path through
+        # the square grown by the marble's body.
+        radius = int(max(0.0, float(getattr(marble, "radius", 0.0))) * 2)
+        return bool(rect.inflate(radius, radius).clipline(previous, here))
+
+    @staticmethod
+    def _marble_reaches_square(marble, rect, point):
+        """True when the marble's BODY at ``point`` reaches into ``rect``.
+
+        The game's one definition of a marble being "inside" a board unit, which
+        is what _marble_overlaps_cell applies to the cell the marble stands on:
+        the point of the square closest to the marble's centre is within its
+        radius. A marble sitting exactly a radius away touches the square, it is
+        not in it.
+        """
+        x, y = point
+        dx = max(rect.left - x, 0.0, x - rect.right)
+        dy = max(rect.top - y, 0.0, y - rect.bottom)
+        radius = max(0.0, float(getattr(marble, "radius", 0.0)))
+        return dx * dx + dy * dy < radius * radius
 
     def _strike_marble_structure(self, structure, needed):
         """One marble blow on a marble-opened door; opens it on the last one.
@@ -2015,7 +2239,7 @@ class RunsMixin:
         which every run-scoped decision derives from — the trial's own picks and
         the run's in-play dice — so a run replays identically instead of
         rerolling its luck (see _roll_trial_decision and Game.run_rng). The seed
-        belongs to the RUN, so pressing R/T, retrying the run and editing the
+        belongs to the RUN, so pressing R/T and editing the
         board all keep it; only setting a run up afresh (this method) or buying
         a different trial re-seeds it.
         """
@@ -2054,7 +2278,7 @@ class RunsMixin:
 
         A run's trial is fixed once its marbles are rolling, so the display can
         only be bought from while BUILDING the run. It is also unavailable
-        during the post-run RETRY/CONTINUE state, and when trials are switched
+        during the post-run CONTINUE state, and when trials are switched
         off for the save entirely. (The 24th run used to show a final boss
         instead of a trial and lock this; it plays a normal trial now.)
         """
@@ -2173,7 +2397,7 @@ class RunsMixin:
         means "the blocks in these cells", and the same trial keeps cutting the
         same slot. A block the player MOVES takes its decided cell with it (see
         _carry_trial_mark), so the pick stays on the block it chose. That is what
-        makes the decision stable: a restart or a retry replays it, and only a
+        makes the decision stable: replaying the run replays it, and only a
         new run (or a bought trial) re-rolls it.
 
         The picks are: which cells Hands tied debuffs, which card slot Card
@@ -2228,8 +2452,8 @@ class RunsMixin:
     def _apply_shuffled_order(self, order):
         """Put the card area into the order the Shuffled trial settled on.
 
-        The trial's order is decided once per run, so re-applying it (a restart
-        or a retry) must not shuffle the cards again — and it must survive a
+        The trial's order is decided once per run, so re-applying it (an R, a
+        load) must not shuffle the cards again — and it must survive a
         card being sold or bought afterwards, which is what the merge at the
         end is for: the decided cards keep their decided order and anything
         that came later follows them.
@@ -2245,8 +2469,8 @@ class RunsMixin:
 
         Every random choice a trial makes is decided ONCE for the run (see
         _roll_trial_decision) and only APPLIED here, so applying the trial again
-        — which is what restarting the run (R), starting it anew (T) or
-        retrying a finished run does — re-applies the same choices instead of
+        — which is what resetting the roll (R), starting the run anew (T) or
+        loading the save does — re-applies the same choices instead of
         rolling new ones. A run therefore cannot be rerolled by replaying it;
         only a new run, or buying a different trial (which decides afresh),
         changes these picks.
@@ -2527,6 +2751,26 @@ class RunsMixin:
         # score_total, whose comparisons return numpy bools that later break
         # JSON saves (``run_results`` is persisted).
         return float(base ** exponent) + float(getattr(self, "score_banked", 0.0) or 0.0)
+
+    def score_beats_target(self):
+        """True when the run's score has REACHED the level's required score.
+
+        User request: "when the big number that shows the score the player has
+        achieved on a level is greater than the required score, the level should
+        be treated as cleared, and the run dot ui should show a green dot." So
+        the big number is a second way to clear a level, beside clearing its
+        enemies (see _handle_block_contacts): a score that passes the target
+        stops the level there and counts the run as won.
+
+        The comparison is the one the rest of the game already uses for the same
+        number — an ENDLESS wave passes on ``score_total >= required_score`` (see
+        components.Mode) and the marble-box fire lights on it (see _fire_target)
+        — so a score that lights the fire is a score that clears the level.
+        Returns a native bool (score_total is a float, and a numpy comparison
+        would leak a numpy bool into the saved run_results).
+        """
+        target = float(getattr(self, "required_score", 0) or 0)
+        return bool(float(self.score_total) >= target)
 
     def _fire_target(self):
         """How strong the marble-box fire should be right now (0..FIRE_MAX).

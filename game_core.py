@@ -129,10 +129,16 @@ class CoreMixin:
         self.fonts = {role: pygame.font.Font(GARET_FONT_PATH,
                                              max(1, int(size * FONT_SCALE)))
                       for role, size in FONT_SIZES.items()}
+        # An item's COMMENT is drawn ITALIC under its name in the info box (user
+        # request; see ui.draw_item_info). Pygame's italics are a flag on the
+        # FONT INSTANCE, so the slanted face has to be a font of its own rather
+        # than the shared "small" one slanted for every line that uses it.
+        self.fonts["italic"].set_italic(True)
         # The title screens' display face is its own typeface, unscaled.
         self.fonts["title"] = pygame.font.Font(TITLE_FONT_PATH, 90)
         self.tiny_font = self.fonts["tiny"]
         self.small_font = self.fonts["small"]
+        self.italic_font = self.fonts["italic"]
         self.font = self.fonts["font"]
         self.required_font = self.fonts["required"]
         self.total_font = self.fonts["total"]
@@ -290,6 +296,14 @@ class CoreMixin:
         # has unlocked. The new-save screen picks it; a loaded save restores its
         # own (and every save written before the picker existed is adventure).
         self.mode = DEFAULT_MODE
+        # The HEIGHT rule's rate (user request: "a block is located 'n' units
+        # above the start block ... multiply all of its magnitudes ... by
+        # (1 + n/HEIGHT_MAGNITUDE_MULTIPLIER), where HEIGHT_MAGNITUDE_MULTIPLIER
+        # starts at 0.04 at the beginning of the game"): each row above the START
+        # block is worth this much of a block's magnitude, and each row below
+        # takes the same away. It is the GAME's own number (saved) rather than
+        # the constant, so something later can raise it.
+        self.height_magnitude_multiplier = HEIGHT_MAGNITUDE_MULTIPLIER
         # --- The marble TRAY (user request: "instead of the player choosing one
         # marble and sticking with it for the entire game ...") --------------
         # The marbles the player owns, one entry per marble: its TYPE, and the
@@ -334,10 +348,8 @@ class CoreMixin:
         # what tells the next roll that the run is already set up (trial applied,
         # per-run counters rolled back, level laid out).
         self.run_started = False
-        # The marbles this run has spent, in the order it rolled them: a RETRY
-        # hands them all back, because a run that was undone never happened (see
-        # Game._retry_run) — and E hands all but the last one back, leaving that
-        # marble in the front slot (see Game.restart_run).
+        # The marbles this run has spent, in the order it rolled them: a roll
+        # that is reset hands its own marble back (see Game.reset_roll).
         self.roll_marbles_spent = []
         # The wave an endless save's current run plays: its random structures and
         # enemies, as offsets from the board's centre, rolled once per run (see
@@ -373,7 +385,7 @@ class CoreMixin:
         # has to be remembered where the plan is written down — otherwise an R
         # would quietly undo the reroll.
         self.structure_rerolls = {}
-        self.awaiting_after_run = False  # True after a run while the player picks RETRY/CONTINUE
+        self.awaiting_after_run = False  # True after a run while the player picks CONTINUE
         self.score_total = 0
         # Round / run progression: 8 rounds of 3 runs each (24 runs total).
         self.run_number = 0  # total runs completed this game (0..TOTAL_RUNS)
@@ -418,28 +430,28 @@ class CoreMixin:
         self.last_run_cash_breakdown = {}
         # Cash paid out mid-run by Cash-scorer and Lucky blocks (added to cash
         # at the moment of the trigger). Folded into last_run_cash_gained when
-        # the run ends, so retrying undoes it too.
+        # the run ends.
         self.run_cash_gained = 0
         # Resource points banked by Shreds/Rubble/Ideas/Picky scorers. They
         # persist across runs (and saves) and convert into rewards at their
-        # thresholds after a run; RETRYING a run resets them all to zero (see
-        # _retry_run). (Parts banks whole components instead — granted when the
-        # run is continued, see parts_run_gain — and Fresh grants a free reroll
+        # thresholds after a run. (Parts banks whole components instead —
+        # granted when the run is continued, see parts_run_gain — and Fresh
+        # grants a free reroll
         # immediately, so neither banks any points.)
         self.shred_points = 0
         self.rubble_points = 0
         self.idea_points = 0
         # Free shop rerolls granted by Fresh hits (one per Fresh trigger).
         # Using the shop's REFRESH button spends one instead of the cash fee.
-        # They persist across runs and saves; RETRYING a run takes back only
+        # They persist across runs and saves; a roll reset takes back only
         # the rerolls that run itself granted (see free_rerolls_run_gain).
         self.free_rerolls = 0
-        # How many of the free rerolls above were granted THIS RUN. A retry is
-        # a do-over of the finished run, so those come back off the bank (the
+        # How many of the free rerolls above were granted THIS RUN. A roll
+        # reset replays the run, so those come back off the bank (the
         # rerolls from earlier runs stay); reset with every fresh run.
         self.free_rerolls_run_gain = 0
         # The Reroll cards this run's own reroll mechanics dealt onto the board
-        # (see _spawn_reroll_cards). A retry or a restart takes them back with
+        # (see _spawn_reroll_cards). A roll reset takes them back with
         # the run that dealt them, the way it takes back free_rerolls_run_gain;
         # a card already used is gone and is simply not un-spent. A CONTINUED
         # run keeps them (see _continue_run).
@@ -460,7 +472,7 @@ class CoreMixin:
         self.bonus_structure_values = []
         # Resource points earned THIS RUN. Like the wrecking ball's per-run
         # gain, they only move into the permanent bank — and convert into
-        # rewards — after a run; retrying or restarting discards them.
+        # rewards — after a run; a roll reset discards them.
         self.shred_run_gain = 0
         self.rubble_run_gain = 0
         self.idea_run_gain = 0
@@ -498,7 +510,7 @@ class CoreMixin:
                                Scorer.MULT_MUL: 1.0}
         # The Fragile Breaks gains earned THIS RUN (chips/mult add; xMult is a
         # factor starting at 1.0). They apply live to the run but only become
-        # permanent (folded into wrecking_bonus) after the run; retrying
+        # permanent (folded into wrecking_bonus) after the run; a roll reset
         # discards them.
         self.wrecking_run_gain = {Scorer.CHIPS_ADD: 0, Scorer.MULT_ADD: 0,
                                   Scorer.MULT_MUL: 1.0}
@@ -511,7 +523,7 @@ class CoreMixin:
         # block's scorer firing at the start of the runs it still covers.
         self.tokens = []
         # Locked board squares earned by Drill-scorer blocks touched THIS RUN.
-        # They unlock (one per Drill trigger) after the run only; retrying
+        # They unlock (one per Drill trigger) after the run only; a roll reset
         # discards them (like cash/resource gains).
         self.drill_run_units = 0
         # Blocks destroyed THIS RUN (a fragile block breaking, or a Satanic
@@ -535,13 +547,17 @@ class CoreMixin:
         # point, for the rest of the game (saved — see Game.max_energy), and a v2
         # use buys the point outright rather than counting.
         self.inaction_used = 0
-        # Packed: board squares won by touching a Packed block or card (saved —
-        # the inventory is the board, so "more room" means more board, see
-        # _grant_inventory_slots). The squares granted by THIS run are counted
-        # separately so a retry can take just those back, the rule Fresh's free
-        # rerolls follow.
-        self.inventory_slots_won = 0
-        self.inventory_slots_run_gain = 0
+        # Packed: the energy its touches have banked for the NEXT roll (user
+        # request: "make the 'packed' scorer give the player 1 extra energy on
+        # the next roll"). Energy is spent between rolls, so the amount waits
+        # here for the roll to end and is paid into the bar then (see
+        # Game._pay_next_roll_energy); a roll that is reset hands it back with
+        # the rest of the roll (ROLL_STATE_FIELDS), and a run that ends keeps
+        # nothing, because there is no next roll to spend it in.
+        self.next_roll_energy = 0
+        # ...and what the roll that is playing has already paid into the bar, so
+        # resetting that roll can take it back out (see _restore_roll).
+        self.roll_energy_paid = 0
         # Foresight: the extra items every run's hand holds, one per use of the
         # action (and two for its v2) — saved with the game, because it is a
         # permanent widening of the draw (see Game.hand_size).
@@ -710,13 +726,13 @@ class CoreMixin:
         self.armed_quick = set()
         # Cash earned THIS RUN by Cash-scorer cards. It is not paid out when a
         # card fires: it is folded into the run's end-of-run cash award, so it
-        # only sticks after a run (retrying discards it).
+        # only sticks after a run (a roll reset discards it).
         self.card_cash_run_gain = 0
         # Components earned THIS RUN by Parts-scorer blocks and cards. Like the
         # Cash-card money above, a trigger does not hand anything over: every
         # Parts trigger banks one component (a card banks its own magnitude in
         # components), and the bank is granted only once the player CONTINUES
-        # the run (see _continue_run), so a run that is retried or restarted
+        # the run (see _continue_run), so a run that is replayed
         # hands over nothing at all.
         self.parts_run_gain = 0
         # The current run's trial (a run plays at most one; the difficulty
@@ -751,17 +767,17 @@ class CoreMixin:
         self.trial_gravity_dir = None
         # This run's rolled trial choices (see _roll_trial_decision): every
         # random pick a trial makes is decided ONCE and replayed from here, so
-        # restarting (R) or retrying a run can never reroll it. None until the
+        # resetting the roll (R) can never reroll it. None until the
         # trial is first applied to a run; a new trial or a new run clears it.
         self.trial_decision = None
         # The seed this run's own random choices derive from, and the RNG the
         # run's in-play dice roll on (the 8 ball's retrigger chance, a Random
-        # condition's own measure). A run can be replayed at will — R restarts
-        # it and a finished run can be retried — so its dice must be a function
+        # condition's own measure). A roll can be replayed at will (R), so its
+        # dice must be a function
         # of the run, not of how many times the player has rolled it. The seed
         # is drawn once per run (see _choose_trial, called just above) and
         # run_rng is re-seeded from it every time the run (re)starts (see
-        # reset_run), which makes a retry replay the same run instead of
+        # reset_run), which makes a replay play the same run instead of
         # rerolling its luck.
         self.run_rng = random.Random(self.run_seed)
         # The repeats-only trial counts distinct fresh touches per block type
@@ -852,7 +868,7 @@ class CoreMixin:
         # Seconds of play since the last autosave (see _tick_autosave). Reset
         # with every game, and only ever counted while the game is being
         # played — a save needs a slot, and the autosave skips the states it
-        # would have to roll back (a run in flight, a run awaiting RETRY).
+        # would have to roll back (a run in flight, a run awaiting CONTINUE).
         self.autosave_timer = 0.0
         # Floating score popups spawned by scoring blocks/cards (see
         # ScoreParticle). They are purely cosmetic and clear on a new game.
@@ -875,20 +891,38 @@ class CoreMixin:
         Called when a brand-new game begins (see
         save_system.start_new_game_in_slot), so every new game starts with the
         same centered region unlocked (BOARD_START_WIDTH x BOARD_START_HEIGHT
-        squares), with a locked ring around it. The region is roomy on purpose:
-        the player's items ALL lie on the board now, so it has to hold them — an
+        squares — a 4x4 patch, user request: "make the size of the starting
+        unlocked board squares just 4x4 units"), with a locked ring around it.
+        An ENDLESS save starts on a 5x5 patch instead (user request: "In endless
+        mode, make the board start with a 5x5 grid of unlocked board units, and
+        make the start block start in the center of this square"): its board is
+        conserved across runs, so this patch is the board it plays on.
+        The patch is deliberately small: the level the run plays opens its own
+        SHAPE of squares right after this (see _begin_level /
+        _open_level_region), so the board the player builds against is the
+        level's, and the patch only guarantees a floor under it. Everything the
+        player owns is laid out inside the squares that end up unlocked — an
         item is never left on a locked square. The ring is what Board Units open
         up (see _unlock_cell).
 
         Items that were standing on a square the region does not cover are laid
         out again inside it (see ensure_board_cells).
         """
-        x0 = (GRID_WIDTH - BOARD_START_WIDTH) // 2
-        y0 = (GRID_HEIGHT - BOARD_START_HEIGHT) // 2
+        if self.is_endless():
+            width = height = ENDLESS_BOARD_START
+        else:
+            width, height = BOARD_START_WIDTH, BOARD_START_HEIGHT
+        # The patch is centred on the board's CENTRE square, which is what lets
+        # an endless save stand its Start block in the middle of it (user
+        # request: "make the start block start in the center of this square"): a
+        # 5x5 patch then runs 2 squares either side of the centre square rather
+        # than sitting one square off it.
+        x0 = GRID_WIDTH // 2 - width // 2
+        y0 = GRID_HEIGHT // 2 - height // 2
         self.unlocked_cells = {
             (x0 + dx, y0 + dy)
-            for dx in range(BOARD_START_WIDTH)
-            for dy in range(BOARD_START_HEIGHT)}
+            for dx in range(width)
+            for dy in range(height)}
         self.board_units = 0
         # The level the first run plays is laid out NOW, before the first frame
         # and long before the player presses T (user request: "load the level
@@ -896,18 +930,33 @@ class CoreMixin:
         # its own squares are opened, its props, structures and enemies stand on
         # their squares, and the items below are laid out around them. A
         # brand-new game therefore opens on the level it is about to play, not on
-        # a bare start region that turns into a level when the run begins.
-        self._begin_level()
+        # a bare start region that turns into a level when the run begins. The
+        # run's SUPPLY is not dealt here (deal_pack=False): it is handed over
+        # after the opening draw below, exactly as every later run is given it.
+        self._begin_level(deal_pack=False)
         # A square that is locked again cannot hold an item, so the layout is
-        # re-made: anything the new region does not cover moves inside it.
+        # re-made: anything the new region does not cover moves inside it. The
+        # items that never leave the board (the role blocks, the marble packs and
+        # the level's structures — see _stays_out_of_the_deck) are not the hand
+        # and keep the squares the level gave them. The BALL pack is not one of
+        # them: it is dealt onto the board by the layout above and then discarded
+        # into the opening draw like any other item, so the pack a run is dealt
+        # is no different from the one a later level deals.
         for item in self.owned_items():
-            if getattr(item, "placed_cell", None) is None:
-                self.set_item_cell(item, None)
+            if getattr(item, "placed_cell", None) is not None:
+                continue
+            if self._stays_out_of_the_deck(item):
+                continue
+            self.set_item_cell(item, None)
         # Everything but the role blocks goes into the deck FIRST, so the opening
         # hand is a real draw: a brand-new game used to keep the four tools on the
         # squares they were built on, which left the deck empty and dealt a hand
         # of nothing (see _return_hand_to_deck).
         self._return_hand_to_deck()
+        # The two ENDS of the opening board are seated before anything else: a run
+        # releases its marble from the Start block and ends at the Finish, so a
+        # new save must open with them standing (see _stand_role_blocks).
+        self._stand_role_blocks()
         self.ensure_board_cells()
         # A brand-new game deals its opening hand through the same draw a run
         # does: every item the player starts with (the four TOOLS) is in the deck
@@ -918,9 +967,271 @@ class CoreMixin:
         # frame.
         self.deck_drawn = []
         self.draw_deck_hand()
+        # The run's SUPPLY is handed over AFTER the draw, not dealt by it: the
+        # ball pack (see _place_ball_pack) and the marbles the Marble Bag wins
+        # are things a run is GIVEN, which is how every later run is given them
+        # (see _begin_level, which deals them once its level is laid out), so a
+        # brand-new save opens on the same board a continued one does. The ball
+        # pack is an ordinary item from there on — leaving a roll or a level with
+        # it unopened discards it into the deck (see _stays_out_of_the_deck; user
+        # request: "Currently, ball packs are never discarded. remove this
+        # mechanic.").
+        self._place_ball_pack()
+        self._deal_marble_bag()
         self._board_walls = []
         self._board_walls_dirty = True
         self.reset_camera()
+
+    def _role_block_item(self, scorer):
+        """The player's own START or FINISH block item, or None."""
+        for item in self.toolbox.every_item():
+            if (getattr(item, "kind", None) == "block"
+                    and getattr(item, "scorer", None) == scorer):
+                return item
+        return None
+
+    def _role_block_cells(self):
+        """The two squares a brand-new game stands its role blocks on.
+
+        The START square is the LEVEL's, not the layout's: an endless save opens
+        its marble from the CENTRE of its 5x5 starting patch (user request: "make
+        the start block start in the center of this square") and an adventure
+        level fixes it in a part of its own map that changes from level to level
+        (user request: "In adventure, make the start block be fixed in a
+        different part of the level map for each level"; see
+        _level_start_cell). The FINISH takes the free square FARTHEST from the
+        Start, so a new save opens on a course with two ends: the level is laid
+        out before this runs (see _reset_board_to_start), so what is free is the
+        level's own region minus its props, enemies, structures and whatever else
+        already stands on it.
+
+        "Free" is the rule the layout itself uses (see _first_free_cell): no
+        block stood there and no ITEM lives there, whether the item is the
+        player's or one of the level's own structures.
+        """
+        claimed = set(self.grid)
+        for item in list(self.owned_items()) + list(getattr(self.shop, "items", ())):
+            cell = self.item_cell(item)
+            if cell is not None:
+                claimed.add(cell)
+        free = [cell for cell in self.unlocked_cells if cell not in claimed]
+        start = None
+        if self.is_endless():
+            centre = (GRID_WIDTH // 2, GRID_HEIGHT // 2)
+            if centre in self.unlocked_cells and centre not in claimed:
+                start = centre
+        else:
+            start = self._level_start_cell(self.current_level(), claimed)
+        if start is None:
+            if not free:
+                return None, None
+            start = min(free, key=lambda cell: (cell[1], cell[0]))
+        rest = [cell for cell in free if cell != start]
+        # The FINISH takes the free square FARTHEST from the Start, so the run is
+        # a course between two ends wherever the level fixed the Start (a Start
+        # in a corner would otherwise put the Finish right beside it).
+        finish = (max(rest, key=lambda cell: (abs(cell[0] - start[0])
+                                              + abs(cell[1] - start[1]),
+                                              cell[1], cell[0]))
+                  if rest else None)
+        return start, finish
+
+    def _level_start_cell(self, level, claimed=None):
+        """Where a level fixes its START block: its own part of the map.
+
+        User request: "In adventure, make the start block be fixed in a
+        different part of the level map for each level." The level names an
+        ANCHOR (see components.Level.start_offset) — a corner, an edge or the
+        middle of its own footprint — and the block stands on the nearest square
+        of the level's own map to it that nothing else claims, so a save reopens
+        a level with its Start exactly where the level puts it and level N+1
+        begins somewhere else in its map.
+
+        ``claimed`` is the squares something already stands on (see
+        _role_block_cells); a square the level uses for its props, its cast or
+        its structures is never good enough for the Start, and neither is a
+        locked one.
+        """
+        cells = sorted(getattr(level, "cells", ()), key=lambda c: (c[1], c[0]))
+        if not cells:
+            return None
+        claimed = set(claimed or ())
+        for block in self.board_blocks():
+            if (getattr(block, "is_level_prop", False)
+                    or self.is_level_enemy(block)):
+                claimed.add((block.x, block.y))
+        for item in getattr(self.shop, "items", ()):
+            if getattr(item, "is_level_structure", False):
+                cell = self.item_cell(item)
+                if cell is not None:
+                    claimed.add(cell)
+        ux, uy = level.start_offset
+        xs = [x for x, _ in cells]
+        ys = [y for _, y in cells]
+        target = (min(xs) + (max(xs) - min(xs)) * (ux + 1) / 2,
+                  min(ys) + (max(ys) - min(ys)) * (uy + 1) / 2)
+        nearest = sorted(
+            cells,
+            key=lambda c: (abs(c[0] - target[0]) + abs(c[1] - target[1]),
+                           c[1], c[0]))
+        for dx, dy in nearest:
+            cell = self._level_cell(dx, dy)
+            if cell in self.unlocked_cells and cell not in claimed:
+                return cell
+        return None
+
+    def _fix_start_block(self, level):
+        """Move the START block to the part of the map this level fixes it in.
+
+        User request: "In adventure, make the start block be fixed in a
+        different part of the level map for each level." Called as a NEW level is
+        laid out (see _begin_level), so advancing to the next level begins the
+        run somewhere else: the block is taken up off its old square and put down
+        on the level's own anchor square (see _level_start_cell). A level that is
+        only being re-laid (a load, an R) keeps the square it is on, and
+        endless never moves it — its board is conserved.
+
+        Returns True when the block really moved.
+        """
+        item = self._role_block_item(Scorer.START)
+        if item is None:
+            return False
+        if getattr(item, "placed_cell", None) is None:
+            # A Start block the player has NOT stood (a bare test game, or one
+            # they took up) is the player's to place: the level only decides
+            # where a STANDING one is fixed, never that one must stand.
+            return False
+        cell = self._level_start_cell(level)
+        if cell is None:
+            return False
+        if getattr(item, "placed_cell", None) == cell:
+            return False
+        # Laying a level out is not news the player asked for, and the build
+        # door below announces itself ("Selected ..."): the message the game was
+        # showing is put back when the block has moved.
+        message = self.shop_message
+        old_cell = getattr(item, "placed_cell", None)
+        if old_cell is not None and isinstance(self.grid.get(old_cell), Block):
+            self._unplace_block(self.grid[old_cell])
+            self.grid.pop(old_cell, None)
+        self.set_item_cell(item, cell)
+        self._equip_block(item)
+        self._place_block_at(*cell)
+        self._clear_toolbox_selection()
+        self.shop_message = message
+        return True
+
+    def height_reference_row(self):
+        """The row a block's HEIGHT is measured FROM: the lowest START block.
+
+        User request: "If a block is located 'n' units above the start block,
+        where n can be negative, multiply all of its magnitudes ... by (1 + n/
+        HEIGHT_MAGNITUDE_MULTIPLIER)". The START block is the run's opening
+        point, and it is IMMOBILE, so its row is a fixed yardstick for the board
+        (a spare Start block is measured the same way — the LOWEST one, the row a
+        run is actually released from, matching Game._summit_reference_row).
+
+        None when the board holds no START block at all: with nothing to measure
+        from there is no height rule, and every block pays exactly what its parts
+        say (a board the player has taken the Start off is being rebuilt, not
+        measured).
+        """
+        rows = [block.y for block in self.board_blocks()
+                if getattr(block, "scorer", None) == Scorer.START]
+        return max(rows) if rows else None
+
+    def height_factor(self, block):
+        """The multiplier a block's magnitudes take from its HEIGHT.
+
+        User request: "If a block is located 'n' units above the start block,
+        where n can be negative, multiply all of its magnitudes ... by (1 + n/
+        HEIGHT_MAGNITUDE_MULTIPLIER), where HEIGHT_MAGNITUDE_MULTIPLIER starts at
+        0.04 at the beginning of the game" — read as a per-row RATE (0.04 is 4%
+        a row), which is what the constant's name says it is. Rows grow
+        DOWNWARD on screen, so "above" is a smaller y: ``n`` is the reference row
+        minus the block's own, positive above the Start and negative below. The
+        factor is floored at MIN_HEIGHT_FACTOR, so a block far below the Start is
+        weak rather than negative.
+        """
+        reference = self.height_reference_row()
+        if reference is None:
+            return 1.0
+        rate = float(getattr(self, "height_magnitude_multiplier",
+                             HEIGHT_MAGNITUDE_MULTIPLIER) or 0.0)
+        n = reference - int(getattr(block, "y", 0))
+        return max(MIN_HEIGHT_FACTOR, 1.0 + n * rate)
+
+    def height_factor_for(self, item):
+        """The height factor of the block an ITEM's magnitudes are paid at.
+
+        A modifier's magnitude rides on the ITEM the player owns (see Modifier),
+        and an item built into a block remembers the square its block stands on
+        (BlockItem.placed_cell): a graft on a block high on the board is worth
+        more like everything else that block has. An item standing for no BLOCK —
+        a card, a tool, a block still waiting in the deck — pays at 1.0, even
+        though the item itself lies on a board square of its own.
+        """
+        if isinstance(item, Block):
+            return self.height_factor(item)
+        cell = getattr(item, "placed_cell", None)
+        block = self.grid.get(cell) if cell is not None else None
+        if isinstance(block, Block):
+            return self.height_factor(block)
+        return 1.0
+
+    def _refresh_height_factors(self):
+        """Re-derive every block's height factor (see height_factor).
+
+        Called wherever the START block's row can change or a block arrives on a
+        new square: a new level (its Start moves), a run start (the layout is
+        settled), a placement, and a load. The factor is derived, never saved —
+        it is a reading of the board, and a save that carried it could disagree
+        with the board it is loaded onto.
+        """
+        for block in self.board_blocks():
+            block.height_factor = self.height_factor(block)
+
+    def _stand_role_blocks(self):
+        """Stand the START and FINISH blocks on a brand-new game's board.
+
+        User report: "when I first create a new save and try to press t to start
+        a roll, nothing happens." A run releases its marble from a START block
+        and ends at a FINISH one (see reset_run / _handle_block_contacts), and
+        the role blocks are never DRAWN — the hand is min(hand_size, deck) items
+        "beside them" (see draw_deck_hand) — so they belong on the board from the
+        first frame. They used to arrive as two BlockItems lying on adjacent
+        squares, waiting to be built: until the player worked out that a marble
+        needs a Start block, T did nothing at all, and reset_run's refusal said
+        nothing either.
+
+        A brand-new game only. A LOAD restores the board the save holds (see
+        _load_save_data), so a player who took a Start block up on purpose does
+        not find one standing there again — and the two ends are seated at
+        opposite corners of the level rather than side by side, so the opening
+        run is a course rather than a step.
+        """
+        start_cell, finish_cell = self._role_block_cells()
+        for scorer, cell in ((Scorer.START, start_cell),
+                             (Scorer.FINISH, finish_cell)):
+            item = self._role_block_item(scorer)
+            if item is None or cell is None:
+                continue
+            self.set_item_cell(item, cell)
+        self.ensure_board_cells()
+        for scorer in (Scorer.START, Scorer.FINISH):
+            item = self._role_block_item(scorer)
+            if item is None:
+                continue
+            cell = self.item_cell(item)
+            if cell is None or cell in self.grid or self.is_cell_locked(*cell):
+                continue
+            self._equip_block(item)
+            self._place_block_at(*cell)
+        self._clear_toolbox_selection()
+        # A brand-new game says nothing: the "Selected Start Block" line the
+        # placement left behind is not news the player asked for.
+        self.shop_message = ""
+
 
     def board_locked(self):
         """True while any board square is still locked (not yet unlocked).
@@ -1078,8 +1389,8 @@ class CoreMixin:
         """Detonate Bomb blocks primed this run (called after a run).
 
         Each bomb unlocks every board unit within 1 cell of it (Chebyshev
-        distance, so diagonals count), then destroys itself. Retrying a run
-        never detonates a bomb — it only goes off after a run.
+        distance, so diagonals count), then destroys itself. It is only ever
+        detonated after a run, never mid-roll.
         Returns how many board units were newly unlocked.
 
         ``announce`` is cleared by _continue_run, which reports the finished
@@ -1240,14 +1551,51 @@ class CoreMixin:
         """Every item the player owns OUTSIDE the board's blocks.
 
         The portable items (blocks waiting to be built, component pieces), the
-        cards, the actions and the Spirit tokens: everything that used to live in
-        the inventory panel, the card area and the action row. They all stand on
-        board squares now, but ownership is still theirs to hold — a card's
-        effect, a component's assembly and an action's target all read these
-        lists.
+        cards, the actions, the Spirit tokens — and the STRUCTURES, which the
+        level lays out for the player and which are the player's own deck items
+        while it lasts (see owned_structures). They all stand on board squares
+        now, but ownership is still theirs to hold — a card's effect, a
+        component's assembly and an action's target all read these lists.
+
+        One item is listed ONCE, however many lists it is in: a structure lives
+        in the level's cast (`shop.items`) and a test or a purchase may have put
+        the very same object in the toolbox too, and a second reference would
+        give it two board squares (see owns_item).
         """
-        return (list(self.toolbox.every_item()) + list(self.cards)
-                + list(self.actions) + list(self.tokens))
+        listed = (list(self.toolbox.every_item()) + list(self.cards)
+                  + list(self.actions) + list(self.tokens)
+                  + self.owned_structures())
+        seen = set()
+        unique = []
+        for item in listed:
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            unique.append(item)
+        return unique
+
+    def owned_structures(self):
+        """The player's STRUCTURES: the level's cast, owned as deck items.
+
+        User request: "make structures also a kind of item that the player owns
+        as part of their deck, but with the keywords 'persistent', and
+        'temporary': destroyed after moving on to the next level." They stand
+        where the level's cast always has (`shop.items`, so the layout, the
+        reroll and the save keep dealing them exactly as before) but they count
+        as the player's own: they show in the deck overlay, the layout keeps
+        their squares, and a tool opens them (see Game._apply_tool).
+
+        Both words on their tile are true of them: PERSISTENT keeps them where
+        they stand while a roll re-deals the hand (see
+        Game._return_hand_cards_to_deck), and TEMPORARY is what the level
+        boundary does to them — they are destroyed when the player moves on, and
+        the next level lays out its own cast (see Game._cycle_deck).
+        """
+        shop = getattr(self, "shop", None)
+        if shop is None:
+            return []
+        return [item for item in shop.items
+                if getattr(item, "is_level_structure", False)]
 
     def _adopt_card(self, item):
         """Take ownership of a card and deal it a square at once.
@@ -1394,9 +1742,12 @@ class CoreMixin:
 
         The square a PLACED block's item came from is a claim as well: the layout
         pass keeps it for that item, so an item seated on it would be moved off
-        again at once (see ensure_board_cells). The rule that an item is never
-        placed where another item lives is the same one, whether that other item
-        is standing there or is only remembered by the inventory.
+        again at once (see ensure_board_cells). It is the LAST claim to be honoured
+        rather than an absolute one, though: a kept spot is not drawn on, so when
+        it is the only square left the seat is taken and the spot given up (see
+        _free_seat). The rule that an item is never placed where another item
+        LIVES is the absolute one, whether that other item is standing there or
+        its block is.
         """
         claimed = set(self.grid) | set(blocked)
         for item in self.owned_items():
@@ -1410,7 +1761,7 @@ class CoreMixin:
             cell = self.item_cell(offer)
             if cell is not None:
                 claimed.add(cell)
-        return self._free_board_cell(claimed)
+        return self._free_seat(claimed)
 
     def _item_home(self, item):
         """The square a PLACED block's item will come back to, or None.
@@ -1467,6 +1818,86 @@ class CoreMixin:
             return (x, y)
         return None
 
+    def _home_owner(self, cell, exclude=None):
+        """The item whose kept spot is ``cell`` (see _item_home), or None.
+
+        A kept spot is an item's own board square while its BLOCK stands
+        somewhere else. Nothing is drawn there — the item is standing as its
+        block, so the square looks empty — which is what makes it worth naming:
+        see _free_seat, _release_home and _take_home.
+        """
+        for item in self.owned_items():
+            if item is exclude:
+                continue
+            home = self._item_home(item)
+            if home is not None and tuple(home) == tuple(cell):
+                return item
+        return None
+
+    def _release_home(self, cell, exclude=None):
+        """Give up the kept spot on ``cell``; True when one was given up.
+
+        A kept spot is only ever kept from AUTOMATIC seating (see _free_seat).
+        The player comes first: a block built on the square, or an item moved
+        onto it, takes it — the item whose spot it was keeps its block and gets a
+        square dealt afresh when that block is taken up (see
+        _restore_item_from_block), so nothing is lost by giving the spot up.
+        ``exclude`` is the item taking the square, whose own spot is never its
+        own to give up.
+        """
+        owner = self._home_owner(cell, exclude=exclude)
+        if owner is None:
+            return False
+        self.set_item_cell(owner, None)
+        return True
+
+    def _take_home(self, cell, taker):
+        """Hand the kept spot on ``cell`` to ``taker``, which is moving there.
+
+        The mover's own square, when it has one, becomes the spot the placed
+        block's item comes back to — a swap, exactly like two items trading
+        squares (see _move_item_to) — so the trade costs the block's item nothing.
+        A mover with no square of its own (one dealt out of the deck) has none to
+        give, so the spot is simply given up there.
+        """
+        owner = self._home_owner(cell, exclude=taker)
+        if owner is None:
+            return False
+        given = self.item_cell(taker) if taker is not None else None
+        if given is not None and tuple(given) != tuple(cell):
+            self.set_item_cell(owner, given)
+        else:
+            self.set_item_cell(owner, None)
+        return True
+
+    def _free_seat(self, claimed):
+        """The square to seat a waiting item on, or None when the board is full.
+
+        A square nothing claims is preferred. When every square is claimed, a
+        KEPT spot (see _item_home) is used instead: it is a square of the board
+        the player can see — nothing is drawn on it, because the item that keeps
+        it is standing as a block elsewhere — so leaving the waiting item in the
+        stash would be the board refusing a square it visibly has (user report:
+        "when only one board unit is empty, I can't place items there, but I can
+        place blocks there" — a kept spot was that one empty square, and a block
+        could be built on it while nothing else could). Taking the spot RELEASES
+        it (see _release_home), which is what makes the seat honest: two things
+        never end up keeping one square.
+
+        A square a BLOCK stands on is claimed whatever the caller passes: a seat
+        is only ever handed out for an empty square, kept or not.
+        """
+        claimed = set(claimed) | set(self.grid)
+        cell = self._free_board_cell(claimed)
+        if cell is not None:
+            return cell
+        without_homes = {square for square in claimed
+                         if self._home_owner(square) is None}
+        cell = self._free_board_cell(without_homes)
+        if cell is not None:
+            self._release_home(cell)
+        return cell
+
     def ensure_board_cells(self):
         """Keep every item that is ON the board on a valid square; say which are taken.
 
@@ -1495,6 +1926,14 @@ class CoreMixin:
         into the deck: a spot nothing is drawn on must never make an item
         disappear off the board (user report: a screwdriver standing where a
         start block had come from was deleted when that block was moved).
+
+        A reserved spot is the LAST claim to be honoured, not an absolute one: it
+        is not drawn on, so it looks like an empty square, and the board must
+        never refuse the player a square it visibly has. When such a spot is all
+        that is left, an item is seated ON it and the spot is given up (see
+        _free_seat), which is also what a block built there, or an item moved
+        onto it, does (user report: "when only one board unit is empty, I can't
+        place items there, but I can place blocks there").
         """
         items = []
         claimed = set(self.grid)
@@ -1517,8 +1956,10 @@ class CoreMixin:
                 # Only another ITEM's spot is in the way. That square is empty to
                 # look at — it is either another item's square or a placed
                 # block's home — so this item is moved to a free square and stays
-                # on the board instead of dropping into the deck.
-                free = self._free_board_cell(claimed)
+                # on the board instead of dropping into the deck. When no truly
+                # free square is left, the seat is a kept spot, taken over (see
+                # _free_seat).
+                free = self._free_seat(claimed)
                 if free is None:
                     self.set_item_cell(item, None)
                     continue
@@ -1528,20 +1969,30 @@ class CoreMixin:
             claimed.add(cell)
         # A role block is never in the deck: the START and FINISH blocks stay on
         # the board so the player can always build a run (see _cycle_deck), and a
-        # BALL or MARBLE pack is dealt onto the board rather than drawn (user
-        # request: "each run, a 'ball pack' appears on the board"). The TOOLS are
+        # MARBLE pack is the pick a ball pack was opened for, so it stands where
+        # it was kept until the player opens it. The BALL pack is an ordinary
+        # item now (user request: "Currently, ball packs are never discarded.
+        # remove this mechanic."): one that has lost its square (a roll or a
+        # level discarded it — see _return_hand_cards_to_deck) waits in the deck
+        # for a draw rather than being handed a square back. The TOOLS are
         # dealt with the rest of the deck now (user request: "shovel, flashlight,
         # screwdriver, hammer all count as items"), so an item with no square is
         # in the deck, tools included.
         for item in items:
             if self.item_cell(item) is not None:
                 continue
+            # A STRUCTURE is never given a square of its own choosing: its square
+            # is the LEVEL's (see _place_level_structures), so one whose square a
+            # block has taken waits off the board until the level lays its cast
+            # out again rather than being dropped somewhere else.
+            if getattr(item, "is_level_structure", False):
+                continue
             keeps_its_place = (self._stays_out_of_the_deck(item)
                                or getattr(item, "scorer", None) in (
                                    Scorer.START, Scorer.FINISH))
             if not keeps_its_place:
                 continue
-            cell = self._free_board_cell(claimed)
+            cell = self._free_seat(claimed)
             if cell is None:
                 continue
             self.set_item_cell(item, cell)
@@ -1569,7 +2020,7 @@ class CoreMixin:
                 claimed.add(cell)
         for offer in offers:
             if self.item_cell(offer) is None:
-                cell = self._free_board_cell(claimed)
+                cell = self._free_seat(claimed)
                 if cell is None:
                     continue
                 self.set_item_cell(offer, cell)
@@ -1589,7 +2040,7 @@ class CoreMixin:
             claimed = set(self.grid)
         for item in list(self.toolbox.stash):
             if self.item_cell(item) is None:
-                cell = self._free_board_cell(claimed)
+                cell = self._free_seat(claimed)
                 if cell is not None:
                     self.set_item_cell(item, cell)
                     claimed.add(cell)

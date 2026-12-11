@@ -67,6 +67,122 @@ class KeywordTests(GameTestCase):
         self.assertEqual(main.Keyword.text(()), "")
 
 
+class ImmobileAndUniqueTests(GameTestCase):
+    """The two words about an item's PLACE in the world.
+
+    User requests: "add a keyword, 'immobile': cannot be moved by the player.
+    add a keyword, 'unique': the player can only obtain one copy of this item.
+    Give the start block both keywords. ... give the finish block the 'unique'
+    keyword. give all props the 'immobile' keyword."
+    """
+
+    def test_the_words_are_in_the_vocabulary(self):
+        for word in (main.Keyword.IMMOBILE, main.Keyword.UNIQUE):
+            with self.subTest(word=main.Keyword.name(word)):
+                self.assertTrue(main.Keyword.name(word))
+                self.assertTrue(main.Keyword.description(word))
+                self.assertIn(word, main.Keyword.ORDER)
+        self.assertEqual(main.Keyword.name(main.Keyword.IMMOBILE), "immobile")
+        self.assertEqual(main.Keyword.name(main.Keyword.UNIQUE), "unique")
+        self.assertIn("cannot be moved",
+                      main.Keyword.description(main.Keyword.IMMOBILE).lower())
+        self.assertIn("one copy",
+                      main.Keyword.description(main.Keyword.UNIQUE).lower())
+
+    def test_the_start_block_wears_both_words(self):
+        start = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.START, 0, 10, "Start Block",
+                               effects=[])
+        self.assertTrue(main.Keyword.immobile(start))
+        self.assertTrue(main.Keyword.unique(start))
+        self.assertEqual(
+            main.Keyword.of(start),
+            (main.Keyword.PERSISTENT, main.Keyword.IMMOBILE,
+             main.Keyword.UNIQUE))
+        # ...and the block it builds says the same thing on the board.
+        block = main.Block(0, 0, scorer=main.Scorer.START)
+        self.assertEqual(main.Keyword.line(block),
+                         "persistent, immobile, unique")
+        self.assertEqual(main.Keyword.unique_key(block), main.Scorer.START)
+
+    def test_the_finish_block_is_unique_but_movable(self):
+        finish = main.Block(0, 0, scorer=main.Scorer.FINISH)
+        self.assertTrue(main.Keyword.unique(finish))
+        self.assertFalse(main.Keyword.immobile(finish))
+        self.assertEqual(main.Keyword.of(finish),
+                         (main.Keyword.PERSISTENT, main.Keyword.UNIQUE))
+
+    def test_every_prop_is_immobile(self):
+        prop = main.Block(1, 1, shape=main.Shape.RECT)
+        self.assertFalse(main.Keyword.immobile(prop))
+        prop.is_level_prop = True
+        self.assertTrue(main.Keyword.immobile(prop))
+        self.assertIn(main.Keyword.IMMOBILE, main.Keyword.of(prop))
+        self.assertFalse(main.Keyword.unique(prop))
+
+    def test_a_role_scorer_component_is_unique_too(self):
+        # The role taken apart is the same unique thing: it can be assembled
+        # into a second Start block (see Game._role_blocks_owned).
+        component = main.Component.scorer_component(main.Scorer.FINISH)
+        self.assertTrue(main.Keyword.unique(component))
+        self.assertEqual(main.Keyword.unique_key(component), main.Scorer.FINISH)
+        ordinary = main.Component.scorer_component(main.Scorer.CHIPS_ADD)
+        self.assertFalse(main.Keyword.unique(ordinary))
+
+    def test_the_start_block_cannot_be_moved(self):
+        g = self.game
+        g.unlocked_cells |= {(0, 0), (1, 1)}
+        start = main.Block(0, 0, scorer=main.Scorer.START)
+        g.grid[(0, 0)] = start
+        g._select_placed_block(start)
+
+        self.assertFalse(g._place_block_at(1, 1))
+        self.assertIn("immobile", g.shop_message)
+        self.assertIs(g.grid.get((0, 0)), start)
+
+    def test_the_start_item_cannot_be_moved(self):
+        g = self.game
+        item = next(item for item in g.toolbox.every_item()
+                    if getattr(item, "scorer", None) == main.Scorer.START)
+        cell = next(c for c in sorted(g.unlocked_cells) if g.item_at_cell(c) is None)
+        self.assertFalse(g._move_item_to(item, *cell))
+
+    def test_a_unique_role_cannot_be_bought_twice(self):
+        g = self.game
+        g.cash = 10000
+        offer = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.START, 0, 10, "Start Block",
+                               effects=[])
+        g.shop.items.append(offer)
+        g.set_item_cell(offer, g._first_free_cell())
+
+        g._buy_shop_item(offer)
+
+        self.assertIn("unique", g.shop_message)
+        self.assertFalse(g.owns_item(offer))
+        self.assertIn(offer, g.shop.items)      # the offer stays on the shelf
+
+    def test_a_unique_role_cannot_be_kept_from_a_pack(self):
+        g = self.game
+        option = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                                main.Scorer.FINISH, 0, 10, "Finish Block",
+                                effects=[])
+        taken, message = g._receive_pack_item(option)
+
+        self.assertFalse(taken)
+        self.assertIn("unique", message)
+        self.assertNotIn(option, g.toolbox.items)
+
+    def test_a_unique_role_cannot_be_recognized(self):
+        g = self.game
+        g.cash = 10000
+        start = main.Block(0, 0, scorer=main.Scorer.START)
+        action = main.ActionItem(main.Action.RECOGNITION,
+                                 main.Action.PRICES[main.Action.RECOGNITION])
+        self.assertFalse(g._action_recognition(action, start))
+        self.assertIn("unique", g.shop_message)
+
+
 class ItemKeywordTests(GameTestCase):
     """An item's keywords come from its tables, never from its text."""
 
@@ -102,20 +218,32 @@ class ItemKeywordTests(GameTestCase):
         # "it is a passive item": it has no ability at all, so S does nothing.
         self.assertIsNone(main.Ability.of(concrete))
 
-    def test_a_structure_reads_the_verbs_it_answers_to(self):
+    def test_a_structure_reads_its_verbs_and_its_fate(self):
+        # A structure is the player's item while its level lasts: the verbs that
+        # open it, then the two words that are true of it — "persistent" (a roll
+        # re-deals the hand, not the level) and "temporary" (the level boundary
+        # destroys it). User request: "make structures also a kind of item that
+        # the player owns as part of their deck, but with the keywords
+        # 'persistent', and 'temporary': destroyed after moving on to the next
+        # level."
         for structure in main.Structure.ORDER:
             with self.subTest(structure=main.Structure.name(structure)):
                 self.assertEqual(
                     main.Keyword.of(main.StructureItem(structure, 0)),
                     tuple(main.Keyword.for_verb(verb)
-                          for verb in main.Structure.verbs(structure)))
+                          for verb in main.Structure.verbs(structure))
+                    + (main.Keyword.PERSISTENT, main.Keyword.TEMPORARY))
 
-    def test_a_block_has_no_keywords_but_a_card_does(self):
-        # A block's behaviour is its own text (a shape, a scorer), so it has no
-        # words. Every CARD does have them (user request: "make all cards
-        # homogenous, and treat them the same way"): a whole card is unplayable
-        # because it pays on its own, and a free action is spent by its use.
-        self.assertEqual(main.Keyword.of(main.Block(0, 0)), ())
+    def test_a_block_is_persistent_and_a_card_is_not(self):
+        # User request: "add a keyword, 'persistent': not discarded after each
+        # roll. give all blocks this keyword, because that is how they behave."
+        # A block carries that one word whatever else it does (a buff can teach
+        # it a verb, see _action_buff), and a CARD carries its own words: a whole
+        # card is unplayable because it pays on its own, and a free action is
+        # spent by its use.
+        self.assertEqual(main.Keyword.of(main.Block(0, 0)),
+                         (main.Keyword.PERSISTENT,))
+        self.assertEqual(main.Keyword.line(main.Block(0, 0)), "persistent")
         self.assertEqual(main.Keyword.of(None), ())
         self.assertEqual(main.Keyword.of(main.CardItem(main.Card.JOKER, 24)),
                          (main.Keyword.UNPLAYABLE,))

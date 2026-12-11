@@ -56,6 +56,7 @@ from components import (
     card_description,
     card_price_for,
     card_scorer,
+    can_be_used,
     effect_component_price,
     effect_description,
     effect_magnitude_floor,
@@ -208,8 +209,13 @@ class ActionsMixin:
         _stays_out_of_the_deck), and a thing the player does not own — the level's
         own blocks, an offer still on the shelf — cannot be picked up by the
         highlight either.
+
+        A STRUCTURE is the player's item now (see Game.owned_structures) but it
+        is still not something a card is aimed at: a door is opened with a TOOL
+        (see _apply_tool), and its own verbs are the only use it has, so a buff
+        card, the Lacquer, Recycling and the rest refuse it by kind.
         """
-        if getattr(item, "kind", None) == "token":
+        if getattr(item, "kind", None) in ("token", "structure"):
             return False
         return self.owns_item(item) or isinstance(item, Block)
 
@@ -566,7 +572,7 @@ class ActionsMixin:
         upgrade halve their price), which the shelf's rework left with nothing
         to spend them on; what it hands over now is the reroll itself — the
         Reroll card (see Game._spawn_reroll_cards). The cards are BOUGHT, not
-        earned by a run, so retrying the run does not take them back.
+        earned by a run, so replaying the run does not take them back.
         """
         count = (BRAINSTORM_REROLLS_V2 if action.version >= 2
                  else BRAINSTORM_REROLLS)
@@ -598,7 +604,7 @@ class ActionsMixin:
         v1 banks xMult the way a Sharp block does, plus one whole point rather
         than a factor ("+1 xMult": a x2.0 bank becomes x3.0, not x4.0), and the
         bonus is recorded on the game so that the run it was used for keeps it
-        through a restart, a board edit or a retry — it is spent when that run
+        through a reset, a board edit or a load — it is spent when that run
         ends (see _continue_run). v2 drops the run's score target to 0, which
         the run's own completion check clears whatever it scores
         (score_total >= 0).
@@ -914,6 +920,13 @@ class ActionsMixin:
                              trigger_paid=getattr(subject, "trigger_paid", 0),
                              effects=subject.effects,
                              quality=Quality.of(subject))
+        refusal = self._unique_refusal(copy)
+        if refusal is not None:
+            # A UNIQUE block has no second copy to recognize (user request:
+            # "add a keyword, 'unique': the player can only obtain one copy of
+            # this item"), and nothing is paid for the refusal.
+            self._set_shop_message(refusal)
+            return False
         if self.cash < price:
             self._set_shop_message(f"Need ${price} to duplicate this block")
             return False
@@ -1008,11 +1021,25 @@ class ActionsMixin:
                 setattr(item, attr, getattr(item, attr) + added)
 
     def _random_new_effects(self, item, count):
-        """``count`` random real effects the block does not already have."""
+        """``count`` random real effects the block does not already have.
+
+        Drawn by RARITY, like every other pool of parts (see
+        rolling.weighted_sample_without_replacement / component_weight): an
+        effect comes up as often as its own tier says, so a Common blessing is
+        the ordinary find and a Legendary one is rare (user request: "for
+        everything that has a rarity, make things with higher rarities occur
+        less frequently", using the rarity-to-frequency rule items already
+        follow). The old flat shuffle handed a Legendary effect out exactly as
+        often as a Common one — four times its share.
+
+        The effects are picked WITHOUT replacement, so one blessing never adds
+        the same effect twice, and a Portal is never handed out (a lone portal
+        is inert).
+        """
         pool = [e for e in Effect.REAL_ORDER
                 if e != Effect.PORTAL and e not in item.effects]
-        random.shuffle(pool)
-        return pool[:count]
+        weights = [component_weight(Component.EFFECT, e) for e in pool]
+        return weighted_sample_without_replacement(pool, weights, count)
 
     def _action_anointment(self, action, subject):
         """Anointment adds random effects: 2 to one block (v1), 1 to each (v2).
@@ -1184,11 +1211,10 @@ class ActionsMixin:
         back a structure the player has already used up.
         """
         cell = self.item_cell(structure)
-        spent = getattr(self, "spent_structures", ())
         options = [value for value in Structure.ORDER
                    if value != structure.value
                    and not (cell is not None
-                            and (value, cell[0], cell[1]) in spent)]
+                            and self._structure_is_spent(value, cell))]
         if not options:
             return None
         # Drawn by rarity like every other pool: a reroll is most likely to hand
@@ -1948,6 +1974,15 @@ class ActionsMixin:
             self._set_shop_message(
                 f"{self._item_name(subject)} is already reusable — kept")
             return False
+        if not components.can_be_reusable(subject):
+            # User request: "make all current items not able to make 0-energy
+            # items reusable." A free item that was kept by every use would cost
+            # the run nothing at all, so the Lacquer refuses it and is kept (see
+            # components.can_be_reusable).
+            self._set_shop_message(
+                f"{self._item_name(subject)} costs no energy — a free item can "
+                f"never be made reusable — {action.name} kept")
+            return False
         name = self._item_name(subject)
         Modifier.add(subject, Modifier.REUSABLE, 1)
         self._set_shop_message(
@@ -2130,7 +2165,8 @@ class ActionsMixin:
                                 getattr(subject, "effect_amounts", None) or {}))
         # A Random/Lucky block is sacrificed with its reward already decided,
         # and the token keeps that one outcome for every run it covers (see
-        # KEPT_ROLL_RUN), so retrying a run or loading a save cannot reroll what
+        # KEPT_ROLL_RUN), so replaying a run or loading a save cannot reroll
+        # what
         # the token pays.
         self._roll_kept_reward(token_block)
         token = ScorerToken(token_block, runs_left=runs_left)
@@ -2506,6 +2542,16 @@ class ActionsMixin:
                 f"{self._item_name(item)} works on your own items")
             return False
         if not Modifier.can_apply(modifier, subject):
+            if (modifier == Modifier.REUSABLE
+                    and not components.can_be_reusable(subject)):
+                # User request: "make all current items not able to make
+                # 0-energy items reusable" — said plainly, and the graft is kept
+                # (see components.can_be_reusable / Modifier.can_apply).
+                self._set_shop_message(
+                    f"{self._item_name(subject)} costs no energy — a free item "
+                    f"can never be made reusable — "
+                    f"{self._item_name(item).lower()} kept")
+                return False
             self._set_shop_message(
                 f"{self._item_name(item)} does not fit "
                 f"{self._item_name(subject)} — {Modifier.applies_to_text(modifier).lower()}")
@@ -2532,28 +2578,37 @@ class ActionsMixin:
         return True
 
     def _make_tool_leftovers(self, tool):
-        """Leave what a tool MAKES in the player's DECK, and say so.
+        """Leave what a tool MAKES on the player's BOARD, where it can be used now.
 
-        User request: "add a tool, 'drill': (break, fix, dig, or reveal, but add
-        'dirt' to your deck. costs 0 energy)" and "add a tool, 'pickaxe': (dig,
-        make spark)". The by-product is built through the ordinary item door and
-        put straight into the DECK (see _to_deck): it is not the opening's
-        reward, it is what the tool carries with it, and it is revealed in the
-        collection the first time one arrives.
+        User request: "when a card creates another item, that item should be on
+        the board unless stated otherwise. For example, when I use the 'pickaxe'
+        card on a structure, it should create a spark on the board that I can use
+        immediately." So the by-product is built through the ordinary item door
+        and seated the way everything the player gains is seated (Toolbox.add ->
+        _on_item_gained): a Spark is a tool the player can aim at the very next
+        door of the same build phase, which is what "strikes a Spark" promises.
+
+        The one exception is the by-product that can never be used at all: a
+        lump of Dirt takes deck space rather than a board square, and that is
+        what the Drill's own line says it does (see components.can_be_used).
         """
         made = Tool.makes(tool.value)
         if made is None:
             return ""
         (_kind, value), count = made
         names = []
+        on_board = True
         for _ in range(count):
             item = ToolItem(value)
-            self.toolbox.add(item)
-            self._to_deck(item)
+            on_board = can_be_used(item)
+            self.toolbox.add(item)  # seats it on a free square (see _on_item_gained)
+            if not on_board:
+                self._to_deck(item)
             self._discover_tool_or_passive(item)
             names.append(self._item_name(item))
+        where = "on your board" if on_board else "in your deck"
         return (f" (the {self._item_name(tool).lower()} left "
-                f"{', '.join(names)} in your deck)")
+                f"{', '.join(names)} {where})")
 
     def _use_up_tool(self, tool):
         """Discard the tool that was just used, and deal what it draws.
@@ -2620,11 +2675,19 @@ class ActionsMixin:
         with it: nothing of it may be left for the next layout pass to deal a new
         square to, and the next refresh deals new structures anyway.
 
-        The square it was spent on is REMEMBERED for the level visit (see
-        Game.spent_structures): laying the level out again — a board edit, an R, a
-        T — must not put it back (user report: "if the player unlocks a structure
-        using a tool, and then moves the tool, the structure will revert itself
-        back into a locked state").
+        What it opened on is REMEMBERED for the level visit (see
+        Game.spent_structures / _spent_structure_entry): laying the level out
+        again — a board edit, an R, a T — must not put it back (user report: "if
+        the player unlocks a structure using a tool, and then moves the tool, the
+        structure will revert itself back into a locked state"). The record names
+        the level's PLAN ENTRY as well as the square, because the player may move
+        a structure before opening it and the plan would otherwise deal it again
+        where it was authored (user report: "when I opened a chest and then began
+        a roll, the chest reappeared on the board"). The item itself is gone
+        entirely: not on the board, not in the deck, not in the player's items
+        (user request: "when any structure is unlocked, it should turn into its
+        reward (a pack, money, etc.) and should not remain in the deck or on the
+        board as a structure").
 
         ``discover`` is what opening a structure also does (see
         Game._discover_structure): a structure the player OPENED reveals its
@@ -2632,8 +2695,8 @@ class ActionsMixin:
         one down without opening it) teaches nothing, so it passes False.
         """
         cell = self.item_cell(structure)
-        if cell is not None:
-            self.spent_structures.add((structure.value, cell[0], cell[1]))
+        self.spent_structures.add(
+            self._spent_structure_entry(structure, cell))
         if getattr(structure, "is_bonus_structure", False):
             # A Picky structure is remembered by its own index as well, so the
             # layout pass that tops them up cannot deal it again this visit (see
@@ -2795,14 +2858,29 @@ class ActionsMixin:
         if kind == "cash":
             amount = random.randint(MAGNITUDES.CHEST_CASH_MIN,
                                     MAGNITUDES.CHEST_CASH_MAX)
+            # The chest's money is the PLAYER's the moment the door opens, and it
+            # is NOT the run's earnings (user report: "after I opened a chest, I
+            # gained $20. then, after moving on to a different roll, my cash reset
+            # from $80 back to $60"). run_cash_gained is the counter a run's
+            # rolled-back rolls are handed back from (see
+            # Game.reset_run), and a door opens ONCE: counting it
+            # there took money the player had already earned and could not earn
+            # again. The Survey Stone's squares next door are permanent for the
+            # same reason.
             self.cash += amount
-            self.run_cash_gained += amount
             return f"${amount}"
-        if kind == "board_units":
-            count = random.randint(MAGNITUDES.SURVEY_STONE_UNITS_MIN,
-                                   MAGNITUDES.SURVEY_STONE_UNITS_MAX)
-            self._grant_board_units(count)
-            return f"{count} Board Units"
+        if kind == "squares":
+            # The survey stone opens the board itself, on the spot (user
+            # request: "Make the 'survey stone' structure unlock random board
+            # squares off the frontier, on the spot"): random locked squares
+            # beside the region the marble can reach, unlocked here and now
+            # rather than handed over as Board Units the player would have to
+            # spend. _grant_locked_units skips the announcement — the opening's
+            # own message names what it did.
+            count = random.randint(MAGNITUDES.SURVEY_STONE_SQUARES_MIN,
+                                   MAGNITUDES.SURVEY_STONE_SQUARES_MAX)
+            granted = self._grant_locked_units(count, announce=False)
+            return f"{granted} board square{'' if granted == 1 else 's'}"
         if kind == "trade" and subject is not None:
             # The sinkhole's bargain: the item is swallowed and a pack takes its
             # place. It leaves through the ordinary discard door, so the run

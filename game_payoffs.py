@@ -166,23 +166,29 @@ class PayoffsMixin:
         """
         rerolls = 0
         for item in self._buff_carriers():
+            # A graft's magnitude rides the item, and an item that stands for a
+            # BLOCK is worth it at that block's height (user request: "multiply
+            # all of its magnitudes (this includes its effect and scorer
+            # magnitudes, along with its modifiers' magnitudes)"; see
+            # height_factor_for).
+            factor = self.height_factor_for(item)
             chips = Modifier.stacks(item, Modifier.BUFF_CHIPS)
             if chips:
-                self.score_chips += MAGNITUDES.BUFF_CHIPS * chips
+                self.score_chips += MAGNITUDES.BUFF_CHIPS * chips * factor
             mult = Modifier.stacks(item, Modifier.BUFF_MULT)
             if mult:
-                self.score_mult += MAGNITUDES.BUFF_MULT * mult
+                self.score_mult += MAGNITUDES.BUFF_MULT * mult * factor
             xmult = Modifier.stacks(item, Modifier.BUFF_XMULT)
             if xmult:
                 # One graft is ×(1 + 0.25), so two on different items compound
                 # exactly as two xMult cards do, and two stacks on one item read
                 # as one ×1.5 graft.
-                self._apply_xmult(1.0 + MAGNITUDES.BUFF_XMULT * xmult)
+                self._apply_xmult(1.0 + MAGNITUDES.BUFF_XMULT * xmult * factor)
             rerolls += int(MAGNITUDES.BUFF_REROLL
                            * Modifier.stacks(item, Modifier.BUFF_REROLL))
         if rerolls:
-            # Run-granted, like a Fresh hit's cards: a run that is retried or
-            # restarted gives them back rather than keeping them (see
+            # Run-granted, like a Fresh hit's cards: a roll reset
+            # gives them back rather than keeping them (see
             # _take_back_run_rerolls), and the next run's start deals them again.
             self._spawn_reroll_cards(rerolls, run_granted=True)
 
@@ -270,8 +276,8 @@ class PayoffsMixin:
         The result is chosen when the run is set up (see
         _roll_run_random_outputs) and kept on the item, tagged with the run it
         belongs to, so a scorer that triggers several times repeats the same
-        result and REPLAYING the run — rushing R, pressing T, or retrying a
-        finished run — replays it exactly instead of rerolling it. An item that
+        result and REPLAYING the run — rushing R or pressing T — replays it
+        exactly instead of rerolling it. An item that
         entered play after the opening roll (a block placed or a card bought
         mid-run) rolls on its first trigger instead. The roll travels with the
         block the player BUILT (see _place_block_at / _refund_block), so moving
@@ -289,7 +295,7 @@ class PayoffsMixin:
 
         A Spirit token keeps a whole block, and a Random/Lucky block's reward is
         part of what the player built: the token pays the SAME outcome for every
-        run it covers, so retrying the run it was won in — or loading a save —
+        run it covers, so replaying the run it was won in — or loading a save —
         can never reroll what the token gives. The roll is tagged KEPT_ROLL_RUN
         rather than a run number, which is what makes it never stale (see
         _run_random_result).
@@ -322,8 +328,8 @@ class PayoffsMixin:
         area, all get their result for the coming run up front, so nothing about
         their outcome depends on when they happen to trigger. An item that
         ALREADY carries this run's result keeps it: these rolls are decided once
-        per run (run_seed / _run_random_result), and replaying the run — R, T,
-        or the retry after a finished run — is not a chance to roll them again.
+        per run (run_seed / _run_random_result), and replaying the run — R or T
+        — is not a chance to roll them again.
         """
         for block in self.board_blocks():
             if (block.scorer in (Scorer.LUCKY, Scorer.RANDOM)
@@ -444,9 +450,46 @@ class PayoffsMixin:
         """The Seed blocks on the board a Seed trigger pays for (itself too)."""
         return sum(1 for b in self.board_blocks() if b.scorer == Scorer.SEED)
 
+    def _summit_reference_row(self):
+        """The row a Summit measures UP from: the bottommost START block's.
+
+        User request: "Make the 'summit' scorer give some amount of mult
+        proportional to how many rows higher that it is located than the
+        bottommost start block, not the 'bottom row'." A run begins at the
+        player's Start block (see Scorer.START), so THAT is the floor a mountain
+        is measured from — put the Start high on the board and a Summit has to
+        stand higher still before it pays anything.
+
+        The LOWEST Start block wins when the board holds more than one (nothing
+        stops a player building a second), so the reference is always the lowest
+        floor the run could start from. A board with no Start block at all — the
+        build phase of a first run, a bare test board — has nothing to measure
+        from yet, and the board's bottom row is what this scorer meant before the
+        rule changed: it is the one row every board has.
+        """
+        rows = [block.y for block in self.board_blocks()
+                if block.scorer == Scorer.START]
+        return max(rows) if rows else GRID_HEIGHT - 1
+
     def _summit_units(self, block):
-        """The rows above the bottom row a Summit block pays for."""
-        return max(0, (GRID_HEIGHT - 1) - block.y)
+        """The rows above the bottommost START block a Summit block pays for.
+
+        The one measure behind both halves of the scorer: a Summit BLOCK pays it
+        for its own square (see _apply_block_score_effect) and a Summit CARD
+        pays it for the block its trigger handed it (see cards._fire_summit).
+        """
+        return max(0, self._summit_reference_row() - block.y)
+
+    def _effective_units(self, block):
+        """The (real) effects an Effective trigger pays for — one per effect.
+
+        A block carries Effect.NONE when it has no effect at all (see Block), so
+        a plain wall measures 0 and pays nothing. The count is read HERE so the
+        payoff, the info box's live row and an Effective CARD all pay for the
+        same number of effects (user request: "make the 'effective' scorer give
+        +0.4 xmult for each effect its block has").
+        """
+        return sum(1 for effect in block.effects if effect != Effect.NONE)
 
     def _powerline_units(self, block):
         """The blocks in its row (itself included) a Powerline trigger pays for."""
@@ -518,10 +561,16 @@ class PayoffsMixin:
         one Reroll card, one component, a board unit, a permanent slot — keep
         reading the raw amount: a count is not a magnitude and cannot be scaled
         without rounding it into a lie.
-        """
-        return block.scorer_amount * self._effect_resonance(block)
 
-    def _apply_block_score_effect(self, marble, block):
+        The block's HEIGHT bonus multiplies the magnitude too (user request: "If
+        a block is located 'n' units above the start block ... multiply all of
+        its magnitudes (this includes its effect and scorer magnitudes ...)"; see
+        Game.height_factor).
+        """
+        return (block.scorer_amount * self._effect_resonance(block)
+                * getattr(block, "height_factor", 1.0))
+
+    def _apply_block_score_effect(self, marble, block, magnitude=1.0):
         """Apply a block's scoring effect once; returns True if it scored.
 
         A no-scoring block still counts as "scored" (so it shows its used red
@@ -529,6 +578,13 @@ class PayoffsMixin:
         behavior. The 8 ball calls this a second time to retrigger a block's
         scoring effect on collision. A MIME block is the one block that pays
         without a scorer, so it is not short-circuited here (see the draw below).
+
+        ``magnitude`` scales the block's MAGNITUDE for this one application, and
+        is how an ECHO pays the block before it at the echo's own factor (see the
+        Echo branch): a +4 mult block echoed at x1.5 pays 6. It scales the
+        MAGNITUDES only — a branch that pays a COUNT (one component, one Reroll
+        card, a board unit, a slot) keeps reading the block's raw amount, because
+        a count is not a magnitude.
         """
         if (block.scorer == Scorer.NONE and not block.has_effect(Effect.PORTAL)
                 and not block.has_effect(Effect.MIME)):
@@ -568,8 +624,9 @@ class PayoffsMixin:
         # RULE 1: the block's own effects decide how much its scorer pays (see
         # _effect_resonance). Read ONCE per trigger, so every branch below pays
         # the same resonant magnitude -- and a retrigger (the 8 ball, an Echo)
-        # reads it again for the block that is actually paying.
-        amount = self._resonant_amount(block)
+        # reads it again for the block that is actually paying. ``magnitude`` is
+        # what an ECHO passes down: the factor its magnitude puts on the copy.
+        amount = self._resonant_amount(block) * magnitude
         if block.scorer == Scorer.CHIPS_ADD:
             self.score_chips += amount
             self._spawn_block_particle(
@@ -581,9 +638,9 @@ class PayoffsMixin:
                 block, self._particle_amount_text(amount), BLUE)
             return True
         if block.scorer == Scorer.SUMMIT:
-            # Summit adds +0.75 mult for each unit (row) the block is above the
-            # bottom row: a bottom-row block (y = GRID_HEIGHT - 1) adds 0, a
-            # top-row block adds 0.5 * (GRID_HEIGHT - 1).
+            # Summit adds +0.75 mult for each unit (row) the block stands above
+            # the bottommost START block (see _summit_reference_row): a block on
+            # the Start's own row adds 0, and every row further up adds 0.75.
             rows_above = self._summit_units(block)
             gained = amount * rows_above
             if gained > 0:
@@ -662,8 +719,8 @@ class PayoffsMixin:
         if block.scorer == Scorer.PARTS:
             # Parts banks one component per trigger. The component itself is
             # NOT handed over now: the run's bank is granted only when the
-            # player continues the run (see _continue_run), so a retried or
-            # restarted run cannot walk off with free parts.
+            # player continues the run (see _continue_run), so a replayed
+            # run cannot walk off with free parts.
             self.parts_run_gain += 1
             self._spawn_block_particle(block, "Component", ORANGE)
             return True
@@ -671,8 +728,8 @@ class PayoffsMixin:
             # Fresh deals Reroll cards onto the board (user request: "make all
             # reroll mechanics spawn this card on the board when triggered")
             # instead of banking a free shop reroll, which nothing spends any
-            # more. What it dealt is remembered, so a retry deals it back with
-            # the run (see Game._take_back_run_rerolls).
+            # more. What it dealt is remembered, so a roll reset deals it back
+            # with the run (see Game._take_back_run_rerolls).
             self._spawn_reroll_cards(block.scorer_amount, run_granted=True)
             self._spawn_block_particle(block, "Reroll", ORANGE)
             return True
@@ -691,7 +748,7 @@ class PayoffsMixin:
             # Random blocks grant one of three fixed rewards (their magnitudes
             # are in components.MAGNITUDES). The reward is chosen BEFORE the run
             # (see _roll_run_random_outputs), so every trigger of this block
-            # gives the same one and retrying the run replays it. The Rigged
+            # gives the same one and a replay plays it again. The Rigged
             # Casino card rigs the odds of that pre-roll (chips:mult:xMult =
             # 1:3:9, instead of the even thirds).
             reward = self._run_random_result(block, Scorer.RANDOM)["reward"]
@@ -724,7 +781,7 @@ class PayoffsMixin:
             return True
         if block.scorer == Scorer.DRILL:
             # Drill: marks locked board squares to unlock after the run. They
-            # are granted after a run only (retrying discards them), matching
+            # are granted after a run only, matching
             # the cash/resource reward rule. The magnitude rolls in tenths, so
             # the SQUARE COUNT is rounded to a whole square — never 0 — because
             # the run-end grant slices along a list of candidates.
@@ -734,20 +791,24 @@ class PayoffsMixin:
                 block, self._particle_amount_text(units), ORANGE)
             return True
         if block.scorer == Scorer.PACKED:
-            # Packed: the inventory gains slots for good, so more items fit (the
-            # magnitude rolls in tenths, so the slot count is rounded, never 0).
-            # The slots land at once — this is a build-time gain, not a score —
-            # and the count granted by THIS run is remembered so a retry can
-            # take back what the discarded run won (see inventory_slots_run_gain).
-            self._grant_inventory_slots(max(1, round(block.scorer_amount)))
+            # Packed: the NEXT roll's build phase gets extra energy (user
+            # request: "make the 'packed' scorer give the player 1 extra energy
+            # on the next roll"). Energy is spent in the build phases between
+            # rolls, never while a marble is flying, so the amount is BANKED on
+            # the touch and paid into the bar when this roll ends (see
+            # Game._end_roll / _pay_next_roll_energy): the default magnitude is
+            # 1, and a taller one buys more, rounded and never 0 (the magnitude
+            # rolls in tenths).
+            extra = max(1, round(block.scorer_amount))
+            self.next_roll_energy += extra
             self._spawn_block_particle(
-                block, f"+{max(1, round(block.scorer_amount))}", ORANGE)
+                block, f"+{self._particle_amount_text(extra)}", ORANGE)
             return True
         if block.scorer == Scorer.LUCKY:
             # Lucky makes two INDEPENDENT rolls: a 1/3 chance to add +130 chips
             # and a separate 1/9 chance to add $40 — it can win both, either,
             # or neither. Both rolls are chosen BEFORE the run (see
-            # _roll_run_random_outputs), so a retry replays the same outcome.
+            # _roll_run_random_outputs), so a replay plays the same outcome.
             result = self._run_random_result(block, Scorer.LUCKY)
             if result["chips"]:
                 self.score_chips += MAGNITUDES.LUCKY_CHIPS
@@ -787,7 +848,17 @@ class PayoffsMixin:
             if (prev is not None and prev is not block
                     and prev.scorer not in (Scorer.NONE, Scorer.START,
                                             Scorer.FINISH, Scorer.ECHO)):
-                self._apply_block_score_effect(marble, prev)
+                # The echo's OWN magnitude is the FACTOR the copy is paid at
+                # (user request: "for echo blocks, make their magnitude affect
+                # how much the magnitude the scorer they are copying is
+                # multiplied by. For example, if I use strength on an echo block
+                # and it copies a +mult block that gives 4 mult, the echo block
+                # should give 1.5 x 4 = 6 mult"), so a plain echo pays the block's
+                # own payoff and a strengthened one pays more. A block written
+                # before echoes carried a factor (a save, a hand-built block) has
+                # no amount to read and echoes at 1.
+                self._apply_block_score_effect(
+                    marble, prev, magnitude=block.scorer_amount or 1)
             return True
         if block.scorer == Scorer.POWERLINE:
             # Powerline: +scorer_amount chips for each block in its row
@@ -871,11 +942,16 @@ class PayoffsMixin:
             self._spawn_block_particle(block, "Bomb", ORANGE)
             return True
         if block.scorer == Scorer.EFFECTIVE:
-            # Effective blocks reward blocks built with at least two (real)
-            # effects; otherwise the trigger still counts but grants nothing.
-            real_effects = [e for e in block.effects if e != Effect.NONE]
-            if len(real_effects) >= 2:
-                applied = self._apply_xmult_now(amount)  # +1 xMult (default 2.0)
+            # Effective pays +0.4 xMult (its own magnitude) for EACH real effect
+            # its block carries (user request: "make the 'effective' scorer give
+            # +0.4 xmult for each effect its block has"): a one-effect block
+            # multiplies by 1.4, a two-effect one by 1.8, a four-effect one by
+            # 2.6 — so the scorer rewards a BUILT block, and building it higher
+            # keeps paying. A plain wall (no real effects) pays nothing; the
+            # trigger is still spent.
+            units = self._effective_units(block)
+            if units:
+                applied = self._apply_xmult_now(1 + amount * units)
                 self._spawn_block_particle(
                     block, self._particle_amount_text(applied), RED)
             return True

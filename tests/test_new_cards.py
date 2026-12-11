@@ -295,18 +295,17 @@ class MarbleBagTests(GameTestCase):
         self.assertEqual(len(self.game.column_marbles()),
                          main.MARBLE_COLUMN_CAPACITY)
 
-    def test_a_retry_or_a_board_edit_does_not_deal_the_bag_again(self):
+    def test_a_board_edit_does_not_deal_the_bag_again(self):
         # The bag is dealt with the BALL PACK, in the once-per-level block of
-        # _begin_level: a retry, a board edit and a load all leave it alone, so
+        # _begin_level: a board edit and a load both leave it alone, so
         # the card cannot mint marbles by being reset.
         self.game.cards = _own(main.Card.MARBLE_BAG)
         self.game.marbles_owned = [main.MarbleType.VANILLA]
         self._start_level()
         dealt = len(self.game.marbles_owned)
 
-        self.game._begin_level()                # a retry / board edit pass
+        self.game._begin_level()                # a load / R pass
         self.game._reset_roll_for_edit()        # ...and the edit that follows
-        self.game.restart_run()                 # ...and E's run reset
 
         self.assertEqual(len(self.game.marbles_owned), dealt)
 
@@ -418,20 +417,16 @@ class TinkererTests(GameTestCase):
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
     def test_a_new_run_arms_it_again(self):
-        # Both doors a fresh run comes through: laying one out (reset_run) and E
-        # (restart_run).
-        for door in (lambda: self.game.reset_run(False), self.game.restart_run):
-            with self.subTest(door=door):
-                self._level()
-                self.game.cards = _own(main.Card.TINKERER)
-                self.assertTrue(self._use(self._shovel(),
-                                          self._structure((4, 5))))
-                self.assertTrue(self.game.tinkerer_used)
+        # A fresh run lays the level out from the top (reset_run).
+        self._level()
+        self.game.cards = _own(main.Card.TINKERER)
+        self.assertTrue(self._use(self._shovel(), self._structure((4, 5))))
+        self.assertTrue(self.game.tinkerer_used)
 
-                self.assertTrue(door())
+        self.assertTrue(self.game.reset_run(False))
 
-                self.assertFalse(self.game.tinkerer_used)
-                self.assertEqual(self.game.energy, self.game.max_energy)
+        self.assertFalse(self.game.tinkerer_used)
+        self.assertEqual(self.game.energy, self.game.max_energy)
 
     def test_a_brick_that_costs_nothing_does_not_spend_the_free_use(self):
         self._level()

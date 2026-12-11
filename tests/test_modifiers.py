@@ -202,6 +202,12 @@ class NewModifierToolTests(GameTestCase):
         return [item for item in self.game.deck_items()
                 if getattr(item, "kind", None) == "tool" and item.value == value]
 
+    def _hand_tools(self, value):
+        """The tools of that value standing on the BOARD (see _on_item_gained)."""
+        return [item for item in self.game.owned_items()
+                if getattr(item, "kind", None) == "tool" and item.value == value
+                and self.game.item_cell(item) is not None]
+
     # --- dirt ---------------------------------------------------------------
 
     def test_dirt_does_nothing(self):
@@ -242,11 +248,40 @@ class NewModifierToolTests(GameTestCase):
         self._use(pickaxe, pit, energy=1)
 
         self.assertEqual(self.game.energy, 0)
-        # The pickaxe is discarded by the swing; the spark it struck is in the deck.
+        # The pickaxe is discarded by the swing; the spark it struck is ON THE
+        # BOARD, so it can be used at once (user request: "when a card creates
+        # another item, that item should be on the board unless stated
+        # otherwise. For example, when I use the 'pickaxe' card on a structure,
+        # it should create a spark on the board that I can use immediately").
         self.assert_discarded(pickaxe)
-        sparks = self._deck_tools(main.Tool.SPARK)
+        sparks = self._hand_tools(main.Tool.SPARK)
         self.assertEqual(len(sparks), 1)
+        self.assertIsNotNone(self.game.item_cell(sparks[0]))
         self.assertTrue(main.Modifier.has(sparks[0], main.Modifier.TEMPORARY))
+        self.assertIn("on your board", self.game.shop_message)
+
+    def test_the_spark_a_pickaxe_makes_can_be_used_at_once(self):
+        pickaxe = self._tool(main.Tool.PICKAXE)
+        pit = self._structure(main.Structure.PIT)
+        self._use(pickaxe, pit, energy=1)
+        spark = self._hand_tools(main.Tool.SPARK)[0]
+        library = self._structure(main.Structure.LIBRARY)
+
+        # The very same build phase: pick the spark up and open another door.
+        self._use(spark, library, energy=0)
+
+        self.assertEqual(self.game.energy, 0)
+        self.assert_discarded(spark)
+        self.assertIn("library is revealed", self.game.shop_message)
+
+    def test_the_dirt_a_drill_leaves_stays_in_the_deck(self):
+        # The one by-product that can never be used: a lump of Dirt takes deck
+        # space, not a board square — which is what the drill's own line says.
+        drill = self._tool(main.Tool.DRILL)
+        self._use(drill, self._structure(main.Structure.VAULT), energy=0)
+
+        self.assertEqual(len(self._deck_tools(main.Tool.DIRT)), 1)
+        self.assertIn("in your deck", self.game.shop_message)
 
     def test_a_spark_reveals_for_free_and_is_temporary(self):
         spark = self._tool(main.Tool.SPARK)

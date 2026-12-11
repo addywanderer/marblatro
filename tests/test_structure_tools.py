@@ -29,8 +29,16 @@ class StructureCase(GameTestCase):
     # --- the board ----------------------------------------------------------
 
     def _start_block(self):
-        """A Start block, so a run can actually be started."""
+        """A Start block, so a run can actually be started.
+
+        A NEW SAVE stands one already (see Game._stand_role_blocks), so this only
+        adds one when the board has none — a bare Game has no role blocks.
+        """
         g = self.game
+        existing = [block for block in g.board_blocks()
+                    if block.scorer == main.Scorer.START]
+        if existing:
+            return existing[0]
         cell = next(c for c in sorted(g.unlocked_cells)
                     if g.item_at_cell(c) is None and c not in g.grid)
         block = main.Block(cell[0], cell[1], scorer=main.Scorer.START)
@@ -230,7 +238,13 @@ class SpentStructuresTests(StructureCase):
         cell = self._open_one()
 
         self.assertEqual(len(self._structures()), main.STRUCTURES_PER_RUN - 1)
-        self.assertIn(cell, {entry[1:] for entry in self.game.spent_structures})
+        # The record names the PLAN ENTRY as well as the square (see
+        # Game._spent_structure_entry), so the level's next layout pass knows
+        # exactly which structure it no longer owes.
+        spent = [entry for entry in self.game.spent_structures
+                 if entry[-2:] == cell]
+        self.assertTrue(spent)
+        self.assertTrue(all(entry[1] >= 0 for entry in spent))
 
     def test_moving_the_tool_does_not_bring_the_structure_back(self):
         cell = self._open_one()
@@ -241,6 +255,57 @@ class SpentStructuresTests(StructureCase):
 
         self.assertNotIn(cell, self._structure_cells())
         self.assertEqual(len(self._structures()), main.STRUCTURES_PER_RUN - 1)
+
+    def test_a_structure_moved_before_opening_does_not_come_back(self):
+        # User report: "when I opened a chest and then began a roll, the chest
+        # reappeared on the board." A structure is the player's to MOVE before
+        # opening it, and the level's layout pass reads the PLAN — so matching
+        # the spend to the square it happened on put the structure back at the
+        # square the level authored for it (and, where two structures were the
+        # same kind, dealt a phantom one beside the one still standing). The
+        # LAST entry is the one that used to come back: the layout pass packs
+        # its needs towards the front of the plan.
+        structure = max(self._structures(),
+                        key=lambda item: getattr(item, "plan_index", -1))
+        value = structure.value
+        same_value = len([item for item in self._structures()
+                          if item.value == value])
+        self.game._move_item_to(structure, *self._free_cell())
+
+        self._open(structure)
+        self.game.reset_run(False)
+
+        self.assertEqual(len(self._structures()), main.STRUCTURES_PER_RUN - 1,
+                         "a spent structure was dealt again")
+        self.assertEqual(len([item for item in self._structures()
+                              if item.value == value]), same_value - 1,
+                         "the level dealt another structure of the spent kind")
+        indices = [getattr(item, "plan_index", None)
+                   for item in self._structures()]
+        self.assertEqual(len(set(indices)), len(indices),
+                         "two structures claim one plan entry")
+
+    def test_an_opened_structure_leaves_the_deck_and_the_board(self):
+        # User request: "when any structure is unlocked, it should turn into its
+        # reward (a pack, money, etc.) and should not remain in the deck or on
+        # the board as a structure." The reward takes the square; the door is
+        # gone from the player's items, from the deck's own lists and from the
+        # overlay that lists the whole collection.
+        structure = self._structures()[0]
+        cell = self._item_cell(structure)
+
+        self._open(structure)
+
+        self.assertFalse(self.game.owns_item(structure))
+        self.assertIsNone(self._item_cell(structure))
+        self.assertNotIn(structure, self.game.shop.items)
+        self.assertNotIn(structure, self.game.deck_items())
+        self.assertNotIn(structure, self.game.hand_items())
+        self.assertNotIn(structure, self.game.deck_overlay_items())
+        # ...and what stands where it stood is its REWARD, not a structure.
+        reward = self.game.item_at_cell(cell)
+        self.assertIsNotNone(reward)
+        self.assertNotEqual(getattr(reward, "kind", None), "structure")
 
     def test_pressing_r_does_not_bring_it_back(self):
         cell = self._open_one()
@@ -388,7 +453,8 @@ class StructureOpeningTests(StructureCase):
         self._open(structure)
 
         self.assertIn((structure.value, cell[0], cell[1]),
-                      self.game.spent_structures)
+                      {entry[0:1] + entry[-2:]
+                       for entry in self.game.spent_structures})
 
     def test_a_structure_opened_on_its_new_square_is_spent_there(self):
         structure = self._structures()[0]
@@ -400,7 +466,8 @@ class StructureOpeningTests(StructureCase):
 
         self.assertNotIn(new_home, self._structure_cells())
         self.assertIn((structure.value, new_home[0], new_home[1]),
-                      self.game.spent_structures)
+                      {entry[0:1] + entry[-2:]
+                       for entry in self.game.spent_structures})
 
     def test_a_spent_structure_cannot_be_opened_twice(self):
         structure = self._structures()[0]

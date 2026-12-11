@@ -22,8 +22,16 @@ class RunStartCase(GameTestCase):
     """Helpers: a start block to run from, and the level's own layout."""
 
     def _start_block(self):
-        """Put a Start block on a free unlocked square, so a run can start."""
+        """Put a Start block on a free unlocked square, so a run can start.
+
+        A NEW SAVE stands one already (see Game._stand_role_blocks), so this only
+        adds one when the board has none.
+        """
         g = self.game
+        existing = [block for block in g.board_blocks()
+                    if block.scorer == main.Scorer.START]
+        if existing:
+            return existing[0]
         cell = next(c for c in sorted(g.unlocked_cells)
                     if g.item_at_cell(c) is None and c not in g.grid)
         block = main.Block(cell[0], cell[1], scorer=main.Scorer.START)
@@ -107,15 +115,6 @@ class MarbleLifetimeTests(RunStartCase):
         self.assertTrue(self.game.awaiting_after_run)
         self.assertIn(marble, self.game.marbles)
 
-    def test_the_discard_helper_clears_the_marble_and_the_run(self):
-        self._start_block()
-        self.game.reset_run()
-        self.assertTrue(self.game.marbles)
-
-        self.game._discard_run()
-
-        self.assertEqual(self.game.marbles, [])
-        self.assertFalse(self.game.run_active)
 
 
 class LevelLoadedBeforehandTests(RunStartCase):
@@ -227,3 +226,103 @@ class LevelLoadedBeforehandTests(RunStartCase):
         g.reset_run()
 
         self.assertEqual(self._level_layout(g), before)
+
+
+class StartBlockPlacementTests(RunStartCase):
+    """Where the START block stands, in both modes.
+
+    User requests: "In endless mode, make the board start with a 5x5 grid of
+    unlocked board units, and make the start block start in the center of this
+    square. In adventure, make the start block be fixed in a different part of
+    the level map for each level."
+    """
+
+    def _brand_new_game(self):
+        save_system.start_new_game_in_slot(self.game, 1)
+        self.game.title_screen = False
+        self.game.trials_enabled = False
+        return self.game
+
+    def _start_cell(self, game=None):
+        game = game or self.game
+        block = next(block for block in game.board_blocks()
+                     if block.scorer == main.Scorer.START)
+        return (block.x, block.y)
+
+    def _start_patch(self, game=None):
+        """The patch a brand-new game opens: (width, height, corner)."""
+        game = game or self.game
+        xs = [c[0] for c in game.unlocked_cells]
+        ys = [c[1] for c in game.unlocked_cells]
+        return (max(xs) - min(xs) + 1, max(ys) - min(ys) + 1,
+                (min(xs), min(ys)))
+
+    def test_endless_opens_a_five_by_five_patch(self):
+        self.game.mode = main.Mode.ENDLESS
+        g = self._brand_new_game()
+        width, height, corner = self._start_patch(g)
+
+        self.assertEqual((width, height),
+                         (main.ENDLESS_BOARD_START, main.ENDLESS_BOARD_START))
+        self.assertEqual(g.unlocked_cells,
+                         {(corner[0] + dx, corner[1] + dy)
+                          for dx in range(width) for dy in range(height)})
+
+    def test_the_endless_start_block_stands_in_the_centre(self):
+        self.game.mode = main.Mode.ENDLESS
+        g = self._brand_new_game()
+        _width, _height, corner = self._start_patch(g)
+
+        self.assertEqual(self._start_cell(g),
+                         (corner[0] + main.ENDLESS_BOARD_START // 2,
+                          corner[1] + main.ENDLESS_BOARD_START // 2))
+
+    def test_an_adventure_level_fixes_the_start_in_its_own_map(self):
+        g = self._brand_new_game()
+        level = g.current_level()
+
+        self.assertIn(self._start_cell(g),
+                      {g._level_cell(dx, dy) for dx, dy in level.cells},
+                      "the Start block stands outside the level's own map")
+
+    def test_each_adventure_level_fixes_the_start_somewhere_else(self):
+        # A run is cleared by its SCORE (see Game.score_beats_target), so each
+        # turn of the loop settles one and advances to the next level.
+        g = self._brand_new_game()
+        seen = []
+        for _ in range(len(main.Level.START_ANCHORS)):
+            level = g.current_level()
+            cell = self._start_cell(g)
+            self.assertIn(cell, {g._level_cell(dx, dy)
+                                 for dx, dy in level.cells})
+            seen.append(cell)
+            g.run_complete = True
+            g.awaiting_after_run = True
+            g._continue_run()
+
+        self.assertEqual(len(set(seen)), len(seen),
+                         "two levels fixed their Start block in the same place")
+
+    def test_the_anchor_cycles_through_the_level_number(self):
+        anchors = main.Level.START_ANCHORS
+        self.assertEqual(len(anchors), 8)
+        for number in range(1, 9):
+            level = main.LEVELS[number - 1]
+            self.assertEqual(level.start_offset, anchors[number % len(anchors)])
+
+    def test_a_retry_keeps_the_start_block_where_it_is(self):
+        # Only a LEVEL CHANGE moves the Start block: a retry, an R and a load
+        # re-lay the same level and leave it exactly where it stands.
+        g = self._brand_new_game()
+        first_level = g.current_level().number
+        cell = self._start_cell(g)
+        g.run_complete = True
+        g.awaiting_after_run = True
+        g._continue_run()
+        moved = self._start_cell(g)
+        self.assertNotEqual(moved, cell)
+        self.assertNotEqual(g.current_level().number, first_level)
+
+        g.reset_run(False)
+
+        self.assertEqual(self._start_cell(g), moved)

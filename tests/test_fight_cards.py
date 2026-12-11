@@ -280,32 +280,49 @@ class LacquerTests(GameTestCase):
         return self.game._apply_action(), action
 
     def test_it_makes_an_action_reusable(self):
+        # The target has to CHARGE energy: a free card can never be made
+        # reusable (user request: "make all current items not able to make
+        # 0-energy items reusable").
         self.game.energy = main.MAX_ENERGY
-        death = main.ActionItem(main.Action.DEATH, main.Action.PRICES[main.Action.DEATH])
-        self.game._adopt_action(death)
-        target = main.Block(0, 0, scorer=main.Scorer.CHIPS_ADD,
-                            scorer_amount=10)
-        self.game.grid[(0, 0)] = target
+        action = main.ActionItem(main.Action.DEEP_POCKETS,
+                                 main.Action.PRICES[main.Action.DEEP_POCKETS])
+        self.game._adopt_action(action)
 
-        applied, lacquer = self._use(death)
+        applied, lacquer = self._use(action)
 
         self.assertTrue(applied)
-        self.assertTrue(main.Modifier.has(death, main.Modifier.REUSABLE))
-        self.assertTrue(main.Keyword.has(death, main.Keyword.REUSABLE))
-        self.assertFalse(main.Keyword.has(death, main.Keyword.CONSUME))
+        self.assertTrue(main.Modifier.has(action, main.Modifier.REUSABLE))
+        self.assertTrue(main.Keyword.has(action, main.Keyword.REUSABLE))
+        self.assertFalse(main.Keyword.has(action, main.Keyword.CONSUME))
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
         # The lacquer is a used card with no reusable keyword of its own, so it
         # is spent by the use (see components.Keyword.survives).
         self.assertNotIn(lacquer, self.game.actions)
 
         # ...and it is NOT discarded when it is used, so it can be used again.
-        self.game.selected_action = death
-        self.game.selection = [death, target]
-        self.game.selected_action_subject = target
-        cash = self.game.cash
+        self.game.selected_action = action
+        self.game.selection = [action]
+        self.game.selected_action_subject = None
         self.assertTrue(self.game._apply_action())
-        self.assertIn(death, self.game.actions)
-        self.assertGreater(self.game.cash, cash)
+        self.assertIn(action, self.game.actions)
+        packs = [item for item in self.game.toolbox.every_item()
+                 if getattr(item, "kind", None) == "pack"]
+        self.assertEqual(len(packs), 1, "the reusable action did not fire")
+
+    def test_it_refuses_a_free_action(self):
+        # A free card that stayed in hand would cost the run nothing at all.
+        self.game.energy = main.MAX_ENERGY
+        death = main.ActionItem(main.Action.DEATH, main.Action.PRICES[main.Action.DEATH])
+        self.game._adopt_action(death)
+        energy = self.game.energy
+
+        applied, lacquer = self._use(death)
+
+        self.assertFalse(applied)
+        self.assertIn("costs no energy", self.game.shop_message)
+        self.assertIn(lacquer, self.game.actions, "the Lacquer was spent")
+        self.assertFalse(main.Keyword.has(death, main.Keyword.REUSABLE))
+        self.assertEqual(self.game.energy, energy)
 
     def test_it_makes_a_tool_reusable(self):
         self.game.energy = main.MAX_ENERGY

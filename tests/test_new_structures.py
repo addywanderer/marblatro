@@ -101,7 +101,7 @@ class NewStructureTableTests(NewStructureCase):
                                                main.Verb.BREAK)[0], "cash")
         self.assertEqual(main.Structure.result(main.Structure.SURVEY_STONE,
                                                main.Verb.REVEAL)[0],
-                         "board_units")
+                         "squares")
         self.assertEqual(main.Structure.result(main.Structure.SINKHOLE,
                                                main.Verb.DIG)[0], "trade")
         self.assertEqual(main.Structure.result(main.Structure.ANVIL,
@@ -198,18 +198,87 @@ class CurrencyDoorTests(NewStructureCase):
         made = self.game.cash - start
         self.assertGreaterEqual(made, main.MAGNITUDES.CHEST_CASH_MIN)
         self.assertLessEqual(made, main.MAGNITUDES.CHEST_CASH_MAX)
-        # Mid-run cash counts as the run's earnings (see _award_cash).
-        self.assertEqual(self.game.run_cash_gained, made)
+        # The money is the PLAYER's, not the run's earnings: a door opens once,
+        # so nothing may hand it back (user report: "after I opened a chest, I
+        # gained $20. then, after moving on to a different roll, my cash reset
+        # from $80 back to $60, which was what I started with").
+        self.assertEqual(self.game.run_cash_gained, 0)
 
-    def test_the_survey_stone_hands_over_board_units(self):
-        start = self.game.board_units
+    def test_the_chests_cash_survives_the_run_boundaries(self):
+        # A run laid out from the top (T, a board edit, R — see Game.reset_run)
+        # refunds its own earnings by subtracting what the discarded run gained.
+        # The chest's money is not one of those earnings, so it stays in the
+        # wallet.
+        start = self.game.cash
+        self.assertTrue(self._open(self._door(main.Structure.CHEST),
+                                   main.Verb.BREAK))
+        paid = self.game.cash - start
+        self.assertGreater(paid, 0)
+
+        # A run needs a Start block to release its marble from.
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.assertTrue(self.game.reset_run())
+        self.assertEqual(self.game.cash, start + paid)
+
+    def test_the_chests_cash_survives_a_roll_reset(self):
+        # The reported bug's other half: a ROLL reset (R, or any board edit — see
+        # _reset_roll_for_edit) used to put the whole WALLET back the way it was
+        # when that roll started, so a chest opened between two rolls paid its
+        # money and then had it taken away again the moment the player touched the
+        # board.
+        # A run needs a Start block to release its marble from.
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        self.assertTrue(self.game.start_roll())
+        for marble in self.game.marbles:
+            marble.finished = True
+        # The roll is over; the RUN is not (see Game._end_roll).
+        self.game._handle_block_contacts([])
+        start = self.game.cash
+        self.assertTrue(self._open(self._door(main.Structure.CHEST),
+                                   main.Verb.BREAK))
+        paid = self.game.cash - start
+        self.assertGreater(paid, 0)
+
+        self.assertTrue(self.game._reset_roll_for_edit())
+
+        self.assertEqual(self.game.cash, start + paid)
+
+    def test_a_discarded_roll_hands_back_the_cash_it_paid(self):
+        # ...and the money a roll DOES pay still comes back out: a Cash or Lucky
+        # scorer block pays into the wallet as it triggers and counts itself in
+        # run_cash_gained, which is the counter a reset now reads (see
+        # _restore_roll) — so a reset roll cannot leave its own winnings behind.
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        self.assertTrue(self.game.start_roll())
+        start = self.game.cash
+        self.game.run_cash_gained += 15
+        self.game.cash += 15
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertEqual(self.game.cash, start)
+        self.assertEqual(self.game.run_cash_gained, 0)
+
+    def test_the_survey_stone_unlocks_squares_on_the_spot(self):
+        # User request: "Make the 'survey stone' structure unlock random board
+        # squares off the frontier, on the spot." No Board Units are handed over:
+        # the board itself grows as the door opens, on squares nobody had to
+        # pick.
+        self.game._reset_board_to_start()      # a mostly locked board
+        before = len(self.game.unlocked_cells)
+        self.game.board_units = 0
 
         self.assertTrue(self._open(self._door(main.Structure.SURVEY_STONE),
                                    main.Verb.REVEAL))
 
-        made = self.game.board_units - start
-        self.assertGreaterEqual(made, main.MAGNITUDES.SURVEY_STONE_UNITS_MIN)
-        self.assertLessEqual(made, main.MAGNITUDES.SURVEY_STONE_UNITS_MAX)
+        made = len(self.game.unlocked_cells) - before
+        self.assertGreaterEqual(made, main.MAGNITUDES.SURVEY_STONE_SQUARES_MIN)
+        self.assertLessEqual(made, main.MAGNITUDES.SURVEY_STONE_SQUARES_MAX)
+        # ...and it paid no currency: the squares ARE the reward.
+        self.assertEqual(self.game.board_units, 0)
+        self.assertIn("board square", self.game.shop_message)
 
 
 class BargainDoorTests(NewStructureCase):
@@ -335,7 +404,9 @@ class BellowsDoorTests(NewStructureCase):
 
     def _marble_in(self, door):
         cell = self.game.item_cell(door)
-        rect = self.game._board_item_rect(*cell)
+        # The square the door stands on is the BOARD's square, in world pixels
+        # — the space the marble and the blocks live in (see _board_cell_rect).
+        rect = self.game._board_cell_rect(*cell)
         marble = main.Marble(rect.centerx, rect.centery)
         marble.chips = self.game._base_chips
         marble.mult = self.game._base_mult
@@ -373,6 +444,86 @@ class BellowsDoorTests(NewStructureCase):
             self.game._update_marble_structures()
 
         self.assertEqual(door.strikes, 1)
+
+    def test_a_fast_marble_that_crosses_the_square_still_strikes(self):
+        # User report: "bellows can't collide with the marble." A marble covers
+        # up to MAX_MARBLE_SPEED / 60 px between two frames — more than a whole
+        # square — so the blow is decided by the PATH it took, not by the point
+        # it ended the frame on (see Game._marble_enters_structure).
+        door = self._door(main.Structure.BELLOWS)
+        marble, rect = self._marble_in(door)
+        self.game.marbles = [marble]
+        marble.position = (rect.centerx, rect.top - main.GRID_SIZE)
+        self.game._update_marble_structures()          # where it was
+        marble.position = (rect.centerx, rect.bottom + main.GRID_SIZE)
+        self.game._update_marble_structures()          # straight over the top
+
+        self.assertEqual(door.strikes, 1)
+        self.assertIn("takes the blow", self.game.shop_message)
+
+    def test_a_marble_that_only_clips_the_square_strikes_too(self):
+        # The door counts the marble's BODY, not its centre: a marble whose edge
+        # reaches into the tile has hit it.
+        door = self._door(main.Structure.BELLOWS)
+        marble, rect = self._marble_in(door)
+        self.game.marbles = [marble]
+        marble.position = (rect.centerx, rect.top - 2)
+
+        self.game._update_marble_structures()
+
+        self.assertEqual(door.strikes, 1)
+
+    def test_the_strike_zone_stays_on_the_board_when_the_view_is_panned(self):
+        # User report: "it still works inconsistently, not recognizing collision
+        # with the bellows every time". The marble and the blocks live in world
+        # pixels, while the rect an item is DRAWN in has the camera taken off:
+        # testing the blow against the drawn rect slid the door's square sideways
+        # the moment the board was dragged, so a marble could cross the bellows
+        # the player could see and take no blow (see Game._board_cell_rect).
+        door = self._door(main.Structure.BELLOWS)
+        marble, rect = self._marble_in(door)
+        self.game.marbles = [marble]
+        self.game.camera = (main.GRID_SIZE * 5, main.GRID_SIZE * 2)
+
+        marble.position = (rect.centerx, rect.top - main.GRID_SIZE)
+        self.game._update_marble_structures()
+        marble.position = rect.center
+        self.game._update_marble_structures()
+
+        self.assertEqual(door.strikes, 1)
+
+    def test_the_window_showing_another_square_is_not_a_blow(self):
+        # The other half of that bug: on a panned board, the square the door is
+        # DRAWN on is not the square it stands on. A marble passing through
+        # where it only APPEARS to be has not reached it.
+        door = self._door(main.Structure.BELLOWS)
+        marble, rect = self._marble_in(door)
+        self.game.marbles = [marble]
+        self.game.camera = (main.GRID_SIZE * 5, main.GRID_SIZE * 2)
+        drawn = self.game._board_item_rect(*self.game.item_cell(door))
+
+        marble.position = (drawn.centerx, drawn.top - main.GRID_SIZE)
+        self.game._update_marble_structures()
+        marble.position = drawn.center
+        self.game._update_marble_structures()
+
+        self.assertEqual(getattr(door, "strikes", 0), 0)
+        self.assertTrue(self.game.is_structure(door))
+
+    def test_a_marble_that_leaves_and_returns_strikes_again(self):
+        door = self._door(main.Structure.BELLOWS)
+        marble, rect = self._marble_in(door)
+        self.game.marbles = [marble]
+        marble.position = rect.center
+        self.game._update_marble_structures()
+        marble.position = (rect.centerx, rect.top - 4 * main.GRID_SIZE)
+        self.game._update_marble_structures()
+        self.assertEqual(door.strikes, 1)   # leaving is not a blow
+
+        marble.position = rect.center
+        self.game._update_marble_structures()
+
+        self.assertEqual(door.strikes, 2)
 
     def test_the_box_says_how_many_strikes_it_has_taken(self):
         door = self._door(main.Structure.BELLOWS)

@@ -93,10 +93,19 @@ class CardKeywordTests(GameTestCase):
                 self.assertEqual(main.Keyword.survives(item),
                                  bool(uses) or reusable)
                 main.Modifier.add(item, main.Modifier.REUSABLE, 1)
-                self.assertTrue(main.Keyword.survives(item))
-                self.assertEqual(main.Keyword.of(item),
-                                 (main.Keyword.REUSABLE, main.Keyword.EXHAUST)
-                                 if uses else (main.Keyword.REUSABLE,))
+                if components.can_be_reusable(item):
+                    self.assertTrue(main.Keyword.survives(item))
+                    self.assertEqual(main.Keyword.of(item),
+                                     (main.Keyword.REUSABLE, main.Keyword.EXHAUST)
+                                     if uses else (main.Keyword.REUSABLE,))
+                else:
+                    # A FREE card can never be made reusable (user request:
+                    # "make all current items not able to make 0-energy items
+                    # reusable"): the tile does not claim the word and the use
+                    # still spends it.
+                    self.assertNotIn(main.Keyword.REUSABLE,
+                                     main.Keyword.of(item))
+                    self.assertEqual(main.Keyword.survives(item), bool(uses))
 
     def test_a_tool_reads_its_verbs_then_its_fate(self):
         # Every tool's text LEADS with its verbs (a lump of Dirt has none and
@@ -120,8 +129,19 @@ class CardKeywordTests(GameTestCase):
                     self.assertNotIn(main.Keyword.CONSUME, words)
                 self.assertNotIn(main.Keyword.REUSABLE, words)
                 main.Modifier.add(item, main.Modifier.REUSABLE, 1)
-                self.assertIn(main.Keyword.REUSABLE, main.Keyword.of(item))
-                self.assertNotIn(main.Keyword.CONSUME, main.Keyword.of(item))
+                if components.can_be_reusable(item):
+                    self.assertIn(main.Keyword.REUSABLE,
+                                  main.Keyword.of(item))
+                    self.assertNotIn(main.Keyword.CONSUME,
+                                     main.Keyword.of(item))
+                else:
+                    # A FREE tool can never be made reusable (user request:
+                    # "make all current items not able to make 0-energy items
+                    # reusable"), so it neither says the word nor survives its
+                    # use.
+                    self.assertNotIn(main.Keyword.REUSABLE,
+                                     main.Keyword.of(item))
+                    self.assertFalse(main.Keyword.survives(item))
 
     def test_the_unplayable_word_covers_whole_cards_too(self):
         meaning = main.Keyword.description(main.Keyword.UNPLAYABLE).lower()

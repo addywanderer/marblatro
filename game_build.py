@@ -38,6 +38,7 @@ from components import (
     Component,
     Difficulty,
     Effect,
+    Keyword,
     MarbleType,
     Modifier,
     Pack,
@@ -150,6 +151,14 @@ class BuildMixin:
         if not self.in_hand_is_block():
             return self._move_item_to(item, gx, gy)
         moving_placed = isinstance(item, Block)
+        if moving_placed and Keyword.immobile(item):
+            # User request: "add a keyword, 'immobile': cannot be moved by the
+            # player." A block wearing it refuses the move: it stands where the
+            # level put it, so a click on another square cannot carry it away.
+            self._set_shop_message(
+                f"{self._item_name(item)} is immobile — it cannot be moved")
+            self._clear_toolbox_selection()
+            return False
         # An ENEMY the player picked up is moved AS ITSELF (user request: "the
         # player should be able to select enemies just like normal blocks and
         # disassemble them or move them at will"): its health, its type and the
@@ -177,6 +186,14 @@ class BuildMixin:
         # _unplace_block).
         if old is not None and not (moving_placed and old is item):
             self._unplace_block(old)
+        # A square the player builds on is theirs: a spot KEPT for a block
+        # standing elsewhere (see _item_home) is not drawn on, so it looks like an
+        # empty square, and it could always take a block while no ITEM could go
+        # there (user report: "when only one board unit is empty, I can't place
+        # items there, but I can place blocks there"). The spot is given up, and
+        # the placed block's item gets a square dealt afresh when that block is
+        # taken up (see _restore_item_from_block).
+        self._release_home((gx, gy), exclude=item)
         # Anything else lying on the square (a component, a card, an action) is
         # seated somewhere else on the board: it stays in the hand rather than
         # dropping into the deck, so building a block over a tool cannot make
@@ -262,6 +279,10 @@ class BuildMixin:
         remaining = getattr(item, "triggers_left", None)
         placed.triggers_left = (limit if remaining is None
                                 else max(0, min(int(remaining), limit)))
+        # The block's HEIGHT bonus is read off the square it now stands on (see
+        # height_factor): a block put down high on the board is worth more, and
+        # one moved down is worth less, with no stored number to go stale.
+        placed.height_factor = self.height_factor(placed)
         # A placed portal inherits its partner's trigger count so the pair stays
         # in lockstep (e.g. both exhausted after one use).
         self._sync_portal_pair_triggers(placed, self.board_blocks())
@@ -309,9 +330,33 @@ class BuildMixin:
     # selection rule (see _toggle_item_selection) selects it there.
     # -----------------------------------------------------------------------
     def _board_item_rect(self, gx, gy):
-        """The screen rect of a board square (the one a block would stand in)."""
+        """The WINDOW's rect for a board square: where an item on it is drawn.
+
+        Not where the square IS: the marble and the blocks live in world pixels,
+        so a test that compares something physical against a square wants
+        _board_cell_rect instead.
+        """
         x, y = self.cell_to_screen(gx, gy)
         return pygame.Rect(x, y, GRID_SIZE, GRID_SIZE)
+
+    def _board_cell_rect(self, gx, gy):
+        """The WORLD rect of a board square: exactly where a block on it stands.
+
+        Two spaces live in this game and they differ by the camera. The marble
+        (marble.position, released from a Start block's rect) and the blocks
+        (Block.rect) are in WORLD pixels; the window is drawn from them by taking
+        the camera off (see _draw_block_camera / _draw_marble_camera), while
+        _board_item_rect already IS the window's rect of a square (it calls
+        cell_to_screen), which is what an item standing on the board is DRAWN
+        with. Anything that compares a marble against a square — a bellows' blow
+        (user report: "it still works inconsistently, not recognizing collision
+        with the bellows every time": the strike zone was the SCREEN rect, so
+        panning the board slid the door's square out from under the marble) — has
+        to use this one.
+        """
+        return pygame.Rect(MARBLE_BOX_COORDS[0] + gx * GRID_SIZE,
+                           MARBLE_BOX_COORDS[1] + gy * GRID_SIZE,
+                           GRID_SIZE, GRID_SIZE)
 
     def _board_cell_of(self, item):
         """The (x, y) square ``item`` stands on, or None when it has none."""
@@ -382,6 +427,13 @@ class BuildMixin:
         if item is None or not self.toolbox.contains(item) and item not in (
                 self.cards + self.actions + self.tokens) and not self.is_shop_offer(item):
             return False
+        if Keyword.immobile(item):
+            # User request: "add a keyword, 'immobile': cannot be moved by the
+            # player." The Start block (and every level prop) stays where it
+            # stands, so picking it up is the whole of the gesture.
+            self._set_shop_message(
+                f"{self._item_name(item)} is immobile — it cannot be moved")
+            return False
         if self.is_cell_locked(gx, gy):
             self._set_shop_message(
                 f"Locked square — buy a Board Unit "
@@ -395,6 +447,7 @@ class BuildMixin:
             self._set_shop_message("A block stands there already")
             return False
         occupant = self.item_at_cell((gx, gy))
+        traded = False
         if occupant is not None and occupant is not item:
             # Two items never take each other's square away: the one standing
             # there is SWAPPED to the square the mover came from (or given the
@@ -404,11 +457,22 @@ class BuildMixin:
             own_cell = self.item_cell(item)
             if own_cell is not None:
                 self.set_item_cell(occupant, own_cell)
+                traded = True
             elif not self._seat_aside(occupant, (gx, gy)):
                 self._set_shop_message(
                     f"No room to move {self._item_name(item)} — "
                     f"{self._item_name(occupant)} is standing there")
                 return False
+        # A square the player deliberately puts something on is theirs, even when
+        # it is a spot KEPT for a block standing elsewhere (see _item_home): that
+        # spot is not drawn on, so it looks like an empty square, and a block
+        # could always be built there while an item could not (user report: "when
+        # only one board unit is empty, I can't place items there, but I can place
+        # blocks there"). The spot is traded for the square the mover leaves, so
+        # the block's item still has one to come back to — unless that square has
+        # just gone to the item standing here, in which case the spot is simply
+        # given up rather than made to do double duty.
+        self._take_home((gx, gy), None if traded else item)
         self.set_item_cell(item, (gx, gy))
         self.ensure_board_cells()
         cell = self.item_cell(item)

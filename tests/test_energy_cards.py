@@ -306,19 +306,22 @@ class DeepSeekUseTests(EnergyCardCase):
 
     def test_one_copy_may_not_do_it_twice(self):
         # User request: "a single DeepSeek card can only be used once on the
-        # same target card". A Lacquer could make it reusable, so the card
-        # remembers the cards it has cheapened (see Game._deepseek_taught).
-        card = self._deepseek(reusable=True)
+        # same target card, but multiple copies of this card can be used on the
+        # same target card. For example, you can't make a card cost 3 less
+        # energy than normal using just 1 DeepSeek card, but with 3 you can."
+        # A DeepSeek costs NO energy, so a Lacquer can no longer keep it in hand
+        # (user request: "make all current items not able to make 0-energy items
+        # reusable") — the card's memory of what it has cheapened is what still
+        # holds the rule when the same card comes back to hand.
+        card = self._deepseek()
         shovel = self._shovel()
 
-        self.assertTrue(self._use(card, shovel))
+        self.assertTrue(self.game._action_deepseek(card, shovel))
         self.assertEqual(main.item_energy_cost(shovel), 0)
-        self.assertTrue(self.game.owns_item(card), "a reusable card was spent")
 
-        self.assertFalse(self._use(card, shovel))
+        self.assertFalse(self.game._action_deepseek(card, shovel))
 
         self.assertIn("has already made", self.game.shop_message)
-        self.assertTrue(self.game.owns_item(card))
         self.assertEqual(main.Modifier.stacks(shovel, main.Modifier.DISCOUNT), 1)
 
     def test_three_copies_can_take_three_off(self):
@@ -365,9 +368,11 @@ class DeepSeekUseTests(EnergyCardCase):
                 self.assertTrue(self.game.owns_item(card))
 
     def test_the_discount_and_the_memory_ride_through_a_save(self):
-        card = self._deepseek(reusable=True)
+        # A DeepSeek is free, so it is spent by a real use; the memory survives
+        # all the same, which is what this test is about.
+        card = self._deepseek()
         shovel = self._shovel()
-        self.assertTrue(self._use(card, shovel))
+        self.assertTrue(self.game._action_deepseek(card, shovel))
 
         fresh = main.Game()
         save_system._load_save_data(fresh, save_system._save_data(self.game), 1)

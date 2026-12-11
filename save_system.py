@@ -16,6 +16,7 @@ import json
 import os
 import random
 import sys
+import time
 
 import pygame
 
@@ -45,6 +46,7 @@ Difficulty = _save_source.Difficulty
 Effect = _save_source.Effect
 Enemy = _save_source.Enemy
 GREEN = _save_source.GREEN
+HEIGHT_MAGNITUDE_MULTIPLIER = _save_source.HEIGHT_MAGNITUDE_MULTIPLIER
 ItemPack = _save_source.ItemPack
 MarbleItem = _save_source.MarbleItem
 ModifierItem = _save_source.ModifierItem
@@ -83,10 +85,110 @@ del _save_source
 SAVES_DIR = player_paths.default_saves_dir()
 SAVE_SLOT_COUNT = 6
 
+# A slot keeps TWO files: the save itself (`save3.txt`) and the save before it
+# (`save3.bak`). This project lives in a cloud-synced folder (OneDrive), where a
+# file written in place can be left half-written by a crash or be replaced by a
+# version the sync client still had lying around — and a run that silently
+# rewinds to an older state is indistinguishable from losing it. So the write is
+# atomic (temp file + replace) and the previous save is kept, and the READ takes
+# whichever of the two was written last (see _write_slot / _read_slot).
+# User report: "every so often some of my save files are replaced with older
+# save files."
+SAVE_STAMP_KEY = "saved_at"
+
+# What a slot's files currently say. The title screen re-reads all six slots on
+# every frame, and each read is two files now; the cache is keyed on the files'
+# own signatures, so any change on disk (the game's, the player's, the sync
+# client's) is picked up on the next frame.
+_slot_cache = {}
+
+# A slot's three states (see _slot_status).
+SLOT_EMPTY = "empty"
+SLOT_SAVED = "saved"
+SLOT_DAMAGED = "damaged"
+
 
 def _slot_file_path(slot):
     """Absolute path to a save slot's file (slot is 1-based)."""
     return os.path.join(SAVES_DIR, f"save{slot}.txt")
+
+
+def _slot_backup_path(slot):
+    """Absolute path to a slot's backup: the save that came before it."""
+    return os.path.join(SAVES_DIR, f"save{slot}.bak")
+
+
+def _forget_slot(slot):
+    """Drop what the cache remembers about a slot (called after a write)."""
+    _slot_cache.pop(slot, None)
+
+
+def _file_signature(path):
+    """``(path, mtime_ns, size)`` for a file, or None when it is not there.
+
+    Two reads with the same signature are the same bytes as far as the game is
+    concerned, which is what makes the per-frame slot reads free.
+    """
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (path, info.st_mtime_ns, info.st_size)
+
+
+def _parse_slot_file(path):
+    """A save dict read from a file, or None when it is missing/unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _is_save(data):
+    """True when a parsed file holds a real saved run (not a placeholder)."""
+    return isinstance(data, dict) and "cash" in data
+
+
+def _save_stamp(data):
+    """When a save was written (0.0 for one written before the stamp existed)."""
+    try:
+        return float(data.get(SAVE_STAMP_KEY) or 0.0)
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+
+
+def _slot_files(slot):
+    """A slot's ``(save, backup)`` dicts, through the cache (None when absent)."""
+    path = _slot_file_path(slot)
+    backup = _slot_backup_path(slot)
+    key = (_file_signature(path), _file_signature(backup))
+    cached = _slot_cache.get(slot)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    parsed = (_parse_slot_file(path), _parse_slot_file(backup))
+    _slot_cache[slot] = (key, parsed)
+    return parsed
+
+
+def _slot_status(slot):
+    """One of SLOT_EMPTY, SLOT_SAVED or SLOT_DAMAGED (see the constants).
+
+    A file that is PRESENT but will not parse is DAMAGED, never empty: offering
+    to start a new game over it (which deletes it — see handle_slot_click) would
+    turn a transient disk or sync error into a lost run. A damaged slot is
+    occupied until the player says otherwise.
+    """
+    path = _slot_file_path(slot)
+    backup = _slot_backup_path(slot)
+    save, spare = _slot_files(slot)
+    if _is_save(save) or _is_save(spare):
+        return SLOT_SAVED
+    if ((_file_signature(path) is not None and save is None)
+            or (_file_signature(backup) is not None and spare is None)):
+        return SLOT_DAMAGED
+    return SLOT_EMPTY
 
 
 def _slot_has_save(slot):
@@ -95,20 +197,24 @@ def _slot_has_save(slot):
     Every slot's file exists (it is created empty at startup), so a slot only
     counts as occupied when its file parses to actual game data (it has cash).
     """
-    data = _read_slot(slot)
-    return isinstance(data, dict) and "cash" in data
+    return _slot_status(slot) == SLOT_SAVED
 
 
 def _read_slot(slot):
-    """Read a slot's save dict, or None if the slot is empty/unreadable."""
-    path = _slot_file_path(slot)
-    if not os.path.exists(path):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
+    """The slot's save dict, or None when the slot holds no run.
+
+    The NEWEST of the slot's two files wins (see SAVE_STAMP_KEY): a save file
+    that was replaced with an older version — by a crash mid-write, or by the
+    cloud-synced folder handing back a version it still had — is answered by the
+    newer backup instead of quietly rewinding the player's run. A save written
+    before the stamp existed counts as oldest, so it never beats a backup.
+    """
+    save, spare = _slot_files(slot)
+    if not _is_save(spare):
+        return save if _is_save(save) else None
+    if not _is_save(save):
+        return spare
+    return spare if _save_stamp(spare) > _save_stamp(save) else save
 
 
 def _serialize_effect_amounts(item):
@@ -631,9 +737,16 @@ def ensure_saves():
     os.makedirs(SAVES_DIR, exist_ok=True)
     for slot in range(1, SAVE_SLOT_COUNT + 1):
         path = _slot_file_path(slot)
-        if not os.path.exists(path):
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"version": 1}, f)
+        if os.path.exists(path):
+            continue
+        # A slot whose save vanished but whose BACKUP is still there is not
+        # empty: the backup is the run (see _read_slot), so no placeholder is
+        # written over the player's chance of it.
+        if _is_save(_slot_files(slot)[1]):
+            continue
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": 1}, f)
+        _forget_slot(slot)
 
 
 def _serialize_trial_decision(game):
@@ -786,7 +899,10 @@ def _save_data(game):
         # holds (see Game.hand_size). Both are permanent for the game.
         "inaction_used": game.inaction_used,
         "foresight_draws": game.foresight_draws,
-        "inventory_slots_won": game.inventory_slots_won,
+        # The energy Packed has banked for the next roll (user request: "make
+        # the 'packed' scorer give the player 1 extra energy on the next roll"):
+        # a roll in flight when the save was written still owes it.
+        "next_roll_energy": int(getattr(game, "next_roll_energy", 0)),
         # Whether the player has ever sold a card. Not a run or trial effect:
         # the Deal breaker trial's gag checks it (see Game._deal_breaker_gags),
         # so keeping it in the save is what stops a reload from gagging a board
@@ -813,7 +929,7 @@ def _save_data(game):
         "hole_marble": (None if getattr(game, "hole_marble", None) is None
                         else int(game.hole_marble)),
         # What the run's earlier rolls already banked, and how many marbles it has
-        # spent (a retry hands them back, see Game._retry_run).
+        # spent (a roll reset hands its own back, see Game.reset_roll).
         "score_banked": float(getattr(game, "score_banked", 0.0)),
         "roll_marbles_spent": [int(t) for t in
                                getattr(game, "roll_marbles_spent", [])],
@@ -823,6 +939,14 @@ def _save_data(game):
         # level, and every save written before the picker existed reads as
         # adventure.
         "mode": int(getattr(game, "mode", DEFAULT_MODE)),
+        # The rate the HEIGHT rule pays at (see Game.height_factor): each row a
+        # block stands above the START block is worth this much of its
+        # magnitudes. A new game starts it at HEIGHT_MAGNITUDE_MULTIPLIER and
+        # only something that raises it writes a different number, so a save has
+        # to keep it — and a save from before the rule reads the starting value.
+        "height_magnitude_multiplier": float(
+            getattr(game, "height_magnitude_multiplier",
+                    HEIGHT_MAGNITUDE_MULTIPLIER)),
         # The wave this run of an endless save plays: its random structures and
         # enemies, as [value, dx, dy] entries (see Game._roll_endless_plan). A
         # load deals the SAME wave, so the random layout cannot be rerolled by
@@ -867,9 +991,12 @@ def _save_data(game):
         # Game._restore_enemy_cast), so the two have to be told apart through a
         # load as well.
         "stripped_enemies": sorted(getattr(game, "stripped_enemies", ())),
-        # The structures this level visit has already spent, as [value, x, y]:
-        # a structure the player opened stays opened through a save and load
-        # instead of being dealt again (see Game.spent_structures).
+        # The structures this level visit has already spent, as
+        # [value, plan entry, x, y]: a structure the player opened stays opened
+        # through a save and load instead of being dealt again (see
+        # Game.spent_structures). The PLAN ENTRY is what the level's next layout
+        # pass matches, so a structure opened after the player moved it is not
+        # dealt again at the square the level authored for it.
         "spent_structures": [list(entry) for entry in
                              sorted(getattr(game, "spent_structures", ()))],
         # Picky's permanent structures: how many the player has banked, which
@@ -892,29 +1019,118 @@ def _save_data(game):
     }
 
 
+def _replace_file(source, target, attempts=5):
+    """``os.replace`` retried, because Windows can hold a file open a moment.
+
+    The folder is cloud-synced: the sync client, a virus scanner or another
+    handle on the file makes the replace fail with PermissionError for a moment
+    and then succeed. A save must ride that out rather than be abandoned.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return True
+        except PermissionError:
+            if attempt == attempts - 1:
+                return False
+            time.sleep(0.01 * (attempt + 1))
+    return False
+
+
+def _write_slot(slot, data):
+    """Write a slot atomically, keeping the save it replaces as its backup.
+
+    The JSON is built BEFORE the disk is touched (a value that cannot be
+    serialized used to truncate the save first and then raise, leaving an empty
+    file where the run was), it is written to a `.tmp` beside the slot, flushed
+    to the platter and then REPLACED onto the slot — so the file the game reads
+    is always a whole save, never half of one.
+
+    The save that is being replaced becomes the slot's `.bak` in the same step,
+    which is what lets a read answer a reversed or half-written file with the
+    newest good copy (see _read_slot). Returns True when the save landed.
+    """
+    path = _slot_file_path(slot)
+    backup = _slot_backup_path(slot)
+    temp = path + ".tmp"
+    try:
+        text = json.dumps(data, indent=2)
+    except (TypeError, ValueError):
+        return False
+    try:
+        player_paths.ensure_parent(path)
+        with open(temp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.exists(path):
+            # Best effort: the backup is a rescue copy, not a promise. If it
+            # cannot be made the new save still has to land.
+            _replace_file(path, backup)
+        if not _replace_file(temp, path):
+            # The new save never landed, and the old one is in the backup: the
+            # slot still reads as it did before this write.
+            return False
+        _forget_slot(slot)
+        return True
+    except OSError:
+        return False
+    finally:
+        if os.path.exists(temp):
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
+
+
 def save_game(game, announce=True):
     """Write the game's state to its active slot (the P key).
 
     ``announce`` is cleared by the AUTOSAVE (see Game._tick_autosave): the
     autosave is not something the player did, and a "Saved to slot N" message
-    every 30 seconds would sit over the shop.
+    every 30 seconds would sit over the shop. A FAILED save speaks either way:
+    silence is how a player loses an evening without noticing.
+
+    A game with no slot chosen writes nothing. It used to fall back to slot 1,
+    which is a run the player never picked to overwrite.
     """
-    slot = game.save_slot if game.save_slot is not None else 1
-    game.save_slot = slot
+    slot = game.save_slot
+    if slot is None:
+        if announce:
+            game._set_shop_message(
+                "No save slot chosen — pick one on the title screen")
+        return False
     ensure_saves()
-    with open(_slot_file_path(slot), "w", encoding="utf-8") as f:
-        json.dump(_save_data(game), f, indent=2)
+    data = _save_data(game)
+    data[SAVE_STAMP_KEY] = time.time()
+    if not _write_slot(slot, data):
+        game._set_shop_message(
+            f"Could not write slot {slot} — the save before it is untouched")
+        return False
     if announce:
         game._set_shop_message(f"Saved to slot {slot}")
+    return True
 
 
 def load_slot(game, slot):
-    """Load the given slot's saved run (1-based), or start fresh if empty."""
+    """Load the given slot's saved run (1-based), or start fresh if empty.
+
+    A slot whose file will not parse is REFUSED, not started over: the player
+    may be able to rescue that file by hand, and the one thing a load must never
+    do is replace a damaged save with a brand-new game. Returns True when the
+    slot is usable (loaded or fresh), False when it was refused.
+    """
+    status = _slot_status(slot)
+    if status == SLOT_DAMAGED:
+        game._set_shop_message(
+            f"Slot {slot}'s save file is damaged — it was left alone")
+        return False
     data = _read_slot(slot)
-    if data is None or "cash" not in data:
+    if data is None or not _is_save(data):
         start_new_game_in_slot(game, slot)
-        return
+        return True
     _load_save_data(game, data, slot)
+    return True
 
 
 def _load_save_data(game, data, slot):
@@ -963,14 +1179,27 @@ def _load_save_data(game, data, slot):
     # are restored BEFORE the level is laid out below, because `current_level`
     # reads them to know what this run's layout IS (see Game._endless_level).
     game.mode = int(data.get("mode", DEFAULT_MODE))
+    # The HEIGHT rule's rate rides with the game (see Game.height_factor); a save
+    # from before the rule reads the value every new game starts at. The
+    # per-block FACTORS are derived, not saved — the layout below re-reads them.
+    game.height_magnitude_multiplier = float(
+        data.get("height_magnitude_multiplier", HEIGHT_MAGNITUDE_MULTIPLIER))
     game.endless_plan = data.get("endless_plan") or None
     game._endless_level_cache = None
     game.level_number = data.get("level_number", None)
     # The structures this level visit has already spent (see
     # Game.spent_structures): restored BEFORE the level is laid out below, so
-    # the layout does not hand them out again.
-    game.spent_structures = {tuple(entry) for entry in
-                             data.get("spent_structures") or ()}
+    # the layout does not hand them out again. An entry written by an older save
+    # is [value, x, y] — it names no plan entry, so it is read as -1 and matches
+    # by its square alone (see Game._structure_is_spent).
+    spent_structures = set()
+    for entry in data.get("spent_structures") or ():
+        entry = tuple(int(part) for part in entry)
+        if len(entry) == 3:
+            value, x, y = entry
+            entry = (value, -1, x, y)
+        spent_structures.add(entry)
+    game.spent_structures = spent_structures
     # What the player REROLLED into what, restored for the same reason and in
     # the same place: the level is laid out below, and its plan must deal the
     # structures the player turned them into.
@@ -1037,13 +1266,16 @@ def _load_save_data(game, data, slot):
                                    data.get("bonus_structure_values") or ()]
     game.spent_bonus_structures = {int(index) for index in
                                    data.get("spent_bonus_structures") or ()}
-    # The permanent gifts persist (Inaction's uses, the items Foresight draws,
-    # Packed's inventory slots); a save written before any of them existed
-    # simply has none of them.
+    # The permanent gifts persist (Inaction's uses and the items Foresight
+    # draws); a save written before any of them existed simply has none of them.
     game.inaction_used = data.get("inaction_used", 0)
     game.foresight_draws = data.get("foresight_draws", 0)
-    game.inventory_slots_won = data.get("inventory_slots_won", 0)
-    game.inventory_slots_run_gain = 0
+    # The energy Packed banked for the next roll rides with the run (see
+    # Game._pay_next_roll_energy). Nothing is owed as ALREADY PAID: the roll a
+    # save interrupts is not the roll a load replays (R has nothing to reset
+    # after a load — see _load_save_data's _roll_undo).
+    game.next_roll_energy = int(data.get("next_roll_energy", 0) or 0)
+    game.roll_energy_paid = 0
     # A sale recorded before the save keeps the Deal breaker trial beaten, so a
     # save written before the record existed just reads as "never sold".
     game.card_sold = data.get("card_sold", False)
@@ -1227,11 +1459,25 @@ def _load_save_data(game, data, slot):
                        if not game._stays_out_of_the_deck(item)][:game.hand_size]
 
 
+def _delete_slot_files(slot):
+    """Remove a slot's save AND its backup, so a wipe cannot be undone.
+
+    Both files have to go: the backup is a whole run (see _read_slot), so
+    deleting only the save would leave the slot reading as if the wipe had
+    never happened.
+    """
+    for path in (_slot_file_path(slot), _slot_backup_path(slot)):
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    _forget_slot(slot)
+
+
 def wipe_slot(game, slot):
     """Delete a slot's save and start a brand-new game in it."""
-    path = _slot_file_path(slot)
-    if os.path.exists(path):
-        os.remove(path)
+    _delete_slot_files(slot)
     start_new_game_in_slot(game, slot)
 
 
@@ -1262,9 +1508,7 @@ def begin_new_game_selection(game, slot):
     """Start a brand-new save in ``slot``: clear any existing save and open the
     new-save screen, where the player picks the save's mode and difficulty and
     marble type and whether permanent upgrade effects apply (on by default)."""
-    path = _slot_file_path(slot)
-    if os.path.exists(path):
-        os.remove(path)
+    _delete_slot_files(slot)
     game.save_slot = slot
     game.slot_confirm_index = None
     game.title_screen = False
@@ -1298,9 +1542,12 @@ def handle_slot_click(game, pos):
     if game.slot_confirm_index is not None:
         slot = game.slot_confirm_index + 1
         if slot_load_button_rect().collidepoint(pos):
-            load_slot(game, slot)
-            game.title_screen = False  # a loaded game leaves the title screen
-            game.slot_confirm_index = None
+            if load_slot(game, slot):
+                game.title_screen = False  # a loaded game leaves the title screen
+                game.slot_confirm_index = None
+            # A refused load (a damaged file — see load_slot) leaves the panel
+            # open on the message rather than dropping the player into a game
+            # that was never loaded.
         elif slot_wipe_button_rect().collidepoint(pos):
             begin_new_game_selection(game, slot)
         elif slot_back_button_rect().collidepoint(pos):
@@ -1308,7 +1555,9 @@ def handle_slot_click(game, pos):
         return
     for i in range(SAVE_SLOT_COUNT):
         if slot_rect(i).collidepoint(pos):
-            if _slot_has_save(i + 1):
+            # DAMAGED counts as occupied: this branch DELETES the slot, and a
+            # file that failed to parse is not the player's permission to.
+            if _slot_status(i + 1) != SLOT_EMPTY:
                 game.slot_confirm_index = i
             else:
                 begin_new_game_selection(game, i + 1)
@@ -1346,10 +1595,14 @@ def slot_back_button_rect():
 def _draw_slot_box(game, index, rect):
     """Draw one save slot's box on the slot-select screen."""
     has = _slot_has_save(index + 1)
+    damaged = _slot_status(index + 1) == SLOT_DAMAGED
     data = _read_slot(index + 1)
     if has:
         pygame.draw.rect(game.screen, (35, 40, 60), rect, border_radius=10)
         pygame.draw.rect(game.screen, (255, 215, 0), rect, 3, border_radius=10)
+    elif damaged:
+        pygame.draw.rect(game.screen, (45, 30, 30), rect, border_radius=10)
+        pygame.draw.rect(game.screen, (200, 90, 90), rect, 3, border_radius=10)
     else:
         pygame.draw.rect(game.screen, (25, 25, 35), rect, border_radius=10)
         pygame.draw.rect(game.screen, (120, 120, 130), rect, 3, border_radius=10)
@@ -1370,6 +1623,13 @@ def _draw_slot_box(game, index, rect):
         game.screen.blit(line1, (rect.x + 14, rect.y + 34))
         game.screen.blit(line2, (rect.x + 14, rect.y + 54))
         game.screen.blit(line3, (rect.x + 14, rect.y + 74))
+    elif damaged:
+        # The file is there but will not parse, so the box must not offer a
+        # new game: the slot is left for the player to rescue (see _slot_status).
+        hurt = game.tiny_font.render(
+            "Save file damaged — click to see it, nothing is deleted",
+            True, (230, 160, 160))
+        game.screen.blit(hurt, (rect.x + 14, rect.y + 52))
     else:
         empty = game.tiny_font.render("Empty — click to start a new run", True, (150, 150, 160))
         game.screen.blit(empty, (rect.x + 14, rect.y + 52))
@@ -1406,6 +1666,19 @@ def _draw_slot_confirm(game, index):
         y = panel.top + 120
         for line in lines:
             surf = game.font.render(line, True, (220, 220, 220))
+            game.screen.blit(surf, surf.get_rect(midtop=(panel.centerx, y)))
+            y += 30
+    elif _slot_status(index + 1) == SLOT_DAMAGED:
+        # LOAD refuses a file that will not parse (see load_slot), so the panel
+        # says why and offers the only two honest options: leave it be, or wipe.
+        lines = [
+            "This save file will not read.",
+            "It has been left exactly as it is —",
+            "back it up before wiping.",
+        ]
+        y = panel.top + 130
+        for line in lines:
+            surf = game.font.render(line, True, (230, 170, 170))
             game.screen.blit(surf, surf.get_rect(midtop=(panel.centerx, y)))
             y += 30
     load_btn = slot_load_button_rect()

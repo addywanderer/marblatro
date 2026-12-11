@@ -219,6 +219,7 @@ class PickyStructureTests(GameTestCase):
         self.assertEqual(len(cells), len(set(cells)))
 
     def test_it_rides_through_a_save_and_a_load(self):
+        self.game.save_slot = 1  # a run always lives in a slot the player chose
         self._picky_points(2)
         self._continue()
         self.game.bonus_structures = 2

@@ -179,8 +179,15 @@ class CardRarityTests(GameTestCase):
                           components.Rarity.color(components.Rarity.LEGENDARY)))
         labels = [label for label, _ in self.game._describe_item(legendary)]
         self.assertEqual(labels, [f"Card - {main.Card.name(main.Card.INFERNO)}",
-                                  "Triggers", "Keywords", "Comment",
+                                  "Triggers", "Keywords",
                                   "Group - Cards"])
+        # The comment is no longer a row: it is the italic, quoted line drawn
+        # directly under the item's name (user request: "in an item's info box,
+        # put its comment italicized in quotes directly under its name" — and
+        # "delete the instance of where it currently is").
+        self.assertEqual(self.game._item_comment(legendary),
+                         main.Card.comment(main.Card.INFERNO))
+        self.assertNotIn("Comment", labels)
         self.assertNotIn("Rarity", labels)
         # The tag is drawn INSIDE the box, beside the face it belongs to.
         rect = main.ui.info_box_rect(self.game, legendary, "board")

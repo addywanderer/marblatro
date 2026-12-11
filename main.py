@@ -249,9 +249,11 @@ Game._info_box_rect = ui.info_box_rect
 
 if __name__ == "__main__":
     # First real launch: move any legacy root saves/achievements/collection/
-    # metagame data into the default profile_1, then activate the remembered
-    # current profile before building the game.
+    # metagame data into the default profile_1, then ACTIVATE the remembered
+    # profile before building the game. Activation deliberately does not write
+    # the pointer (see profiles.activate_saved_profile): a launch must never be
+    # able to move a player's saves to another profile.
     profiles.migrate_legacy()
-    profiles.switch_to(profiles.current_profile())
+    profiles.activate_saved_profile()
     game = Game()
     game.run()

@@ -973,14 +973,6 @@ class NamedCardFragileTests(GameTestCase):
         self.assertTrue(self.game.reset_run())
         self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 6)
 
-    def test_a_retry_discards_the_gains_the_run_earned(self):
-        self.game.cards = _own(main.Card.WRECKING_BALL)
-        self.game.run_active = True
-        self.game._on_fragile_broken(main.Block(0, 0, effect=main.Effect.FRAGILE))
-        self._complete_run(10000)
-        self.game._retry_run()
-        self.assertEqual(self.game.wrecking_bonus[main.Scorer.MULT_ADD], 0)
-        self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 0)
 
     def test_a_blueprint_copies_the_wrecking_ball(self):
         self.game.cards = _own(main.Card.WRECKING_BALL, main.Card.BLUEPRINT)

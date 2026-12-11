@@ -92,6 +92,33 @@ class BoardTests(unittest.TestCase):
         """The board's bottom-right square (always locked at the start)."""
         return (main.GRID_WIDTH - 1, main.GRID_HEIGHT - 1)
 
+    def _open_region(self, g=None):
+        """Every square a new game opens: the start patch plus the level's shape.
+
+        The patch is only the FLOOR (BOARD_START_WIDTH x BOARD_START_HEIGHT,
+        user request: "make the size of the starting unlocked board squares just
+        4x4 units"); the level the first run plays opens its own shape around it
+        (see Game._open_level_region), and the board the player builds against is
+        the two together.
+        """
+        g = self.game if g is None else g
+        return self._start_region() | self._level_region(g.current_level())
+
+    def _region_bounds(self, g=None):
+        """(min_x, min_y, max_x, max_y) of the open region, inclusive."""
+        cells = self._open_region(g)
+        return (min(c[0] for c in cells), min(c[1] for c in cells),
+                max(c[0] for c in cells), max(c[1] for c in cells))
+
+    def _boundary_cell(self, g=None):
+        """An OPEN square with a locked neighbour — the edge a blast can open."""
+        g = self.game if g is None else g
+        for cell in sorted(g.unlocked_cells):
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                if g.is_cell_locked(cell[0] + dx, cell[1] + dy):
+                    return cell
+        raise AssertionError("the board has no locked boundary")
+
     def _cell_center(self, gx, gy):
         return (main.MARBLE_BOX_COORDS[0] + gx * main.GRID_SIZE + main.GRID_SIZE // 2,
                 main.MARBLE_BOX_COORDS[1] + gy * main.GRID_SIZE + main.GRID_SIZE // 2)
@@ -110,6 +137,13 @@ class BoardTests(unittest.TestCase):
         self.assertFalse(g.is_cell_locked(0, 0))
         self.assertFalse(g.is_cell_locked(*self._far_corner()))
 
+    def test_the_start_region_is_a_four_by_four_patch(self):
+        # User request: "make the size of the starting unlocked board squares
+        # just 4x4 units."
+        self.assertEqual((main.BOARD_START_WIDTH, main.BOARD_START_HEIGHT),
+                         (4, 4))
+        self.assertEqual(len(self._start_region()), 16)
+
     def test_new_game_locks_board_to_its_centered_start_region(self):
         g = self._start_locked_game()
         # The region is a real subset of the board, so there is a locked ring to
@@ -125,18 +159,25 @@ class BoardTests(unittest.TestCase):
             self._start_region() | self._level_region(g.current_level()))
         self.assertTrue(g.board_locked())
         self.assertEqual(g.board_units, 0)
-        # Every square of the region is playable, and the squares all around it
-        # are still locked.
-        x0, y0 = self._start_cell()
-        for cell in self._start_region():
-            self.assertFalse(g.is_cell_locked(*cell))
-        self.assertTrue(g.is_cell_locked(x0 - 1, y0))
-        self.assertTrue(g.is_cell_locked(x0 + main.BOARD_START_WIDTH, y0))
-        self.assertTrue(g.is_cell_locked(x0, y0 - 1))
-        self.assertTrue(g.is_cell_locked(x0, y0 + main.BOARD_START_HEIGHT))
+        # Every square the game opened is playable, and every square beside the
+        # open region is still locked. The start patch sits INSIDE the level's
+        # shape here, so what is open is the level's board rather than a
+        # rectangle: the walls are wherever that board meets the void.
+        open_cells = self._open_region(g)
+        for cell in open_cells:
+            self.assertFalse(g.is_cell_locked(*cell), cell)
+        for cell in open_cells:
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                neighbour = (cell[0] + dx, cell[1] + dy)
+                if not (0 <= neighbour[0] < main.GRID_WIDTH
+                        and 0 <= neighbour[1] < main.GRID_HEIGHT):
+                    continue
+                if neighbour not in open_cells:
+                    self.assertTrue(g.is_cell_locked(*neighbour), neighbour)
         self.assertTrue(g.is_cell_locked(*self._far_corner()))
-        # It is centered: the locked margin above/below (and left/right) is the
-        # same, bar the odd square the board cannot split in two.
+        # The PATCH is centered: the locked margin above/below (and left/right)
+        # is the same, bar the odd square the board cannot split in two.
+        x0, y0 = self._start_cell()
         self.assertLessEqual(
             abs(y0 - (main.GRID_HEIGHT - main.BOARD_START_HEIGHT - y0)), 1)
         self.assertLessEqual(
@@ -170,24 +211,26 @@ class BoardTests(unittest.TestCase):
         self.assertFalse(wall_cells & g.unlocked_cells)
         self.assertTrue(all(getattr(w, "is_board_wall", False) for w in walls))
 
-    def test_buy_board_unit_costs_eight_and_stacks_in_hand(self):
+    def test_buy_board_unit_costs_its_price_and_stacks_in_hand(self):
         g = self._start_locked_game()
-        g.cash = 60
+        price = main.BOARD_UNIT_PRICE
+        g.cash = price * 3
         g._buy_board_unit()
-        self.assertEqual(g.cash, 52)
+        self.assertEqual(g.cash, price * 2)
         self.assertEqual(g.board_units, 1)
         g._buy_board_unit()
-        self.assertEqual(g.cash, 44)
+        self.assertEqual(g.cash, price)
         self.assertEqual(g.board_units, 2)
         # Not enough cash -> no purchase.
-        g.cash = 3
+        g.cash = price - 1
         g._buy_board_unit()
-        self.assertEqual(g.cash, 3)
+        self.assertEqual(g.cash, price - 1)
         self.assertEqual(g.board_units, 2)
 
     def test_the_board_unit_button_is_always_buyable(self):
         g = self._start_locked_game()
-        g.cash = 60
+        price = main.BOARD_UNIT_PRICE
+        g.cash = price * 3
         # The Board Unit is a BUTTON in the top bar (user request: "make board
         # slots a button in the top bar instead of a shop item"), so it is not on
         # the shelf at all and can be bought as often as the cash allows.
@@ -195,15 +238,16 @@ class BoardTests(unittest.TestCase):
                           if getattr(i, "kind", None) == "unit"])
         self._click(main.BOARD_UNIT_BUTTON_RECT.center)
         self.assertEqual(g.board_units, 1)
-        self.assertEqual(g.cash, 52)
+        self.assertEqual(g.cash, price * 2)
         self.assertIn("x1", main.ui.board_unit_button_label(g))
         # It survives a shop refresh (it is not part of the shelf), and the
-        # button is still there to be pressed again.
-        g._refresh_shop()  # costs $20, so top the cash back up first
-        g.cash = 60
+        # button is still there to be pressed again — the refresh costs cash of
+        # its own, so the purse is topped back up first.
+        g._refresh_shop()
+        g.cash = price * 3
         self._click(main.BOARD_UNIT_BUTTON_RECT.center)
         self.assertEqual(g.board_units, 2)
-        self.assertEqual(g.cash, 52)
+        self.assertEqual(g.cash, price * 2)
 
     def test_the_board_unit_button_says_its_price_and_refuses_without_cash(self):
         g = self._start_locked_game()
@@ -319,8 +363,10 @@ class BoardTests(unittest.TestCase):
                 self.assertFalse(
                     g.is_cell_locked(gx, gy),
                     f"marble escaped into locked square ({gx}, {gy})")
-        # It should have come to rest well above the wall under the region.
-        floor = cell[1] + main.BOARD_START_HEIGHT
+        # It should have come to rest well above the wall under the region: the
+        # lowest open row in the marble's own column is the floor it can reach.
+        column = cell[0]
+        floor = max(y for x, y in g.unlocked_cells if x == column) + 1
         for marble in g.marbles:
             self.assertLess(
                 marble.position[1],
@@ -409,20 +455,6 @@ class BoardTests(unittest.TestCase):
         self.assertIn("from the drill", g.shop_message)
         self.assertIn("from Conquistador", g.shop_message)
 
-    def test_retry_discards_pending_drill_units(self):
-        # Retrying a run throws away the Drill-scorer unlocks banked for it.
-        g = self._start_locked_game()
-        before = len(g.unlocked_cells)
-        g.drill_run_units = 2
-        g.run_results.append(True)
-        g.runs_cleared = 1
-        g.last_run_cash_gained = 0
-        g.run_complete = True
-        g.awaiting_after_run = True
-        with mock.patch("main.random.random", return_value=0.9):
-            g._retry_run()
-        self.assertEqual(g.drill_run_units, 0)
-        self.assertEqual(len(g.unlocked_cells), before)  # nothing unlocked
 
     def test_continue_detonates_bomb_and_unlocks_its_radius(self):
         # A Bomb primed during a locked-board run unlocks every square within
@@ -461,23 +493,6 @@ class BoardTests(unittest.TestCase):
         self.assertNotIn(planted, g.grid)
         self.assertEqual(g.bomb_cells, set())
 
-    def test_retry_discards_primed_bombs(self):
-        # Retrying a run throws away primed Bombs (they only detonate after a
-        # run), so no locked squares are unlocked.
-        g = self._start_locked_game()
-        before = len(g.unlocked_cells)
-        planted = g._locked_adjacent_cells()[0]
-        g.bomb_cells = {planted}
-        g.drill_run_units = 0
-        g.run_results.append(True)
-        g.runs_cleared = 1
-        g.last_run_cash_gained = 0
-        g.run_complete = True
-        g.awaiting_after_run = True
-        with mock.patch("main.random.random", return_value=0.9):
-            g._retry_run()
-        self.assertEqual(g.bomb_cells, set())
-        self.assertEqual(len(g.unlocked_cells), before)  # nothing unlocked
 
     def test_a_bomb_still_blasts_its_own_radius_beside_a_drill(self):
         # A Bomb is one of the things that still unlocks squares itself ("unless
@@ -486,10 +501,9 @@ class BoardTests(unittest.TestCase):
         # blast still resolves first, so its message survives.
         g = self._start_locked_game()
         before = set(g.unlocked_cells)
-        # A square on the edge of the start region, so the blast has locked
+        # A square ON the edge of the open region, so the blast has locked
         # neighbours of its own to open.
-        corner = self._start_cell()
-        bomb = (corner[0], corner[1] + 1)
+        bomb = self._boundary_cell(g)
         g.bomb_cells = {bomb}
         g.grid[bomb] = main.Block(bomb[0], bomb[1], scorer=main.Scorer.BOMB)
         g.drill_run_units = 2
@@ -540,9 +554,9 @@ class BoardTests(unittest.TestCase):
 
         # The bomb's blast (Chebyshev radius 1, so diagonals count) opens the
         # locked squares around it — however many of the eight are still
-        # locked.
+        # locked. It sits on the board's own edge, where that is true.
         g = self._start_locked_game()
-        bomb = self._start_cell()
+        bomb = self._boundary_cell(g)
         g.bomb_cells = {bomb}
         g.grid[bomb] = main.Block(bomb[0], bomb[1], scorer=main.Scorer.BOMB)
         blasted = sum(
@@ -612,13 +626,13 @@ class BoardTests(unittest.TestCase):
         # the void around it has no grid at all.
         g = self._start_locked_game()
         main.ui.draw_board(g)
-        cell_x, cell_y = self._start_cell()
-        cy = self._cell_center(cell_x, cell_y)[1]
+        min_x, min_y, _max_x, _max_y = self._region_bounds(g)
+        cy = self._cell_center(min_x, min_y)[1]
         x0 = main.MARBLE_BOX_COORDS[0]
         line = main.ui.grid_line_color(g)
 
         # (From column 1: column 0's left edge is the window's own frame.)
-        for gx in range(1, cell_x):
+        for gx in range(1, min_x):
             with self.subTest(column=gx):
                 self.assertEqual(
                     g.screen.get_at((x0 + gx * main.GRID_SIZE, cy))[:3],
@@ -626,15 +640,15 @@ class BoardTests(unittest.TestCase):
         # The region's own left edge is one of the lines kept: the void stops
         # there, and the square beside it is board.
         self.assertEqual(
-            g.screen.get_at((x0 + cell_x * main.GRID_SIZE, cy))[:3], line)
+            g.screen.get_at((x0 + min_x * main.GRID_SIZE, cy))[:3], line)
         # ...and so is every line inside the region.
         self.assertEqual(
-            g.screen.get_at((x0 + (cell_x + 1) * main.GRID_SIZE, cy))[:3], line)
-        row = self._cell_center(cell_x, cell_y)[0]
+            g.screen.get_at((x0 + (min_x + 1) * main.GRID_SIZE, cy))[:3], line)
+        row = self._cell_center(min_x, min_y)[0]
         self.assertEqual(
             g.screen.get_at((row,
                              main.MARBLE_BOX_COORDS[1]
-                             + (cell_y + 1) * main.GRID_SIZE))[:3], line)
+                             + (min_y + 1) * main.GRID_SIZE))[:3], line)
 
     def test_the_grid_lines_are_faint(self):
         # User request: "make the grid lines more faint". The line is the board's
@@ -743,12 +757,12 @@ class BoardTests(unittest.TestCase):
     def test_the_locked_boundarys_corners_are_filled(self):
         # Each band runs a full border width past both ends, so the outline's
         # corners are solid instead of notched: the whole corner square just
-        # outside the start region's top-left corner is border.
+        # outside the open region's top-left corner is border.
         g = self._start_locked_game()
         main.ui.draw_board(g)
-        cell_x, cell_y = self._start_cell()
-        left = main.MARBLE_BOX_COORDS[0] + cell_x * main.GRID_SIZE
-        top = main.MARBLE_BOX_COORDS[1] + cell_y * main.GRID_SIZE
+        min_x, min_y, _max_x, _max_y = self._region_bounds(g)
+        left = main.MARBLE_BOX_COORDS[0] + min_x * main.GRID_SIZE
+        top = main.MARBLE_BOX_COORDS[1] + min_y * main.GRID_SIZE
         for dx in range(1, main.BORD_WIDTH + 1):
             for dy in range(1, main.BORD_WIDTH + 1):
                 self.assertEqual(g.screen.get_at((left - dx, top - dy))[:3],
@@ -767,10 +781,14 @@ class BoardTests(unittest.TestCase):
         # The frame is drawn inside the window's own edge.
         self.assertEqual(g.screen.get_at((view.left + 2, view.top + 30))[:3],
                          finish)
-        cell_x, cell_y = self._start_cell()
-        left, top = g.cell_to_screen(cell_x, cell_y)
-        right = left + main.BOARD_START_WIDTH * main.GRID_SIZE
-        cy = top + 20
+        # The region's own edges are on the row through its middle: the void one
+        # pixel outside either one is the dark border, and the square's inside
+        # is the board.
+        min_x, min_y, max_x, max_y = self._region_bounds(g)
+        row = (min_y + max_y) // 2
+        left, _top = g.cell_to_screen(min_x, row)
+        right = left + (max_x - min_x + 1) * main.GRID_SIZE
+        cy = g.cell_to_screen(min_x, row)[1] + 20
         self.assertEqual(g.screen.get_at((left - 1, cy))[:3], (30, 30, 30))
         self.assertEqual(g.screen.get_at((right + 1, cy))[:3], (30, 30, 30))
         self.assertEqual(g.screen.get_at((left + 1, cy))[:3],

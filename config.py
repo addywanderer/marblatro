@@ -144,6 +144,9 @@ FONT_SIZES = {
     "mini": 14,      # a Spirit token's label and badge, the "v1" tag
     "tiny": 16,      # key/portal numbers, the "+" marker, the "v2" tag
     "small": 18,     # the sidebar's text
+    # The sidebar's COMMENT line, under the info box's name: the same size as
+    # the text it sits above, slanted (see ui.draw_item_info).
+    "italic": 18,
     "tile": 20,      # a condition tile's letter glyph (an unknown condition)
     "glyph": 22,     # a card/action letter glyph, and the 8 ball's digit
     "font": 24,      # the standard text
@@ -168,7 +171,14 @@ TIME_SCALE = 50.0  # leniency on how close time can be for more exponent effect
 # so the share is the penalty's own dial (user request: "halve the penalty for
 # having time longer than the threshold" — it was 1.0, i.e. the bare curve).
 TIME_PENALTY_SHARE = 0.5
-DISTANCE_SCALE = 5000.0  # px traveled that count as a 1/2 distance contribution
+# The distance the score's distance factor is measured against: the factor is
+# atan(px / DISTANCE_SCALE) * 2 / pi, so this many pixels is a 1/2 contribution
+# (see Game._score_factors). User request: "make the distance exponent increase
+# 50% faster" — the scale is the original 5000 shrunk by a third, so every pixel
+# buys 1.5x the factor it used to and the 1/2 point falls at 3333 px rather than
+# 5000. Infinity's straight line reads the same scale (see rolling.infinity_factor),
+# so its anchor moves with it.
+DISTANCE_SCALE = 5000.0 * 2 / 3
 UNIQUE_SCALE = 20  # unique shape/effect/scorer types for a 1/2 uniqueness contribution
 CASH_SCALE = 25
 # The Watch whole card pins the run's TIME factor at its ceiling — the value the
@@ -527,18 +537,40 @@ GRID_HEIGHT = MARBLE_BOX_COORDS[3] // GRID_SIZE
 SCORE_PANEL_RECT = pygame.Rect(600, 4, 200, TOP_BAR_HEIGHT - 8)
 # The dynamic board: a new game starts with a block of squares unlocked
 # (BOARD_START_WIDTH x BOARD_START_HEIGHT), centered in the window, leaving a
-# locked ring all around it. The start region has to be roomy because the
-# player's items all lie ON the board now (see Game.ensure_board_cells) — items
-# never sit on a locked square. Buying a Board Unit in the shop
+# locked ring all around it. The start region is a SMALL 4x4 patch (user
+# request: "make the size of the starting unlocked board squares just 4x4
+# units"): the level the run plays opens its own shape around it (see
+# Game._open_level_region), so the patch is the floor the player can always
+# count on rather than the whole board. Buying a Board Unit in the shop
 # (BOARD_UNIT_PRICE, always offered in the rightmost cell of the shop's offer
 # row) lets the player click any locked square to unlock it so the marble can
 # travel there and items can be laid out on it. Locked squares act as solid
 # walls. The unlocked state (and Board Units in hand) is saved with a game and
 # restored when its slot loads; only starting a BRAND-NEW game locks the board
 # back down to this starting region.
-BOARD_START_WIDTH = 8
-BOARD_START_HEIGHT = 8
-BOARD_UNIT_PRICE = 8  # unlocking one locked board square costs $8
+BOARD_START_WIDTH = 4
+BOARD_START_HEIGHT = 4
+# ENDLESS saves start on a 5x5 patch instead (user request: "In endless mode, make
+# the board start with a 5x5 grid of unlocked board units, and make the start
+# block start in the center of this square"): an endless board is conserved
+# across runs (see components.EndlessLevel), so its starting patch is the whole
+# floor the player will ever have until they buy Board Units.
+ENDLESS_BOARD_START = 5
+# The HEIGHT rule: a block n rows ABOVE the START block has every magnitude
+# multiplied by (1 + n * HEIGHT_MAGNITUDE_MULTIPLIER) — 4% per row, so one row up
+# is x1.04 and one row below is x0.96 (user request: "If a block is located 'n'
+# units above the start block, where n can be negative, multiply all of its
+# magnitudes ... by (1 + n/HEIGHT_MAGNITUDE_MULTIPLIER), where
+# HEIGHT_MAGNITUDE_MULTIPLIER starts at 0.04 at the beginning of the game").
+# The game keeps its own copy (Game.height_magnitude_multiplier, saved), so a
+# later upgrade can raise it; this is the value a new game starts with.
+HEIGHT_MAGNITUDE_MULTIPLIER = 0.04
+# A block far BELOW the start block would fall through zero, so the factor is
+# floored here: a low block is weak, never silent or actively harmful.
+MIN_HEIGHT_FACTOR = 0.05
+# Unlocking one locked board square costs this much (user request: "double the
+# price of board units" — it used to be 8).
+BOARD_UNIT_PRICE = 16
 # The Mineshaft whole card makes Board Units cost this instead.
 MINESHAFT_BOARD_UNIT_PRICE = 5
 # The Coupon whole card discounts the price of raising a block's trigger limit
@@ -723,5 +755,5 @@ PHANTOM_PHASE_SECONDS = 1.0
 # trial-free default — a Vertigo run that changed nothing would just be a
 # missing trial), as unit vectors. Which one a run pulls in is rolled once by
 # Game._roll_trial_decision and stored as an index in the run's trial decision,
-# so a replay (R, T, a retry) and a loaded save pull the same way.
+# so a replay (R or T) and a loaded save pull the same way.
 VERTIGO_DIRECTIONS = ((0.0, -1.0), (-1.0, 0.0), (1.0, 0.0))

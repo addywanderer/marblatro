@@ -285,7 +285,10 @@ class ModifierPourTests(ModifierKitTests):
         self.assertEqual(main.Modifier.stacks(block, main.Modifier.BUFF_MULT), 2)
 
     def test_reusable_discount_and_v2_fit_what_they_mean(self):
-        action = self._action(main.Action.LANTERN)
+        # The reusable pour needs an item that CHARGES energy: a free one can
+        # never be made reusable (user request: "make all current items not able
+        # to make 0-energy items reusable").
+        action = self._action(main.Action.EYEBALL)
         self.assertTrue(self._pour(self._graft(main.Modifier.REUSABLE), action))
         self.assertTrue(main.Keyword.survives(action))
         self.assertTrue(self._pour(self._graft(main.Modifier.DISCOUNT), action))
@@ -295,6 +298,12 @@ class ModifierPourTests(ModifierKitTests):
         card = self._action(upgradeable)
         self.assertTrue(self._pour(self._graft(main.Modifier.V2), card))
         self.assertEqual(card.version, 2)
+        # The same pour onto a FREE card is refused, and the graft is kept.
+        free = self._action(main.Action.LANTERN)
+        reuse = self._graft(main.Modifier.REUSABLE)
+        self.assertFalse(self._pour(reuse, free))
+        self.assertIn("costs no energy", self.game.shop_message)
+        self.assertIn(reuse, self.game.toolbox.every_item())
 
     def test_a_retrigger_graft_gives_a_block_one_more_trigger(self):
         block = self._block_item()
@@ -303,7 +312,7 @@ class ModifierPourTests(ModifierKitTests):
         self.assertEqual(block.trigger_limit, 2)
 
     def test_a_graft_that_would_change_nothing_is_refused(self):
-        action = self._action(main.Action.LANTERN)
+        action = self._action(main.Action.EYEBALL)
         # A verb lands on something you AIM; a v2 lands on an action that can be
         # upgraded and is not already; a discount is a cost, so never a block.
         block = self._block_item()

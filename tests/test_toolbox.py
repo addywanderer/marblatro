@@ -364,16 +364,16 @@ class ToolboxTests(GameTestCase):
         self.assertIsNone(self.game.selected_action)
 
 
-    def test_non_continue_click_during_post_run_retries(self):
+    def test_a_click_during_post_run_moves_on(self):
         self.game.cash = 100
         self._complete_run(10000)
         self.assertTrue(self.game.awaiting_after_run)
 
-        self._click((20, 20))  # any action that isn't CONTINUE acts as RETRY
+        self._click((20, 20))  # a click anywhere moves the finished run on
 
-        self.assertEqual(self.game.run_results, [])
-        self.assertEqual(self.game.runs_cleared, 0)
-        self.assertEqual(self.game.cash, 100)  # award undone
+        self.assertEqual(self.game.run_results, [True])
+        self.assertEqual(self.game.runs_cleared, 1)
+        self.assertGreater(self.game.cash, 100)   # the award is the player's
         self.assertFalse(self.game.awaiting_after_run)
         self.assertFalse(self.game.run_complete)
 

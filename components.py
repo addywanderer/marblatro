@@ -231,19 +231,19 @@ class Scorer:
     RUBBLE = 11
     IDEAS = 12
     RANDOM = 13  # random payoff: +35 chips, +5 mult, or +0.3 xMult
-    EFFECTIVE = 14  # +1 xMult when the block has 2+ effects
+    EFFECTIVE = 14  # +0.4 xMult for each effect its block has
     FRESH = 15  # 1 Reroll card on the board when touched
     PICKY = 16  # 1 unit: banks half a structure point a trigger; 1 point = a structure every run
     VOYAGER = 17  # +0.01 mult per px the marble traveled before the touch (rolled)
     SATANIC = 18  # x6.66 mult; a block dies once a marble leaves, a card after a run
-    SUMMIT = 19  # +0.75 mult per unit (row) above the bottom row it sits on
+    SUMMIT = 19  # +0.75 mult per row it sits above the lowest Start block
     AIRBALL = 20  # +8 mult per second the marble was airborne before the touch
     SEED = 21  # +3 mult (scorer_amount) per Seed block on the board when touched
     DRILL = 22  # when touched, gives two Board Units after the run
     LUCKY = 23  # per trigger, independent rolls: 1/3 chance +130 chips, 1/9 chance +$40
     ROOMY = 24  # +2 chips (scorer_amount) per unlocked board unit when touched
     RALLY = 25  # +1 mult per fresh block touch this run before it (re-touches count)
-    ECHO = 26  # re-fires the scorer of the block the marble touched right before it
+    ECHO = 26  # re-fires the scorer of the block touched right before it, at scorer_amount times its magnitude
     POWERLINE = 27  # +25 chips (scorer_amount) per block in its row (incl itself)
     FRONTIER = 28  # +3 mult per locked unit / board border orthogonally adjacent
     GILDED = 29  # +1/6 of current chips as mult
@@ -252,7 +252,7 @@ class Scorer:
     COLOSSUS = 32  # +0.04 xMult per px of marble radius above the base size
     UNDERTAKER = 33  # +30 mult per block destroyed this run
     DEBT = 34  # +60 chips, but the run pays no interest afterwards
-    PACKED = 35  # when touched, +1 inventory slot (permanent, saved)
+    PACKED = 35  # when touched, +1 energy for the NEXT roll (banked, paid at roll end)
     # Numbered past the enemy scorers below because an id is permanent (a save
     # stores it) and 40 was the next free one when the whistle was added.
     WHISTLE = 40  # when touched, +1 trigger to each orthogonally adjacent block
@@ -391,18 +391,33 @@ class Scorer:
                                        SATANIC, SUMMIT, AIRBALL, SEED, DRILL, LUCKY, ROOMY,
                                        RALLY, ECHO, POWERLINE, FRONTIER, GILDED, BOMB, CLUSTER,
                                        COLOSSUS, UNDERTAKER, DEBT, PACKED, WHISTLE]
-    # The scorers whose magnitude is a MULTIPLIER of the score (xMult, Sharp,
-    # Satanic, Effective). Their magnitude is never rolled below 1: a factor
-    # under 1 would turn the block into a penalty instead of a weak payoff.
+    # The scorers that PAY a multiplier of the score (xMult, Sharp, Satanic,
+    # Effective). A Spirit token of one of these fires as the run SETTLES rather
+    # than at its start, because its xMult belongs to what the run settles on
+    # (see items.ScorerToken.fires_at_end).
     MULTIPLIER_SCORERS: ClassVar[tuple] = (MULT_MUL, SHARP, SATANIC, EFFECTIVE)
+    # ...of which these are the ones whose MAGNITUDE IS that multiplier, so a roll
+    # under 1 would make the block a penalty rather than a weak payoff and is
+    # never dealt (see main.magnitude_floor). Effective is NOT one of them: its
+    # magnitude is the xMult it gains PER EFFECT (user request: "make the
+    # 'effective' scorer give +0.4 xmult for each effect its block has"), so 0.4
+    # is an ordinary roll and the factor it pays is 1 + 0.4 x effects, always
+    # above 1 however the magnitude rolled.
+    #
+    # Echo is one: its magnitude is the factor the COPIED scorer is paid at (user
+    # request: "for echo blocks, make their magnitude affect how much the
+    # magnitude the scorer they are copying is multiplied by ... the echo block
+    # should give 1.5 x 4 = 6 mult"), so a roll under 1 would make an echo pay
+    # less than the block it echoes — a penalty for playing it.
+    MULTIPLIER_MAGNITUDE: ClassVar[tuple] = (MULT_MUL, SHARP, SATANIC, ECHO)
     # The scorers whose payoff IS their own magnitude, and so the ones a block's
     # own effects scale (user request: "make effects scale the scorers of the
     # block they are on based on their magnitude"; see config.RESONANCE_SHARE,
     # Game._effect_resonance and Game._resonant_amount, which every payoff branch
     # for these reads). A scorer that pays a COUNT instead (Parts, Fresh, Drill,
-    # Packed, Whistle) or a fixed reward of its own (Quick, Random, Lucky,
-    # Gilded, Bomb, Echo) is not here: there is no magnitude for an effect to
-    # scale. The same list is what the info box reads to say a block's payoff is
+    # PACKED's energy for the next roll, Whistle) or a fixed reward of its own
+    # (Quick, Random, Lucky, Gilded, Bomb, Echo) is not here: there is no
+    # magnitude for an effect to scale. The same list is what the info box reads to say a block's payoff is
     # resonating (see Game._resonance_row).
     RESONANT: ClassVar[tuple] = (
         CHIPS_ADD, MULT_ADD, MULT_MUL, SHARP, SATANIC, EFFECTIVE, CASH,
@@ -1109,19 +1124,26 @@ class Rarity:
     (see main.rarity_weighted_choice), so a Legendary item is 0.2 times as likely
     as a Common one, item for item. That began with packs (user request: "make
     the frequency of finding an item in a pack higher if it has a lower rarity")
-    and is now every pool in the game (user request: "make the frequency of
+    and is now every pool in the game (user requests: "make the frequency of
     everything in the collection change based on its rarity, including in the
-    shop, in the same way that rarity affects frequency in packs today"): a
-    marble pack's tier is its own subject, and the shop's kinds, the packs it
+    shop, in the same way that rarity affects frequency in packs today" and "for
+    everything that has a rarity, make things with higher rarities occur less
+    frequently. These include but are not limited to trials, structures, etc."):
+    a marble pack's tier is its own subject, and the shop's kinds, the packs it
     deals, the structures a level lays out, the parts inside a random block, the
     grants a conversion hands over and the TRIAL a run is given all follow their
-    tier. A random BLOCK is the one item with no catalogue entry to weight — every
-    block is generated — so its own tier is applied to the ROLL instead: it is
-    kept with its tier's weight (see Shop._random_block_offer), which is why a
-    Legendary block turns up in a block pack five times less often than an
-    equally likely Common one. Every match-group card — the 832 shape-group and effect cards — is
-    COMMON, which is what the design asks for (a group card is priced by its
-    group, not by its tier: see match_group_price).
+    tier. A part handed over on its own follows it too — the SCORER half of a
+    card offer (see rolling._random_card_scorer) and the effects a random
+    blessing adds to a block (see Game._random_new_effects) are drawn by the
+    tier of the part, not flat. A random BLOCK is the one item with no catalogue
+    entry to weight — every block is generated — so its own tier is applied to
+    the ROLL instead: it is kept with its tier's weight (see
+    Shop._random_block_offer), which is why a Legendary block turns up in a
+    block pack five times less often than an equally likely Common one. Every
+    match-group CARD is COMMON, which is what the design asks for (a group card
+    is priced by its group, not by its tier: see match_group_price) — but the
+    half it pays is a part, so a Rare scorer half is a rarer find than a Common
+    one even though both cards are Common (see rolling._random_card_scorer).
     """
     COMMON = 0
     UNUSUAL = 1
@@ -1159,7 +1181,12 @@ class Rarity:
     # cheap whole cards are Common, so Common dominates — but no single item ever
     # overtakes a commoner one. Every random pool reads this same table: a pack's
     # options, the shop counter's kinds, the packs and structures it deals, the
-    # parts inside a random block, a conversion's grant and a run's TRIAL.
+    # parts inside a random block, a conversion's grant and a run's TRIAL — and,
+    # on its own, every part a draw hands over: the scorer half of a card offer
+    # and the effects a random blessing adds (see rolling._random_card_scorer
+    # and Game._random_new_effects). tests/test_rarity_frequency.py is the
+    # inventory of those draws, so a pool that falls back to a flat choice fails
+    # there rather than in play.
     WEIGHTS: ClassVar[dict[int, float]] = {
         COMMON: 1.0,
         UNUSUAL: 0.7,
@@ -1473,7 +1500,7 @@ class Card:
     COMPOUND_INTEREST = 86  # doubles the run's interest
     COUPON = 87  # raising a block's trigger limit costs 25% less
     FACTORY = 88  # resource conversions need half as many points
-    MINESHAFT = 89  # board units cost $5
+    MINESHAFT = 89  # board units cost $5 (instead of BOARD_UNIT_PRICE)
     MARKET = 90  # selling refunds 75% of the price instead of 50%
     WATCH = 91  # the run's time score factor is always at its maximum
     # The newest whole cards. Their ids continue the shared band upward;
@@ -1763,7 +1790,7 @@ class Card:
         COMPOUND_INTEREST: "Doubles the interest on your cash: $2 for every $10 you hold at the end of a run",
         COUPON: "Raising a block's trigger limit costs 25% less",
         FACTORY: "Resource conversions need half as many points (rounded up)",
-        MINESHAFT: "Board units cost $5 instead of $8",
+        MINESHAFT: "Board units cost $5 instead of $16",
         MARKET: "Selling a card, block, or action refunds 75% of its price instead of 50%",
         WATCH: "The run's time score factor is always at its maximum, however long the run takes",
         TESSERACT: "Every Reroll card you use permanently adds +0.1 xMult, applied at the start of each run",
@@ -2276,19 +2303,22 @@ class MAGNITUDES:
         Scorer.RUBBLE: 1,  # 1 unit; banks a rubble point a trigger
         Scorer.IDEAS: 1,  # 1 unit; banks an idea point a trigger
         Scorer.RANDOM: 0,  # picks among fixed rewards; no single amount
-        Scorer.EFFECTIVE: 2.5,  # multiplies the multiplier by 2.5 (+1.5 xMult)
+        Scorer.EFFECTIVE: 0.4,  # +0.4 xMult for each effect its block has
         Scorer.FRESH: 1,  # 1 Reroll card per trigger
         Scorer.PICKY: 1,  # 1 unit; banks PICKY's half a structure point a trigger
         Scorer.VOYAGER: 0.01,  # mult per PIXEL the marble traveled before the touch
         Scorer.SATANIC: 6.66,  # multiplies the multiplier by 6.66 when touched
-        Scorer.SUMMIT: 0.75,  # +0.75 mult per row above the bottom row
+        Scorer.SUMMIT: 0.75,  # +0.75 mult per row above the lowest Start block
         Scorer.AIRBALL: 8,  # +8 mult per second of air time before the touch
         Scorer.SEED: 4,  # +4 mult per Seed block on the board
         Scorer.DRILL: 2,  # two Board Units after the run
         Scorer.LUCKY: 0,  # rolls fixed rewards; no single amount
         Scorer.ROOMY: 2,  # +2 chips per unlocked board unit
         Scorer.RALLY: 1,  # +1 mult per fresh touch before it
-        Scorer.ECHO: 0,  # copies the previous block's scorer
+        # 1.0, not 1: the factor is multiplied by Strength (x1.5), and a WHOLE
+        # number would round that to 2 (see components.scale_magnitude) instead
+        # of the 1.5 the user asked for ("1.5 x 4 = 6 mult"). It prints as "1".
+        Scorer.ECHO: 1.0,  # the FACTOR the copied scorer's magnitude is paid at
         Scorer.POWERLINE: 25,  # +25 chips per block in its row
         Scorer.FRONTIER: 3,  # +3 mult per locked unit / border orthogonally adjacent
         Scorer.GILDED: 0,  # 1/GILDED_DIVISOR of current chips as mult
@@ -2297,7 +2327,7 @@ class MAGNITUDES:
         Scorer.COLOSSUS: 0.04,  # +0.04 xMult per px of radius above the base
         Scorer.UNDERTAKER: 30,  # +30 mult per block destroyed this run
         Scorer.DEBT: 60,  # 60 chips per trigger
-        Scorer.PACKED: 1,  # 1 inventory slot per touch
+        Scorer.PACKED: 1,  # 1 extra energy for the next roll per touch
         Scorer.WHISTLE: 1,  # 1 extra trigger per adjacent block, per touch
         # The enemy scorers have no magnitude: an enemy never pays the player
         # anything, so there is no amount to roll (an enemy's strength is its
@@ -2539,14 +2569,17 @@ class MAGNITUDES:
 
     # --- Structure rewards that are not items --------------------------------
     # The doors that pay in something other than a pack (see Structure.RESULTS):
-    # the currency each one hands over. The two ranges are drawn between on
-    # every opening, so a door is worth roughly the same whenever it is opened
-    # without ever being exactly the same (user request: "Make dice tower give
-    # 3-4 rerolls and survey stone give 5-10 board units").
+    # the currency, cash or board each one hands over. The ranges are drawn
+    # between on every opening, so a door is worth roughly the same whenever it
+    # is opened without ever being exactly the same (user request: "Make dice
+    # tower give 3-4 rerolls and survey stone give 5-10 board units" — the
+    # survey stone now OPENS those squares itself, user request: "Make the
+    # 'survey stone' structure unlock random board squares off the frontier, on
+    # the spot").
     DICE_TOWER_REROLLS_MIN = 3
     DICE_TOWER_REROLLS_MAX = 4
-    SURVEY_STONE_UNITS_MIN = 5
-    SURVEY_STONE_UNITS_MAX = 10
+    SURVEY_STONE_SQUARES_MIN = 5
+    SURVEY_STONE_SQUARES_MAX = 10
     CHEST_CASH_MIN = 20
     CHEST_CASH_MAX = 30
     # What the Wishing Well asks for before it pays (see Structure.COSTS).
@@ -4215,8 +4248,11 @@ def magnitude_precision(average):
 def magnitude_floor(average, step, multiplier=False):
     """The lowest magnitude a roll may land on (never zero or negative).
 
-    A MULTIPLIER magnitude (xMult, Sharp, Satanic, Effective) also never drops
-    below 1, so a rolled-down xMult block is weak rather than actively harmful.
+    A MULTIPLIER magnitude (xMult, Sharp, Satanic) also never drops below 1, so
+    a rolled-down xMult block is weak rather than actively harmful. A scorer
+    whose magnitude is a RATE rather than the factor itself (Effective pays it
+    per effect, see Scorer.MULTIPLIER_MAGNITUDE) is not one of these: its factor
+    is above 1 whatever the rate rolled, so the ordinary floor is what it wants.
     """
     if not step:
         return average
@@ -4306,7 +4342,7 @@ def scorer_magnitude_floor(scorer):
     """The lowest amount a scorer's magnitude may roll to."""
     average = Scorer.DEFAULT_AMOUNT.get(scorer, 0)
     return magnitude_floor(average, scorer_magnitude_step(scorer),
-                           scorer in Scorer.MULTIPLIER_SCORERS)
+                           scorer in Scorer.MULTIPLIER_MAGNITUDE)
 
 
 def scorer_magnitude_scale(scorer, amount):
@@ -4670,8 +4706,8 @@ def scorer_description(scorer, amount=None):
         Scorer.RANDOM: f"When touched, gives +{MAGNITUDES.RANDOM_CHIPS} chips, "
                        f"+{MAGNITUDES.RANDOM_MULT:g} mult, or "
                        f"+{MAGNITUDES.RANDOM_XMULT:g} xMult at random.",
-        Scorer.EFFECTIVE: f"Gives +{amount - 1:g} xMult{dev} when touched if its block "
-                          "has 2 or more effects",
+        Scorer.EFFECTIVE: f"Gives +{amount:g} xMult{dev} for each effect its "
+                          "block has",
         Scorer.FRESH: f"Gives {amount:g} Reroll card{_plural(amount)}{dev} when touched",
         Scorer.PICKY: f"Gives {points_text(resource_points_for(Scorer.PICKY, amount))} "
                       f"structure point{_plural_points(resource_points_for(Scorer.PICKY, amount))}"
@@ -4679,18 +4715,18 @@ def scorer_description(scorer, amount=None):
         Scorer.VOYAGER: f"Gives +{amount:g} mult{dev} for each pixel the marble traveled before touching it",
         Scorer.SATANIC: f"Multiplies the multiplier by {amount:g}{dev} when touched, then is "
                         "permanently destroyed once a marble leaves it.",
-        Scorer.SUMMIT: f"Gives +{amount:g} mult{dev} for each unit above the bottom row it is located on",
+        Scorer.SUMMIT: f"Gives +{amount:g} mult{dev} for each row it sits above the lowest Start block",
         Scorer.AIRBALL: f"Gives +{amount:g} mult{dev} for each second the marble was airborne before touching it",
         Scorer.SEED: f"Gives +{amount:g} mult{dev} for each Seed block on the board when touched",
         Scorer.DRILL: f"When touched, gives {amount:g} Board Unit{_plural(amount)}"
                       f"{dev} after the run — each opens one locked square you pick",
-        Scorer.PACKED: f"When touched, gives {amount:g} inventory slot{_plural(amount)}"
-                       f"{dev} to carry more items, for good",
+        Scorer.PACKED: f"When touched, gives {amount:g} extra energy{dev} for "
+                       f"the next roll",
         Scorer.LUCKY: f"When touched, has a 1/3 chance to give {MAGNITUDES.LUCKY_CHIPS} chips "
                       f"and a 1/9 chance to give ${MAGNITUDES.LUCKY_CASH} (both can land).",
         Scorer.ROOMY: f"Gives +{amount:g} chips{dev} for each unlocked board unit when touched",
         Scorer.RALLY: f"Gives +{amount:g} mult{dev} for each fresh block touch this run before it — re-touches count, its own touch doesn't",
-        Scorer.ECHO: "Re-fires the scoring effect of the block the marble touched right before it.",
+        Scorer.ECHO: f"Re-fires the previous block's scorer, multiplied by {amount:g}{dev}",
         Scorer.POWERLINE: f"Gives +{amount:g} chips{dev} for each block in its row (including itself)",
         Scorer.FRONTIER: f"Gives +{amount:g} mult{dev} for each locked unit or board border adjacent to it (not diagonal)",
         Scorer.GILDED: f"Gives 1/{MAGNITUDES.GILDED_DIVISOR:g} of your current chips as mult when touched.",
@@ -5235,7 +5271,14 @@ class Modifier:
             # The count only means anything on a card that CAN exhaust (see
             # Keyword.exhaust_left), where it buys one more use.
             return getattr(item, "value", None) in Action.EXHAUST
-        if modifier in (cls.REUSABLE, cls.TOKEN, cls.FLIPPED, cls.DISABLED,
+        if modifier == cls.REUSABLE:
+            # A FREE item can never be made reusable (user request: "make all
+            # current items not able to make 0-energy items reusable"): its use
+            # costs the run nothing, so a reusable one would be an engine that
+            # never stops — the pour is refused like any other no-op, and the
+            # graft is kept (see Game._apply_modifier_item).
+            return not cls.has(item, modifier) and can_be_reusable(item)
+        if modifier in (cls.TOKEN, cls.FLIPPED, cls.DISABLED,
                         cls.FORGOTTEN, cls.TEMPORARY):
             return not cls.has(item, modifier)
         return True
@@ -5630,7 +5673,10 @@ class Structure:
 
     The table is deliberately small and explicit: a structure answers to the
     verbs it is built for and to nothing else, so a pit can be dug but not
-    broken, and a mirror can be fixed or broken but not dug.
+    broken, and a mirror can be fixed or broken but not dug. The board says so
+    without a hover: each door wears a chip per verb in its top-left corner (see
+    ui.draw_structure_verbs, which reads Structure.verbs), in the same letter and
+    colour the +dig/+reveal/+fix/+break card for that verb wears.
 
     ONE STRUCTURE PER PACK. Every item in the game is obtainable through a
     structure (user request: "make all items in the game obtainable through
@@ -5684,7 +5730,7 @@ class Structure:
     # interesting, so add all of them. Make dice tower give 3-4 rerolls and
     # survey stone give 5-10 board units." Each one exists because the game had
     # a reward with no door: a MARBLE (no pack a structure can yield holds one),
-    # a REROLL card, cash, Board Units — and because no door had ever asked the
+    # a REROLL card, cash, board squares — and because no door had ever asked the
     # player for anything, or cared WHICH tool opened it, or needed the marble.
     # A SPRING bubbles up a marble pack: the run's fuel, and the one reward the
     # ten pack doors could not reach (Pack.RANDOM_SOURCES holds no marbles).
@@ -5695,7 +5741,10 @@ class Structure:
     # A CHEST is simply money: cash had no door at all, so the board could never
     # pay for the SHOP standing next to it.
     CHEST = 17
-    # A SURVEY STONE hands over Board Units, the board's own currency.
+    # A SURVEY STONE opens squares of the board itself on the spot: revealing
+    # it unlocks random locked squares off the frontier (user request: "Make the
+    # 'survey stone' structure unlock random board squares off the frontier, on
+    # the spot").
     SURVEY_STONE = 18
     # A WISHING WELL is the first door that asks for something: drop the cash in
     # (Structure.COSTS) and dig out a GIGA random pack (Structure.PACK_SIZES).
@@ -5797,10 +5846,12 @@ class Structure:
         DICE_TOWER: {Verb.REVEAL: ("rerolls", 0)},
         # A chest is broken open for cash (MAGNITUDES.CHEST_CASH_MIN..MAX).
         CHEST: {Verb.BREAK: ("cash", 0)},
-        # A survey stone is revealed for Board Units
-        # (MAGNITUDES.SURVEY_STONE_UNITS_MIN..MAX), which the player spends on
-        # locked squares wherever they like.
-        SURVEY_STONE: {Verb.REVEAL: ("board_units", 0)},
+        # A survey stone is revealed and the board itself opens up
+        # (MAGNITUDES.SURVEY_STONE_SQUARES_MIN..MAX random locked squares off the
+        # frontier, unlocked on the spot) — user request: "Make the 'survey
+        # stone' structure unlock random board squares off the frontier, on the
+        # spot."
+        SURVEY_STONE: {Verb.REVEAL: ("squares", 0)},
         # A wishing well asks for its price first (Structure.COSTS) and pays a
         # pack of a FIXED size (Structure.PACK_SIZES: the biggest).
         WISHING_WELL: {Verb.DIG: ("pack", Pack.RANDOM)},
@@ -6087,8 +6138,8 @@ class Structure:
             return "Reroll cards"
         if kind == "cash":
             return "cash"
-        if kind == "board_units":
-            return "Board Units"
+        if kind == "squares":
+            return "board squares"
         if kind == "trade":
             return f"a {Pack.name(value)} for one of your items"
         if kind == "gild":
@@ -6323,9 +6374,17 @@ class Tool:
     # The tools that take every structure standing NEXT TO the one they are used
     # on with them: one swing, every neighbour that answers the verb.
     SWEEPS: ClassVar[tuple] = (WRECKING_BAR,)
-    # What a tool LEAVES BEHIND in the player's DECK when it is used: the item
-    # it packs in ((kind, value), how many). A drill answers every door for no
-    # energy and pays in deck space; a pickaxe digs and strikes a spark.
+    # What a tool LEAVES BEHIND for the player when it is used: the item it
+    # hands over ((kind, value), how many). A pickaxe digs and strikes a Spark,
+    # and a drill answers every door for no energy and pays in deck space.
+    #
+    # A by-product lands on the BOARD so it can be used at once (user request:
+    # "when a card creates another item, that item should be on the board unless
+    # stated otherwise. For example, when I use the 'pickaxe' card on a
+    # structure, it should create a spark on the board that I can use
+    # immediately."). The one exception is the item that can never be used at
+    # all: a lump of Dirt does not waste a board square, it is deck space, which
+    # is exactly what the drill's own line says it is (see Game._make_tool_leftovers).
     MAKES: ClassVar[dict[int, tuple]] = {
         DRILL: (("tool", DIRT), 1),
         PICKAXE: (("tool", SPARK), 1),
@@ -6359,7 +6418,7 @@ class Tool:
         MULTI_TOOL: "Answers every verb, so it opens any structure -- for 1 energy.",
         DIRT: "Does nothing at all: a lump of dirt taking up room in your deck.",
         DRILL: "Opens any structure for no energy, but packs a lump of Dirt into your deck.",
-        PICKAXE: "Digs a structure open and strikes a Spark into your deck.",
+        PICKAXE: "Digs a structure open and strikes a Spark onto your board.",
         SPARK: "Reveals a structure for no energy, then it goes back in the deck. It is Temporary: gone after this run.",
         VODKA: "Pours 3 stacks of forgotten into a card. It costs 1 energy, then the bottle goes back in the deck.",
         SHEER_LUCK: "Breaks or fixes a structure for no energy, then it goes back in the deck.",
@@ -6492,10 +6551,14 @@ class Tool:
         return cls.DRAWS.get(tool, 0)
 
     # The tools whose tile says nothing about their fate even though they are
-    # free. The EXCAVATOR is the one: its own line already says what a use costs
+    # free. The EXCAVATOR is one: its own line already says what a use costs
     # it — it packs a lump of Dirt into the deck — so it does not also claim
-    # "consume" (user request: "exclude excavator").
-    QUIET_FATE: ClassVar[tuple] = (DRILL,)
+    # "consume" (user request: "exclude excavator"). SHEER LUCK is the other
+    # (user request: "remove the 'consume' keyword from the sheer luck card"):
+    # its own line already says where a use leaves it ("then it goes back in the
+    # deck"), and a tool is only ever DISCARDED, never consumed, so the word
+    # said nothing the player could act on.
+    QUIET_FATE: ClassVar[tuple] = (DRILL, SHEER_LUCK)
 
     @classmethod
     def states_fate(cls, tool, energy=None):
@@ -6778,8 +6841,27 @@ class Keyword:
         dig, reveal, fix, break  -- which verb opens a structure (see Verb)
         consume                  -- it leaves your hand when it is used
         reusable                 -- using it does NOT discard it (see below)
+        persistent               -- not discarded after each ROLL (see below)
         draw N                   -- using it draws N items
         unplayable               -- it cannot be used: it acts on its own
+        immobile                 -- the player cannot move it (see below)
+        unique                   -- only one copy of it can be owned (see below)
+
+    IMMOBILE is a promise about the PLAYER's hands (user request: "add a keyword,
+    'immobile': cannot be moved by the player"): a block wearing it refuses to be
+    picked up and put down somewhere else. The START block wears it — a run
+    releases its marble from that square, so the level's opening point is the
+    level's to decide (see Level.start_offset) — and so does every level PROP
+    (user request: "give all props the 'immobile' keyword"): a wall, a bouncer or
+    an accelerator is the level's furniture, and it was never pickable.
+
+    UNIQUE is a promise about the COLLECTION (user request: "add a keyword,
+    'unique': the player can only obtain one copy of this item"): a shop offer, a
+    pack option and a copy a card tries to make of it are all refused while the
+    player already owns one. The START and FINISH blocks wear it (user request:
+    "Give the start block both keywords" and "give the finish block the 'unique'
+    keyword"), and so does a START/FINISH scorer component, which could be
+    assembled into a second role block.
 
     Every CARD is written with these words now (user request: "make all cards
     homogenous, and treat them the same way"). The three kinds of card in the
@@ -6812,6 +6894,18 @@ class Keyword:
     card wears for the same fact, so a card that keeps neither word still leaves
     the hand (see Keyword.survives).
 
+    PERSISTENT is the same kind of promise about the other boundary. A ROLL ends
+    with the hand re-dealt (see Game._cycle_hand_between_rolls): everything the
+    hand held goes back into the deck — except what is PERSISTENT, which stays
+    exactly where it is. Every BLOCK carries it, because that is how a build
+    survives from roll to roll (user request: "add a keyword, 'persistent': not
+    discarded after each roll. give all blocks this keyword, because that is how
+    they behave"), and so does every STRUCTURE, which the player owns as part of
+    their deck and which is TEMPORARY as well: it is destroyed when the level is
+    left (user request: "make structures also a kind of item that the player owns
+    as part of their deck, but with the keywords 'persistent', and 'temporary':
+    destroyed after moving on to the next level").
+
     Items never spell these rules out a second time: a tool's, a structure's, a
     passive item's, a whole card's and an action's keywords all come from here
     (see Keyword.of), which is the one place the vocabulary lives.
@@ -6828,11 +6922,15 @@ class Keyword:
     TEMPORARY = 7
     REUSABLE = 8
     EXHAUST = 9
+    PERSISTENT = 10
+    IMMOBILE = 11
+    UNIQUE = 12
 
     NAMES: ClassVar[dict[int, str]] = {
         DIG: "dig", REVEAL: "reveal", FIX: "fix", BREAK: "break",
         CONSUME: "consume", DRAW: "draw", UNPLAYABLE: "unplayable",
         TEMPORARY: "temporary", REUSABLE: "reusable", EXHAUST: "exhaust",
+        PERSISTENT: "persistent", IMMOBILE: "immobile", UNIQUE: "unique",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         DIG: "Opens a structure by digging it up",
@@ -6844,17 +6942,26 @@ class Keyword:
         DRAW: "Using it draws this many items",
         UNPLAYABLE: ("Cannot be used: it acts on its own, without being played "
                      "(a whole card, or a passive item)"),
-        TEMPORARY: "Destroyed at the end of the run it was made for",
+        TEMPORARY: ("Destroyed when its time is up: an item is destroyed at the "
+                    "end of the run it was made for, and a structure when the "
+                    "level is left"),
         REUSABLE: "Using it does not discard it: it stays in your hand",
         EXHAUST: ("It can be used this many times, and then it is gone for "
                   "good: it cannot be drawn or used again"),
+        PERSISTENT: ("Not discarded after each roll: it stays where it is while "
+                     "the hand is re-dealt"),
+        IMMOBILE: ("Cannot be moved by the player: it stands where it was put, "
+                   "and stays there"),
+        UNIQUE: ("Only one copy can be owned: the shop, packs and cards refuse "
+                 "another while you have one"),
     }
     # The keyword each Verb is written with.
     VERB_KEYWORDS: ClassVar[dict[int, int]] = {
         Verb.DIG: DIG, Verb.REVEAL: REVEAL, Verb.FIX: FIX, Verb.BREAK: BREAK,
     }
     ORDER: ClassVar[list[int]] = [DIG, REVEAL, FIX, BREAK, CONSUME, DRAW,
-                                  UNPLAYABLE, TEMPORARY, REUSABLE, EXHAUST]
+                                  UNPLAYABLE, PERSISTENT, IMMOBILE, UNIQUE,
+                                  TEMPORARY, REUSABLE, EXHAUST]
 
     @classmethod
     def for_verb(cls, verb):
@@ -6929,7 +7036,10 @@ class Keyword:
         Tool.states_fate) and what it draws; a passive item and a WHOLE CARD read
         "unplayable" (neither is ever used: both pay on their own); a FREE action
         reads "consume" and one that charges energy reads no fate word (see
-        Action.states_fate); a structure reads the verbs it answers to. User
+        Action.states_fate); a structure reads the verbs it answers to, then
+        PERSISTENT and TEMPORARY (it is the player's item for the level's
+        lifetime and no longer, see below), and a block reads its verbs then
+        PERSISTENT. User
         request: "the ONLY cards that should have this keyword are cards that were
         originally actions, and tools that cost 0 energy." The word is therefore a
         LABEL on the cards a use simply throws away for nothing; what actually
@@ -6944,7 +7054,15 @@ class Keyword:
         elif kind == "passive":
             words = list(Passive.keywords(item.value))
         elif kind == "structure":
+            # A structure is the player's item like any other (user request:
+            # "make structures also a kind of item that the player owns as part
+            # of their deck, but with the keywords 'persistent', and
+            # 'temporary'"): the verbs that open it, PERSISTENT because a roll
+            # does not take it away (see Game._return_hand_cards_to_deck), and
+            # TEMPORARY because the next level takes it for good (see
+            # Game._cycle_deck).
             words = [cls.for_verb(verb) for verb in Structure.verbs(item.value)]
+            words += [cls.PERSISTENT, cls.TEMPORARY]
         elif kind == "card":
             # A whole card is never played: it pays at the start or the end of a
             # run (or when its trigger happens) simply by being owned, exactly
@@ -6953,8 +7071,13 @@ class Keyword:
         elif kind == "block" or (kind is None and hasattr(item, "shape")):
             # A block is not played either — but a BUFF can teach it a verb, and
             # then the tile says which door it opens (see Game._action_buff /
-            # Ability.of, which give it the use to match).
+            # Ability.of, which give it the use to match). Every block is
+            # PERSISTENT: a roll re-deals the hand and leaves the build standing
+            # (user request: "add a keyword, 'persistent': not discarded after
+            # each roll. give all blocks this keyword, because that is how they
+            # behave").
             words = [cls.for_verb(verb) for verb in Modifier.verbs(item)]
+            words.append(cls.PERSISTENT)
         elif kind == "action":
             # A FREE action is the one that says "consume" (see
             # Action.states_fate): using it costs the run nothing and spends the
@@ -6976,9 +7099,14 @@ class Keyword:
         # round"), and so is REUSABLE -- an item marked reusable says so
         # wherever it is shown (see Modifier.REUSABLE). The words keep the
         # order the item's own table gave them (a brick reads "break, dig").
+        # "Reusable" is printed only for an item that MAY be reusable (see
+        # can_be_reusable): a FREE item is never kept by a use, so its tile must
+        # not promise that it is (user request: "make all current items not able
+        # to make 0-energy items reusable").
         if Modifier.has(item, Modifier.TEMPORARY) and cls.TEMPORARY not in words:
             words.append(cls.TEMPORARY)
-        if Modifier.has(item, Modifier.REUSABLE) and cls.REUSABLE not in words:
+        if (Modifier.has(item, Modifier.REUSABLE) and can_be_reusable(item)
+                and cls.REUSABLE not in words):
             words.append(cls.REUSABLE)
         # ...and an EXHAUSTING card says how many uses it has left, wherever it
         # is shown (see exhaust_left). It is a word only while the card HAS one:
@@ -6987,11 +7115,65 @@ class Keyword:
         left = cls.exhaust_left(item)
         if left and cls.EXHAUST not in words:
             words.append(cls.EXHAUST)
+        # ...and the two rules about the item's PLACE in the world: a block the
+        # player cannot move says "immobile" (user request: "add a keyword,
+        # 'immobile': cannot be moved by the player"), and one they may only own
+        # once says "unique" (user request: "add a keyword, 'unique': the player
+        # can only obtain one copy of this item").
+        if cls.immobile(item) and cls.IMMOBILE not in words:
+            words.append(cls.IMMOBILE)
+        if cls.unique(item) and cls.UNIQUE not in words:
+            words.append(cls.UNIQUE)
         # ...and the two are opposites: an item that is not thrown away when it
         # is used says "reusable", not "consume", whatever its table says.
         if cls.REUSABLE in words and cls.CONSUME in words:
             words = [word for word in words if word != cls.CONSUME]
         return tuple(words)
+
+    @classmethod
+    def immobile(cls, item):
+        """True when the PLAYER may not move the item (see keyword IMMOBILE).
+
+        Two things are fixed: a level PROP (user request: "give all props the
+        'immobile' keyword") — a wall, a bouncer or an accelerator is the level's
+        furniture and was never pickable — and the START block (user request:
+        "Give the start block both keywords"), because a run is released from the
+        square the level chose (see Level.start_offset) and the height rule
+        measures every other block against that row (see Game.height_factor).
+        """
+        if getattr(item, "is_level_prop", False):
+            return True
+        return getattr(item, "scorer", None) == Scorer.START
+
+    @classmethod
+    def unique(cls, item):
+        """True when the player may own only ONE copy of the item (keyword UNIQUE).
+
+        User request: "add a keyword, 'unique': the player can only obtain one
+        copy of this item." The START and FINISH role blocks are the items that
+        state it (user requests: "Give the start block both keywords" and "give
+        the finish block the 'unique' keyword"), and so is a START/FINISH SCORER
+        component: it is the same role taken apart, and it could be assembled
+        into a second block (see Game._role_blocks_owned, which counts both).
+        """
+        if getattr(item, "scorer", None) in (Scorer.START, Scorer.FINISH):
+            return True
+        return (getattr(item, "kind", None) == Component.SCORER
+                and getattr(item, "value", None) in (Scorer.START, Scorer.FINISH))
+
+    @classmethod
+    def unique_key(cls, item):
+        """The role a UNIQUE item stands for (its scorer), or None.
+
+        Two copies of one role are the same unique thing however they are held —
+        a ready-made block, a placed block, the scorer component — so the KEY is
+        the scorer and the count is Game._role_blocks_owned.
+        """
+        if not cls.unique(item):
+            return None
+        if getattr(item, "kind", None) == Component.SCORER:
+            return item.value
+        return getattr(item, "scorer", None)
 
     @classmethod
     def has(cls, item, keyword):
@@ -7032,6 +7214,12 @@ class Keyword:
         carries Modifier.REUSABLE (an action is thrown away, a tool goes back into
         the deck — see Game._use_up_tool).
 
+        An item that costs NO energy never survives, however it came by the
+        modifier: a free item that is reusable would be a free engine, so nothing
+        in the game may make one (user request: "make all current items not able
+        to make 0-energy items reusable"; see can_be_reusable, which Keyword.of
+        asks too, so the tile never claims a word the rule refuses).
+
         An EXHAUSTING card is the second thing that keeps one: it stays in hand
         while it has uses LEFT (see exhaust_left), and is thrown away by the use
         that spends the last of them — whatever else it carries, so the Lacquer's
@@ -7042,7 +7230,7 @@ class Keyword:
         left = cls.exhaust_left(item)
         if left is not None:
             return left > 0
-        return Modifier.has(item, Modifier.REUSABLE)
+        return can_be_reusable(item) and Modifier.has(item, Modifier.REUSABLE)
 
 
 # The label the info box gives an item's keyword row. Its words are drawn as
@@ -8084,12 +8272,11 @@ def _generic_effect_phrase(scorer, amount=None, dev="", block_phrase=None):
     if scorer == Scorer.SATANIC:
         return f"x{amount:g} mult{dev}"
     if scorer == Scorer.SUMMIT:
-        return f"{amount:g} mult{dev} for each row above the bottom row"
+        return f"{amount:g} mult{dev} for each row above the lowest Start block"
     if scorer == Scorer.AIRBALL:
         return f"{amount:g} mult{dev} for each second airborne before the touch"
     if scorer == Scorer.EFFECTIVE:
-        return (f"+{amount - 1:g} xMult{dev} when {block} has 2 or more "
-                "effects")
+        return (f"+{amount:g} xMult{dev} for each effect {block} has")
     # The board/run/marble scorers, which a card pays from the same state a
     # block does (see cards.py).
     if scorer == Scorer.SEED:
@@ -8125,6 +8312,12 @@ def _generic_effect_phrase(scorer, amount=None, dev="", block_phrase=None):
     if scorer == Scorer.COLOSSUS:
         return (f"{amount:g} xMult{dev} for each pixel the marble's radius is "
                 "above its base size (8 px)")
+    if scorer == Scorer.ECHO:
+        # The pair says what the copy is paid at, because the echo's magnitude is
+        # the FACTOR on the copied payoff (user request: "for echo blocks, make
+        # their magnitude affect how much the magnitude the scorer they are
+        # copying is multiplied by").
+        return (f"the previous block's scorer, multiplied by {amount:g}{dev}")
     # COMMENTED OUT with the conditions: an end-phase Quick card measured the
     # run's LAST block, because there is no next block after a run. Every card
     # is collision-triggered now, so Quick always means "the next block hit"
@@ -8213,15 +8406,14 @@ for _cond in CONDITION_ORDER:
 # _GENERIC_CARD_CARDS = {}   # (condition, scorer) -> card id
 # _GENERIC_CARD_META = {}    # card id -> (condition, scorer)
 # A short phrase for each flat scorer's payoff, used in card descriptions for
-# the scorers whose payoff is fixed (no magnitude): Quick, Random, Echo,
-# Gilded, Bomb, Lucky. Everything with an amount builds its phrase in
+# the scorers whose payoff is fixed (no magnitude): Quick, Random, Gilded, Bomb,
+# Lucky. Everything with an amount builds its phrase in
 # _generic_effect_phrase instead.
 _GENERIC_SCORER_EFFECT = {
     Scorer.QUICK: "chips from the speed of the next block hit",
     Scorer.RANDOM: f"+{MAGNITUDES.RANDOM_CHIPS} chips, "
                    f"+{MAGNITUDES.RANDOM_MULT:g} mult, or "
                    f"+{MAGNITUDES.RANDOM_XMULT:g} xMult at random",
-    Scorer.ECHO: "another trigger of the same block's own scorer",
     Scorer.GILDED: f"1/{MAGNITUDES.GILDED_DIVISOR:g} of your current chips as mult",
     Scorer.BOMB: "a bomb on that block, unlocking the units around it after a run",
     Scorer.LUCKY: f"a 1/3 chance of {MAGNITUDES.LUCKY_CHIPS} chips and a 1/9 "
@@ -8267,7 +8459,7 @@ def _satanic_card_description(condition, amount=None, dev=""):
 
     A Satanic card multiplies the multiplier by its own amount (6.66 at the
     average) when its condition fires, then is permanently destroyed after one
-    run — however many times it fired in that run (only a retry keeps it).
+    run — however many times it fired in that run.
     """
     return (f"Gives {_generic_effect_phrase(Scorer.SATANIC, amount, dev)}"
             f"{_trigger_suffix(condition_flat_description(condition))}, then is "
@@ -8280,7 +8472,7 @@ def _bomb_card_description(condition, amount=None, dev=""):
     A Bomb card plants a bomb on the cell of the block its condition hands it
     (the collided, first, last or shattered block), so the units around that
     block unlock after the run — exactly like a Bomb block. The card itself is
-    permanently destroyed after that run (only a retry keeps it).
+    permanently destroyed after that run.
     """
     return (f"Gives {_generic_effect_phrase(Scorer.BOMB, amount, dev, condition)}"
             f"{_trigger_suffix(condition_flat_description(condition))}, then is "
@@ -8564,9 +8756,9 @@ def _match_group_description(group, scorer, amount=None):
     """The description text for one (match group x scorer) card.
 
     Built from the same phrase helpers every other card uses, so a Cash card
-    states its own rolled dollars, a Summit card names the row the collided
-    block sits on, and so on; the trigger clause is the group's (see
-    match_group_trigger).
+    states its own rolled dollars, a Summit card measures how far above the
+    Start block the collided block stands, and so on; the trigger clause is the
+    group's (see match_group_trigger).
     """
     dev = scorer_magnitude_deviation(scorer, amount) if amount else ""
     trigger = match_group_trigger(group)
@@ -8576,10 +8768,10 @@ def _match_group_description(group, scorer, amount=None):
         scale = scorer_magnitude_scale(scorer, amount)
         return f"Gives {_format_amount(scorer, 1.0, scale, dev)} {trigger}"
     if scorer == Scorer.SUMMIT:
-        # Summit measures the row the collided block sits on.
+        # Summit measures how far the collided block stands above the Start.
         gain = amount or Scorer.DEFAULT_AMOUNT.get(Scorer.SUMMIT, 0)
-        return (f"Gives {gain:g} mult{dev} for each row above the bottom row "
-                f"that {COLLISION_REFERENCE} sits on, {trigger}")
+        return (f"Gives {gain:g} mult{dev} for each row {COLLISION_REFERENCE} "
+                f"sits above the lowest Start block, {trigger}")
     if scorer == Scorer.SATANIC:
         return (f"Gives {_generic_effect_phrase(scorer, amount, dev)}"
                 f"{_trigger_suffix(trigger)}, then is permanently destroyed "
@@ -8957,6 +9149,23 @@ class Level:
     # game asks this rather than isinstance, so a save's mode is the only thing
     # that decides how a run is laid out.
     is_endless = False
+
+    # The part of its own map each level fixes its START block in (user request:
+    # "In adventure, make the start block be fixed in a different part of the
+    # level map for each level"): a unit offset per axis, where -1 is the low
+    # edge, 0 the middle and 1 the high edge of the level's footprint. The level
+    # NUMBER picks the row, so consecutive levels really do begin in a different
+    # corner, edge or middle (see Game._level_start_cell, which snaps the anchor
+    # to the nearest square of the level's own map).
+    START_ANCHORS: ClassVar[tuple] = (
+        (-1, -1), (1, -1), (-1, 1), (1, 1),
+        (0, -1), (0, 1), (-1, 0), (1, 0),
+    )
+
+    @property
+    def start_offset(self):
+        """Where this level fixes its START block (see START_ANCHORS)."""
+        return self.START_ANCHORS[self.number % len(self.START_ANCHORS)]
 
     def __init__(self, number, name, parts, props, enemies, structures):
         self.number = number
@@ -9679,6 +9888,44 @@ def claim_item_uid(item, uid):
     if item.uid >= _NEXT_ITEM_UID:
         _NEXT_ITEM_UID = item.uid + 1
     return item.uid
+
+
+def can_be_reusable(item):
+    """True when ``item`` is allowed to carry the Reusable modifier.
+
+    User request: "make all current items not able to make 0-energy items
+    reusable." A FREE action or tool that could be reused would cost the run
+    nothing at all — use it for ever, free — so nothing in the game may put
+    Modifier.REUSABLE on one: the Lacquer refuses it (see
+    Game._action_lacquer), the Reusable graft refuses it (see
+    Modifier.can_apply), and this is also the rule Keyword.survives and
+    Keyword.of ask, so an item that somehow carries the modifier anyway (a save
+    written before this rule, a hand-built item) neither survives its use nor
+    claims the word.
+
+    "Free" is what a USE really costs, discounts included (see
+    item_energy_cost): an item DeepSeek has made free is free. An item with no
+    price at all — a whole card, a passive item, a block that is not used — is
+    not something the modifier can be poured onto in the first place (see
+    Modifier.APPLIES_TO), so only a priced action or tool answers True.
+    """
+    return item_energy_cost(item) > 0
+
+
+def can_be_used(item):
+    """True when the player can ever use ``item`` (it is not `unplayable`).
+
+    User request: "when a card creates another item, that item should be on the
+    board unless stated otherwise. For example, when I use the 'pickaxe' card on
+    a structure, it should create a spark on the board that I can use
+    immediately." So an item another card MAKES for the player lands on the
+    board (see Game._make_tool_leftovers), where it is a click and an S away —
+    except the by-product that can NEVER be used, a lump of Dirt, which would
+    only take a board square away from something real. The word is the item's
+    own (`Keyword.UNPLAYABLE`), the same one its tile shows, so nothing falls out
+    of step with what the sidebar says.
+    """
+    return Keyword.UNPLAYABLE not in Keyword.of(item)
 
 
 def item_energy_cost(item):

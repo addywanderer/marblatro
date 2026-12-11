@@ -192,21 +192,32 @@ class StoreMixin:
             self.shop.locked.remove(slot)
 
     def _buy_shop_item(self, item):
+        # A STRUCTURE is not for sale (user request: "make all structures free"):
+        # it is the player's ITEM for the level it stands in (user request: "make
+        # structures also a kind of item that the player owns as part of their
+        # deck"), and a tool opens it where it lies (see _apply_tool), so a
+        # right-click has nothing to buy — it says how to use it instead. This is
+        # asked BEFORE the "already owned" door below, because a structure IS the
+        # player's and a click on it should still explain itself.
+        if getattr(item, "kind", None) == "structure":
+            self._set_shop_message(
+                f"{self._item_name(item)} is free — arm a tool on it and press S")
+            return
         if self.owns_item(item):
             # The same offer, clicked twice before the shelf redrew: the first
             # click already bought it. One object is never owned twice (see
             # Game.owns_item), so the second click is not a purchase.
             return
+        refusal = self._unique_refusal(item)
+        if refusal is not None:
+            # User request: "add a keyword, 'unique': the player can only obtain
+            # one copy of this item." The offer stays on the shelf so the player
+            # is not charged and loses nothing.
+            self._set_shop_message(refusal)
+            return
         price = self._buy_price(item)
         if self.cash < price:
             self._set_shop_message(f"Need ${price} for {item.name}")
-            return
-        # A STRUCTURE is not for sale (user request: "make all structures free"):
-        # the shelf hands it over as scenery and a tool opens it where it lies
-        # (see _apply_tool), so a right-click has nothing to do.
-        if getattr(item, "kind", None) == "structure":
-            self._set_shop_message(
-                f"{self._item_name(item)} is free — arm a tool on it and press S")
             return
         # A PACK is an ITEM now (user request: "make packs a type of item that
         # open when the player selects one and presses 's'"): the purchase hands
@@ -953,6 +964,12 @@ class StoreMixin:
         actions to be used on the spot").
         """
         kind = getattr(option, "kind", None)
+        refusal = self._unique_refusal(option)
+        if refusal is not None:
+            # A UNIQUE item the player already has is refused like a full area
+            # is: the option stays on the table (user request: "add a keyword,
+            # 'unique': the player can only obtain one copy of this item").
+            return False, refusal
         if kind == "resource":
             self._grant_resource_points(option.scorer, option.points)
             return True, (f"Banked {option.name} ({Scorer.name(option.scorer)} "

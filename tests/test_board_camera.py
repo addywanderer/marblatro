@@ -60,6 +60,30 @@ class CameraTests(GameTestCase):
                 self.game.screen_to_cell((x + main.GRID_SIZE // 2,
                                           y + main.GRID_SIZE // 2)), cell)
 
+    def test_a_square_has_one_world_rect_and_one_window_rect(self):
+        """The two spaces the game keeps: the board's, and the window's.
+
+        A block on a square stands in the WORLD rect, and so does the marble that
+        meets it, while an item lying on the square is DRAWN in the window rect
+        (see Game._board_cell_rect / Game._board_item_rect). Only a pan tells the
+        two apart, which is why the pair is pinned here: anything physical that
+        reached for the drawn rect slid sideways as soon as the board was dragged
+        (the bellows' strike zone — user report: "it still works inconsistently,
+        not recognizing collision with the bellows every time").
+        """
+        cell = (0, 0)
+        block = main.Block(*cell, shape=main.Shape.RECT)
+        self.assertEqual(self.game._board_cell_rect(*cell), block.rect)
+        self.assertEqual(self.game._board_cell_rect(*cell),
+                         self.game._board_item_rect(*cell))
+
+        self.game.pan_board(-120, 75)
+        self.assertNotEqual(self.game._board_cell_rect(*cell),
+                            self.game._board_item_rect(*cell))
+        block = main.Block(*cell, shape=main.Shape.RECT)
+        self.assertEqual(self.game._board_cell_rect(*cell), block.rect,
+                         "a pan must not move the square a block stands in")
+
     def test_dragging_empty_board_space_moves_the_board(self):
         start = self._empty_spot()
         self._drag(start, (-120, -60))
@@ -164,6 +188,200 @@ class CameraTests(GameTestCase):
         self.game._clear_toolbox_selection()
         self._click(was)
         self.assertFalse(self.game.is_item_selected(item))
+
+
+class BlockGeometryUnderTheCameraTests(GameTestCase):
+    """A panned board carries every block's ART, not just its rect.
+
+    A block caches the points it is drawn from when it is built (see
+    Block._refresh_geometry — the slope's triangle, the drain's walls, the
+    corner's legs ...), and the drawing code draws those cached points rather
+    than the rect. So drawing a block with only its rect moved left every shape
+    that draws from the cache standing at its WORLD square while the board moved
+    around it (user report: "some blocks do not move to the position they are
+    supposed to be in when the player moves the board around"). The fix is
+    Block.translate_geometry, and these tests pin both halves of it: the art
+    lands on the square the camera shows, and the cache it is drawn from is
+    exactly a rebuild at the moved rect.
+    """
+
+    CELL = (3, 2)
+
+    def _art_pixels(self, square, background):
+        """The pixels of SQUARE painted over the background colour."""
+        patch = self.game.screen.subsurface(square)
+        pixels = main.pygame.surfarray.array3d(patch).reshape(-1, 3)
+        return int((pixels != background).any(axis=1).sum())
+
+    def test_every_shape_is_drawn_where_the_camera_shows_it(self):
+        game = self.game
+        background = (1, 2, 3)
+        game.pan_board(-96, -64)
+        shown = main.pygame.Rect(*game.cell_to_screen(*self.CELL),
+                                 main.GRID_SIZE, main.GRID_SIZE)
+        world = game._board_cell_rect(*self.CELL)
+        self.assertNotEqual(shown.topleft, world.topleft)
+
+        for shape in main.Shape.ORDER:
+            with self.subTest(shape=main.Shape.name(shape)):
+                block = main.Block(*self.CELL, shape=shape,
+                                   scorer=main.Scorer.CHIPS_ADD,
+                                   scorer_amount=1)
+                game.screen.fill(background)
+                main.ui._draw_block_camera(game, block)
+
+                self.assertGreater(self._art_pixels(shown, background), 0,
+                                   "nothing was drawn on the square")
+                self.assertEqual(self._art_pixels(world, background), 0,
+                                 "the art was left standing at its world square")
+
+    def test_every_shape_is_drawn_where_the_camera_shows_it_at_an_angle(self):
+        # A rotated shape's points come out of the same cache (rotated about the
+        # rect's centre), so a turned block has to follow the board too.
+        game = self.game
+        background = (1, 2, 3)
+        game.pan_board(64, 96)
+        shown = main.pygame.Rect(*game.cell_to_screen(*self.CELL),
+                                 main.GRID_SIZE, main.GRID_SIZE)
+        world = game._board_cell_rect(*self.CELL)
+
+        for shape in main.Shape.ORDER:
+            with self.subTest(shape=main.Shape.name(shape)):
+                block = main.Block(*self.CELL, shape=shape, angle=90,
+                                   effect=main.Effect.ROTATE,
+                                   scorer=main.Scorer.CHIPS_ADD,
+                                   scorer_amount=1)
+                game.screen.fill(background)
+                main.ui._draw_block_camera(game, block)
+
+                self.assertGreater(self._art_pixels(shown.inflate(8, 8),
+                                                    background), 0)
+                self.assertEqual(self._art_pixels(world, background), 0)
+
+    def _built(self, shape):
+        return main.Block(*self.CELL, shape=shape, effect=main.Effect.ROTATE,
+                          scorer=main.Scorer.CHIPS_ADD, scorer_amount=1)
+
+    @staticmethod
+    def _values(block):
+        """Every cached geometric value the block carries, by attribute name."""
+        return {name: getattr(block, name) for name in dir(block)
+                if name.startswith("get_")}
+
+    def _assert_near(self, actual, expected, message):
+        """Assert two cached values are the same places (a hair of float slop)."""
+        actual, expected = self._flat(actual), self._flat(expected)
+        self.assertEqual(len(actual), len(expected), message)
+        for got, want in zip(actual, expected):
+            self.assertAlmostEqual(got, want, places=6, msg=message)
+
+    @staticmethod
+    def _flat(value):
+        """A cached value as one list of numbers (a rect, a point, a polygon...)."""
+        if isinstance(value, main.pygame.Rect):
+            return [value.left, value.top, value.width, value.height]
+        if hasattr(value, "ravel"):
+            return [float(number) for number in value.ravel()]
+        if isinstance(value, (list, tuple)):
+            flat = []
+            for part in value:
+                flat += BlockGeometryUnderTheCameraTests._flat(part)
+            return flat
+        return [float(value)]
+
+    def test_translating_the_geometry_is_a_rebuild_at_the_moved_rect(self):
+        # Rotating about the rect's centre commutes with translating the rect,
+        # so shifting the cache has to give exactly what rebuilding it at the
+        # moved rect gives — that is what makes the cheap shift safe.
+        for shape in main.Shape.ORDER:
+            for camera in ((96, 64), (-37, 21)):
+                with self.subTest(shape=main.Shape.name(shape), camera=camera):
+                    rebuilt = self._built(shape)
+                    rebuilt.rect.move_ip(*camera)
+                    rebuilt._refresh_geometry()
+                    shifted = self._built(shape)
+                    shifted.translate_geometry(*camera)
+
+                    want, got = self._values(rebuilt), self._values(shifted)
+                    self.assertEqual(sorted(want), sorted(got))
+                    for name in want:
+                        self._assert_near(got[name], want[name],
+                                          f"{name} at camera {camera}")
+
+    def test_every_cached_place_moves_and_the_directions_do_not(self):
+        # The completeness guard: whatever a rebuild at a moved rect changes IS
+        # a place, so translating has to change it too — a new piece of cached
+        # geometry cannot be left behind by a forgotten list entry.
+        for shape in main.Shape.ORDER:
+            with self.subTest(shape=main.Shape.name(shape)):
+                original = self._values(self._built(shape))
+                rebuilt = self._built(shape)
+                rebuilt.rect.move_ip(48, -32)
+                rebuilt._refresh_geometry()
+                moved = self._values(rebuilt)
+                block = self._built(shape)
+                block.translate_geometry(48, -32)
+                shifted = self._values(block)
+
+                for name, before in original.items():
+                    place = self._flat(before) != self._flat(moved[name])
+                    if place:
+                        self._assert_near(shifted[name], moved[name],
+                                          f"{name} did not move with the rect")
+                    else:
+                        self._assert_near(shifted[name], before,
+                                          f"{name} is a direction, not a place")
+
+    def test_the_cache_comes_back_where_it_was(self):
+        # The camera is only a view: drawing a block where the camera shows it
+        # must leave every cached point where the simulation put it (to within a
+        # float's last bit), so panning can never walk a block's geometry.
+        for shape in main.Shape.ORDER:
+            with self.subTest(shape=main.Shape.name(shape)):
+                block = self._built(shape)
+                before = self._values(block)
+                for camera in ((96, 64), (-96, -64), (13, 7), (0, 0)):
+                    block.translate_geometry(-camera[0], -camera[1])
+                    block.translate_geometry(camera[0], camera[1])
+                for name, value in before.items():
+                    self._assert_near(getattr(block, name), value,
+                                      f"{name} drifted")
+
+    @staticmethod
+    def _changed(before, after, rect):
+        """How many pixels of RECT differ between two frames."""
+        first = main.pygame.surfarray.array3d(
+            before.subsurface(rect)).reshape(-1, 3)
+        second = main.pygame.surfarray.array3d(
+            after.subsurface(rect)).reshape(-1, 3)
+        return int((first != second).any(axis=1).sum())
+
+    def test_the_whole_frame_carries_a_panned_block_along(self):
+        # The end of the story: drawn the way the game draws a frame, the block
+        # lands on the square the camera shows and nothing is left at the square
+        # it stands on in world pixels.
+        game = self.game
+        cell = (6, 4)
+        game._unlock_cell(*cell)          # already open in some set-ups
+        self.assertFalse(game.is_cell_locked(*cell))
+        self.assertIsNone(game.item_at_cell(cell))
+        self.assertNotIn(cell, game.grid)
+        game.pan_board(-96, -64)
+
+        main.ui.draw(game)
+        empty = game.screen.copy()
+        game.grid[cell] = main.Block(*cell, shape=main.Shape.SAWTOOTH,
+                                     scorer=main.Scorer.CHIPS_ADD,
+                                     scorer_amount=1)
+        main.ui.draw(game)
+
+        shown = main.pygame.Rect(*game.cell_to_screen(*cell),
+                                 main.GRID_SIZE, main.GRID_SIZE)
+        world = game._board_cell_rect(*cell)
+        self.assertGreater(self._changed(empty, game.screen, shown), 0,
+                           "the block was not drawn on its square")
+        self.assertEqual(self._changed(empty, game.screen, world), 0,
+                         "the block was left at its world square")
 
 
 class InfiniteBoardTests(GameTestCase):

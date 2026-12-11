@@ -51,51 +51,8 @@ class CardsTests(GameTestCase):
         self.assertEqual([card.value for card in self.game.cards], [sharp])
 
 
-    @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
-    def test_sharp_scorer_card_survives_retry(self):
-        # Retrying a run discards it, so no Sharp card is destroyed (destruction
-        # only happens after a run).
-        sharp = main.condition_scorer_card(
-            main.Condition.SHAPE_PIPE, main.Scorer.SHARP)
-        self.game.cards = [main.CardItem(sharp, 40)]
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        with mock.patch("main.random.random", return_value=0.0):
-            self.game._retry_run()
-        self.assertEqual([card.value for card in self.game.cards], [sharp])
 
 
-    def test_resource_points_discarded_on_retry(self):
-        # A retry is a full do-over for resource points: the run's pending gain
-        # AND the points banked from earlier runs are all reset (a NEW run
-        # keeps the bank — see test_resource_points_persist_across_runs).
-        self.game.toolbox.items.clear()
-        self.game.shred_points = 2
-        self.game.rubble_points = 3
-        self.game.idea_points = 1
-        self.game.option_points = 4
-        self.game.bonus_structures = 1  # already converted: not a point any more
-        self.game.run_active = True
-        block = main.Block(0, 0, scorer=main.Scorer.RUBBLE)
-        marble = self._add_marble()
-        marble.collisions_this_tick = [block]
-        self.game._handle_block_contacts([block])
-        self.assertAlmostEqual(self.game.rubble_run_gain, 1.0)
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._retry_run()
-        self.assertEqual(self.game.rubble_run_gain, 0)
-        self.assertEqual(self.game.shred_run_gain, 0)
-        self.assertEqual(self.game.idea_run_gain, 0)
-        self.assertEqual(self.game.option_run_gain, 0)
-        self.assertEqual(self.game.shred_points, 0)
-        self.assertEqual(self.game.rubble_points, 0)
-        self.assertEqual(self.game.idea_points, 0)
-        self.assertEqual(self.game.option_points, 0)
-        # A reward the bank already paid for stays (it is no longer a point).
-        self.assertEqual(self.game.bonus_structures, 1)
-        blocks = [i for i in self.game.toolbox.items if getattr(i, "kind", None) == "block"]
-        self.assertEqual(blocks, [])
 
 
     def test_garden_card_doubles_the_per_seed_mult(self):
@@ -554,9 +511,10 @@ class CardsTests(GameTestCase):
         self.assertTrue(self.game.run_complete)
         self.assertEqual(self.game.procrastination_rewinds, 2)
 
-        # ...and replaying the run (RETRY) hands both rewinds back.
-        self.game._retry_run()
-        self.assertEqual(self.game.procrastination_rewinds, 0)
+        # ...and the rewinds stay spent: a finished run is never replayed, so
+        # nothing hands them back.
+        self.game._continue_run()
+        self.assertEqual(self.game.procrastination_rewinds, 2)
 
 
     def test_a_blueprint_copying_the_card_rewinds_once_more(self):
@@ -804,7 +762,11 @@ class CardsTests(GameTestCase):
             self.game._handle_block_contacts([block])
             paid.append(self.game.score_chips)
 
-        self.assertEqual(paid, [10, 0, 10])   # the middle frame is a leave, not a touch
+        # The block stands above the Start block, so its 10 chips are paid at its
+        # HEIGHT (see Game.height_factor).
+        ten = 10 * self.game.height_factor(block)
+        self.assertGreater(ten, 10)
+        self.assertEqual(paid, [ten, 0, ten])   # the middle frame is a leave, not a touch
         self.assertEqual(block.triggers_left, 0)   # both triggers are spent
 
 
@@ -1770,16 +1732,6 @@ class CardsTests(GameTestCase):
         self.assertIn(cash, values)
 
 
-    @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
-    def test_bomb_card_survives_retry(self):
-        # Retrying the run discards it, so the Bomb card is kept.
-        bomb = main.condition_scorer_card(main.Condition.SHAPE_PIPE,
-                                         main.Scorer.BOMB)
-        self.game.cards = [main.CardItem(bomb, 40)]
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._retry_run()
-        self.assertEqual([card.value for card in self.game.cards], [bomb])
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -2200,15 +2152,6 @@ class CardsTests(GameTestCase):
         self.assertIn(cash, values)
 
 
-    @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
-    def test_satanic_card_survives_retry(self):
-        # Retrying the run discards it, so the Satanic card is kept.
-        satanic = main.condition_scorer_card(main.Condition.SHAPE_PIPE, main.Scorer.SATANIC)
-        self.game.cards = [main.CardItem(satanic, 40)]
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._retry_run()
-        self.assertEqual([card.value for card in self.game.cards], [satanic])
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -2419,9 +2362,9 @@ class CardsTests(GameTestCase):
                          main.Scorer.DEFAULT_AMOUNT[main.Scorer.POWERLINE] * 5)
 
 
-    def test_cash_card_reward_folds_into_run_award_and_retry_discards(self):
+    def test_cash_card_reward_folds_into_run_award(self):
         # Cash earned by Cash cards is added at _award_cash (part of the run's
-        # end award), so retrying the run undoes it — it only sticks after a run.
+        # end award), so it only sticks after a run.
         self.game.score_total = 10000
         self.game.required_score = 1
         self.game.card_cash_run_gain = 9
@@ -2430,13 +2373,6 @@ class CardsTests(GameTestCase):
         self.assertEqual(self.game.card_cash_run_gain, 0)
         self.assertGreaterEqual(self.game.last_run_cash_gained, 9)
         self.assertGreater(self.game.cash, cash0)
-        # Retrying the run rolls the whole award (including the card cash) back.
-        # Only a real retry does: the run has to be finished and waiting for
-        # the player's RETRY/CONTINUE choice.
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._retry_run()
-        self.assertEqual(self.game.cash, cash0)
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -2743,18 +2679,6 @@ class CardsTests(GameTestCase):
         self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 6)
 
 
-    @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
-    def test_wrecking_ball_run_gain_discarded_when_retrying(self):
-        # Retrying a run discards the gains the wrecking ball earned during it.
-        self.game.cards.append(main.CardItem(main.Card.WRECKING_BALL, 30))
-        block = main.Block(0, 0, effect=main.Effect.FRAGILE)
-        self.game.run_active = True
-        self.game._on_fragile_broken(block)
-        self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 3)
-        self._complete_run(10000)
-        self.game._retry_run()
-        self.assertEqual(self.game.wrecking_bonus[main.Scorer.MULT_ADD], 0)
-        self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 0)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)

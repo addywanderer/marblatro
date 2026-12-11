@@ -409,6 +409,7 @@ class ShopPriceSaveTests(ShopPriceTests):
     """A bought item keeps the price it was sold at, deviation and all."""
 
     def test_a_rolled_price_and_its_base_survive_a_save(self):
+        self.game.save_slot = 1
         offers = self._open()
         index = next(index for index, offer in enumerate(offers)
                      if getattr(offer, "price", 0) > 0)

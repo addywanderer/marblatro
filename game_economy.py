@@ -247,7 +247,7 @@ class EconomyMixin:
         aim it at a structure straight away.
 
         ``run_granted`` marks a card the RUN earned (a Fresh trigger): those are
-        remembered so that retrying or restarting the run deals them back with
+        remembered so that a roll reset deals them back with
         it (see _take_back_run_rerolls). A card bought with cash (Brainstorm)
         is the player's whatever happens to the run.
 
@@ -384,7 +384,7 @@ class EconomyMixin:
     def _take_back_run_rerolls(self):
         """Undo the Reroll cards a discarded run dealt (see _spawn_reroll_cards).
 
-        A retry or a restart throws the run away, so what its Fresh hits handed
+        A roll reset throws the run's replay away, so what its Fresh hits handed
         over must not outlive it — the same rule the free rerolls it used to
         bank followed. A card the player has already USED is gone from the
         board, so only the ones still owned are taken back: spending is never
@@ -505,8 +505,7 @@ class EconomyMixin:
         because one whole point is what a reward costs. Points earned during a
         run are held in this run's gain counters. They only move into the
         permanent bank — and convert into rewards — after a run (see
-        _commit_resource_points); RETRYING a run resets the pending gain and the
-        bank alike (see _retry_run). (Parts banks components separately — they
+        _commit_resource_points). (Parts banks components separately — they
         are granted when the run is continued, see _continue_run — and Fresh
         grants its reroll immediately, so neither is handled here.)
         """
@@ -518,26 +517,6 @@ class EconomyMixin:
             self.idea_run_gain += amount * self.resource_point_multiplier()
         elif scorer == Scorer.PICKY:
             self.option_run_gain += amount * self.resource_point_multiplier()
-
-    def _grant_inventory_slots(self, count):
-        """Unlock ``count`` board squares (the Packed scorer's payoff).
-
-        The inventory is the board now (user request: everything the player owns
-        lies on board squares), so "more room" means more board: the squares come
-        off the locked frontier the way a Board Unit does (see
-        _grant_locked_units). What THIS run granted is counted separately, so a
-        retry takes back only the squares the discarded run won (see reset_run /
-        _retry_run), exactly as Fresh's free rerolls work.
-        """
-        granted = self._grant_locked_units(count, announce=False)
-        self.inventory_slots_won += granted
-        self.inventory_slots_run_gain += granted
-        plural = "" if granted == 1 else "s"
-        self._set_shop_message(
-            f"Room for {granted} more item{plural} "
-            f"({len(self.unlocked_cells)} squares unlocked)")
-        sounds.play_coin()
-        return granted
 
     def resource_point_multiplier(self):
         """How much a banked resource point is worth right now.
@@ -922,7 +901,8 @@ class EconomyMixin:
         takes its partner with it, because neither half can exist alone.
 
         A REROLL card thrown away this way is a reroll the player has LOST, which
-        is what THE ONE DIE answers (see _settle_one_die_loss). A retry taking
+        is what THE ONE DIE answers (see _settle_one_die_loss). A roll reset
+        taking
         the run's own rerolls back is not one of these (see
         _take_back_run_rerolls, which forgets them without discarding), and
         neither is a sale (see _sell_selected_action): the card was traded, not

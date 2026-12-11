@@ -137,6 +137,40 @@ class BallPackTests(unittest.TestCase):
                 self.assertEqual(option.amount,
                                  main.marble_pack_copies(rarity))
 
+    def test_every_marble_in_a_pool_can_be_dealt(self):
+        # User report: "I cannot obtain the antigravity ball through common
+        # marble packs." A pack's options used to be the pool's FIRST few types
+        # in table order, and a Common pack offers 3 of its 4 kinds — so the
+        # fourth one (the Antigravity Ball, last in the pool) could never come
+        # up. The options are a DRAW from the tier's pool now (see
+        # items.roll_marble_pack).
+        for rarity in main.Rarity.ORDER:
+            pool = set(main.marble_pool(rarity))
+            dealt = set()
+            for _ in range(200):
+                pack = main.roll_marble_pack(rarity)
+                dealt |= {option.value for option in pack.options}
+            self.assertEqual(dealt, pool, main.Rarity.name(rarity))
+
+    def test_a_common_pack_offers_three_different_kinds(self):
+        # Four kinds in the pool, three options in the pack: they are drawn
+        # WITHOUT replacement, so the pack is a real choice rather than the same
+        # marble three times.
+        for _ in range(100):
+            values = [option.value for option
+                      in main.roll_marble_pack(main.Rarity.COMMON).options]
+            self.assertEqual(len(values), len(set(values)))
+
+    def test_a_short_pool_repeats_its_types_evenly(self):
+        # The Legendary pool holds two kinds and its pack deals six options, so
+        # the repeats are what there is to choose from — but which kind is
+        # repeated is a draw, not always the same one.
+        seen_first = set()
+        for _ in range(100):
+            pack = main.roll_marble_pack(main.Rarity.LEGENDARY)
+            seen_first.add(pack.options[0].value)
+        self.assertEqual(seen_first, set(main.marble_pool(main.Rarity.LEGENDARY)))
+
 
 class NewMarbleTests(GameTestCase):
     """What each of the new marbles actually does (see components.MARBLE_STATS).
@@ -519,6 +553,10 @@ class RollLifecycleTests(GameTestCase):
         super().setUp()
         self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
         self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        # A run is rolled more than once here, and the SCORE clears a level now
+        # (see Game.score_beats_target): the target is put out of reach so the
+        # rolls these tests play are not cut short by the run's base pair alone.
+        self.game.required_score = 10 ** 9
 
     def _seat(self, *types):
         """Fill the column with these marbles, BOTTOM FIRST (slot 0 is loaded)."""
@@ -717,19 +755,6 @@ class RollLifecycleTests(GameTestCase):
         self.assertEqual(drifter.rect,
                          self.game._gondola_rect(drifter, kept))
 
-    def test_a_retry_hands_the_runs_marbles_back(self):
-        self.game.grid[(9, 5)] = main.Enemy(9, 5)
-        self.game.level_enemies_required = 1
-        self._seat(main.MarbleType.VANILLA)
-        self.assertTrue(self._roll())
-        self._finish()
-        self.assertTrue(self.game.awaiting_after_run)
-        self.assertEqual(self.game.column_marbles(), [])
-
-        self.game._retry_run()
-
-        # The run that was undone never happened, its marbles included.
-        self.assertEqual(self.game.column_marbles(), [main.MarbleType.VANILLA])
 
 
 class ResetKeysTests(GameTestCase):
@@ -838,37 +863,7 @@ class ResetKeysTests(GameTestCase):
         self.assertIs(self.game.grid.get(placed), self.enemy)
         self.assertFalse(self.game.run_active)
 
-    def test_e_resets_the_run_and_keeps_its_last_marble_at_the_bottom(self):
-        self._roll()
-        self.enemy.hp = 5
-        rolled = self.game.roll_marble
-        self._finish_roll()
 
-        self._press(main.pygame.K_e)
-
-        # The run is laid out from the top: its banked score, its damage and its
-        # spent rolls are all gone ...
-        self.assertEqual(self.game.score_banked, 0.0)
-        self.assertEqual(self.game.roll_marbles_spent, [])
-        self.assertEqual(self.game.marbles, [])
-        self.assertFalse(self.game.run_active)
-        self.assertEqual(self.enemy.hp, self.enemy.max_hp)
-        self.assertIn("Run reset", self.game.shop_message)
-        # ...its last marble waits at the bottom of the column for the next T,
-        # and every marble the run rolled is the player's again.
-        self.assertEqual(self.game.hole_marble, rolled)
-        self.assertEqual(self._counted(), self.owned)
-
-    def test_e_starts_the_run_over_from_the_top(self):
-        # A run reset goes back through reset_run, so the run's own clock and
-        # counters start again ? the run is ready to be rolled from scratch.
-        self._roll()
-        self.game.run_time = 5.0
-
-        self._press(main.pygame.K_e)
-
-        self.assertEqual(self.game.run_time, 0.0)
-        self.assertTrue(self.game.run_started)
 
     def test_moving_a_block_resets_the_roll_and_keeps_the_move(self):
         self._roll()
@@ -916,22 +911,38 @@ class ResetKeysTests(GameTestCase):
                          [main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
                           main.MarbleType.PING_PONG])
 
-    def test_e_after_a_finished_run_leaves_a_fresh_run_ready(self):
-        # The RETRY the post-run state asks for comes first (see handle_events),
-        # and E then lays the run out as it always does: no roll in flight, no
-        # finished run waiting, and a marble ready at the bottom for T.
+    def test_e_and_r_leave_a_finished_run_alone(self):
+        # No key restarts a level any more (user request: "Remove these mechanics
+        # and only allow the player to restart the roll. The only thing r should
+        # do is restart the roll, and the only thing y should do is move on to the
+        # next level"). E is unbound and R has no roll left to put back, so the
+        # settled run waits for Y exactly as it was.
         self._roll()
         self.enemy.hp = 0
         self.game.run_complete = True
         self.game.awaiting_after_run = True
 
         self._press(main.pygame.K_e)
+        self._press(main.pygame.K_r)
 
-        self.assertFalse(self.game.awaiting_after_run)
-        self.assertFalse(self.game.run_complete)
-        self.assertFalse(self.game.run_active)
-        self.assertEqual(self.game.marbles, [])
+        self.assertTrue(self.game.awaiting_after_run)
+        self.assertTrue(self.game.run_complete)
         self.assertEqual(self._counted(), self.owned)
+
+    def test_r_before_y_refuses_because_the_run_is_over(self):
+        # R restarts a ROLL, and a run that has settled has none left: the
+        # snapshot it would replay is out of reach (user request: "the only thing
+        # r should do is restart the roll"). The run waits for Y untouched.
+        self._roll()
+        self.enemy.hp = 0
+        self.game.run_complete = True
+        self.game.awaiting_after_run = True
+
+        self.assertFalse(self.game.reset_roll())
+
+        self.assertIn("the run is over", self.game.shop_message)
+        self.assertTrue(self.game.awaiting_after_run)
+        self.assertEqual(self.enemy.hp, 0)      # nothing is put back
 
     def _finish_the_run(self):
         """Roll once, end the roll, then clear the level: a run to say Y to."""
@@ -955,13 +966,6 @@ class ResetKeysTests(GameTestCase):
         self.assertEqual(self._counted(), self.owned - spent)
         self.assertIn("Nothing to reset", self.game.shop_message)
 
-    def test_e_after_continuing_does_not_refund_the_finished_runs_marble(self):
-        self._finish_the_run()
-        spent = self.owned - self._counted()
-
-        self.game.restart_run()
-
-        self.assertEqual(self._counted(), self.owned - spent)
 
     def test_an_edit_after_continuing_resets_nothing(self):
         # Same door, walked through by an edit: the board-edit reset reads the
@@ -991,6 +995,10 @@ class MarbleAccountingTests(GameTestCase):
         enemy = main.Enemy(9, 5)
         self.game.grid[(9, 5)] = enemy
         self.game.level_enemies_required = 1
+        # More than one roll is played here, and the SCORE clears a level now
+        # (see Game.score_beats_target): the target is put out of reach so the
+        # run is not cut short by its base pair alone.
+        self.game.required_score = 10 ** 9
         self._seat(main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
                    main.MarbleType.PING_PONG)
 
@@ -1064,6 +1072,51 @@ class MarbleAccountingTests(GameTestCase):
                          [main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
                           main.MarbleType.PING_PONG])
 
+    def test_resetting_a_roll_brings_back_the_hand_it_was_played_with(self):
+        # A roll ending re-deals the hand (see _cycle_hand_between_rolls), so R
+        # has to undo that too: the player should be holding the roll's own
+        # items, not the ones the redraw dealt (user request: "when the player
+        # presses r, undo the items that were discarded and redrawn: the player
+        # should have the same items as in the previous roll, instead of new
+        # ones").
+        self.game.trials_enabled = False
+        # A hand deep enough that a redraw really deals different items — and a
+        # target the roll cannot clear, so the roll ENDS rather than the level.
+        for _ in range(12):
+            item = main.Component.effect_component(main.Effect.BOUNCY)
+            self.game.toolbox.add(item)
+            self.game._to_deck(item)
+        self.game.ensure_board_cells()
+        self.game.draw_deck_hand()
+        before = sorted((self.game._item_name(item), self.game.item_cell(item))
+                        for item in self.game.drawn_items())
+        self.assertTrue(before)
+
+        self.assertTrue(self._roll())
+        self.game.required_score = 10 ** 9
+        self._finish()
+        re_dealt = sorted((self.game._item_name(item), self.game.item_cell(item))
+                          for item in self.game.drawn_items())
+        self.assertNotEqual(re_dealt, before, "the hand was not re-dealt")
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertEqual(
+            sorted((self.game._item_name(item), self.game.item_cell(item))
+                   for item in self.game.drawn_items()),
+            before, "R did not bring the roll's own hand back")
+        # A second R is a no-op: the same hand, still, and nothing double-dealt.
+        self.game.reset_roll()
+        self.assertEqual(
+            sorted((self.game._item_name(item), self.game.item_cell(item))
+                   for item in self.game.drawn_items()),
+            before)
+        # ...and the DECK is what it was: the items the redraw had dealt went
+        # back where they came from, so the board is not holding two hands.
+        self.assertEqual(len(self.game.hand_items()),
+                         len({cell for cell in (self.game.item_cell(item)
+                                                for item in self.game.hand_items())}))
+
     def test_resetting_a_roll_over_and_over_neither_mints_nor_burns(self):
         for _ in range(5):
             self.assertTrue(self._roll())
@@ -1089,39 +1142,7 @@ class MarbleAccountingTests(GameTestCase):
             self.assertEqual(self.game.column_marbles(), first)
         self.assertIn("already back", self.game.shop_message)
 
-    def test_a_retry_hands_back_every_marble_the_run_rolled(self):
-        for _ in range(2):
-            self.assertTrue(self._roll())
-            self._finish()
-        self.assertEqual(self._counted(), self.owned)
 
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._retry_run()
-
-        self.assertEqual(self._counted(), self.owned)
-        self.assertEqual(len(self.game.column_marbles()), self.owned)
-        self.assertEqual(self.game.roll_marbles_spent, [])
-
-    def test_a_retry_after_a_reset_keeps_the_count(self):
-        # The bug the report names: resetting a roll handed the marble to the
-        # hole while the retry handed the same marble back again.
-        self.assertTrue(self._roll())
-        self._finish()
-        self.assertTrue(self.game.reset_roll())
-
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._retry_run()
-
-        # The reset roll's marble is still at the bottom of the column, where the
-        # reset put it: a retry undoes the run, not the roll's own marble.
-        self.assertEqual(self._counted(), self.owned)
-        self.assertEqual(sorted(self.game.column_marbles()),
-                         sorted([main.MarbleType.VANILLA,
-                                 main.MarbleType.EIGHT_BALL,
-                                 main.MarbleType.PING_PONG]))
-        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
 
     def test_a_board_edit_resets_the_roll_and_keeps_its_marble_at_the_bottom(self):
         # User request: "make moving a block reset the roll." An edit is not a
@@ -1141,36 +1162,7 @@ class MarbleAccountingTests(GameTestCase):
         self.assertEqual(self.game.hole_marble, spent_before[-1])
         self.assertEqual(self.game.roll_marbles_spent, spent_before[:-1])
 
-    def test_pressing_e_resets_the_run_and_keeps_its_last_marble(self):
-        # User request: "pressing e resets the run ... when either the run or
-        # roll is reset, keep the marble that was used for that roll in the
-        # hole." Every marble the run rolled is the player's again, and the last
-        # one waits at the bottom of the column for the next T.
-        for _ in range(2):
-            self.assertTrue(self._roll())
-            self._finish()
-        last = self.game.roll_marbles_spent[-1]
-        self.assertEqual(len(self.game.column_marbles()), 1)
 
-        self.assertTrue(self.game.restart_run())
-
-        self.assertEqual(self._counted(), self.owned)
-        self.assertEqual(self.game.hole_marble, last)
-        self.assertEqual(self.game.roll_marbles_spent, [])
-        self.assertEqual(len(self.game.column_marbles()), self.owned)
-        self.assertFalse(self.game.run_active)
-        self.assertEqual(self.game.marbles, [])
-
-    def test_pressing_e_with_nothing_rolled_leaves_the_loaded_marble_alone(self):
-        # A run that has not rolled yet has no last marble, so the marble at the
-        # bottom of the column stays exactly where it is.
-        loaded = self.game.hole_marble
-        self.assertIsNotNone(loaded)
-
-        self.assertTrue(self.game.restart_run())
-
-        self.assertEqual(self.game.hole_marble, loaded)
-        self.assertEqual(self._counted(), self.owned)
 
     def test_giving_up_mid_roll_keeps_the_marble_accounted(self):
         self.assertTrue(self._roll())
@@ -1178,8 +1170,10 @@ class MarbleAccountingTests(GameTestCase):
         self.assertTrue(self.game._give_up_level())
         self.assertEqual(self._counted(), self.owned)
 
-        self.game._retry_run()
-        self.assertEqual(len(self.game.column_marbles()), self.owned)
+        # Committing the run spends the marble it rolled for good (see
+        # _continue_run), so exactly one leaves the count.
+        self.game._continue_run()
+        self.assertEqual(self._counted(), self.owned - 1)
 
 
 class MarbleSaveTests(GameTestCase):

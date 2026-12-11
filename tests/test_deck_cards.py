@@ -290,7 +290,8 @@ class DeepPocketsTests(GameTestCase):
         self.assertNotIn(structure, self.game.shop.items,
                          "the structure was not destroyed")
         self.assertIn((structure.value, stood[0], stood[1]),
-                      self.game.spent_structures,
+                      {entry[0:1] + entry[-2:]
+                       for entry in self.game.spent_structures},
                       "the square was not marked spent")
         self.assertNotIn(action, self.game.actions)
         self.assertEqual(self.game.energy, 2)

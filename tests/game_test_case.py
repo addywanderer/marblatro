@@ -783,10 +783,12 @@ class GameTestCase(unittest.TestCase):
     def _complete_run(self, score, cleared=True):
         """Finish a level with the given score, clearing it or not.
 
-        A level is won by defeating its enemies and getting every marble to the
-        Finish (see components.LEVELS), so ``cleared`` is what decides the
-        result: a run that "fails" simply leaves an enemy standing. ``score``
-        still sets what the run's total is worth (cash, the fire).
+        A level is won by defeating its enemies — or by its score reaching the
+        level's required score (see Game.score_beats_target) — and getting every
+        marble to the Finish (see components.LEVELS), so ``cleared`` is what
+        decides the result: a run that "fails" leaves an enemy standing AND a
+        target the score cannot reach. ``score`` sets what the run's total is
+        worth (cash, the fire).
         """
         self.game.marbles = []
         marble = self._add_marble()
@@ -803,11 +805,14 @@ class GameTestCase(unittest.TestCase):
         else:
             # A failing run is one that leaves a foe standing, which is a DEBT
             # the level is still owed (see Game.enemies_owed): a stray enemy on a
-            # level that owes no kill would not fail the run.
+            # level that owes no kill would not fail the run. The target goes out
+            # of reach too, or the score alone would clear the level anyway.
             self.game.level_enemies_required = self.game.enemies_defeated + 1
             block = main.Enemy(1, 1)
             self.game.grid[(1, 1)] = block
             self.addCleanup(lambda: self.game.grid.pop((1, 1), None))
+            self.game.required_score = max(int(self.game.required_score),
+                                           int(score) ** 2 + 1)
         # A run is rolled once per MARBLE: "failing" it means running out of
         # marbles with an enemy still owed (user request: "until the level is
         # cleared or you run out of marbles"). A run that still has a marble in

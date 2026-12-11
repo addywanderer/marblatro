@@ -200,10 +200,15 @@ class DescribeMixin:
                     f"({amount:g} x {units} earlier fresh touches this run)")
         if block is None:
             return None
+        if scorer == Scorer.EFFECTIVE:
+            units = self._effective_units(block)
+            return (f"Gives +{amount * units:g} xMult "
+                    f"({amount:g} x {units} effect{_s(units)})")
         if scorer == Scorer.SUMMIT:
             units = self._summit_units(block)
             return (f"Gives +{amount * units:g} mult "
-                    f"({amount:g} x {units} row{_s(units)} above the bottom row)")
+                    f"({amount:g} x {units} row{_s(units)} above the lowest "
+                    "Start block)")
         if scorer == Scorer.POWERLINE:
             units = self._powerline_units(block)
             return (f"Gives +{amount * units:g} chips "
@@ -298,6 +303,36 @@ class DescribeMixin:
             return f"{units:.1f}s inside locked units this run"
         return f"{units:g} units"
 
+    def _item_comment(self, item):
+        """The item's COMMENT — the flavour line its catalogue carries — or "".
+
+        User request: "in an item's info box, put its comment italicized in
+        quotes directly under its name", and then "I mean move it there, so
+        delete the instance of where it currently is". Every catalogue that has
+        one keeps it in its own table (see Card / Action / Tool / Structure /
+        Passive .comment), so the box reads it from there and draws it under the
+        name (see ui.draw_item_info) instead of ending the rows with it — the
+        rows a card, an action or a structure used to carry are gone.
+
+        A BLOCK has no words of its own (it is built from parts), and a token
+        keeps a block, so neither has anything to quote.
+        """
+        value = getattr(item, "value", None)
+        if value is None or isinstance(item, Block):
+            return ""
+        kind = getattr(item, "kind", None)
+        if kind == "card":
+            return Card.comment(value)
+        if kind == "action":
+            return Action.comment(value)
+        if kind == "tool":
+            return Tool.comment(value)
+        if kind == "structure":
+            return Structure.comment(value)
+        if kind == "passive":
+            return Passive.comment(value)
+        return ""
+
     def _describe_item(self, item):
         """The sidebar rows for an item, plus its ABILITY (see components.Ability).
 
@@ -388,6 +423,30 @@ class DescribeMixin:
         group_row = self._group_row(item)
         return (group_row,
                 [row for row in self._describe_item(item) if row != group_row])
+
+    def _height_row(self, block):
+        """The row stating a block's HEIGHT bonus, or None when it has none.
+
+        User request: "If a block is located 'n' units above the start block,
+        where n can be negative, multiply all of its magnitudes ... by (1 + n/
+        HEIGHT_MAGNITUDE_MULTIPLIER)". A block level with the START block pays
+        exactly what its parts say and gets no row; the ones above and below it
+        state how many rows away they are and what that makes their magnitudes
+        worth (see Game.height_factor), so a marble's board reads as a map rather
+        than a puzzle.
+        """
+        rows = self.height_reference_row()
+        if rows is None:
+            return None
+        steps = rows - int(getattr(block, "y", 0))
+        if not steps:
+            return None
+        factor = self.height_factor(block)
+        if round(factor, 4) == 1.0:
+            return None
+        where = (f"{abs(steps)} row{'s' if abs(steps) != 1 else ''} "
+                 f"{'above' if steps > 0 else 'below'} the Start")
+        return ("Height", f"x{self._particle_amount_text(factor)} — {where}")
 
     def _resonance_row(self, block):
         """The row saying what the block's own effects do to its scorer, or None.
@@ -587,13 +646,15 @@ class DescribeMixin:
                      Structure.description(item.value)),
                     ("Opened by", ", ".join(openers) or "nothing"),
                     ("Cost", how)]
+            # A structure is the player's own deck item while its level lasts, so
+            # its box wears its words like every other item's: "persistent" and
+            # "temporary" (user request: "structures are persistent, so show that
+            # in their info pop-up"; see Keyword.of / _keyword_rows).
+            rows += self._keyword_rows(item)
             if strikes:
                 rows.append(("Strikes",
                              f"{int(getattr(item, 'strikes', 0))} of {strikes} "
                              f"so far"))
-            comment = Structure.comment(item.value)
-            if comment:
-                rows.append(("Note", comment))
             return rows
         if getattr(item, "kind", None) == "tool":
             # Every item in the Cards family reads as a CARD here (user request:
@@ -666,6 +727,13 @@ class DescribeMixin:
                 rows.append((f"Effect - {Effect.name(e)}",
                              effect_description(e, item.effect_magnitude(e))))
             rows.append((f"Scorer - {Scorer.name(item.scorer)}", scorer_description(item.scorer, item.scorer_amount)))
+            # A block higher on the board than the START block pays more, and a
+            # lower one pays less (see Game.height_factor). The row states the
+            # factor it is actually being paid at, so the number beside it can be
+            # read against what the block would be worth level with the Start.
+            height = self._height_row(item)
+            if height is not None:
+                rows.append(height)
             # A block has no words of its own — but a BUFF can teach it a verb,
             # and then its box says which door it opens (see Keyword.of and
             # Ability.of, which give it the use to match).
@@ -727,7 +795,6 @@ class DescribeMixin:
             rows += self._keyword_rows(item)
             if live:
                 rows.append(live)
-            rows.append(("Comment", Card.comment(item.value)))
             return rows
         if getattr(item, "kind", None) == "action":
             version = getattr(item, "version", 1)
@@ -774,7 +841,6 @@ class DescribeMixin:
                 rows.append(("Magnitude",
                              f"{self._particle_amount_text(item.amount)} a use"))
             rows += self._magnitude_rows(item)
-            rows.append(("Comment", Action.comment(item.value)))
             return rows
         if getattr(item, "kind", None) == "modifier":
             # A GRAFT (user request: "add 'modifier packs'"): what the modifier
@@ -897,7 +963,7 @@ class DescribeMixin:
         rows = self.last_run_cash_breakdown
         if not rows:
             return [("Last run", ("No run has been finished yet — finish a "
-                                  "run (or retry it) to see where its cash "
+                                  "run to see where its cash "
                                   "came from."))]
         # A Debt block cancels the interest, so the readout says so.
         interest_note = " (cancelled by a Debt block)" if rows.get("debt") else ""
@@ -913,7 +979,7 @@ class DescribeMixin:
                             "(paid out with this award)")),
             ("Cash/Lucky scorers", (f"${rows.get('scorers', 0)} — from Cash "
                                     "blocks and Lucky rolls (paid out as they "
-                                    "trigger, and undone by a retry)")),
+                                    "trigger, and undone by a roll reset)")),
             ("Essence", (f"${rows.get('essence', 0)} — the flat "
                           f"${ESSENCE_RUN_CASH} the Essence card pays at the "
                           "end of every run")),
@@ -942,8 +1008,8 @@ class DescribeMixin:
                           "the flashlight (reveals), the screwdriver (fixes) or "
                           "the hammer (breaks) costs 1 energy a use, and so do "
                           f"{spenders}.")),
-            ("Refills", ("Back to full at the start of every run — restarting or "
-                         "retrying a run gives the same budget again.")),
+            ("Refills", ("Back to full at the start of every run — resetting the "
+                         "roll gives the same budget again.")),
         ]
 
 

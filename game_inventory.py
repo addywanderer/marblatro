@@ -21,6 +21,7 @@ import sounds
 import ui
 from ui import Popup, ScoreParticle, TrailParticle
 from components import (
+    Keyword,
     Modifier,
     CARD_SCORERS,
     COMPONENT_PRICES,
@@ -221,7 +222,7 @@ class InventoryMixin:
         Spirit tokens (see Game.inaccessible_rect) until the run is over: after
         a finished, CONTINUED run it comes back into the inventory and pays
         ODYSSEY_CASH_FRACTION of its sell price in cash (see
-        _return_inaccessible) — a retry is a do-over, so a banked item stays
+        _return_inaccessible) — a roll reset is a do-over, so a banked item stays
         banked through one, exactly like every other piece of build state.
         Only Odyssey may do this, and only inaccessible_cap-many items at a time:
         one per copy of the card, the rule Hoard's holds follow. An item on its
@@ -266,7 +267,8 @@ class InventoryMixin:
     def _return_inaccessible(self):
         """Give every Odyssey-banked item back after a run, and pay for each.
 
-        Called once a finished run is COMMITTED (see _continue_run), so a retry
+        Called once a finished run is COMMITTED (see _continue_run), so a
+        replayed run
         neither returns the items nor pays — the same rule every other per-run
         gain follows. An item comes back into the inventory (which is unbounded,
         so it always fits: see Toolbox) and pays what it was promised when it
@@ -321,7 +323,7 @@ class InventoryMixin:
     def _age_modifiers(self):
         """One run has gone by: age every modifier that counts down.
 
-        Called when a finished run is COMMITTED (see _continue_run), so a retry
+        Called when a finished run is COMMITTED (see _continue_run), so a replay
         changes nothing. Two modifiers live on a clock (user request):
 
         * FORGOTTEN loses one stack per run -- "remove 1 stack of forgotten each
@@ -456,6 +458,30 @@ class InventoryMixin:
         if scorer not in (Scorer.START, Scorer.FINISH):
             return False
         return self._role_blocks_owned(scorer) <= 1
+
+    def _unique_refusal(self, item):
+        """The message refusing a second copy of a UNIQUE item, or None.
+
+        User request: "add a keyword, 'unique': the player can only obtain one
+        copy of this item." The Start and Finish roles are the items that state
+        it (see Keyword.unique), and the player's own count of one is what
+        _role_blocks_owned already answers — a ready-made role block, the block
+        standing on the board and the scorer component it can be rebuilt from are
+        all the SAME unique thing.
+
+        Every door that hands an item over asks this before it grants: the shop
+        (see _buy_shop_item), a pack's keep (see _receive_pack_item) and a card
+        that tries to make a copy (see _action_recognition). Returns None when
+        there is nothing to refuse.
+        """
+        scorer = Keyword.unique_key(item)
+        if scorer is None:
+            return None
+        if self._role_blocks_owned(scorer) <= 0:
+            return None
+        role = Scorer.name(scorer)
+        return (f"Only one {role} block can be owned — you already have one "
+                f"(unique)")
 
     def _sell_selected_action(self):
         """Sell the selected action for a fraction of its price."""

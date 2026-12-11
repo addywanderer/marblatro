@@ -84,18 +84,6 @@ class DrillScorerTests(GameTestCase):
         self._continue()
         self.assertEqual(g.board_units, before_units + 4)
 
-    def test_a_retry_hands_back_nothing(self):
-        g = self._start_locked_game()
-        before_units = g.board_units
-        g.drill_run_units = 2
-        g.run_results.append(True)
-        g.runs_cleared = 1
-        g.run_complete = True
-        g.awaiting_after_run = True
-        with mock.patch("main.random.random", return_value=0.9):
-            g._retry_run()
-        self.assertEqual(g.board_units, before_units)
-        self.assertEqual(g.drill_run_units, 0)
 
 
 class ConquistadorTests(GameTestCase):
@@ -333,7 +321,8 @@ class DynamiteTests(GameTestCase):
                 self.assertIsNotNone(reward)
                 self.assertNotEqual(getattr(reward, "kind", None), "structure")
                 self.assertIn((structure.value, stood[0], stood[1]),
-                              self.game.spent_structures)
+                              {entry[0:1] + entry[-2:]
+                               for entry in self.game.spent_structures})
                 # The 2 energy bought the use, so the card is spent by it (see
                 # components.Keyword.survives).
                 self.assertFalse(self.game.owns_item(action))

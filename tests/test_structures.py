@@ -1008,20 +1008,51 @@ class StructureToolTests(ToolCase):
 
     def test_a_levels_structure_stands_on_the_levels_own_square(self):
         # The level puts its structures on its own squares: they are free, wear
-        # no padlock and belong to nobody until a tool opens one.
+        # no padlock, and are the PLAYER's items while the level lasts (user
+        # request: "make structures also a kind of item that the player owns as
+        # part of their deck, but with the keywords 'persistent', and
+        # 'temporary'").
         structures = self._start_level_with_structures()
         level = self.game.current_level()
         self.assertEqual(len(structures), len(level.structure_spawns))
         for item in structures:
             self.assertEqual(item.price, 0)
             self.assertIn(self._item_cell(item), self.game.unlocked_cells)
-            self.assertFalse(self.game.owns_item(item))
+            self.assertTrue(self.game.owns_item(item))
             self.assertIn(item, self.game.shop.items)
+            self.assertEqual(main.Keyword.line(item).split(", ")[-2:],
+                             ["persistent", "temporary"])
+
+    def test_a_structure_is_destroyed_when_the_level_is_left(self):
+        # User request: "make structures also a kind of item that the player owns
+        # as part of their deck, but with the keywords 'persistent', and
+        # 'temporary': destroyed after moving on to the next level." A ROLL
+        # leaves them standing (persistent), and the LEVEL boundary is what
+        # destroys them (see Game._end_structures): nothing is refunded, nothing
+        # joins the deck, and the next level lays out a cast of its own.
+        structures = self._start_level_with_structures()
+        homes = {item: self._item_cell(item) for item in structures}
+        self.game._cycle_hand_between_rolls()
+        for item in structures:
+            self.assertTrue(self.game.owns_item(item))
+            self.assertEqual(self._item_cell(item), homes[item])
+
+        # The draw is stubbed out so this reads the destruction alone: a real
+        # deal may hand the same structure kinds out again as rewards.
+        with mock.patch.object(main.Game, "draw_deck_hand", autospec=True,
+                               return_value=[]):
+            self.game._cycle_deck()
+
+        for item in structures:
+            self.assertFalse(self.game.owns_item(item))
+            self.assertNotIn(item, self.game.shop.items)
+            self.assertIsNone(self.game.item_cell(item))
+            self.assertNotIn(item, self.game.deck_items())
 
     def test_a_structure_can_always_be_moved(self):
         # User request: "make sure they can always be moved." A structure is an
-        # offer standing on the board, so it is picked up and put down like any
-        # other item, and keeps the square the player chose.
+        # item standing on the board, so it is picked up and put down like any
+        # other, and keeps the square the player chose.
         structures = self._start_level_with_structures()
         offer = structures[0]
         home = self._item_cell(offer)
@@ -1033,9 +1064,9 @@ class StructureToolTests(ToolCase):
 
         self.assertEqual(self._item_cell(offer), free)
         self.assertIn("Moved", self.game.shop_message)
-        # It is still the level's, still free, and still openable where it lies.
+        # It is still the player's, still free, and still openable where it lies.
         self.assertIn(offer, self.game.shop.items)
-        self.assertFalse(self.game.owns_item(offer))
+        self.assertTrue(self.game.owns_item(offer))
 
         # ...and back again: a move puts the item down, so it is picked up again
         # the way the player would.
@@ -1052,10 +1083,11 @@ class StructureToolTests(ToolCase):
         home = self._item_cell(offer)
         self.assertIsNotNone(home)
 
-        # Right-clicking it buys nothing: it is already free to use.
+        # Right-clicking it buys nothing: it is already the player's and free to
+        # use, and the message says how.
         self._right_click(self._item_pos(offer))
         self.assertIn("free", self.game.shop_message)
-        self.assertFalse(self.game.owns_item(offer))
+        self.assertTrue(self.game.owns_item(offer))
         self.assertEqual(self._item_cell(offer), home)
 
         verb = main.Structure.verbs(offer.value)[0]
@@ -1239,7 +1271,14 @@ class EnergyTests(ToolCase):
         self.assertEqual(self.game.energy, main.MAX_ENERGY)
 
     def _place_start_block(self):
-        """Put the Start block on the board, so a run can be started."""
+        """Put the Start block on the board, so a run can be started.
+
+        A NEW SAVE stands one already (see Game._stand_role_blocks), so this only
+        builds one when the board has none.
+        """
+        if any(block.scorer == main.Scorer.START
+               for block in self.game.board_blocks()):
+            return
         start = next(item for item in self.game.owned_items()
                      if getattr(item, "scorer", None) == main.Scorer.START)
         self.game._equip_block(start)
@@ -1265,11 +1304,15 @@ class EnergyTests(ToolCase):
         self._press(main.pygame.K_r)
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
-        # A retry of a finished run is a do-over too.
+        # A finished run is never replayed, so its energy is gone for good:
+        # the NEXT run hands the bar back when it is laid out.
         self._use_tool(main.Verb.DIG, self._structure(main.Structure.PIT))
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 2)
         self.game.run_complete = True
         self.game.awaiting_after_run = True
-        self.game._retry_run()
+        self.game._continue_run()
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 2)
+        self.assertTrue(self.game.reset_run(False))
         self.assertEqual(self.game.energy, main.MAX_ENERGY)
 
     def _board_event(self, kind, pos):
@@ -1322,13 +1365,17 @@ class EnergyTests(ToolCase):
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
         # A fresh run is the one thing that still refills the bar: laying one out
-        # (see test_energy_refills_at_the_start_of_every_run) and E, its key.
+        # (see test_energy_refills_at_the_start_of_every_run). Committing a
+        # finished run does not: the next run refills when it is
+        # laid out.
         self.assertIs(self.game.reset_run(False), True)
         self.assertEqual(self.game.energy, main.MAX_ENERGY)
         self._use_tool(main.Verb.FIX, self._structure(main.Structure.MIRROR))
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
-        self._press(main.pygame.K_e)
-        self.assertEqual(self.game.energy, main.MAX_ENERGY)
+        self.game.run_complete = True
+        self.game.awaiting_after_run = True
+        self.game._continue_run()
+        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
     def test_energy_saves_and_loads(self):
         self._use_tool(main.Verb.DIG, self._structure(main.Structure.PIT))

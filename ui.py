@@ -193,6 +193,7 @@ from components import (
     Scorer,
     Shape,
     Trial,
+    Verb,
     match_group_card_meta,
     match_group_label,
     marble_pack_copies,
@@ -337,19 +338,26 @@ def _draw_block_camera(game, block):
     """Draw a board block where the CAMERA puts it.
 
     Blocks live in world pixels (see Block.rect), so a block is drawn with the
-    camera offset applied. The rect is moved for the length of the call and
-    restored immediately, so the simulation's idea of where the block is never
-    changes — only where it is seen.
+    camera offset applied — to its rect AND to the geometry it cached when it
+    was built (see Block.translate_geometry): the drawing code draws those
+    cached points, so moving only the rect left every shape whose art comes from
+    them — the slope, the curve, the drain, the corner, the key — behind (user
+    report: "some blocks do not move to the position they are supposed to be in
+    when the player moves the board around"). Both are moved for the length of
+    the call and restored immediately, so the simulation's idea of where the
+    block is never changes — only where it is seen.
     """
     cam = game.camera
     if cam == (0, 0):
         draw_block(block, game.screen)
         return
     block.rect.move_ip(-cam[0], -cam[1])
+    block.translate_geometry(-cam[0], -cam[1])
     try:
         draw_block(block, game.screen)
     finally:
         block.rect.move_ip(cam[0], cam[1])
+        block.translate_geometry(cam[0], cam[1])
 
 
 def draw_board(game, border_color=(30, 30, 30)):
@@ -1013,8 +1021,8 @@ def draw_structure(screen, item, rect):
 
     A structure is not a component or a card — it is a THING on the board that a
     tool opens (see Structure) — so it wears its material (earth, water, glass)
-    and a small drawing of what it is (see _draw_structure_icon), and the tool
-    that opens it is named on hover (see Game._describe_item).
+    and a small drawing of what it is (see _draw_structure_icon), with the verbs
+    that open it badged in its top-left corner (see draw_structure_verbs).
     """
     color = Structure.COLORS.get(item.value, (90, 90, 90))
     pygame.draw.rect(screen, color, rect, border_radius=4)
@@ -1025,6 +1033,85 @@ def draw_structure(screen, item, rect):
         glyph = font("glyph").render(Structure.GLYPHS.get(item.value, "?"),
                                      True, WHITE)
         screen.blit(glyph, glyph.get_rect(center=rect.center))
+    draw_structure_verbs(screen, item, rect)
+
+
+# The chip a structure wears for each VERB that opens it (see
+# draw_structure_verbs), in the top-left corner of its tile. The letter and the
+# colour are the ones a +break/+fix/+dig/+reveal card wears (see
+# Modifier.GLYPHS / TILE_COLORS), so a player holding one of those cards reads a
+# door at a glance. The plate itself is LIGHT rather than the verb's own colour,
+# because a structure's material is always a mid-to-dark one (dug earth, water,
+# clay, iron) and a dark chip would sink into half of the doors — the verb's
+# colour goes on the letter and the rim, where it always reads.
+VERB_BADGE_FILL = (238, 240, 246)
+VERB_BADGE_SIZE = 12        # the widest one chip gets, in pixels
+VERB_BADGE_MIN_SIZE = 7     # below this a chip is skipped rather than squeezed
+VERB_BADGE_INSET = 2
+VERB_BADGE_GAP = 1
+
+
+def structure_verb_badges(item, rect):
+    """Where the verb chips on a structure sit: a (verb, rect) pair per verb.
+
+    User request: "in the top left corner of any structure, put an icon that
+    shows whether fixing, revealing, digging, or breaking will unlock it. if
+    there are multiple varbs, put multiple icons." They run left to right across
+    the corner in Verb.ORDER, which is the order the info box lists a door's
+    verbs in too (see Structure.verbs), so a pit wears dig then reveal and a
+    mirror fix then break. A structure that answers NO verb wears none at all —
+    the Bellows, which the marble opens rather than a tool (see
+    Structure.MARBLE_OPENS) — and the chips shrink to fit a tile that has to
+    hold all four (the Golem and the Rift) so they never crowd the icon in the
+    middle of the tile.
+    """
+    verbs = Structure.verbs(item.value)
+    if not verbs:
+        return []
+    room = (min(rect.width, rect.height) - 2 * VERB_BADGE_INSET
+            - VERB_BADGE_GAP * (len(verbs) - 1))
+    size = min(VERB_BADGE_SIZE, room // len(verbs))
+    if size < VERB_BADGE_MIN_SIZE:
+        return []
+    return [(verb, pygame.Rect(
+        rect.left + VERB_BADGE_INSET + index * (size + VERB_BADGE_GAP),
+        rect.top + VERB_BADGE_INSET, size, size))
+        for index, verb in enumerate(verbs)]
+
+
+def draw_structure_verbs(screen, item, rect):
+    """Badge a structure with the verbs that open it.
+
+    The info box says the same thing in words ("Opened by: dig, reveal" — see
+    Game._describe_item), but that only answers once the player hovers the door:
+    the board itself could not tell a pit (shovel) from a vault (hammer) without
+    being read one tile at a time. One chip per verb, so a door with two ways in
+    wears both, and the letter is the verb's own (see Modifier.VERB_MODIFIERS).
+    """
+    for verb, plate in structure_verb_badges(item, rect):
+        modifier = Modifier.VERB_MODIFIERS.get(verb)
+        colour = (Modifier.tile_color(modifier) if modifier is not None
+                  else (60, 60, 60))
+        # A verb the modifier table has no row for still gets a chip: the verb's
+        # own first letter is a better badge than an empty plate.
+        letter = (Modifier.glyph(modifier) if modifier is not None
+                  else Verb.name(verb)[:1])
+        if not letter or letter == "+":
+            letter = Verb.name(verb)[:1]
+        pygame.draw.rect(screen, VERB_BADGE_FILL, plate, border_radius=2)
+        pygame.draw.rect(screen, colour, plate, 1, border_radius=2)
+        label = font("mini").render(letter, True, colour)
+        # A tile holding all four chips has only eight pixels to a chip, so the
+        # letter is scaled down to fit — keeping its shape, so it still reads as
+        # a letter rather than a smear across the plate.
+        inner = (max(1, plate.width - 2), max(1, plate.height - 2))
+        if label.get_width() > inner[0] or label.get_height() > inner[1]:
+            ratio = min(inner[0] / label.get_width(),
+                        inner[1] / label.get_height())
+            label = pygame.transform.smoothscale(
+                label, (max(1, int(label.get_width() * ratio)),
+                        max(1, int(label.get_height() * ratio))))
+        screen.blit(label, label.get_rect(center=plate.center))
 
 
 def _draw_structure_icon(screen, value, rect):
@@ -5982,11 +6069,11 @@ def draw_score_display(game):
     cx = region.centerx
 
     # The LEVEL sits where the required score used to: a run IS a level now, and
-    # an ADVENTURE level's goal is the enemies it still owes a KILL for rather
-    # than a score target (see components.LEVELS). An enemy that has been
-    # disassembled or moved is still owed: only a marble's blow destroys one
-    # (user request: "you can only win if the enemy is destroyed"), so the count
-    # is defeats, not heads.
+    # an ADVENTURE level's goal is the enemies it still owes a KILL for (see
+    # components.LEVELS) — or the score target, which can clear it too. An enemy
+    # that has been disassembled or moved is still owed: only a marble's blow
+    # destroys one (user request: "you can only win if the enemy is destroyed"),
+    # so the count is defeats, not heads.
     #
     # An ENDLESS save has no levels (see components.Mode): its runs are numbered
     # instead of named, and it is passed on SCORE rather than cleared of foes
@@ -5994,16 +6081,25 @@ def draw_score_display(game):
     # the score when all marbles reach the finish: the player passes if that
     # score exceeds the requirement"), so the readout shows the target the
     # settled score has to reach.
+    #
+    # An ADVENTURE level is cleared by its enemies OR by its score reaching that
+    # same target (user request: "when the big number that shows the score the
+    # player has achieved on a level is greater than the required score, the
+    # level should be treated as cleared"): the headline reads CLEARED the
+    # moment the big number underneath it has done it.
     level = game.current_level()
     endless = bool(getattr(level, "is_endless", False))
     if endless:
         target = max(int(getattr(game, "required_score", 0) or 0), 1)
-        passed = game.score_total >= target
+        passed = game.score_beats_target()
         title = f"{level.name}  {_fmt_tenth(target)} TO PASS"
         title_color = GREEN if passed else RED
     else:
         remaining = game.enemies_owed()
-        if remaining:
+        if game.score_beats_target():
+            title = f"{level.name}  CLEARED"
+            title_color = GREEN
+        elif remaining:
             title = f"{level.name}  {remaining} FOE{'' if remaining == 1 else 'S'}"
             title_color = RED
         else:
@@ -6654,6 +6750,14 @@ INFO_BOX_MARGIN = 10
 # CHIPS are laid out against the same number, so the chips and the text they sit
 # among wrap at the same place (see keyword_chip_layout).
 INFO_TEXT_MAX_WIDTH = 240
+# An item's COMMENT: the flavour line the catalogue carries for it, drawn italic
+# and in quotes directly under the item's name (user request: "in an item's info
+# box, put its comment italicized in quotes directly under its name"). It is the
+# only thing the box says about an item that is not its function, so it sits
+# between the name and everything else.
+INFO_COMMENT_LINE_HEIGHT = 19   # one wrapped comment line
+INFO_COMMENT_GAP = 5            # between the comment and what follows it
+INFO_COMMENT_COLOR = (208, 208, 216)
 
 # The keyword CHIPS: an item's keywords are drawn as small boxes the player
 # hovers to read that word's rule (user request: "instead of including the
@@ -6669,6 +6773,33 @@ KEYWORD_TOOLTIP_PAD = 6
 KEYWORD_TOOLTIP_LINE = 14
 KEYWORD_TOOLTIP_GAP = 4     # between the chip and its box
 KEYWORD_TOOLTIP_MAX_WIDTH = 240
+
+
+def info_comment_lines(game, item):
+    """The COMMENT lines the info box draws under an item's name.
+
+    User request: "in an item's info box, put its comment italicized in quotes
+    directly under its name", then "I mean move it there, so delete the instance
+    of where it currently is" — so the flavour line no longer ends the rows (see
+    Game._item_comment) and is drawn here instead: in the slanted face, wrapped
+    at the box's own width, with the quotes the box adds around it.
+
+    Both the measuring (see info_layout / rarity_tag_rect / group_badge_rect) and
+    the drawing read this one list, so a wrapped comment can never push the group
+    box or the rows onto the wrong line.
+    """
+    comment = game._item_comment(item)
+    if not comment:
+        return []
+    return game._wrap_text(f'"{comment}"', font("italic"), INFO_TEXT_MAX_WIDTH)
+
+
+def info_comment_height(game, item):
+    """How much room an item's comment takes under its name, gap included."""
+    lines = info_comment_lines(game, item)
+    if not lines:
+        return 0
+    return len(lines) * INFO_COMMENT_LINE_HEIGHT + INFO_COMMENT_GAP
 
 
 def keyword_chip_layout(game, item, max_width):
@@ -6728,6 +6859,9 @@ def info_description_rows(game, item, rect, source):
     y = rect.y + INFO_BOX_INSET
     y += info_face_height(item)
     y += len(name_lines) * 26
+    # The comment sits directly under the name (see info_comment_lines), so the
+    # rows it pushes down start below it.
+    y += info_comment_height(game, item)
     # The tier's tag, when the item has no face to wear one beside (see
     # info_tier_reserved_height), then the box naming its group.
     y += info_tier_reserved_height(game, item)
@@ -6940,6 +7074,9 @@ def rarity_tag_rect(game, item, rect):
     top = rect.y + INFO_BOX_INSET + info_badge_reserved_height(game, item)
     top += len(game._wrap_text(game._item_name(item), game.font,
                                INFO_TEXT_MAX_WIDTH)) * 26
+    # The comment sits under the name (see info_comment_lines), so the tag that
+    # follows the name has to clear it.
+    top += info_comment_height(game, item)
     return pygame.Rect(rect.x + INFO_BOX_INSET, top, width, RARITY_TAG_HEIGHT)
 
 
@@ -6998,6 +7135,7 @@ def group_badge_rect(game, item, rect):
     y += info_badge_reserved_height(game, item)
     y += len(game._wrap_text(game._item_name(item), game.font,
                              INFO_TEXT_MAX_WIDTH)) * 26
+    y += info_comment_height(game, item)
     y += info_tier_reserved_height(game, item)
     return pygame.Rect(rect.x + INFO_BOX_INSET, y, width,
                        group_badge_height(badge) - GROUP_BADGE_GAP)
@@ -7021,7 +7159,9 @@ def info_layout(game, item, source):
     directly under the name (see draw_group_badge), and its height is counted
     here so the box is always big enough for it — and the item's TIER is not in
     them either, because it is the tag beside the card face (see
-    draw_rarity_tag), which is measured here too.
+    draw_rarity_tag), which is measured here too. Nor is the item's COMMENT: it
+    is drawn italic in quotes directly under the name (user request), and its
+    lines are counted here (see info_comment_height).
     """
     max_text_width = INFO_TEXT_MAX_WIDTH  # a line wider than this wraps onto the next
     name_lines = game._wrap_text(game._item_name(item), game.font, max_text_width)
@@ -7044,6 +7184,10 @@ def info_layout(game, item, source):
     width = max([game.font.size(line)[0] for line in name_lines] or [0])
     width = max(width, chip_width)
     width = max(width, max([game.small_font.size(line)[0] for line, _ in desc_lines] or [0]))
+    # The comment under the name is its own face and its own lines (see
+    # info_comment_lines), so it is measured with the font it is DRAWN with.
+    width = max(width, max([font("italic").size(line)[0]
+                            for line in info_comment_lines(game, item)] or [0]))
     if getattr(item, "price", 0) > 0:
         width = max(width, game.small_font.size(f"${item.price}")[0])
         total = game._total_price(item)
@@ -7060,6 +7204,8 @@ def info_layout(game, item, source):
             width = max(width, 40 + INFO_BADGE_FACE_GAP + badge_width)
 
     height = len(name_lines) * 26
+    # ...and the comment that sits directly under them (user request).
+    height += info_comment_height(game, item)
     height += info_face_height(item)
     height += info_badge_reserved_height(game, item)
     # The group's box is measured at the width the text above it settled on, so
@@ -7180,7 +7326,9 @@ def draw_item_info(game, item, source, mouse_pos, rect=None):
     rule being spelled out under them — the group's box under the name works the
     same way (see draw_group_badge). Its TIER is a tag beside the card face (or
     under the name when it has none), and the yellow suggestion once drawn at the
-    bottom is gone (user requests for this box's cleanup).
+    bottom is gone (user requests for this box's cleanup). Its COMMENT — the
+    catalogue's flavour line — is italic and in quotes, directly under the name
+    (user request), and is no longer the last row of the box.
 
     ``rect`` pins the box where it already was: the caller has seen the pointer
     move ONTO the box, so it must stay put and stay up long enough to be read
@@ -7228,6 +7376,19 @@ def draw_item_info(game, item, source, mouse_pos, rect=None):
     for line in name_lines:
         game.screen.blit(game.font.render(line, True, (255, 215, 0)), (x, y))
         y += 26
+
+    # ...and DIRECTLY under it, the item's COMMENT: italic, in quotes (user
+    # request: "in an item's info box, put its comment italicized in quotes
+    # directly under its name"). It is the one line of the box that is flavour
+    # rather than function, so it is set apart from the rows below by the slant,
+    # the quotes and its own dimmer white.
+    comment_lines = info_comment_lines(game, item)
+    for line in comment_lines:
+        game.screen.blit(font("italic").render(line, True, INFO_COMMENT_COLOR),
+                         (x, y))
+        y += INFO_COMMENT_LINE_HEIGHT
+    if comment_lines:
+        y += INFO_COMMENT_GAP
 
     # ...and directly under it, the highlighted box naming the item's GROUP
     # (user request). It spans the width info_layout measured the text against,

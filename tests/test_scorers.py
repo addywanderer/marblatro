@@ -175,27 +175,6 @@ class ScorersTests(GameTestCase):
         self.assertEqual(self.game.last_run_cash_gained, 55 + 20 + 5)
 
 
-    def test_retry_rolls_back_cash_and_lucky_cash_too(self):
-        # Because mid-run Cash/Lucky cash is folded into last_run_cash_gained,
-        # retrying the run removes it all — a retry can't farm scorer cash.
-        self.game.cash = 0
-        cash_block = main.Block(0, 0, scorer=main.Scorer.CASH)
-        m = self._add_marble()
-        m.collisions_this_tick = [cash_block]
-        self.game.run_active = True
-        self.game._handle_block_contacts([cash_block])  # +$15
-        self.game.score_total = 1
-        self.game._award_cash()  # $20 + $1 interest folds the $15 in
-        self.assertEqual(self.game.last_run_cash_gained, 36)
-        self.assertEqual(self.game.cash, 36)
-        self.game.run_results.append(True)
-        self.game.runs_cleared = 1
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        with mock.patch("main.random.random", return_value=0.9):
-            self.game._retry_run()
-        self.assertEqual(self.game.cash, 0)
-        self.assertEqual(self.game.last_run_cash_gained, 0)
 
 
     def test_sharp_scorer_triples_the_multiplier_when_touched(self):
@@ -265,8 +244,8 @@ class ScorersTests(GameTestCase):
 
 
     def test_parts_scorer_banks_one_component_per_single_trigger(self):
-        # A lone Parts trigger banks exactly one whole component, and a retried
-        # run drops the bank: only continuing hands it over.
+        # A lone Parts trigger banks exactly one whole component, and only
+        # continuing the run hands it over.
         self.game.toolbox.items.clear()
         self.game.run_active = True
         block = main.Block(0, 0, scorer=main.Scorer.PARTS)
@@ -276,9 +255,9 @@ class ScorersTests(GameTestCase):
         self.assertEqual(self.game.parts_run_gain, 1)
         self.game.run_complete = True
         self.game.awaiting_after_run = True
-        self.game._retry_run()
+        self.game._continue_run()
         self.assertEqual(self.game.parts_run_gain, 0)
-        self.assertEqual(self._component_count(), 0)
+        self.assertEqual(self._component_count(), 1)
 
 
     def test_parts_bank_is_dropped_when_the_run_is_restarted(self):
@@ -668,6 +647,126 @@ class ScorersTests(GameTestCase):
         self.assertEqual(echo.triggers_left, 0)
 
 
+    def test_echo_pays_the_copy_at_its_own_magnitude(self):
+        # User request: "for echo blocks, make their magnitude affect how much
+        # the magnitude the scorer they are copying is multiplied by. For
+        # example, if I use strength on an echo block and it copies a +mult
+        # block that gives 4 mult, the echo block should give 1.5 x 4 = 6 mult."
+        for factor, paid in ((1, 4), (1.5, 6), (3, 12), (0.5, 2)):
+            with self.subTest(factor=factor):
+                self.game.run_active = True
+                self.game.grid.clear()
+                self.game.marbles = []
+                self.game.score_mult = 0
+                prev = main.Block(0, 0, scorer=main.Scorer.MULT_ADD,
+                                  scorer_amount=4)
+                echo = main.Block(0, 1, scorer=main.Scorer.ECHO,
+                                  scorer_amount=factor)
+                self.game.grid[(0, 0)] = prev
+                self.game.grid[(0, 1)] = echo
+                marble = self._add_marble()
+                self.game._prev_contact_block = None
+                marble.collisions_this_tick = [prev]
+                self.game._handle_block_contacts([prev])
+                before = self.game.score_mult
+                marble.collisions_this_tick = [echo]
+                self.game._handle_block_contacts([echo])
+
+                self.assertAlmostEqual(self.game.score_mult - before, paid)
+
+
+    def test_an_echo_with_no_amount_echoes_at_one(self):
+        # A block written before echoes carried a factor (an old save, a
+        # hand-built block) has nothing to read: the copy is paid at 1 its own
+        # magnitude, exactly as the box's underlined 1 says.
+        self.game.run_active = True
+        self.game.grid.clear()
+        self.game.score_chips = 0
+        prev = main.Block(0, 0, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
+        echo = main.Block(0, 1, scorer=main.Scorer.ECHO, scorer_amount=0)
+        self.game.grid[(0, 0)] = prev
+        self.game.grid[(0, 1)] = echo
+        marble = self._add_marble()
+        marble.collisions_this_tick = [prev]
+        self.game._handle_block_contacts([prev])
+        marble.collisions_this_tick = [echo]
+        self.game._handle_block_contacts([echo])
+
+        self.assertEqual(self.game.score_chips, 10 + 10)
+
+
+    def test_strength_makes_the_echo_pay_more(self):
+        # The user's own example, end to end: "if I use strength on an echo block
+        # and it copies a +mult block that gives 4 mult, the echo block should
+        # give 1.5 x 4 = 6 mult." The factor is a FLOAT (1.0) so Strength's x1.5
+        # is 1.5 — a whole 1 would round it to 2 (see components.scale_magnitude).
+        self.game.run_active = True
+        self.game.grid.clear()
+        self.game.marbles = []
+        prev = main.Block(0, 0, scorer=main.Scorer.MULT_ADD, scorer_amount=4)
+        echo = main.Block(0, 1, scorer=main.Scorer.ECHO)
+        self.game.grid[(0, 0)] = prev
+        self.game.grid[(0, 1)] = echo
+        marble = self._add_marble()
+
+        def touch(block):
+            marble.collisions_this_tick = [block]
+            self.game._handle_block_contacts([block])
+
+        def echo_pays():
+            prev.triggers_left = 1
+            echo.triggers_left = 1
+            self.game.score_mult = 0
+            self.game._prev_contact_block = None
+            touch(prev)
+            before = self.game.score_mult
+            touch(echo)
+            return self.game.score_mult - before
+
+        self.assertEqual(echo_pays(), 4)
+        changed = self.game.scale_item_magnitudes(echo, 1.5)
+        self.assertEqual([(slot.label, was, now) for slot, was, now in changed],
+                         [("Scorer", 1.0, 1.5)])
+        self.assertEqual(echo_pays(), 6)
+        self.assertIn("multiplied by 1.5",
+                      main.scorer_description(main.Scorer.ECHO, echo.scorer_amount))
+
+
+    def test_the_echo_factor_never_rolls_below_one(self):
+        # The magnitude IS the factor, so a rolled-down echo would pay less than
+        # the block it echoes — a penalty for playing it. Its floor is 1, and
+        # the box states the factor with the number underlined.
+        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.ECHO], 1)
+        self.assertIn(main.Scorer.ECHO, main.Scorer.MULTIPLIER_MAGNITUDE)
+        self.assertEqual(main.scorer_magnitude_floor(main.Scorer.ECHO), 1)
+        self.assertIn("multiplied by 1",
+                      main.scorer_description(main.Scorer.ECHO))
+        self.assertIn("multiplied by 1.5",
+                      main.scorer_description(main.Scorer.ECHO, 1.5))
+        self.assertIn("1", components.magnitude_number_texts(
+            main.Block(0, 0, scorer=main.Scorer.ECHO)))
+
+
+    def test_the_echo_factor_scales_only_magnitudes_not_counts(self):
+        # The factor goes on the MAGNITUDE, never on a count: an echoed Parts
+        # block still banks its ONE component a trigger, whatever the factor.
+        self.game.run_active = True
+        self.game.grid.clear()
+        self.game.marbles = []
+        self.game.parts_run_gain = 0
+        prev = main.Block(0, 0, scorer=main.Scorer.PARTS, scorer_amount=2)
+        echo = main.Block(0, 1, scorer=main.Scorer.ECHO, scorer_amount=2)
+        self.game.grid[(0, 0)] = prev
+        self.game.grid[(0, 1)] = echo
+        marble = self._add_marble()
+        marble.collisions_this_tick = [prev]
+        self.game._handle_block_contacts([prev])
+        marble.collisions_this_tick = [echo]
+        self.game._handle_block_contacts([echo])
+
+        self.assertEqual(self.game.parts_run_gain, 1 + 1)
+
+
     def test_echo_ignores_plain_and_role_blocks(self):
         # Echo only copies real scoring blocks: plain (NONE), START/FINISH,
         # and other Echo blocks are skipped, but its own trigger is spent.
@@ -883,17 +982,6 @@ class ScorersTests(GameTestCase):
         self.assertEqual(self.game.run_blocks_destroyed, 1)
 
 
-    def test_retrying_a_run_clears_the_debt_and_undertaker_state(self):
-        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
-        self.game.debt_run_triggered = True
-        self.game.run_blocks_destroyed = 4
-        self.game.awaiting_after_run = True
-
-        self.game._retry_run()
-
-        self.assertFalse(self.game.debt_run_triggered)
-        self.assertEqual(self.game.run_blocks_destroyed, 0)
-        self.assertEqual(self.game.last_run_cash_breakdown, {})
 
 
     def test_a_resource_scorers_deviation_follows_its_point_count(self):
@@ -980,29 +1068,79 @@ class ScorersTests(GameTestCase):
         self.assertIn((0, 0), self.game.grid)  # still present mid-run
 
 
-    def test_effective_scorer_gives_xmult_with_two_effects(self):
-        block = main.Block(0, 0, effects=[main.Effect.BOUNCY, main.Effect.SLIPPERY],
-                           scorer=main.Scorer.EFFECTIVE)
+    # ---- Effective pays per EFFECT (user request: "make the 'effective'
+    # scorer give +0.4 xmult for each effect its block has") ------------------
+
+    def _effective_fire(self, effects, amount=None):
+        """Touch an Effective block with those effects; return the factor paid."""
+        kwargs = {} if amount is None else {"scorer_amount": amount}
+        block = main.Block(0, 0, effects=effects, scorer=main.Scorer.EFFECTIVE,
+                           **kwargs)
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
         self.game.run_active = True
         self.game.score_mult = 2
         self.game._handle_block_contacts([block])
-        self.assertAlmostEqual(self.game.score_mult, 2 * block.scorer_amount)
-        self.assertEqual(self.game.run_xmult_pending, 1.0)
         self.assertEqual(block.triggers_left, 0)
+        return self.game.score_mult / 2
 
+    def test_effective_scorer_pays_xmult_for_each_effect(self):
+        # +0.4 xMult per effect at the average, so two effects multiply the
+        # multiplier by 1.8 rather than by 2.5 as the old two-effect rule did.
+        factor = self._effective_fire([main.Effect.BOUNCY, main.Effect.SLIPPERY])
 
-    def test_effective_scorer_gives_nothing_with_one_effect(self):
-        block = main.Block(0, 0, effects=[main.Effect.BOUNCY],
-                           scorer=main.Scorer.EFFECTIVE)
-        marble = self._add_marble()
-        marble.collisions_this_tick = [block]
-        self.game.run_active = True
+        self.assertAlmostEqual(factor, 1.8)
+        self.assertEqual(self.game.run_xmult_pending, 1.0)
+
+    def test_effective_scorer_pays_for_a_single_effect_too(self):
+        # One effect is 1 + 0.4 = 1.4: a built block needs no second effect.
+        self.assertAlmostEqual(self._effective_fire([main.Effect.BOUNCY]), 1.4)
+
+    def test_effective_scorer_pays_more_for_every_extra_effect(self):
+        four = self._effective_fire([main.Effect.BOUNCY, main.Effect.SLIPPERY,
+                                    main.Effect.ACCELERATOR, main.Effect.ROTATE])
+
+        self.assertAlmostEqual(four, 1 + 0.4 * 4)
+
+    def test_a_plain_wall_pays_nothing(self):
+        # A block with no effect at all carries Effect.NONE, which is not an
+        # effect: the trigger is spent and the multiplier is untouched.
+        self.assertAlmostEqual(self._effective_fire([main.Effect.NONE]), 1.0)
+
+    def test_effect_none_is_not_counted_among_real_effects(self):
+        self.assertAlmostEqual(
+            self._effective_fire([main.Effect.NONE, main.Effect.BOUNCY]), 1.4)
+
+    def test_the_rolled_magnitude_is_the_rate_per_effect(self):
+        # A well-rolled piece pays more per effect: 0.6 x 2 effects = +1.2.
+        self.assertAlmostEqual(
+            self._effective_fire([main.Effect.BOUNCY, main.Effect.SLIPPERY],
+                                 amount=0.6), 1 + 0.6 * 2)
+
+    def test_the_live_payoff_row_counts_the_effects(self):
+        block = main.Block(1, 2, effects=[main.Effect.BOUNCY, main.Effect.SLIPPERY],
+                           scorer=main.Scorer.EFFECTIVE, scorer_amount=0.4)
+        self.game.grid[(1, 2)] = block
+
+        label, row = self.game._live_payoff_row(block)
+
+        self.assertEqual(label, "Now")
+        self.assertEqual(row, "Gives +0.8 xMult (0.4 x 2 effects)")
+
+    def test_an_effective_card_pays_per_effect(self):
+        # The card half reads the same count (see cards._fire_effective) and
+        # banks its factor like every other card xMult.
+        value = main.match_group_card(
+            main.match_group_for_shape(main.Shape.PIPE), main.Scorer.EFFECTIVE)
+        self.game.cards.append(main.CardItem(value, 40))
+        pipe = main.Block(0, 0, shape=main.Shape.PIPE, scorer=main.Scorer.NONE,
+                          effects=[main.Effect.BOUNCY, main.Effect.SLIPPERY])
         self.game.score_mult = 2
-        self.game._handle_block_contacts([block])
-        self.assertEqual(self.game.score_mult, 2)  # no reward
-        self.assertEqual(block.triggers_left, 0)    # but the trigger is spent
+
+        self._card_fire(pipe)
+
+        self.assertAlmostEqual(self.game.run_xmult_pending, 1.8)
+        self.assertEqual(self.game.score_mult, 2)   # banked, not applied yet
 
 
     def test_block_composes_shape_effect_and_scorer(self):
@@ -1210,6 +1348,110 @@ class ScorersTests(GameTestCase):
         self.game._handle_block_contacts([block])
         self.assertAlmostEqual(self.game.score_mult, 1 + 0.75 * 7)
         self.assertNotEqual(self.game.score_mult, int(self.game.score_mult))
+
+    # ---- Summit measures from the START block, not the bottom row -----------
+    # User request: "Make the 'summit' scorer give some amount of mult
+    # proportional to how many rows higher that it is located than the
+    # bottommost start block, not the 'bottom row'."
+
+    def _start(self, row):
+        """A Start block on the given row (what a run is measured from)."""
+        block = main.Block(0, row, scorer=main.Scorer.START)
+        self.game.grid[(0, row)] = block
+        return block
+
+    def _summit_fire(self, row, amount=0.75):
+        """Fire a Summit block on the given row and return the mult it gained."""
+        self.game.score_mult = 1
+        self.game.run_active = True
+        block = main.Block(1, row, scorer=main.Scorer.SUMMIT,
+                           scorer_amount=amount)
+        marble = self._add_marble()
+        marble.collisions_this_tick = [block]
+        self.game._handle_block_contacts([block])
+        return self.game.score_mult - 1
+
+    def test_a_summit_pays_for_the_rows_it_stands_above_the_start(self):
+        self._start(10)
+
+        gained = self._summit_fire(4)
+
+        self.assertAlmostEqual(gained, 0.75 * 6)
+
+    def test_a_summit_on_the_starts_own_row_pays_nothing(self):
+        self._start(10)
+
+        gained = self._summit_fire(10)
+
+        self.assertEqual(gained, 0)
+
+    def test_a_summit_below_the_start_pays_nothing(self):
+        # The Start is the FLOOR: a mountain under it is not a mountain. The
+        # trigger is still spent (the block shows its used state).
+        self._start(4)
+        self.game.score_mult = 1
+        self.game.run_active = True
+        block = main.Block(1, 10, scorer=main.Scorer.SUMMIT)
+        marble = self._add_marble()
+        marble.collisions_this_tick = [block]
+        self.game._handle_block_contacts([block])
+
+        self.assertEqual(self.game.score_mult, 1)
+        self.assertEqual(block.triggers_left, 0)
+
+    def test_the_lowest_start_block_is_the_one_that_counts(self):
+        # Nothing stops a player building a second Start: the LOWEST one is the
+        # floor the run could start from, so it is the one a Summit measures.
+        self._start(6)
+        self._start(14)
+
+        gained = self._summit_fire(4)
+
+        self.assertAlmostEqual(gained, 0.75 * 10)
+
+    def test_moving_the_start_block_moves_the_measure(self):
+        # The whole point of the rule: the summit is measured from where the
+        # player put the Start, so raising it lowers what a Summit pays.
+        start = self._start(14)
+        low = self._summit_fire(4)
+
+        start.y = 10
+        self.game.grid[(0, 14)] = None
+        self.game.grid[(0, 10)] = start
+
+        self.assertAlmostEqual(self._summit_fire(4), 0.75 * 6)
+        self.assertAlmostEqual(low, 0.75 * 10)
+
+    def test_a_board_with_no_start_block_measures_from_the_bottom_row(self):
+        # Nothing to measure from yet (the build phase of a first run): the row
+        # the scorer used before this rule is the one every board has.
+        gained = self._summit_fire(0)
+
+        self.assertAlmostEqual(gained, 0.75 * (main.GRID_HEIGHT - 1))
+
+    def test_the_live_payoff_row_names_the_start_block(self):
+        self._start(10)
+        block = main.Block(1, 4, scorer=main.Scorer.SUMMIT, scorer_amount=0.75)
+
+        label, row = self.game._live_payoff_row(block)
+
+        self.assertEqual(label, "Now")
+        self.assertIn("6 rows above the lowest Start block", row)
+        self.assertIn("0.75 x 6", row)
+
+    def test_a_summit_card_measures_from_the_start_block_too(self):
+        # The card half reads the same measure (see cards._fire_summit), so a
+        # card and a block can never disagree about where the mountain starts.
+        self._start(10)
+        value = main.match_group_card(
+            main.match_group_for_shape(main.Shape.PIPE), main.Scorer.SUMMIT)
+        self.game.cards.append(main.CardItem(value, 40))
+        self.game.score_mult = 1
+        pipe = main.Block(0, 4, shape=main.Shape.PIPE, scorer=main.Scorer.NONE)
+
+        self._card_fire(pipe)
+
+        self.assertAlmostEqual(self.game.score_mult, 1 + 0.75 * 6)
 
 
     def test_airball_block_adds_eight_mult_per_air_second(self):
@@ -1452,7 +1694,8 @@ class ScorersTests(GameTestCase):
         rows = dict(self.game._describe_item(summit))
         self.assertEqual(rows["Now"],
                          f"Gives +{0.75 * (main.GRID_HEIGHT - 2):g} mult "
-                         f"(0.75 x {main.GRID_HEIGHT - 2} rows above the bottom row)")
+                         f"(0.75 x {main.GRID_HEIGHT - 2} rows above the lowest "
+                         "Start block)")
         self.assertEqual(self.game._scorer_payoff_row(main.Scorer.POWERLINE, 25,
                                                       block=summit),
                          "Gives +75 chips (25 x 3 blocks in its row)")
@@ -1501,7 +1744,11 @@ class ScorersTests(GameTestCase):
                               f"{main.Scorer.name(scorer)} has no magnitude")
         # A rolled xMult reads its own factor.
         self.assertIn("by 4 (+2)", main.scorer_description(main.Scorer.SHARP, 4))
-        self.assertIn("(+0.5)", main.scorer_description(main.Scorer.EFFECTIVE, 3))
+        # Effective's magnitude is the xMult it pays PER effect.
+        self.assertIn("+0.4 xMult",
+                      main.scorer_description(main.Scorer.EFFECTIVE, 0.4))
+        self.assertIn("for each effect",
+                      main.scorer_description(main.Scorer.EFFECTIVE, 0.4))
         # The amount-dependent scorers all follow their own magnitude.
         self.assertIn("Gives 2 components (+1)", main.scorer_description(main.Scorer.PARTS, 2))
         self.assertIn("Gives 1 component (0)", main.scorer_description(main.Scorer.PARTS, 1))
@@ -1783,7 +2030,13 @@ class ScorersTests(GameTestCase):
 
 
 class PackedScorerTests(GameTestCase):
-    """Packed: the inventory gains slots when it is touched."""
+    """Packed: the NEXT roll gets extra energy when it is touched.
+
+    User request: "make the 'packed' scorer give the player 1 extra energy on
+    the next roll." A touch happens mid-roll, when nothing can be spent, so the
+    amount is banked and paid into the bar when that roll ends (see
+    Game._pay_next_roll_energy).
+    """
 
     def test_the_scorer_data(self):
         self.assertEqual(main.Scorer.name(main.Scorer.PACKED), "Packed")
@@ -1794,74 +2047,102 @@ class PackedScorerTests(GameTestCase):
         self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.PACKED], 1)
         self.assertGreater(
             main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.PACKED)], 0)
-        self.assertIn("inventory slot",
+        self.assertIn("energy", main.scorer_description(main.Scorer.PACKED).lower())
+        self.assertIn("next roll",
                       main.scorer_description(main.Scorer.PACKED).lower())
 
-    def test_touching_it_unlocks_one_board_square(self):
-        # The inventory IS the board now, so "more room" means more board: a
-        # Packed trigger unlocks a locked square the way a Board Unit does.
+    def test_touching_it_banks_one_energy_for_the_next_roll(self):
+        # It does NOT unlock a square any more: the energy waits for the roll to
+        # end, because a roll in flight has nothing to spend it on.
         self.game._reset_board_to_start()
         block = main.Block(0, 0, scorer=main.Scorer.PACKED)
-        before = len(self.game.unlocked_cells)
-        self.assertEqual(self.game.inventory_slots_won, 0)
+        before_squares = len(self.game.unlocked_cells)
+        self.game.energy = 2
+        self.assertEqual(self.game.next_roll_energy, 0)
 
         self._card_fire(block)
 
-        self.assertEqual(self.game.inventory_slots_won, 1)
-        self.assertEqual(self.game.inventory_slots_run_gain, 1)
-        self.assertEqual(len(self.game.unlocked_cells), before + 1)
-        self.assertIn("more item", self.game.shop_message)
+        self.assertEqual(self.game.next_roll_energy, 1)
+        self.assertEqual(self.game.energy, 2)          # not paid yet
+        self.assertEqual(len(self.game.unlocked_cells), before_squares)
 
+    def test_the_energy_arrives_when_the_roll_ends(self):
+        self._start_a_roll_that_will_not_clear()
+        self.game.next_roll_energy = 1
+        spent_before = self.game.energy
 
-    def test_a_taller_magnitude_gives_more_room(self):
-        self.game._reset_board_to_start()
+        self._finish_the_roll()
+
+        self.assertGreaterEqual(self.game.energy, spent_before + 1)
+        self.assertEqual(self.game.next_roll_energy, 0)
+        self.assertIn("Packed banked +1 energy", self.game.shop_message)
+
+    def test_a_taller_magnitude_banks_more(self):
         block = main.Block(0, 0, scorer=main.Scorer.PACKED, scorer_amount=5)
         self._card_fire(block)
-        self.assertEqual(self.game.inventory_slots_won, 5)
+        self.assertEqual(self.game.next_roll_energy, 5)
 
-    def test_a_retry_takes_back_the_room_that_run_won(self):
-        # What a discarded run won is not the player's to keep, the rule Fresh's
-        # free rerolls follow.
-        self.game._reset_board_to_start()
-        self.game.inventory_slots_won = 4          # won by an earlier run
-        self._card_fire(main.Block(0, 0, scorer=main.Scorer.PACKED))
-        self.assertEqual(self.game.inventory_slots_won, 5)
+    def test_a_roll_reset_takes_the_energy_back(self):
+        # R (and the board edit that resets a roll) must not mint energy: the
+        # bank is part of the roll's snapshot and the roll hands back what it
+        # paid (see _restore_roll).
+        self._start_a_roll_that_will_not_clear()
+        self.game.next_roll_energy = 2
+        spent_before = self.game.energy
+        self._finish_the_roll()
+        self.assertEqual(self.game.energy, spent_before + 2)
 
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._retry_run()
+        self.assertTrue(self.game.reset_roll())
 
-        self.assertEqual(self.game.inventory_slots_won, 4)
-        self.assertEqual(self.game.inventory_slots_run_gain, 0)
+        self.assertEqual(self.game.energy, spent_before)
+        self.assertEqual(self.game.next_roll_energy, 0)
 
-    def test_a_continued_run_keeps_the_room(self):
-        self.game._reset_board_to_start()
-        self._card_fire(main.Block(0, 0, scorer=main.Scorer.PACKED))
+    def test_a_new_run_banks_nothing(self):
+        # The bar is handed back whole at the start of a run, so a bank that no
+        # next roll could use is dropped with the run it belonged to.
+        self.game.next_roll_energy = 3
+        self._seat_a_start_and_finish()
+        self.assertTrue(self.game.reset_run())
 
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._continue_run()
+        self.assertEqual(self.game.next_roll_energy, 0)
 
-        self.assertEqual(self.game.inventory_slots_won, 1)
-        self.assertEqual(self.game.inventory_slots_run_gain, 0)
-        # The next run's reset cannot take it back either.
-        self.game.grid[(5, 6)] = main.Block(5, 6, scorer=main.Scorer.START)
-        self.assertTrue(self.game.reset_run(False))
-        self.assertEqual(self.game.inventory_slots_won, 1)
-
-    def test_the_card_gives_the_room_when_it_fires(self):
+    def test_the_card_banks_the_same_room(self):
         # The flat (match group x Packed) card pays the same gain a block does,
         # when the marble hits a block the card's group matches.
-        self.game._reset_board_to_start()
         pipe = main.match_group_for_shape(main.Shape.PIPE)
         self.game.cards = [_card_item(pipe, main.Scorer.PACKED)]
-        self.assertEqual(self.game.inventory_slots_won, 0)
+        self.assertEqual(self.game.next_roll_energy, 0)
 
         self._card_fire(main.Block(0, 0, shape=main.Shape.PIPE,
                                    scorer=main.Scorer.NONE))
 
-        self.assertEqual(self.game.inventory_slots_won,
+        self.assertEqual(self.game.next_roll_energy,
                          main.Scorer.DEFAULT_AMOUNT[main.Scorer.PACKED])
+
+    # --- helpers ---------------------------------------------------------
+
+    def _seat_a_start_and_finish(self):
+        """The role blocks a run needs, so a roll can be released."""
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+
+    def _start_a_roll_that_will_not_clear(self):
+        """Roll, with the level's score target out of reach.
+
+        These tests are about the ROLL boundary, and a level's SCORE now clears
+        it (see Game.score_beats_target): the target is raised after the level is
+        laid out (so its cast keeps its health) so the roll's own score does not
+        end the run before the roll does.
+        """
+        self._seat_a_start_and_finish()
+        self.assertTrue(self.game.start_roll())
+        self.game.required_score = 10 ** 9
+
+    def _finish_the_roll(self):
+        """Everything the roll released comes home, which ends the ROLL."""
+        for marble in self.game.marbles:
+            marble.finished = True
+        self.game._handle_block_contacts([])
 
 
 class WhistleScorerTests(GameTestCase):

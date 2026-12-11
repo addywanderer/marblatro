@@ -370,23 +370,38 @@ def block_resale_price(block):
 
 
 def _random_card_scorer():
-    """A random scorer for a card offer: drawn AFTER its group.
+    """The scorer half of a card offer: drawn AFTER its group, by its RARITY.
 
-    The draw is flat, so the scorer never affects how rare a card is — a card's
-    rarity comes from its match group alone (see random_card_option_value).
+    The group is rolled first (see random_card_option_value), so any scorer can
+    ride on any group's card; the scorer itself is a PART, and a part comes up
+    as often as its own tier says (see component_choice / component_weight) —
+    the same rule every other pool follows. User request: "for everything that
+    has a rarity, make things with higher rarities occur less frequently",
+    using "existing rules that relate rarity to frequency that are already
+    implemented in items". So the 29 Common halves are the ordinary find, the
+    four Unusual ones (Satanic, Gilded, Echo, Bomb) come up 0.7 times as often
+    and Whistle, the one Rare half, 0.5 times as often — where the draw used to
+    be flat.
+
+    A group card's own TIER is still its group's (every one of them is Common —
+    see Card.rarity), because that is what prices and colours the card; what
+    this weighted draw decides is which half the card pays.
     """
-    return random.choice(CARD_SCORERS)
+    return component_choice(Component.SCORER, CARD_SCORERS)
 
 
 def random_match_group():
-    """A random match group, drawn from the groups alone.
+    """A random match group: drawn by its tier, like every other entry.
 
-    Every group is COMMON, so the group cards share one weight in a pack: each
-    group comes up equally often and the 32 scorer variants of a card share that
-    one chance — the scorer never affects how rare a card is (see
-    random_card_option_value, which weights every pool entry by its own tier).
+    Every group is COMMON (see Rarity.of_kind), so all 26 come up equally often
+    today and the 34 scorer variants of a card share that one chance. Routing
+    the draw through rarity_weighted_choice is what keeps that true if a group
+    is ever tiered differently — the rule lives in one place — and it is what
+    lets a pack weight an entry by its own tier (see random_card_option_value)
+    without a second, flat path for the groups.
     """
-    return random.choice(MATCH_GROUPS)
+    return rarity_weighted_choice(
+        MATCH_GROUPS, lambda group: Rarity.of_kind("match_group", group))
 
 
 def random_prebuilt_card_value():

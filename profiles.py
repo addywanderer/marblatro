@@ -32,6 +32,11 @@ GAME_DIR = player_paths.GAME_DIR
 PROFILES_DIR = player_paths.PROFILES_DIR
 DEFAULT_PROFILE = player_paths.DEFAULT_PROFILE
 
+# The last profile this session actually opened. It is what a pointer read that
+# FAILED falls back to, so a hiccup can never hand the player another profile's
+# saves (see current_profile).
+_last_profile = None
+
 
 def profile_dir(name):
     """Absolute path to a profile's folder."""
@@ -106,28 +111,41 @@ def _point_modules(name):
     metagame.reset()
 
 
-def switch_to(name):
-    """Make ``name`` the active profile, creating/ensuring its folder."""
-    ensure_profiles_dir()
+def _activate(name):
+    """Point every module at ``name``'s files and make sure its folder exists."""
     # Point save_system at the profile's saves folder FIRST so the slot
     # placeholders are created inside it (not the previous profile's).
     _point_modules(name)
     _ensure_profile_folder(name)
+
+
+def switch_to(name):
+    """Make ``name`` the active profile, creating/ensuring its folder.
+
+    The pointer is written LAST and only here: this is the player's choice (the
+    profile picker, a new or deleted profile), and nothing else may move it.
+    """
+    global _last_profile
+    ensure_profiles_dir()
+    _activate(name)
     with open(current_file(), "w", encoding="utf-8") as f:
         f.write(name)
+    _last_profile = name
 
 
-def current_profile():
-    """The active profile's folder name (defaults to profile_1)."""
+def activate_saved_profile():
+    """Activate the profile the pointer names, without ever moving the pointer.
+
+    This is what a LAUNCH does (see main). It is deliberately not ``switch_to``:
+    a launch opens the profile the player left off in, so a read that failed and
+    fell back to the default profile must not then WRITE that fallback down as
+    if the player had chosen it — that is how a player's newer saves come back as
+    another profile's older ones.
+    """
+    name = current_profile()
     ensure_profiles_dir()
-    try:
-        with open(current_file(), "r", encoding="utf-8") as f:
-            name = f.read().strip()
-        if name and os.path.isdir(profile_dir(name)):
-            return name
-    except OSError:
-        pass
-    return DEFAULT_PROFILE
+    _activate(name)
+    return name
 
 
 def create_profile(name):
@@ -141,14 +159,64 @@ def create_profile(name):
     return folder
 
 
+def _read_pointer(attempts=3):
+    """The raw profile folder name stored in current.txt, or None.
+
+    A failure is retried before it is believed: the pointer lives in a
+    cloud-synced folder where a read can fail for a moment while the sync client
+    has the file open, and a launch that gave up on the first hiccup would come
+    up on the DEFAULT profile — whose saves are some other, older run. That is
+    the second way "some of my save files are replaced with older save files"
+    can happen, so the retry matters as much as the fallback. The retries are a
+    few milliseconds each: current_profile is asked every time the profile panel
+    draws, and it must never stall a frame.
+    """
+    for attempt in range(attempts):
+        try:
+            with open(current_file(), "r", encoding="utf-8") as f:
+                name = f.read().strip()
+            return name or None
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if attempt == attempts - 1:
+                return None
+            time.sleep(0.01 * (attempt + 1))
+    return None
+
+
 def _pointer():
     """The raw profile folder name stored in current.txt, or None."""
-    try:
-        with open(current_file(), "r", encoding="utf-8") as f:
-            name = f.read().strip()
-        return name or None
-    except OSError:
-        return None
+    return _read_pointer()
+
+
+def current_profile():
+    """The active profile's folder name (defaults to profile_1).
+
+    The name is only given up on when the pointer file is genuinely gone (a
+    fresh install) or names a folder that is not there; the LAST profile this
+    session opened is the fallback before the default, so a transient failure
+    can never present another profile's (older) saves as the player's own.
+    """
+    global _last_profile
+    ensure_profiles_dir()
+    for _attempt in range(2):
+        name = _read_pointer()
+        if name and os.path.isdir(profile_dir(name)):
+            _last_profile = name
+            return name
+        if name is None and not os.path.exists(current_file()):
+            break
+        time.sleep(0.01)
+    if _last_profile and os.path.isdir(profile_dir(_last_profile)):
+        return _last_profile
+    # Nothing to go on: a single profile folder is that player, rather than
+    # whichever one the default happens to name.
+    remaining = list_profiles()
+    if len(remaining) == 1:
+        _last_profile = remaining[0]
+        return remaining[0]
+    return DEFAULT_PROFILE
 
 
 def rename_profile(old_name, new_name):
@@ -158,6 +226,7 @@ def rename_profile(old_name, new_name):
     against every OTHER profile (renaming a profile back to its own name is a
     no-op). Returns the profile's folder name after the rename.
     """
+    global _last_profile
     target = sanitize_name(new_name) or old_name
     if target == old_name:
         return old_name
@@ -170,6 +239,7 @@ def rename_profile(old_name, new_name):
     was_active = _pointer() == old_name
     os.rename(profile_dir(old_name), profile_dir(target))
     if was_active:
+        _last_profile = target
         with open(current_file(), "w", encoding="utf-8") as f:
             f.write(target)
         # The modules still pointed at the old (now gone) folder path.
@@ -226,17 +296,29 @@ def migrate_legacy():
     Before profiles, ``saves/`` and the three global json files lived at the
     game root. On the first run they are moved (not copied) into
     ``PROFILES_DIR/profile_1`` so the player's existing progress becomes their
-    first profile. Idempotent: it does nothing once profile_1 exists.
+    first profile. Idempotent: it does nothing once a profile exists.
+
+    "Once a profile exists" — not "once profile_1 exists". The legacy folders
+    stay at the game root forever, so a later migration (after profile_1 was
+    renamed, deleted or hidden by a sync client) would move months-old saves in
+    as a brand-new profile and then point the game at them: the second, worse
+    way "some of my save files are replaced with older save files".
     """
     ensure_profiles_dir()
-    if not os.path.isdir(profile_dir(DEFAULT_PROFILE)):
+    if not list_profiles():
         os.makedirs(profile_dir(DEFAULT_PROFILE), exist_ok=True)
         for rel in ("saves", "achievements.json", "collection.json",
                     "metagame.json"):
             src = os.path.join(GAME_DIR, rel)
             dst = os.path.join(profile_dir(DEFAULT_PROFILE), rel)
-            if os.path.exists(src):
+            if not os.path.exists(src):
+                continue
+            try:
                 shutil.move(src, dst)
+            except (OSError, shutil.Error):
+                # A locked legacy file must not stop the game from starting;
+                # whatever did move is the player's, and the rest stays put.
+                continue
     # Remember the default profile unless a profile was already active.
     if not os.path.exists(current_file()):
         with open(current_file(), "w", encoding="utf-8") as f:

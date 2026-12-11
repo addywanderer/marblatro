@@ -183,22 +183,6 @@ class OdysseyCardTests(GameTestCase):
         self.assertEqual(paid, 10)
         self.assertEqual(self.game.cash, cash_before + 10)
 
-    def test_a_retry_keeps_the_item_banked_and_pays_nothing(self):
-        # Banking is build-phase state: the run the item waits out is the run
-        # being retried, so a retry neither returns it nor pays (the same rule
-        # every other per-run gain follows).
-        self._own_odyssey()
-        wall = self._wall(price=40)
-        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.START)
-        self._select(wall)
-        self.assertTrue(self.game._bank_selected_item())
-        cash_before = self.game.cash
-
-        self.game._retry_run()
-
-        self.assertEqual(self.game.inaccessible, [wall])
-        self.assertNotIn(wall, self.game.toolbox.items)
-        self.assertEqual(self.game.cash, cash_before)
 
     def test_a_continued_run_returns_the_item_and_pays(self):
         # The whole point of the card: put something away for the run and it

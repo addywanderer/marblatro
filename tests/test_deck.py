@@ -41,8 +41,16 @@ class DeckTests(GameTestCase):
         main.save_system.start_new_game_in_slot(self.game, 5)
 
         drawn = self.game.drawn_items()
+        # The run's SUPPLY is handed over AFTER the opening draw (see
+        # _place_ball_pack / Game._reset_board_to_start), so the ball pack is on
+        # the board without being one of the items the hand drew.
+        supply = [item for item in self.game.hand_items()
+                  if getattr(item, "pack_type", None) == "ball"]
+        self.assertEqual(len(supply), 1)
+        self.assertNotIn(supply[0], drawn)
         playable = [item for item in self.game.owned_items()
-                    if not self.game._stays_out_of_the_deck(item)]
+                    if not self.game._stays_out_of_the_deck(item)
+                    and getattr(item, "pack_type", None) != "ball"]
         self.assertEqual(len(drawn), min(main.HAND_SIZE, len(playable)))
         self.assertEqual(len([item for item in drawn
                               if self.game.item_cell(item) is not None]),
@@ -216,7 +224,12 @@ class DeckTests(GameTestCase):
         self.game._place_block_at(5, 5)
         self.assertIn((5, 5), self.game.grid)
 
-        self.game._cycle_deck()
+        # The draw is stubbed out so the deck can be read: a real deal may hand
+        # the wall's item straight back, which says nothing about the sweep (see
+        # test_the_run_end_draws_the_players_hand_size for the draw itself).
+        with mock.patch.object(main.Game, "draw_deck_hand", autospec=True,
+                               return_value=[]):
+            self.game._cycle_deck()
 
         # The build is gone; only the role blocks are left standing.
         self.assertNotIn((5, 5), self.game.grid)
@@ -257,6 +270,53 @@ class DeckTests(GameTestCase):
         self.assertNotIn(block.source_item, moved)
         self.assertEqual(self.game.item_cell(block.source_item), (3, 3))
 
+    def test_an_unopened_ball_pack_is_discarded_like_any_other_item(self):
+        # User request: "Currently, ball packs are never discarded. remove this
+        # mechanic." The ball pack a run is dealt is an ordinary item: leaving a
+        # roll or a level with it unopened puts it back into the DECK, where the
+        # next draw can deal it, instead of pinning it to the board for ever (one
+        # more every run, piled up beside the run's own).
+        main.save_system.start_new_game_in_slot(self.game, 1)
+        ball = next(item for item in self.game.hand_items()
+                    if getattr(item, "pack_type", None) == "ball")
+
+        self.assertFalse(self.game._stays_out_of_the_deck(ball))
+        # The ROLL boundary's door takes it, like any card the hand held.
+        self.assertIn(ball, self.game._return_hand_cards_to_deck())
+        self.assertIsNone(self.game.item_cell(ball))
+        self.assertIn(ball, self.game.deck_items())
+        self.assertIn(ball, self.game.drawable_deck_items())
+        # ...and so does the LEVEL boundary's.
+        self.game.set_item_cell(ball, self.game._first_free_cell())
+        self.assertIsNotNone(self.game.item_cell(ball))
+        self.assertIn(ball, self.game._sweep_board_into_deck())
+        self.assertIsNone(self.game.item_cell(ball))
+        # A run is still SUPPLIED with a ball pack standing on the board (see
+        # _place_ball_pack): it is a NEW one, and the unopened pack is left in
+        # the deck rather than pinned beside it.
+        fresh = self.game._place_ball_pack()
+        self.assertIsNot(fresh, ball)
+        self.assertIsNotNone(self.game.item_cell(fresh))
+        self.assertIsNone(self.game.item_cell(ball))
+        self.assertIn(ball, self.game.deck_items())
+
+    def test_the_marble_pack_a_ball_pack_dealt_is_still_never_dealt(self):
+        # Only the ball pack lost its exemption: the marble pack it was opened
+        # FOR is the player's pick and stands where it was kept until they open
+        # it, however many levels go by (see _stays_out_of_the_deck).
+        marble = main.roll_marble_pack(main.Rarity.COMMON)
+        self.game.toolbox.add(marble)
+        self.game.ensure_board_cells()
+        cell = self.game.item_cell(marble)
+        self.assertIsNotNone(cell)
+        self.assertTrue(self.game._stays_out_of_the_deck(marble))
+
+        self.game._cycle_deck()
+
+        self.assertTrue(self.game.owns_item(marble))
+        self.assertEqual(self.game.item_cell(marble), cell)
+        self.assertNotIn(marble, self.game.deck_items())
+
     def test_the_run_end_draws_the_players_hand_size(self):
         # "draw new items equal to the player's hand size, which starts at 6":
         # the draw is the hand size, and the hand size is a number the game reads
@@ -271,18 +331,6 @@ class DeckTests(GameTestCase):
         self.game._cycle_deck()
         self.assertEqual(len(self.game.drawn_items()), main.HAND_SIZE + 2)
 
-    def test_a_run_that_is_retried_keeps_its_hand(self):
-        # A retry undoes the run, so the board it re-runs is the one the player
-        # built: the deck is only cycled by CONTINUE.
-        self._own(6)
-        self.game._cycle_deck()
-        hand_before = list(self.game.hand_items())
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-
-        self.game._retry_run()
-
-        self.assertEqual(list(self.game.hand_items()), hand_before)
 
     def test_fewer_items_than_the_draw_size_deals_the_whole_deck(self):
         self.game.toolbox.items.clear()
@@ -297,7 +345,16 @@ class DeckTests(GameTestCase):
     def test_the_hand_and_the_deck_ride_through_a_save(self):
         self._own(6)
         self.game._cycle_deck()
-        hand = sorted(self.game.item_cell(item) for item in self.game.hand_items())
+
+        def hand_cells(game):
+            # The player's own HAND. The level's structures stand on the board
+            # too and are the player's items (see Game.owned_structures), but a
+            # save does not hold them: the level it restores lays its cast out
+            # again where its plan puts them.
+            return sorted(game.item_cell(item) for item in game.hand_items()
+                          if not getattr(item, "is_level_structure", False))
+
+        hand = hand_cells(self.game)
         deck = len(self.game.deck_items())
         self.game.save_slot = 5
         save_system.save_game(self.game)
@@ -308,8 +365,7 @@ class DeckTests(GameTestCase):
         save_system.load_slot(fresh, 5)
 
         fresh.ensure_board_cells()
-        self.assertEqual(sorted(fresh.item_cell(item)
-                                for item in fresh.hand_items()), hand)
+        self.assertEqual(hand_cells(fresh), hand)
         self.assertEqual(len(fresh.deck_items()), deck)
         self.assertIsNotNone(save_system._save_data(fresh))
 
@@ -369,16 +425,22 @@ class DeckTests(GameTestCase):
         drawn = self.game.drawn_items()
         self.assertEqual(len(drawn), 4)
         self.assertEqual(sorted(item.kind for item in drawn), ["tool"] * 4)
-        # The two role blocks stand on the board without being drawn, and so does
-        # the run's BALL PACK (user request: "each run, a 'ball pack' appears on
-        # the board") — neither is ever dealt.
+        # What is on the board but was never DEALT: the two role blocks, the
+        # run's BALL PACK (user request: "each run, a 'ball pack' appears on the
+        # board") and the level's STRUCTURES, which are the player's persistent
+        # items standing where their level put them (see Game.owned_structures).
         leftovers = [item for item in self.game.hand_items()
                      if item not in drawn]
         self.assertEqual(
             sorted(str(getattr(item, "scorer",
-                               getattr(item, "pack_type", "")))
+                               getattr(item, "pack_type",
+                                       "structure" if getattr(
+                                           item, "is_level_structure", False)
+                                       else "")))
                    for item in leftovers),
-            sorted([str(main.Scorer.START), str(main.Scorer.FINISH), "ball"]))
+            sorted([str(main.Scorer.START), str(main.Scorer.FINISH), "ball"]
+                   + ["structure"] * len(self.game.owned_structures())))
+        self.assertTrue(self.game.owned_structures())
 
     def test_a_tool_goes_back_in_the_deck_at_the_end_of_a_run(self):
         # Tools are not always on the board any more: the run's draw is what

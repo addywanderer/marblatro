@@ -132,6 +132,12 @@ class Block(Modifiable):
         # the block remembers it so erasing the block puts that same item back
         # in reach instead of refunding a second copy.
         self.source_item = None
+        # The HEIGHT bonus this block's magnitudes are paid at (see
+        # Game.height_factor): 1.0 until the game derives it from the block's row
+        # against the START block's. It multiplies the block's effect magnitudes
+        # (see effective_effect_magnitude) and its scorer's (see
+        # Game._resonant_amount), never the ROLLED numbers it was built with.
+        self.height_factor = 1.0
 
 # =============================================================================
 
@@ -209,6 +215,90 @@ class Block(Modifiable):
         self.get_bump_points = self._get_bump_points()
         self.get_belt_direction = self._get_belt_direction()
 
+    # What above is a PLACE and what is a DIRECTION. Every cached value built
+    # out of the rect's own coordinates is a place — a point, a polygon, a leg's
+    # two endpoints, an arc's centre, a rect — and moves with the rect (see
+    # translate_geometry); the normals and directions (get_slope_surface_normal,
+    # get_flat_surface_normal, get_slope_direction, get_acceleration,
+    # get_gravity_direction, get_belt_direction) do not.
+    _GEOMETRY_POINTS = (
+        "get_slope_points", "get_slope_border_points", "get_slope_line_points",
+        "get_flat_line_points", "get_curved_arc", "get_curved_fill",
+        "get_convex_arc", "get_convex_fill", "get_half_pipe_points",
+        "get_spike_points", "get_bump_points", "get_platform_points",
+        "get_corner_silhouette", "get_pipe_bend_inner_arc",
+        "get_pipe_bend_outer_arc",
+    )
+    _GEOMETRY_POLYGONS = (
+        "get_corner_points", "get_sawtooth_teeth", "get_drain_walls",
+    )
+    _GEOMETRY_CENTRES = (
+        "get_curved_center", "get_convex_center", "get_pipe_bend_center",
+    )
+    _GEOMETRY_LEGS = (
+        "get_curved_legs", "get_convex_legs", "get_pipe_bend_legs",
+    )
+    _GEOMETRY_RECTS = ("get_platform_rect", "get_corner_rects")
+
+    def translate_geometry(self, dx, dy):
+        """Move every cached PLACE of the block's geometry by (dx, dy).
+
+        User report: "some blocks do not move to the position they are supposed
+        to be in when the player moves the board around." _refresh_geometry
+        bakes the rect into the points it caches, and the drawing code draws
+        those cached points rather than the rect (see ui._draw_block_shape) — so
+        a block drawn somewhere else without its geometry moved (see
+        ui._draw_block_camera, which draws a block where the camera shows it)
+        left every shape whose art comes from the cache — the slope, the curve,
+        the drain, the corner, the key ... — standing at its WORLD position
+        while its rect, and so a plain rect or circle block, moved with the
+        board.
+
+        Rotating about the rect's centre commutes with translating the rect, so
+        shifting the cache is exactly what a rebuild at the moved rect would
+        give (tests/test_board_camera.py pins that for every shape). It is
+        deliberately cheaper than a rebuild: _refresh_geometry is ~0.3 ms of
+        trigonometry, and this runs twice for every block on screen whenever the
+        camera is off its rest. The move-there-and-back leaves the cache where
+        the simulation put it to within a float's last bit (the drawing code
+        reads it a fraction of a pixel either way), so panning the board can
+        never walk a block's geometry anywhere.
+        """
+        if not dx and not dy:
+            return
+        shift = (dx, dy)
+        for name in self._GEOMETRY_POINTS:
+            points = getattr(self, name, None)
+            if points:
+                setattr(self, name,
+                        [(x + dx, y + dy) for x, y in points])
+        for name in self._GEOMETRY_POLYGONS:
+            polygons = getattr(self, name, None)
+            if polygons:
+                setattr(self, name,
+                        [[(x + dx, y + dy) for x, y in polygon]
+                         for polygon in polygons])
+        for name in self._GEOMETRY_CENTRES:
+            centre = getattr(self, name, None)
+            if centre is not None:
+                setattr(self, name, np.asarray(centre, dtype=float) + shift)
+        for name in self._GEOMETRY_LEGS:
+            legs = getattr(self, name, None)
+            if legs:
+                # A leg is (start, end, outward normal): the two ends move, the
+                # normal stays where it points.
+                setattr(self, name,
+                        [((x1 + dx, y1 + dy), (x2 + dx, y2 + dy), normal)
+                         for (x1, y1), (x2, y2), normal in legs])
+        for name in self._GEOMETRY_RECTS:
+            value = getattr(self, name, None)
+            if value is None:
+                continue
+            if isinstance(value, pygame.Rect):
+                setattr(self, name, value.move(dx, dy))
+            else:
+                setattr(self, name, tuple(rect.move(dx, dy) for rect in value))
+
     def effect_magnitude(self, effect):
         """This block's own strength for an effect (the average when unrolled).
 
@@ -218,8 +308,28 @@ class Block(Modifiable):
         used before magnitudes existed. A stored 0 counts as unrolled too: no
         scaleable effect has a zero strength, so a 0 must never shadow the
         average.
+
+        This is the ROLLED number, unmodified: what the item is worth in itself
+        (see Game._item_magnitudes, which reads it to price and describe one).
+        What the effect actually DOES while the run plays is
+        effective_effect_magnitude, which adds the block's height bonus (see
+        Game.height_factor).
         """
         return self.effect_amounts.get(effect) or Effect.MAGNITUDE.get(effect, 0)
+
+    def effective_effect_magnitude(self, effect):
+        """The strength an effect actually pulls with, height bonus included.
+
+        User request: "If a block is located 'n' units above the start block,
+        where n can be negative, multiply all of its magnitudes (this includes
+        its effect and scorer magnitudes ...) by (1 + n/HEIGHT_MAGNITUDE_
+        MULTIPLIER)". The factor is the game's to derive (it needs the START
+        block's row, see Game.height_factor) and rides on the block, so physics —
+        which knows only the block — can simply read it here. ``height_factor``
+        is 1.0 for a block with no bonus (and for one the game has not refreshed
+        yet), so a plain board behaves exactly as before.
+        """
+        return self.effect_magnitude(effect) * getattr(self, "height_factor", 1.0)
 
     @property
     def amount(self):

@@ -41,6 +41,12 @@ class BoundaryCase(GameTestCase):
         self.game.grid[(9, 5)] = enemy
         self.enemy = enemy
         self.game.level_enemies_required = 1
+        # These tests play more than one ROLL of a level, and a level's SCORE now
+        # clears it (see Game.score_beats_target): a run's base pair alone would
+        # end the level on its opening roll, so the target is put out of reach.
+        # The enemy above keeps the HP it was built with — only the CLEAR check
+        # reads this number.
+        self.game.required_score = 10 ** 9
         self._seat(main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
                    main.MarbleType.PING_PONG)
 
@@ -300,17 +306,3 @@ class LevelBoundaryTests(BoundaryCase):
         for block in self.game.board_blocks():
             if main.Scorer.is_enemy(getattr(block, "scorer", None)):
                 self.assertEqual(block.hp, block.max_hp)
-
-    def test_a_retry_keeps_the_board_and_the_hand(self):
-        # A retry undoes the LEVEL rather than moving past it, so the build the
-        # player laid out and the hand they are holding stay as they are.
-        self._own(10)
-        self._open_level()
-        self._place(self._block_item(), (7, 7))
-        hand = list(self.game.hand_items())
-        self.assertTrue(self.game._give_up_level())
-
-        self.game._retry_run()
-
-        self.assertIn((7, 7), self.game.grid)
-        self.assertEqual(list(self.game.hand_items()), hand)

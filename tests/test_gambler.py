@@ -167,8 +167,8 @@ class GamblerDrawTests(GameTestCase):
         self.assertIn("Reroll card", self.game.shop_message)
 
     def test_the_run_owes_what_it_dealt(self):
-        # The card is drawn again by the next run's hand, so a RETRY must take
-        # this draw's cards back rather than deal a second helping.
+        # The card is drawn again by the next run's hand, so a roll reset must
+        # take this draw's cards back rather than deal a second helping.
         self._draw_it_in_a_hand()
         made = self._rerolls()
         self.assertTrue(made)

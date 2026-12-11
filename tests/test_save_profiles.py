@@ -206,12 +206,33 @@ class SaveSystemTests(unittest.TestCase):
         self.assertEqual(data["cash"], 55555)
         self.assertEqual(len(data["grid"]), 1)
         # start + finish + 4 tools + the pipe this test added. A bare Game has
-        # no BALL PACK: only a level start deals one (and save used to deal a
-        # spare one on the way to the slot — see _retry_run).
+        # no BALL PACK: only a level start deals one.
         self.assertEqual(len(data["toolbox"]), 7)
         self.assertEqual(len(data["cards"]), 1)
         self.assertEqual(data["cards"][0]["value"], card.value)
         self.assertTrue(save_system._slot_has_save(1))
+
+    def test_p_key_settles_a_finished_run_into_the_slot(self):
+        # A finished run is never left lying in a save — the player cannot rewind
+        # one any more (user request: "Remove these mechanics and only allow the
+        # player to restart the roll") — so P moves it on its way to the slot
+        # (see Game._settle_finished_run).
+        self.game.save_slot = 1
+        self.game.required_score = 1
+        self.game.score_total = 10000
+        self.game.score_chips = 10000
+        self.game.score_mult = 1
+        self.game.run_cleared = True
+        self.game.run_results.append(True)
+        self.game.run_complete = True
+        self.game.awaiting_after_run = True
+
+        self._press(main.pygame.K_p)
+
+        data = save_system._read_slot(1)
+        self.assertEqual(data["run_results"], [True])
+        self.assertFalse(self.game.awaiting_after_run)
+        self.assertFalse(self.game.run_complete)
 
     def _play_seconds(self, seconds):
         """Run the game loop for the given number of seconds of play."""
@@ -259,7 +280,7 @@ class SaveSystemTests(unittest.TestCase):
             self.assertFalse(save_system._slot_has_save(slot), slot)
 
     def test_autosave_waits_for_a_build_phase(self):
-        # A run in flight (or a finished run awaiting RETRY/CONTINUE) is not a
+        # A run in flight (or a finished run awaiting CONTINUE) is not a
         # state a timer may capture: saving puts the game into its build state
         # first, which would roll the run back. The autosave holds its clock
         # instead, and writes at the first moment the game is being built.
@@ -274,7 +295,7 @@ class SaveSystemTests(unittest.TestCase):
         self.assertTrue(self.game.run_active)      # the run is untouched
         self.assertGreaterEqual(self.game.autosave_timer,
                                 main.AUTOSAVE_INTERVAL)
-        # A finished run waiting on its RETRY/CONTINUE choice is held too.
+        # A finished run waiting on its CONTINUE choice is held too.
         self.game.run_active = False
         self.game.awaiting_after_run = True
         self._play_seconds(1.0)
@@ -288,8 +309,7 @@ class SaveSystemTests(unittest.TestCase):
 
     def test_autosave_writes_what_the_p_key_would(self):
         # The autosave is the P key on a timer: the same slot, and the same
-        # data (the game is put back to its build state first, exactly as P
-        # does — see _retry_run).
+        # data.
         self.game.save_slot = 4
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.cash = 1234
@@ -306,14 +326,18 @@ class SaveSystemTests(unittest.TestCase):
     def test_autosave_between_rolls_keeps_the_run(self):
         # User report: "when the game autosaves, it resets the run." A run is
         # rolled once per marble now, so the build phase BETWEEN its rolls is a
-        # state the timer can capture — and the save path used to END the run on
-        # its way to the slot (see Game._retry_run), handing the spent marble
-        # back, healing the level and wiping the run's gains. Only a FINISHED
-        # run (one awaiting RETRY/CONTINUE) is taken back out of a save.
+        # state the timer can capture and the save path leaves it alone. A
+        # FINISHED run (one awaiting CONTINUE) is settled out of a save instead
+        # (see Game._settle_finished_run).
         game = self.game
         game.save_slot = 4
         save_system.start_new_game_in_slot(game, 4)
         game.trials_enabled = False
+        # The run has to stay BETWEEN its rolls for the autosave to catch it, and
+        # a level's SCORE now clears it (see Game.score_beats_target): the target
+        # is put out of reach so the opening roll is not the run's last. The
+        # level's cast is already on the board, so its health is untouched.
+        game.required_score = 10 ** 9
         game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
         game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
         cast = [b for b in game.grid.values()
@@ -1115,6 +1139,56 @@ class SaveSystemTests(unittest.TestCase):
             game.column_marbles(),
             [main.MarbleType.VANILLA] * main.MARBLE_START_COUNT)
 
+    def test_a_brand_new_save_can_roll_straight_away(self):
+        # User report: "when I first create a new save and try to press t to
+        # start a roll, nothing happens." A run releases its marble from a START
+        # block, and the role blocks used to arrive as loose items waiting to be
+        # built — so T found nothing to release from and said nothing. A new
+        # game now stands them on the board as it is laid out (see
+        # Game._stand_role_blocks).
+        game = main.Game()
+        game.title_screen = True
+        game.trials_enabled = False
+        self.game = game
+        self._click(save_system.slot_rect(0).center)
+        self._click(main.MARBLE_START_BUTTON_RECT.center)
+
+        starts = [block for block in game.board_blocks()
+                  if block.scorer == main.Scorer.START]
+        finishes = [block for block in game.board_blocks()
+                    if block.scorer == main.Scorer.FINISH]
+        self.assertEqual(len(starts), 1, "a new save has no Start block")
+        self.assertEqual(len(finishes), 1, "a new save has no Finish block")
+        # Two ends of one course, not two blocks side by side.
+        self.assertNotEqual((starts[0].x, starts[0].y),
+                            (finishes[0].x, finishes[0].y))
+
+        self._press(main.pygame.K_t)
+
+        self.assertTrue(game.run_active, "T did not start the roll")
+        self.assertEqual(len(game.marbles), 1)
+        self.assertEqual(game.roll_marble, main.MarbleType.VANILLA)
+
+    def test_a_save_keeps_the_role_blocks_where_the_player_left_them(self):
+        # The placement is a brand-new game's only: a save restores the board it
+        # holds, so a Start block the player took up does not come back on load.
+        save_system.start_new_game_in_slot(self.game, 1)
+        starts = [block for block in self.game.board_blocks()
+                  if block.scorer == main.Scorer.START]
+        self.assertEqual(len(starts), 1, "a new save has no Start block")
+        self.game._erase_block_at(starts[0].x, starts[0].y)  # the player takes it up
+        self.game.save_slot = 1
+        save_system.save_game(self.game)
+
+        fresh = main.Game()
+        fresh.title_screen = False
+        fresh.trials_enabled = False
+        save_system.load_slot(fresh, 1)
+
+        self.assertEqual([block for block in fresh.board_blocks()
+                          if block.scorer == main.Scorer.START], [],
+                         "a load stood a Start block the save did not hold")
+
     def test_ping_pong_marble_type_saves_and_loads(self):
         # The chosen ping-pong type persists with the save (one per save).
         self.game.save_slot = 4
@@ -1279,8 +1353,6 @@ class SaveSystemTests(unittest.TestCase):
         value = main.match_group_card(main.match_group_for_shape(main.Shape.PIPE),
                                       main.Scorer.MULT_ADD)
         self.game.cards.append(main.CardItem(value, 50))
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
         self.game._return_to_main_menu()
         self.assertTrue(self.game.title_screen)
         self.assertIsNone(self.game.save_slot)
@@ -1346,13 +1418,15 @@ class SaveSystemTests(unittest.TestCase):
         # "Object of type bool is not JSON serializable" here).
         save_system.save_game(self.game)
         self.assertEqual(save_system._read_slot(1)["run_results"], [True])
-        # Returning to the main menu autosaves too, but rolls the un-confirmed
-        # run back first (mirroring the QUIT autosave and the P key: a run's
-        # rewards only stick after a run).
+        # Returning to the main menu autosaves too, and the finished run is
+        # COMMITTED on its way to the slot (see Game._settle_finished_run): a
+        # finished run is never rolled back, so its result stays a native bool
+        # in the save.
         self.game._return_to_main_menu()  # autosaves; must not raise
         self.assertTrue(self.game.title_screen)
         data = save_system._read_slot(1)
-        self.assertEqual(data["run_results"], [])
+        self.assertEqual(data["run_results"], [True])
+        self.assertIs(type(data["run_results"][0]), bool)
         self.assertEqual(data["marble_type"], main.MarbleType.PING_PONG)
 
     def test_game_over_new_button_wipes_and_opens_marble_selection(self):
@@ -1656,6 +1730,8 @@ class ProfileTests(unittest.TestCase):
         self._old_profiles_dir = profiles.PROFILES_DIR
         profiles.GAME_DIR = self._tmp
         profiles.PROFILES_DIR = os.path.join(self._tmp, "profiles")
+        self._old_last_profile = profiles._last_profile
+        profiles._last_profile = None
         self._old_saves_dir = save_system.SAVES_DIR
         save_system.SAVES_DIR = self._tmp
         self._old_ach_file = achievements.FILE_PATH
@@ -1674,6 +1750,7 @@ class ProfileTests(unittest.TestCase):
     def tearDown(self):
         profiles.GAME_DIR = self._old_game_dir
         profiles.PROFILES_DIR = self._old_profiles_dir
+        profiles._last_profile = self._old_last_profile
         save_system.SAVES_DIR = self._old_saves_dir
         achievements.FILE_PATH = self._old_ach_file
         achievements.reset()
@@ -1730,6 +1807,26 @@ class ProfileTests(unittest.TestCase):
         self.assertFalse(os.path.exists(
             os.path.join(self._tmp, "achievements.json")))
         self.assertEqual(profiles.current_profile(), "profile_1")
+
+    def test_no_second_migration_once_a_profile_exists(self):
+        # The legacy root saves stay at the game root forever. Once the player
+        # has a profile, migrating again would move months-old saves in as a
+        # NEW profile and point the game at them.
+        os.makedirs(os.path.join(self._tmp, "saves"))
+        self._write_json(os.path.join(self._tmp, "saves"), "save1.txt",
+                         {"cash": 999})
+        profiles.create_profile("Dev")
+        self.assertEqual(profiles.current_profile(), "Dev")
+
+        profiles.migrate_legacy()
+
+        self.assertFalse(os.path.isdir(os.path.join(
+            profiles.PROFILES_DIR, "profile_1")),
+            "the legacy saves were migrated a second time")
+        self.assertTrue(os.path.exists(
+            os.path.join(self._tmp, "saves", "save1.txt")))
+        self.assertEqual(profiles.current_profile(), "Dev")
+        self.assertEqual(profiles.list_profiles(), ["Dev"])
 
     def test_profiles_isolate_saves_and_meta_progress(self):
         profiles.migrate_legacy()
@@ -2116,12 +2213,13 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(main.Game().inaction_used, 0)
         self.assertEqual(main.Game().foresight_draws, 0)
 
-    def test_inventory_slots_won_survive_a_save_and_load(self):
-        # Packed's room is permanent for the game (it unlocks board squares), so
-        # the loaded game keeps what the save had won.
+    def test_the_energy_packed_banked_rides_through_a_save(self):
+        # Packed banks energy for the NEXT roll (user request: "make the 'packed'
+        # scorer give the player 1 extra energy on the next roll"), and a save
+        # written while that roll is still in flight keeps the promise: the
+        # loaded game still pays it when the roll it belongs to ends.
         self.game.save_slot = 2
-        self.game._reset_board_to_start()   # a new save's board is mostly locked
-        self.game._grant_inventory_slots(3)
+        self.game.next_roll_energy = 2
         save_system.save_game(self.game)
 
         fresh = main.Game()
@@ -2129,10 +2227,11 @@ class ProfileTests(unittest.TestCase):
         fresh.trials_enabled = False
         save_system.load_slot(fresh, 2)
 
-        self.assertEqual(fresh.inventory_slots_won, 3)
-        self.assertEqual(fresh.inventory_slots_run_gain, 0)
+        self.assertEqual(fresh.next_roll_energy, 2)
+        # Nothing is owed as ALREADY PAID: a load leaves no roll to reset.
+        self.assertEqual(fresh.roll_energy_paid, 0)
         # An old save with none of the keys reads as an untouched game.
-        self.assertEqual(main.Game().inventory_slots_won, 0)
+        self.assertEqual(main.Game().next_roll_energy, 0)
 
     def test_a_sold_card_survives_a_save_and_load(self):
         # Selling a card is a fact about the PLAYER, not about the run, so the

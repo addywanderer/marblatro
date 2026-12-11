@@ -773,17 +773,136 @@ class PerMarbleScoreTests(LevelCase):
 
 
 class LevelOutcomeTests(LevelCase):
-    """A level is won by clearing its enemies and getting every marble home."""
+    """A level is won by clearing its enemies or by its score reaching the target."""
 
-    def test_a_level_with_enemies_left_is_not_cleared(self):
+    def test_a_level_short_of_its_score_with_enemies_left_is_not_cleared(self):
+        # The score is a SECOND way to clear a level (user request: "when the
+        # big number that shows the score the player has achieved on a level is
+        # greater than the required score, the level should be treated as
+        # cleared"): a run that clears neither its foes nor its target is lost.
         self._start_level()
-        self.game.score_total = 10 ** 9
+        self.game.required_score = 10 ** 9
         self._out_of_marbles()
         self._finish_marbles()
 
         self.assertTrue(self.game.run_complete)
         self.assertFalse(self.game.run_cleared)
+        self.assertTrue(self.game.enemies_owed() > 0)
         self.assertEqual(self.game.failed_runs, 1)
+        self.assertEqual(self.game.run_results, [False])
+
+    def test_a_level_is_cleared_by_its_score(self):
+        # The big number alone clears the level: the enemies it left standing
+        # do not keep it open, and the run it records is a WIN (user request:
+        # "when the big number ... is greater than the required score, the level
+        # should be treated as cleared, and the run dot ui should show a green
+        # dot").
+        self._start_level()
+        self.game.required_score = 1
+        self.assertTrue(self.game.enemies_owed() > 0)
+        self._out_of_marbles()
+        self._finish_marbles()
+
+        self.assertTrue(self.game.run_complete)
+        self.assertTrue(self.game.run_cleared)
+        self.assertEqual(self.game.runs_cleared, 1)
+        self.assertEqual(self.game.failed_runs, 0)
+        self.assertEqual(self.game.run_results, [True])
+
+    def test_a_level_its_score_has_cleared_keeps_rolling_while_it_owes_foes(self):
+        # User report: "In endless mode, the player can repeatedly press t to
+        # release marbles. In adventure mode, there is no way to release multiple
+        # marbles and have multiple rolls in one level." A score that passes a
+        # level is the level's RESULT, not its LENGTH: an adventure level rolls
+        # again for as long as it owes a foe, exactly as an endless wave does for
+        # as long as its column holds a marble. (It used to stop rolling the
+        # moment its score cleared it, which — with the run's own base pair
+        # already past the first level's target — ended every level on its first
+        # marble.)
+        self._start_level()
+        self.game.required_score = 1          # the first roll clears it
+        self.assertTrue(self.game._rolls_left())
+        self.assertTrue(self.game.enemies_owed() > 0)
+
+        self._finish_marbles()
+
+        self.assertFalse(self.game.awaiting_after_run)
+        self.assertFalse(self.game.run_complete)
+        self.assertTrue(self.game.score_beats_target())
+        # ...and the next marble is released straight away.
+        self.assertTrue(self.game.start_roll())
+
+    def test_a_level_can_be_rolled_more_than_once(self):
+        # The level's marbles are its moves: T releases one, its coming home
+        # ends the ROLL (the damage it did stands), and T releases the next.
+        self._start_level()                    # opens with its first roll out
+        self.game.required_score = 10 ** 9     # the score cannot end it early
+        self.assertTrue(self.game.run_active)
+        column = len(self.game.column_marbles())
+        self.assertGreaterEqual(column, 2)
+        rolls = 1
+        self._finish_marbles()
+        while not self.game.awaiting_after_run:
+            self.assertTrue(self.game.start_roll(),
+                            "T must release the level's next marble")
+            rolls += 1
+            self._finish_marbles()
+        # The level rolled every marble its column held, and its enemy is still
+        # owed, so the run ended on the score it had not reached.
+        self.assertEqual(rolls, 1 + column)
+        self.assertTrue(self.game.awaiting_after_run)
+        self.assertFalse(self.game.run_active)
+        self.assertFalse(self.game.run_cleared)
+        self.assertGreater(self.game.enemies_owed(), 0)
+
+    def test_the_run_dot_goes_green_for_a_level_cleared_by_its_score(self):
+        # ...which is what the dot under it reads (see ui.draw_run_dots).
+        self._start_level()
+        self.game.required_score = 1
+        self._out_of_marbles()
+        self._finish_marbles()
+
+        main.ui.draw_run_dots(self.game)
+        cx, cy = self._run_dot_pixel(0)
+
+        self.assertEqual(self.game.screen.get_at((cx, cy))[:3], main.GREEN)
+
+    def test_y_does_not_give_up_a_level_its_score_has_cleared(self):
+        # A marble still in flight has already won the level, so Y there would
+        # record a won level as lost.
+        self._start_level()
+        self.game.required_score = 1
+        self.game.score_total = 500
+
+        self.assertFalse(self.game._give_up_level())
+        self.assertEqual(self.game.run_results, [])
+        self.assertIn("already clears", self.game.shop_message)
+
+    def test_y_between_rolls_moves_on_with_a_level_its_score_has_won(self):
+        # User report: "I released a marble and it scored 608 points on that
+        # roll. the required score was 200, but the game showed that I did not
+        # pass that level." An ENDLESS wave keeps rolling while its column holds
+        # a marble (see _handle_block_contacts), so its score can have cleared
+        # the target with NO marble in flight — and Y in that window used to
+        # record the won level as LOST. The level's score has cleared it, so Y
+        # moves on with the WIN: the run dot, the trial, the cash award and all
+        # (a give-up that did not clear the level still counts as a loss).
+        self._start_level()
+        self.game.marbles = []
+        self.game.run_active = False           # the build phase between rolls
+        self.game.required_score = 200
+        self.game.score_total = 608
+        cash = self.game.cash
+
+        self.assertTrue(self.game._give_up_level())
+
+        self.assertTrue(self.game.run_cleared)
+        self.assertEqual(self.game.run_results, [True])
+        self.assertEqual(self.game.runs_cleared, 1)
+        self.assertEqual(self.game.failed_runs, 0)
+        self.assertTrue(self.game.awaiting_after_run)
+        self.assertGreater(self.game.cash, cash, "a won level pays its award")
+        self.assertIn("clears it", self.game.shop_message)
 
     def test_a_cleared_level_needs_no_score(self):
         self._start_level()
@@ -811,29 +930,29 @@ class LevelOutcomeTests(LevelCase):
         # still the level while nothing is in flight (see _end_roll). Y has to
         # answer there too, or a player who wants to move on has to roll another
         # marble just to wake it up (user report: "I can't press y to continue to
-        # the next run").
+        # the next run"). It gives the level up AND moves on in one press.
         self._start_level()
         self.game.marbles = []
         self.game.run_active = False           # the build phase between rolls
         self.assertFalse(self.game.awaiting_after_run)
 
-        self._press(main.pygame.K_y)           # give up on this level
-        self.assertTrue(self.game.awaiting_after_run)
-        self.assertEqual(self.game.failed_runs, 1)
-
-        self._press(main.pygame.K_y)           # ...and continue past it
+        self._press(main.pygame.K_y)           # give up on this level, and move on
         self.assertFalse(self.game.awaiting_after_run)
+        self.assertEqual(self.game.failed_runs, 1)
         self.assertEqual(self.game.run_number, 1)
 
     def test_y_moves_on_before_the_first_roll_too(self):
         # "At any time the player can move on to the next level": the build
-        # phase a level opens with is no exception.
+        # phase a level opens with is no exception. Y gives the level up and lays
+        # the next one out in the same press (user request: "the only thing y
+        # should do is move on to the next level").
         self._start_level()
         self.game.marbles = []
         self.game.run_active = False
         self._press(main.pygame.K_y)
-        self.assertTrue(self.game.awaiting_after_run)
+        self.assertFalse(self.game.awaiting_after_run)
         self.assertEqual(self.game.failed_runs, 1)
+        self.assertEqual(self.game.run_number, 1)
 
     def test_three_lost_levels_end_the_game(self):
         for run in range(3):
@@ -847,12 +966,3 @@ class LevelOutcomeTests(LevelCase):
 
         self.assertEqual(self.game.failed_runs, 3)
         self.assertTrue(self.game.game_over)
-
-    def test_retry_takes_back_a_given_up_level(self):
-        self._start_level()
-        self.game._give_up_level()
-        self.game._retry_run()
-
-        self.assertEqual(self.game.failed_runs, 0)
-        self.assertEqual(self.game.run_results, [])
-        self.assertFalse(self.game.awaiting_after_run)

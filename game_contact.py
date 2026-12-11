@@ -444,7 +444,7 @@ class ContactMixin:
         A kill also PAYS, if the player holds a BOUNTY card: every foe destroyed
         is worth MAGNITUDES.BOUNTY_CASH per copy (user request: a card that pays
         for the fight — the catalogue had nothing that reached an enemy at all).
-        The cash goes through the run's own ledger, so a restart or a retry takes
+        The cash goes through the run's own ledger, so resetting the roll takes
         it back with the rest of the run's winnings (see reset_run).
         """
         enemy.alive = False
@@ -708,8 +708,22 @@ class ContactMixin:
             # while the column still holds one, each roll's payoff added to the
             # ones before it (see _compute_total_score), and ends when the column
             # runs dry.
-            still_rolling = self._rolls_left() and (self.is_endless()
-                                                    or self.enemies_owed() > 0)
+            #
+            # An ADVENTURE level rolls again for as long as it OWES foes, the
+            # same as an endless wave does for as long as it has marbles (user
+            # report: "In endless mode, the player can repeatedly press t to
+            # release marbles. In adventure mode, there is no way to release
+            # multiple marbles and have multiple rolls in one level"). It used to
+            # stop rolling the moment its SCORE had cleared it, which — with the
+            # run's base pair already past the first level's target — ended every
+            # level on its first marble. The score a roll passes is not the
+            # level's END: it is the RESULT the level is recorded with when it
+            # does end (see `cleared` below), while the foes it still owes are
+            # what the player rolls the next marble at.
+            score_cleared = self.score_beats_target()
+            still_rolling = (self._rolls_left()
+                             and (self.is_endless()
+                                  or self.enemies_owed() > 0))
             if still_rolling:
                 self._end_roll()
                 return
@@ -727,23 +741,30 @@ class ContactMixin:
             # marbles added up to (see _compute_total_score, which already sums
             # every marble's chips x mult) against the run's own required score.
             #
-            # An ADVENTURE level is WON by clearing its enemies while getting
-            # every marble home -- the score target is gone there (user request:
-            # "instead of having a score requirement ... the player can only win
-            # a level when all enemies are defeated and all marbles reach the
-            # finish"). An enemy is defeated only by a marble's damage (user
-            # request: "you can only win if the enemy is destroyed, not if it is
-            # disassembled. this can only happen when a marble deals damage to
-            # it"), so the debt is counted in KILLS — see Game.enemies_owed — not
-            # in heads left on the board, which disassembling could empty. A debt
-            # still owed means the level is not won: the foe is either still
-            # standing (kill it) or in the player's hands as parts (rebuild it
-            # and kill that — see _disassemble_block), and the player who does
-            # not want to pay it presses Y, which counts the level as lost.
+            # An ADVENTURE level is WON by clearing its enemies — or by its SCORE
+            # reaching the target (user request: "when the big number that shows
+            # the score the player has achieved on a level is greater than the
+            # required score, the level should be treated as cleared, and the run
+            # dot ui should show a green dot"): either one clears the level, and
+            # the dot the run leaves behind is green. That score is the level's
+            # RESULT, though, not its length: the level rolls on for as long as it
+            # owes a foe (see still_rolling above), so a score that passed on the
+            # first marble makes the level a win, never a one-roll level. An
+            # enemy is defeated only by a marble's
+            # damage (user request: "you can only win if the enemy is destroyed,
+            # not if it is disassembled. this can only happen when a marble deals
+            # damage to it"), so the debt is counted in KILLS — see
+            # Game.enemies_owed — not in heads left on the board, which
+            # disassembling could empty. A debt still owed with the score short
+            # means the level is not won: the foe is either still standing (kill
+            # it) or in the player's hands as parts (rebuild it and kill that —
+            # see _disassemble_block), and the player who does not want to pay it
+            # presses Y, which counts the level as lost — or, once its score has
+            # cleared it, moves on with the WIN (see Game._give_up_level).
             if self.is_endless():
-                cleared = bool(self.score_total >= self.required_score)
+                cleared = score_cleared
             else:
-                cleared = self.enemies_owed() <= 0
+                cleared = self.enemies_owed() <= 0 or score_cleared
             self.run_cleared = cleared
             self.run_results.append(cleared)
             self._award_cash()
@@ -754,6 +775,6 @@ class ContactMixin:
                     self._discover_trial(self.current_trial)
             else:
                 self.failed_runs += 1
-            # The run is done but progression is deferred: the player chooses
-            # RETRY (undo the run) or CONTINUE (move to the next run).
+            # The run is done but progression is deferred: the player presses Y
+            # (or clicks CONTINUE) to move on to the next run.
             self.awaiting_after_run = True

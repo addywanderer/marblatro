@@ -207,7 +207,7 @@ class PhysicsEngine:
                     direction = to_block / dist
                     # The pull is the block's OWN strength (rolled when it was
                     # built), strongest at the edge of the range.
-                    force = block.effect_magnitude(Effect.BLACK_HOLE)
+                    force = block.effective_effect_magnitude(Effect.BLACK_HOLE)
                     pull = force * (BLACK_HOLE_RANGE / max(dist, BLACK_HOLE_MIN_DIST))
                     # A light marble (ping-pong) is pulled much harder (1/mass),
                     # and the marble-weight trial scales the pull.
@@ -222,7 +222,7 @@ class PhysicsEngine:
                 dist = np.linalg.norm(away)
                 if 0 < dist <= BLACK_HOLE_RANGE:
                     direction = away / dist
-                    force = block.effect_magnitude(Effect.REPULSOR)
+                    force = block.effective_effect_magnitude(Effect.REPULSOR)
                     push = force * (BLACK_HOLE_RANGE / max(dist, BLACK_HOLE_MIN_DIST))
                     # The marble-weight trial scales the shove like every other
                     # drive (see _drive_boost).
@@ -240,7 +240,7 @@ class PhysicsEngine:
             if block.has_effect(Effect.CONVEYOR) and self._accelerating(marble, block):
                 belt = block.get_belt_direction
                 along = float(np.dot(marble.velocity, belt))
-                belt_speed = (block.effect_magnitude(Effect.CONVEYOR)
+                belt_speed = (block.effective_effect_magnitude(Effect.CONVEYOR)
                               / max(1e-6, getattr(marble, "effect_mass_mult", 1.0)))
                 if along < belt_speed:
                     marble.velocity = marble.velocity + belt * (belt_speed - along)
@@ -342,7 +342,7 @@ class PhysicsEngine:
                 # remembered and may not grant another phase until the marble is
                 # clear of it, so a marble resting on a phase block can't re-arm
                 # a phase the moment each one runs out.
-                marble.phase_timer = block.effect_magnitude(Effect.PHASE)
+                marble.phase_timer = block.effective_effect_magnitude(Effect.PHASE)
                 marble.phase_block = block
         marble.distance += np.linalg.norm(marble.position - before_move)
 
@@ -1687,7 +1687,7 @@ class PhysicsEngine:
                 speed = float(np.linalg.norm(marble.velocity))
                 keep = max(STICKY_MIN_KEEP, 1.0 / (1.0 + speed / STICKY_SPEED_REF))
                 marble.sticky_velocity = marble.velocity * keep
-                marble.sticky_timer = block.effect_magnitude(Effect.STICKY)
+                marble.sticky_timer = block.effective_effect_magnitude(Effect.STICKY)
                 marble.velocity *= 0.0
             else:
                 # Bouncy reflection is the marble's own behaviour (a light
@@ -1700,7 +1700,7 @@ class PhysicsEngine:
                         or getattr(marble, "bouncy_castle", False)):
                     # The bouncy block's own bounce strength (its rolled % of the
                     # impact speed); the trials/marbles use the average.
-                    bouncy = (block.effect_magnitude(Effect.BOUNCY) / 100.0
+                    bouncy = (block.effective_effect_magnitude(Effect.BOUNCY) / 100.0
                               if block.has_effect(Effect.BOUNCY) else BOUNCY_RESTITUTION)
                     restitution = bouncy * mass_boost
                 else:
@@ -1712,14 +1712,14 @@ class PhysicsEngine:
                     # (ping-pong) is launched much harder (1 / mass), and the
                     # marble-weight trial scales the launch.
                     marble.velocity = (vel_tangent
-                                       + block.effect_magnitude(Effect.PISTON) * drive * normal)
+                                       + block.effective_effect_magnitude(Effect.PISTON) * drive * normal)
                 elif block.has_effect(Effect.ROTATE):
                     # A rotating shape flings the marble along its spin: keep
                     # the normal response and add a strong tangential launch in
                     # the direction the shape is rotating (harder for a light
                     # marble, harder for a faster-spinning block, and scaled by
                     # the marble-weight trial like every other drive).
-                    spin = block.effect_magnitude(Effect.ROTATE)
+                    spin = block.effective_effect_magnitude(Effect.ROTATE)
                     fling = ROTATE_FLING * (spin / ROTATE_SPEED) if ROTATE_SPEED else ROTATE_FLING
                     marble.velocity = (vel_tangent - vel_normal * restitution
                                        + fling * drive * self._rotate_tangent(marble, block, normal))

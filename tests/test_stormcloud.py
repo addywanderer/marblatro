@@ -167,7 +167,8 @@ class StormcloudUseTests(StormcloudCase):
                 self.assertIsNotNone(self.game.item_at_cell(stood),
                                      "the reward did not take the square")
                 self.assertIn((structure.value, stood[0], stood[1]),
-                              self.game.spent_structures)
+                              {entry[0:1] + entry[-2:]
+                               for entry in self.game.spent_structures})
                 # The card is spent by its use (see components.Keyword.survives).
                 self.assertFalse(self.game.owns_item(action),
                                  "the used card was kept")
@@ -259,7 +260,8 @@ class StormcloudUseTests(StormcloudCase):
 
                 # The opened one is spent and its reward took its square...
                 self.assertIn((opened.value, stood[0], stood[1]),
-                              self.game.spent_structures)
+                              {entry[0:1] + entry[-2:]
+                               for entry in self.game.spent_structures})
                 self.assertIsNotNone(self.game.item_at_cell(stood))
                 # ...and nothing else was touched.
                 self.assertEqual(len(self._standing()), standing - 1)

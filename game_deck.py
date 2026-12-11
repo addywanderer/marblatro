@@ -25,15 +25,18 @@ equal to hand size"):
   nothing.
 
 Two kinds of item never leave the board: the START and FINISH blocks, which stay
-where the player put them so a run can always begin, and the packs a run is
-supplied with (the ball and marble packs — see _stays_out_of_the_deck). Spirit
-tokens stay too: they are live for the run they were made in.
+where the player put them so a run can always begin, and the MARBLE packs a run
+keeps (the pick a ball pack was opened for — see _stays_out_of_the_deck). The
+BALL pack a run is dealt is an ordinary item: leaving a roll or a level with it
+unopened discards it into the deck. Spirit tokens stay too: they are live for the
+run they were made in.
 """
 
 import random
 
 import ui
-from components import Action, Card, Component, Group, Modifier, Scorer, Tool
+from components import (Action, Card, Component, Group, Keyword, Modifier,
+                        Scorer, Tool)
 from config import *
 from blocks import Block
 from items import ScorerToken
@@ -129,7 +132,7 @@ class DeckMixin:
         if item is None or self.item_cell(item) is not None:
             return
         claimed = self.ensure_board_cells()
-        cell = self._free_board_cell(claimed)
+        cell = self._free_seat(claimed)
         if cell is not None:
             self.set_item_cell(item, cell)
             return
@@ -156,7 +159,7 @@ class DeckMixin:
         dealt = []
         for item in drawn:
             claimed = self.ensure_board_cells()
-            cell = self._free_board_cell(claimed)
+            cell = self._free_seat(claimed)
             if cell is None:
                 # No square left on the board: the item stays in the deck, and
                 # the next run's draw can deal it.
@@ -260,7 +263,8 @@ class DeckMixin:
         really starts with, rather than as a leftover that is usually nothing.
 
         The Reroll cards are run-granted, exactly like a Fresh trigger's: the
-        card is drawn again by every run's hand, so a retry takes the last draw's
+        card is drawn again by every run's hand, so a roll reset takes the last
+        draw's
         cards back with it instead of dealing a second helping (see
         _take_back_run_rerolls).
         """
@@ -461,17 +465,27 @@ class DeckMixin:
         """True for the items that are always on the board, never dealt.
 
         The START and FINISH role blocks (a run can always be built), Spirit
-        tokens (live for the run they were made in) and the BALL and MARBLE packs
-        (user request: "each run, a 'ball pack' appears on the board" — a pack the
-        player never drew would be a pack they never open). The four TOOLS are
-        items like any other (user request: "shovel, flashlight, screwdriver,
-        hammer all count as items, meaning they are part of the condition that
-        only 4 items can be drawn"), so the draw can deal them and the ones it did
-        not deal wait in the deck.
+        tokens (live for the run they were made in), the MARBLE packs (user
+        request: "each run, a 'ball pack' appears on the board" — a marble pack
+        is the pick a ball pack was opened for, so it stands where it was kept
+        until the player opens it) and the STRUCTURES (a persistent item stands
+        where the level put it until the level is left — see Keyword.PERSISTENT /
+        Game.owned_structures). The BALL pack is NOT one of these any more (user
+        request: "Currently, ball packs are never discarded. remove this
+        mechanic."): it is an ordinary item, so a roll or a level the player
+        leaves it through discards it into the deck like anything else, and the
+        next draw can deal it back — and a run that has just been dealt its own
+        ball pack (see Game._place_ball_pack) no longer piles the last one up
+        beside it. The four TOOLS are items like any other (user request:
+        "shovel, flashlight, screwdriver, hammer all count as items, meaning they
+        are part of the condition that only 4 items can be drawn"), so the draw
+        can deal them and the ones it did not deal wait in the deck.
         """
         if isinstance(item, ScorerToken):
             return True
-        if isinstance(getattr(item, "pack_type", None), str):
+        if getattr(item, "pack_type", None) == "marble":
+            return True
+        if getattr(item, "is_level_structure", False):
             return True
         return getattr(item, "scorer", None) in (Scorer.START, Scorer.FINISH)
 
@@ -547,7 +561,7 @@ class DeckMixin:
         return self._return_hand_to_deck(keep)
 
     def _return_hand_cards_to_deck(self):
-        """Put the hand's NON-BLOCKS away: the ROLL boundary's discard.
+        """Put the hand's NON-PERSISTENT items away: the ROLL boundary's discard.
 
         User request: "Between each roll, discard all items except for blocks and
         draw new ones equal to hand size." A roll is one marble rolled (see
@@ -558,21 +572,32 @@ class DeckMixin:
         into the DECK (see _to_deck), where the next draw can deal it again.
         Nothing is destroyed: the deck IS the player's collection.
 
+        The rule is the PERSISTENT keyword, not "is it a block": every block
+        carries that word and every structure does too, and the word is what the
+        player reads on the tile (user request: "add a keyword, 'persistent': not
+        discarded after each roll. give all blocks this keyword, because that is
+        how they behave"). So the build stands — and so does the level's cast of
+        structures, which are the player's deck items while their level lasts.
+
         The LEVEL boundary is wider than this and takes the blocks too (see
         _cycle_deck). The items that never leave the board are left alone by
         both, exactly as the hand-sweeping rule this replaced left them: the
-        START and FINISH blocks, Spirit tokens and the packs a run is supplied
-        with (see _stays_out_of_the_deck). Returns the items it took OFF the
-        board (the part of the hand it emptied).
+        START and FINISH blocks, Spirit tokens, MARBLE packs and structures (see
+        _stays_out_of_the_deck). The BALL pack is not one of them: leaving a roll
+        with it unopened discards it into the deck like any other item (user
+        request: "Currently, ball packs are never discarded. remove this
+        mechanic."), where the next draw can deal it. Returns the items it took
+        OFF the board (the part of the hand it emptied).
         """
         moved = []
         for item in list(self.owned_items()):
             if self._stays_out_of_the_deck(item):
                 continue
-            if getattr(item, "kind", None) == "block":
-                # A BLOCK is the build, not the hand: the one standing on the
-                # board keeps its square, and one still waiting in the hand keeps
-                # its own until the player builds it.
+            if Keyword.has(item, Keyword.PERSISTENT):
+                # A PERSISTENT item is the build, not the hand: the one standing
+                # on the board keeps its square, and one still waiting in the
+                # hand keeps its own until the player builds it. A block always
+                # says so, and so does a structure (see Keyword.of).
                 continue
             if self.item_cell(item) is not None:
                 moved.append(item)
@@ -612,17 +637,44 @@ class DeckMixin:
         blocks and the level's own furniture — and the next level rebuilds that
         furniture for itself (see _begin_level).
 
-        The ROLL boundary is narrower than this: it takes the hand's non-blocks
-        and leaves the build standing (see _cycle_hand_between_rolls). A RETRY
-        never comes here, so retrying keeps the board it re-runs.
+        The player's STRUCTURES are the one thing that does not survive the
+        move: they are TEMPORARY, destroyed here rather than dealt back (user
+        request: "make structures also a kind of item that the player owns as
+        part of their deck, but with the keywords 'persistent', and 'temporary':
+        destroyed after moving on to the next level"). The level that comes next
+        lays out its own cast, so nothing the old one held can be opened twice.
+
+        The ROLL boundary is narrower than this: it takes the hand's
+        non-persistent items and leaves the build standing (see
+        _cycle_hand_between_rolls).
         """
         self._clear_toolbox_selection()
         # The finished run's marbles belong to the board that is coming apart;
         # the next run releases its own from the Start block it is built with.
         self.marbles = []
         self._sweep_board_into_deck()
+        self._end_structures()
         self.ensure_board_cells()
         self.draw_deck_hand()
+
+    def _end_structures(self):
+        """The LEVEL boundary's other half: the player's structures are TEMPORARY.
+
+        User request: "make structures also a kind of item that the player owns
+        as part of their deck, but with the keywords 'persistent', and
+        'temporary': destroyed after moving on to the next level." Every
+        structure standing as a level ends is taken out of the game — they are
+        the level's cast, re-laid by _place_level_structures for the level that
+        follows — so its square, its reward and its plan entry are gone for good.
+        Nothing is refunded and nothing is discarded: a structure was never
+        bought, so it cannot be sold back, and it is the level's furniture rather
+        than the player's trash (see _discard_item).
+        """
+        for item in self.owned_structures():
+            self.set_item_cell(item, None)
+            self._forget_item(item)
+            if item in self.shop.items:
+                self.shop.items.remove(item)
 
     def deck_open(self):
         """True while the deck overlay is showing (see ui.draw_deck_overlay)."""
