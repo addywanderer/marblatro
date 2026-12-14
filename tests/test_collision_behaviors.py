@@ -230,24 +230,29 @@ class CollisionBehaviorTests(unittest.TestCase):
         self.assertIn(main.Effect.GRAVITY, main.Effect.ORDER)
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.EFFECT, main.Effect.GRAVITY)], 0)
 
-    def test_dead_zone_trial_triples_gravity_in_bottom_third(self):
+    def test_dead_zone_trial_doubles_gravity_below_the_start_row(self):
+        # User request: "double gravity's strength for the rows of the board
+        # below the start block." The marble carries the row the Start block
+        # stands on (see Game._release_start_marble).
         box = main.MARBLE_BOX_COORDS
-        bottom_third = box[1] + 2 * box[3] / 3
+        row = box[1] + box[3] / 2
 
-        normal = main.Marble(box[0] + 100, bottom_third + 20)
+        normal = main.Marble(box[0] + 100, row + 20)
         normal.velocity = np.array([0.0, 0.0])
         normal.physics.update(normal, main.DT, [])
         self.assertAlmostEqual(normal.velocity[1], main.GRAVITY * main.DT, places=5)
 
-        zone = main.Marble(box[0] + 100, bottom_third + 20)
+        zone = main.Marble(box[0] + 100, row + 20)
         zone.dead_zone = True
+        zone.dead_zone_row = row
         zone.velocity = np.array([0.0, 0.0])
         zone.physics.update(zone, main.DT, [])
-        self.assertAlmostEqual(zone.velocity[1], 3 * main.GRAVITY * main.DT, places=5)
+        self.assertAlmostEqual(zone.velocity[1], 2 * main.GRAVITY * main.DT, places=5)
 
-        # Above the bottom third the dead zone has no effect.
-        above = main.Marble(box[0] + 100, box[1] + 20)
+        # Above the start row the dead zone has no effect.
+        above = main.Marble(box[0] + 100, row - 20)
         above.dead_zone = True
+        above.dead_zone_row = row
         above.velocity = np.array([0.0, 0.0])
         above.physics.update(above, main.DT, [])
         self.assertAlmostEqual(above.velocity[1], main.GRAVITY * main.DT, places=5)
@@ -698,24 +703,18 @@ class CollisionBehaviorTests(unittest.TestCase):
         self.assertGreater(float(np.linalg.norm(marble.velocity)), 0.0)
         self.assertEqual(marble.sticky_timer, 0.0)
 
-    def test_all_finishes_trial_finishes_marble_on_border(self):
+    def test_the_finish_on_border_flag_is_gone(self):
+        # User request: "make the 'all finishes' trial convert a random 1/4 of
+        # locked board squares on the frontier into finish blocks" — the marble
+        # no longer finishes on the box's border, so nothing sets (or reads) the
+        # old `finish_on_border` flag.
         box = main.MARBLE_BOX_COORDS
-
-        finisher = main.Marble(box[0] + 100, box[1] + 100)
-        finisher.finish_on_border = True
-        finisher.velocity = np.array([-500.0, 0.0])  # head for the left border
+        marble = main.Marble(box[0] + 100, box[1] + 100)
+        self.assertFalse(hasattr(marble, "finish_on_border"))
+        marble.velocity = np.array([-500.0, 0.0])  # head for the left border
         for _ in range(120):
-            finisher.physics.update(finisher, main.DT, [])
-            if finisher.finished:
-                break
-        self.assertTrue(finisher.finished)
-
-        # Without the flag the same marble just stops at the wall.
-        plain = main.Marble(box[0] + 100, box[1] + 100)
-        plain.velocity = np.array([-500.0, 0.0])
-        for _ in range(120):
-            plain.physics.update(plain, main.DT, [])
-        self.assertFalse(plain.finished)
+            marble.physics.update(marble, main.DT, [])
+        self.assertFalse(marble.finished)
 
     def test_black_hole_pulls_marble_toward_block(self):
         block = main.Block(5, 5, shape=main.Shape.RECT, effect=main.Effect.BLACK_HOLE,
@@ -1266,6 +1265,52 @@ class CollisionBehaviorTests(unittest.TestCase):
         self.assertAlmostEqual(marble.position[0], b.rect.centerx, delta=2)
         self.assertAlmostEqual(marble.position[1], b.rect.centery, delta=2)
 
+    def test_a_group_of_three_teleports_to_the_nearest_copy(self):
+        # User report: "I duplicated a portal twice. When the marble passes
+        # through one of them, the marble is not teleported, and the other two
+        # duplicates are triggered even though the marble didn't touch them."
+        # With three portals on one number the partner has to be CHOSEN: the
+        # marble exits at the closest one, so it never falls through the rest of
+        # the group.
+        number = main.next_portal_number()
+        entry = main.Block(5, 5, shape=main.Shape.NONE,
+                           effect=main.Effect.PORTAL,
+                           scorer=main.Scorer.NONE, portal_number=number)
+        far = main.Block(5, 9, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
+                         scorer=main.Scorer.NONE, portal_number=number)
+        near = main.Block(5, 7, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
+                          scorer=main.Scorer.NONE, portal_number=number)
+        marble = main.Marble(entry.rect.centerx, entry.rect.centery)
+        marble.velocity = np.array([0.0, 0.0])
+
+        # The FAR one is first in the list, which is what a plain "first other
+        # portal" lookup would have picked.
+        marble.physics.update(marble, main.DT, [far, entry, near])
+
+        self.assertAlmostEqual(marble.position[0], near.rect.centerx, delta=2)
+        self.assertAlmostEqual(marble.position[1], near.rect.centery, delta=2)
+        self.assertIs(marble.last_portal_partner, near)
+        # ...and only the door it used is charged a travel.
+        self.assertEqual(near.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS - 1)
+        self.assertEqual(far.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
+
+    def test_a_portal_with_no_number_never_teleports(self):
+        # What the bug looked like on the board: a portal whose pairing number
+        # was lost (reads 0) is inert — the marble falls through it instead of
+        # being sent anywhere (see Game._pair_unnumbered_portals, which repairs
+        # such a save on load).
+        a = main.Block(5, 5, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
+                       scorer=main.Scorer.NONE, portal_number=0)
+        b = main.Block(5, 7, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
+                       scorer=main.Scorer.NONE, portal_number=0)
+        marble = main.Marble(a.rect.centerx, a.rect.centery)
+        marble.velocity = np.array([0.0, 0.0])
+
+        marble.physics.update(marble, main.DT, [a, b])
+
+        self.assertGreater(marble.position[1], a.rect.centery)  # fell
+        self.assertFalse(b.rect.collidepoint(marble.position))
+
     def test_portal_pass_through_registers_entry_not_exit_contact(self):
         a = main.Block(5, 5, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
                        scorer=main.Scorer.CHIPS_ADD, scorer_amount=10, portal_number=1)
@@ -1309,6 +1354,86 @@ class CollisionBehaviorTests(unittest.TestCase):
         # With no partner placed, a lone portal does not teleport the marble.
         self.assertTrue(a.rect.collidepoint(marble.position))
         self.assertGreater(marble.position[1], start_y)  # just fell a little
+
+    # --- a pair only reaches as far as its magnitude says ------------------
+
+    def _portal_pair(self, rows_apart, rolled=None, other_rolled=None):
+        """A pair of portals ``rows_apart`` rows apart (see the row rule).
+
+        ``rolled`` is the magnitude both halves were built with (they share one
+        roll, as a bought or assembled pair does); ``other_rolled`` overrides the
+        far half alone, for a pair whose two ends disagree.
+        """
+        near = None if rolled is None else {main.Effect.PORTAL: rolled}
+        far_amount = rolled if other_rolled is None else other_rolled
+        far = None if far_amount is None else {main.Effect.PORTAL: far_amount}
+        a = main.Block(5, 5, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
+                       scorer=main.Scorer.NONE, portal_number=1,
+                       effect_amounts=near)
+        b = main.Block(5, 5 + rows_apart, shape=main.Shape.NONE,
+                       effect=main.Effect.PORTAL, scorer=main.Scorer.NONE,
+                       portal_number=1, effect_amounts=far)
+        return a, b
+
+    def _teleported(self, a, b):
+        """Whether a marble standing in ``a`` is sent through to ``b``."""
+        marble = main.Marble(a.rect.centerx, a.rect.centery)
+        marble.velocity = np.array([0.0, 0.0])
+        return marble.physics._portal_teleport(marble, [a, b])
+
+    def test_a_portal_pair_at_the_average_range_still_works(self):
+        # 10 rows is the average magnitude, and a pair that far apart works
+        # (user request: "add a restriction to portals: they don't work if they
+        # are more than 10 rows apart, where 10 is a magnitude").
+        self.assertEqual(main.Effect.MAGNITUDE[main.Effect.PORTAL], 10)
+        a, b = self._portal_pair(10)
+        self.assertTrue(self._teleported(a, b))
+
+    def test_a_pair_more_than_its_range_apart_is_inert(self):
+        a, b = self._portal_pair(11)
+
+        self.assertFalse(self._teleported(a, b))
+        # Nothing was spent: the pair never worked, so its travel budget is
+        # untouched (its budget only pays for a travel that happens).
+        self.assertEqual(a.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
+        self.assertEqual(b.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
+
+    def test_a_marble_passes_straight_through_an_inert_pair(self):
+        # The restriction is on the TELEPORT, not the block: an out-of-reach
+        # portal is still a pass-through field, so the marble falls through it.
+        a, b = self._portal_pair(30)
+        marble = main.Marble(a.rect.centerx, a.rect.centery)
+        marble.velocity = np.array([0.0, 0.0])
+        start_y = marble.position[1]
+
+        marble.physics.update(marble, main.DT, [a, b])
+
+        self.assertFalse(b.rect.collidepoint(marble.position))
+        self.assertGreater(marble.position[1], start_y)
+
+    def test_a_wider_rolled_pair_reaches_further(self):
+        # The range is a rolled MAGNITUDE like a piston's launch speed, so a
+        # pair that rolled 12 reaches 11 rows where an average pair cannot.
+        a, b = self._portal_pair(11, rolled=12)
+
+        self.assertTrue(self._teleported(a, b))
+
+    def test_the_tighter_half_of_a_pair_governs(self):
+        # Both halves of a pair are built with one roll, so they agree; if a
+        # Strength widens only one of them, the pair can still only reach as
+        # far as its weaker end.
+        a, b = self._portal_pair(11, rolled=15, other_rolled=10)
+
+        self.assertFalse(self._teleported(a, b))
+        self.assertFalse(self._teleported(b, a))
+
+    def test_an_old_portal_with_no_roll_reads_the_average(self):
+        # A block written before portals had a magnitude (an old save) has no
+        # roll, so it reaches the average 10 rows — the fixed distance the rule
+        # was written with.
+        a, b = self._portal_pair(10)
+        self.assertEqual(a.effect_magnitude(main.Effect.PORTAL), 10)
+        self.assertTrue(self._teleported(a, b))
 
     def test_lock_block_is_a_solid_door_while_locked(self):
         # A Lock fills its unit like a wall until its key is touched, so a

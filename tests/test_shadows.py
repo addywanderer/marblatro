@@ -230,8 +230,14 @@ class ShadowOnTheBoardTests(GameTestCase):
         card = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
         self.game.cards.append(card)
         self.game._on_item_gained(card)
+        # The seating is centred on the Start block (see Game._free_board_cell),
+        # and this test's playable region has no Start block in it: the card is
+        # put down in the middle of the region so both of its shadow squares are
+        # board rather than wall.
+        card_cell = (7, 5)
+        self.game.set_item_cell(card, card_cell)
         cell = self.game.item_cell(card)
-        self.assertIsNotNone(cell)
+        self.assertEqual(cell, card_cell)
 
         self._draw()
 

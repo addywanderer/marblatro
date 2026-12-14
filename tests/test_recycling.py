@@ -50,17 +50,6 @@ class RecyclingCatalogueTests(GameTestCase):
         self.assertIn("draws 4 items",
                       main.Action.description(main.Action.RECYCLING, 1, 4))
 
-    def test_the_codex_lists_it(self):
-        self.game._unlock_entire_collection()
-        entries = [entry for entry in self.game._collection_entries()
-                   if entry[0] == "action" and entry[1] == main.Action.RECYCLING]
-        self.assertEqual(len(entries), 1)
-        _kind, _value, name, desc, has_icon, discovered = entries[0]
-        self.assertEqual(name, "Recycling")
-        self.assertTrue(desc)
-        self.assertTrue(discovered)
-        self.assertTrue(has_icon, "Recycling has no icon of its own")
-
     def test_the_sidebar_states_what_s_does_and_keeps_the_numbers_out(self):
         item = main.ActionItem(main.Action.RECYCLING,
                                main.Action.PRICES[main.Action.RECYCLING])

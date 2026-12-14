@@ -23,9 +23,9 @@ it, or needed the marble:
   (Structure.PACK_COUNTS / SHATTERS);
 * **Anvil** — fix it with one of your items selected and it rises a quality tier,
   doubling its magnitudes exactly as a golem fold does;
-* **Bellows** — the one door the MARBLE opens: three strikes in all and a Random
-  pack comes out (Structure.MARBLE_OPENS). It answers no verb, so a tool is
-  refused.
+* **Bellows** — the one door the MARBLE opens: three strikes on one roll and a
+  Random pack comes out (Structure.MARBLE_OPENS; a new roll starts the count
+  over — Game._refill_marble_strikes). It answers no verb, so a tool is refused.
 """
 
 from tests.game_test_case import *  # noqa: F401,F403
@@ -221,11 +221,10 @@ class CurrencyDoorTests(NewStructureCase):
         self.assertEqual(self.game.cash, start + paid)
 
     def test_the_chests_cash_survives_a_roll_reset(self):
-        # The reported bug's other half: a ROLL reset (R, or any board edit — see
-        # _reset_roll_for_edit) used to put the whole WALLET back the way it was
-        # when that roll started, so a chest opened between two rolls paid its
-        # money and then had it taken away again the moment the player touched the
-        # board.
+        # The reported bug's other half: a ROLL reset (R) used to put the whole
+        # WALLET back the way it was when that roll started, so a chest opened
+        # between two rolls paid its money and then had it taken away again the
+        # moment the player touched the board.
         # A run needs a Start block to release its marble from.
         self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
         self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
@@ -240,7 +239,14 @@ class CurrencyDoorTests(NewStructureCase):
         paid = self.game.cash - start
         self.assertGreater(paid, 0)
 
-        self.assertTrue(self.game._reset_roll_for_edit())
+        # A board edit does not touch a roll that has already ended at all (user
+        # request: "When I press 't' and the marble reaches the finish, and then
+        # I move an item, do not reset the roll"), so the chest's money stands.
+        self.assertFalse(self.game._reset_roll_for_edit())
+        self.assertEqual(self.game.cash, start + paid)
+
+        # R still undoes that roll, and the chest's money is not part of it.
+        self.assertTrue(self.game.reset_roll())
 
         self.assertEqual(self.game.cash, start + paid)
 
@@ -327,6 +333,31 @@ class BargainDoorTests(NewStructureCase):
         self.assertIn("works on 1 of your items", self.game.shop_message)
         self.assertTrue(self.game.is_structure(door))
 
+    def test_the_sinkhole_refuses_an_item_worth_nothing(self):
+        # User request: "Make the 'sinkhole' structure not able to destroy items
+        # with a sell value of 0."
+        door = self._door(main.Structure.SINKHOLE)
+        brick = main.ToolItem(main.Tool.BRICK)     # a free tool: $0 to sell
+        self.game.toolbox.add(brick)
+        self.game.ensure_board_cells()
+        self.assertEqual(self.game._sell_price(brick), 0)
+        energy = self.game.energy
+
+        self.assertFalse(self._open(door, main.Verb.DIG, brick))
+
+        self.assertIn("worth selling", self.game.shop_message)
+        self.assertTrue(self.game.owns_item(brick))
+        self.assertTrue(self.game.is_structure(door))   # kept, not spent
+        self.assertEqual(self.game.energy, energy)      # nothing was paid
+        self.assertEqual(self._packs(), [])
+
+    def test_the_sinkhole_says_what_it_will_swallow(self):
+        # The rule is in the door's own info pop-up, both lines of it.
+        self.assertIn("worth selling",
+                      main.Structure.description(main.Structure.SINKHOLE))
+        self.assertIn("worth selling",
+                      main.Structure.CODEX[main.Structure.SINKHOLE])
+
     def test_the_anvil_raises_a_tier_and_doubles_the_magnitudes(self):
         door = self._door(main.Structure.ANVIL)
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
@@ -411,6 +442,18 @@ class BellowsDoorTests(NewStructureCase):
         marble.chips = self.game._base_chips
         marble.mult = self.game._base_mult
         return marble, rect
+
+    def _begin_run(self):
+        """Start a RUN, so the next T launches another marble and not the level."""
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        self.assertTrue(self.game.start_roll())
+
+    def _end_roll(self):
+        """Run the roll in flight into the finish, so T can take the next one."""
+        for marble in self.game.marbles:
+            marble.finished = True
+        self.game._handle_block_contacts([])
 
     def test_a_tool_cannot_open_it(self):
         door = self._door(main.Structure.BELLOWS)
@@ -532,8 +575,9 @@ class BellowsDoorTests(NewStructureCase):
 
         rows = dict(self.game._describe_item(door))
 
-        self.assertEqual(rows["Opened by"], "the marble (3 strikes)")
+        self.assertEqual(rows["Opened by"], "the marble (3 strikes in one roll)")
         self.assertIn("1 of 3", rows["Strikes"])
+        self.assertIn("on this roll", rows["Strikes"])
 
     def test_it_wears_the_struck_trigger(self):
         # The pair in the box is the one place the trigger is stated, and a door
@@ -542,4 +586,69 @@ class BellowsDoorTests(NewStructureCase):
 
         self.assertEqual(main.Trigger.of(door), main.Trigger.STRUCK)
         self.assertEqual(main.Trigger.line(door),
-                         "(struck -> Random Pack in 3 marble strikes)")
+                         "(struck -> Random Pack in 3 marble strikes on one roll)")
+
+    def test_the_strikes_have_to_land_on_the_same_roll(self):
+        # User request: "make the 'bellows' structure only give its reward when
+        # the marble touches it 3 times on the same roll." Two blows in one roll
+        # and a third in the next is not an opening: the count is the ROLL's (see
+        # Game._refill_marble_strikes, which start_roll calls for every marble).
+        self._begin_run()
+        door = self._door(main.Structure.BELLOWS)
+        marble, rect = self._marble_in(door)
+        packs = len(self._packs())
+
+        self._strike(door, marble, rect)
+        self._strike(door, marble, rect)
+        self.assertEqual(door.strikes, 2)
+        self._end_roll()
+
+        self.assertTrue(self.game.start_roll())        # the next marble: a roll
+
+        self.assertEqual(door.strikes, 0, "the new roll should start the count")
+        self.assertTrue(self.game.is_structure(door))
+        self.assertEqual(len(self._packs()), packs, "it opened on two blows")
+
+    def test_the_third_blow_of_a_new_roll_does_not_open_it(self):
+        # The other half of the rule: the carried-over blows are GONE, so two
+        # blows last roll plus one this roll is one blow short.
+        self._begin_run()
+        door = self._door(main.Structure.BELLOWS)
+        marble, rect = self._marble_in(door)
+        self._strike(door, marble, rect)
+        self._strike(door, marble, rect)
+        self._end_roll()
+        self.assertTrue(self.game.start_roll())
+
+        self._strike(door, marble, rect)
+
+        self.assertTrue(self.game.is_structure(door), "it opened a roll early")
+        self.assertEqual(door.strikes, 1)
+
+    def test_restarting_the_roll_takes_the_strikes_back(self):
+        # R is the same roll starting again, so the blows the attempt landed go
+        # back with everything else it did (see Game.reset_roll).
+        self._begin_run()
+        door = self._door(main.Structure.BELLOWS)
+        marble, rect = self._marble_in(door)
+        self._strike(door, marble, rect)
+        self._strike(door, marble, rect)
+        self.assertEqual(door.strikes, 2)
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertEqual(door.strikes, 0)
+
+    def test_a_level_s_first_roll_starts_the_count_too(self):
+        # The other door into a roll (see Game.reset_run): a door the player owns
+        # keeps its square through the layout and opens the level's first roll
+        # with a clean count.
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        door = self._door(main.Structure.BELLOWS)
+        door.is_level_structure = False          # the player's own, not the level's
+        door.strikes = 2
+
+        self.assertTrue(self.game.reset_run())
+
+        self.assertEqual(door.strikes, 0)
+        self.assertTrue(self.game.is_structure(door))

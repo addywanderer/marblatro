@@ -102,13 +102,16 @@ class RerollCardTests(GameTestCase):
         self.assertEqual(main.Action.MAGNITUDE[main.Action.REROLL],
                          main.MAGNITUDES.REROLL_DRAWS)
 
-    def test_a_structure_is_a_target_only_for_the_reroll(self):
+    def test_a_structure_is_a_target_for_the_doors_that_take_it(self):
         structure = self._structure()
         # Without an action the general question still excludes structures...
         self.assertFalse(self.game.is_action_target(structure))
-        # ...and every action but the Reroll refuses one.
+        # ...and the actions that take a structure are the ones that OPEN it —
+        # and Death, which SELLS it (user request: "treat structures as if the
+        # player owns them, with no exceptions. The player should be able to
+        # discard structures, destroy structures, and sell structures").
         death = main.ActionItem(main.Action.DEATH, 24)
-        self.assertFalse(self.game.is_action_target(structure, death))
+        self.assertTrue(self.game.is_action_target(structure, death))
         self.assertTrue(self.game.is_action_target(
             structure, main.ActionItem(main.Action.REROLL, 26)))
         # A reroll is pointed at a structure, so a card is not a target for it.

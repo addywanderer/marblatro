@@ -345,7 +345,7 @@ class DeepPocketsTests(GameTestCase):
 
 
 class NastyCocktailTests(GameTestCase):
-    """Nasty Cocktail: 0 energy, and pays energy for its own modifiers."""
+    """Nasty Cocktail: 0 energy, and pays 2 energy for each of its modifiers."""
 
     def _cocktail(self, amount=None):
         item = (main.ActionItem(main.Action.NASTY_COCKTAIL, 20) if amount is None
@@ -361,10 +361,12 @@ class NastyCocktailTests(GameTestCase):
         self.assertEqual(main.Action.name(main.Action.NASTY_COCKTAIL),
                          "Nasty Cocktail")
         self.assertEqual(main.Action.energy(main.Action.NASTY_COCKTAIL), 0)
-        self.assertEqual(main.Action.MAGNITUDE[main.Action.NASTY_COCKTAIL], 1)
+        # User request: "make the 'nasty cocktail' card give 2 energy per
+        # modifier instead of 1."
+        self.assertEqual(main.Action.MAGNITUDE[main.Action.NASTY_COCKTAIL], 2)
         self.assertIn(main.Action.NASTY_COCKTAIL, main.Action.ORDER)
         self.assertIn("0 energy",
-                      main.Action.description(main.Action.NASTY_COCKTAIL, 1))
+                      main.Action.description(main.Action.NASTY_COCKTAIL, 2))
 
     def test_a_plain_cocktail_is_kept(self):
         # No modifiers means no energy, so the card waits instead of wasting
@@ -378,14 +380,14 @@ class NastyCocktailTests(GameTestCase):
         self.assertIn(action, self.game.actions)
         self.assertIn("kept", self.game.shop_message)
 
-    def test_it_gives_one_energy_per_modifier(self):
+    def test_it_gives_two_energy_per_modifier(self):
         action = self._cocktail()
         self.game.energy = 1
         main.Modifier.add(action, main.Modifier.GOLDEN)
 
         self.assertTrue(self._use(action))
 
-        self.assertEqual(self.game.energy, 2)
+        self.assertEqual(self.game.energy, 3)      # +2 for the one modifier
         self.assertNotIn(action, self.game.actions)
 
     def test_every_kind_of_modifier_counts_once(self):
@@ -398,7 +400,7 @@ class NastyCocktailTests(GameTestCase):
 
         self.assertTrue(self._use(action))
 
-        self.assertEqual(self.game.energy, 1)
+        self.assertEqual(self.game.energy, 2)
 
         upgraded = self._cocktail()
         upgraded.version = 2
@@ -406,16 +408,19 @@ class NastyCocktailTests(GameTestCase):
 
         self.assertTrue(self._use(upgraded))
 
-        self.assertEqual(self.game.energy, 1)
+        self.assertEqual(self.game.energy, 2)
 
     def test_a_folded_cocktail_pays_double(self):
-        action = self._cocktail(amount=2)
+        # A golem folds two cocktails into one carrying TWICE the base amount
+        # (see Action.MAGNITUDE), so it pays 4 energy a modifier.
+        action = self._cocktail(amount=2 * main.Action.MAGNITUDE[
+            main.Action.NASTY_COCKTAIL])
         main.Modifier.add(action, main.Modifier.GOLDEN)
         self.game.energy = 0
 
         self.assertTrue(self._use(action))
 
-        self.assertEqual(self.game.energy, 2)
+        self.assertEqual(self.game.energy, 4)
 
     def test_using_it_costs_no_energy_of_its_own(self):
         action = self._cocktail()
@@ -425,7 +430,7 @@ class NastyCocktailTests(GameTestCase):
         self._use(action)
 
         # Exactly the energy the modifier paid, and not a point less.
-        self.assertEqual(self.game.energy, 1)
+        self.assertEqual(self.game.energy, 2)
 
 
 class SmellySocksTests(GameTestCase):

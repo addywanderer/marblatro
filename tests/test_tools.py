@@ -160,18 +160,34 @@ class NewToolPlayTests(GameTestCase):
         return (cell in game.unlocked_cells and cell not in game.grid
                 and game.item_at_cell(cell) is None)
 
+    def _hud_clear(self, cell):
+        """Whether the HUD's floating plates leave ``cell`` clickable."""
+        rect = self.game._board_item_rect(*cell)
+        return self.game.hud_panel_at(rect.center) is None
+
     def _free_cell(self, away_from=()):
-        """A free unlocked square (the game's own rule, see _first_free_cell)."""
-        cell = self.game._first_free_cell(blocked=set(away_from))
-        self.assertIsNotNone(cell, "the board has no free square")
-        return cell
+        """A free unlocked square the HUD is not floating over.
+
+        The bar's plates are overlays now (see Game.hud_panel_at), so a square
+        under one cannot be clicked: the game's own first-free-square rule comes
+        first, and a square further along the board when that one is covered.
+        """
+        prefer = self.game._first_free_cell(blocked=set(away_from))
+        blocked = set(away_from)
+        for cell in [prefer] + sorted(self.game.unlocked_cells):
+            if cell is None or cell in blocked:
+                continue
+            if self._is_free(cell) and self._hud_clear(cell):
+                return cell
+        self.fail("the board has no free square")
 
     def _free_cells(self, offsets):
         """Free squares laid out at the given offsets from one another."""
         game = self.game
         for cell in sorted(game.unlocked_cells):
             cells = [cell] + [(cell[0] + dx, cell[1] + dy) for dx, dy in offsets]
-            if all(self._is_free(other) for other in cells):
+            if all(self._is_free(other) and self._hud_clear(other)
+                   for other in cells):
                 return cells
         self.fail("no free squares are laid out like that")
 
@@ -549,7 +565,9 @@ class SheerLuckTests(GameTestCase):
     def _free_cell(self):
         for cell in sorted(self.game.unlocked_cells):
             if (cell not in self.game.grid
-                    and self.game.item_at_cell(cell) is None):
+                    and self.game.item_at_cell(cell) is None
+                    and self.game.hud_panel_at(
+                        self.game._board_item_rect(*cell).center) is None):
                 return cell
         self.fail("the board has no free square")
 

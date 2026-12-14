@@ -64,6 +64,7 @@ from components import (
     effect_component_price,
     effect_description,
     effect_magnitude_floor,
+    destroys_other_items,
     item_magnitude,
     item_magnitude_slots,
     magnitude_precision,
@@ -186,9 +187,12 @@ class DescribeMixin:
             return (f"Gives +{per_seed * units:g} mult "
                     f"({per_seed:g} x {units} Seed block{_s(units)})")
         if scorer == Scorer.GILDED:
-            gained = self.score_chips / MAGNITUDES.GILDED_DIVISOR
-            return (f"Gives +{gained:g} mult (1/{MAGNITUDES.GILDED_DIVISOR:g} "
-                    f"of {self.score_chips:g} chips)")
+            # Gilded's magnitude is the rate it converts chips at (user request:
+            # "make 'gilded''s proportion of converting 1/6 of chips into mult
+            # 0.2 instead, and make 0.2 its magnitude").
+            gained = self.score_chips * amount
+            return (f"Gives +{gained:g} mult ({amount:g} of "
+                    f"{self.score_chips:g} chips)")
         if scorer == Scorer.UNDERTAKER:
             units = self.run_blocks_destroyed
             return (f"Gives +{amount * units:g} mult "
@@ -256,8 +260,6 @@ class DescribeMixin:
         One line per measure (see cards._named_card_units for what each one
         counts); the count is what the card's payoff is multiplied by.
         """
-        if measure == "visited_units":
-            return f"{units / 4:.0%} of the board visited this run"
         if measure == "black_hole":
             return f"{units:.1f}s pulled by a black hole this run"
         if measure == "air_time":
@@ -549,6 +551,10 @@ class DescribeMixin:
                 else:
                     copies = (marble_pack_copies(item.rarity)
                               if item.rarity is not None else 1)
+                    # An endless save's packs hand over half as many marbles (see
+                    # Game.marble_pack_grant), so the row states what a pick there
+                    # really gives.
+                    copies = self.marble_pack_grant(copies)
                     plural = "" if copies == 1 else "s"
                     rows = [
                         (f"Pack - {item.name}",
@@ -587,7 +593,9 @@ class DescribeMixin:
                  MarbleType.description(item.value)),
                 ("Tier", f"{Rarity.name(rarity)} — from a "
                          f"{marble_pack_name(rarity)}"),
-                ("Copies", f"{item.amount} per pick"),
+                # What one PICK hands over, which is half the tier's figure in an
+                # endless save (see Game.marble_pack_grant).
+                ("Copies", f"{self.marble_pack_grant(item.amount)} per pick"),
                 ("Roll", "Keep it and it joins the column: press T rolls the bottom marble, spending it"),
             ]
         if getattr(item, "kind", None) == "resource":
@@ -613,7 +621,7 @@ class DescribeMixin:
             if strikes:
                 # A door the marble opens is not the build phase's to open, so
                 # it names the marble before any tool (see Structure.MARBLE_OPENS).
-                openers.append(f"the marble ({strikes} strikes)")
+                openers.append(f"the marble ({strikes} strikes in one roll)")
             openers += [f"{Tool.name(Tool.for_verb(verb))} ({Verb.name(verb)})"
                         for verb in Structure.verbs(item.value)]
             for value in Action.OPENS:
@@ -628,10 +636,10 @@ class DescribeMixin:
                            if Structure.result(item.value, verb) is not None]
                 if learned:
                     openers.append(f"{card.name} ({', '.join(learned)})")
-            cost = Structure.cost(item.value)
+            cost = self._structure_cost(item.value)
             if strikes:
-                how = (f"Free — roll a marble into it {strikes} times; nothing "
-                       f"else opens it")
+                how = (f"Free — roll a marble into it {strikes} times on one "
+                       f"roll; nothing else opens it")
             elif cost:
                 how = (f"Free to find, but the opening asks for ${cost} (and the "
                        f"opening card's energy) — aim a card that opens "
@@ -651,10 +659,17 @@ class DescribeMixin:
             # "temporary" (user request: "structures are persistent, so show that
             # in their info pop-up"; see Keyword.of / _keyword_rows).
             rows += self._keyword_rows(item)
+            if self.owns_item(item):
+                # It is sold like anything else the player owns (user request:
+                # "The player should be able to discard structures, destroy
+                # structures, and sell structures"): half of what opening it
+                # would have paid (see Game._sell_price / Structure.worth).
+                rows.append(("Sells for",
+                             f"${self._sell_price(item)} — press B"))
             if strikes:
                 rows.append(("Strikes",
                              f"{int(getattr(item, 'strikes', 0))} of {strikes} "
-                             f"so far"))
+                             f"on this roll"))
             return rows
         if getattr(item, "kind", None) == "tool":
             # Every item in the Cards family reads as a CARD here (user request:
@@ -665,11 +680,12 @@ class DescribeMixin:
                      Tool.description(item.value))]
             rows += self._keyword_rows(item)
             # What a use COSTS is the info box's energy box now (see
-            # ui.info_badges), so this row only says what the run has left —
+            # ui.info_badges), so this row only says what the bar has left —
             # the redundant half was what the box already showed a thumb's width
             # from it (user request: "remove redundant parts of the info pop-up
-            # about the item's energy or targets").
-            rows.append(("Energy", f"{self.energy} left this run"))
+            # about the item's energy or targets"). The bar belongs to the ROLL
+            # (see Game._refill_energy), and it can read past the player's max.
+            rows.append(("Energy", f"{self.energy} left this roll"))
             if Tool.draws(item.value):
                 rows.append(("Draw",
                              f"{Tool.draws(item.value):g} item"
@@ -744,6 +760,9 @@ class DescribeMixin:
             if resonance is not None:
                 rows.append(resonance)
             rows += self._pair_description_rows(item)
+            # ...and, for a block that DESTROYS the item beside it (Wasteful),
+            # what that destruction pays (see _destroy_rows).
+            rows += self._destroy_rows(item)
             if item.scorer in (Scorer.CHIPS_ADD, Scorer.MULT_ADD, Scorer.MULT_MUL,
                                Scorer.QUICK, Scorer.CASH, Scorer.SHARP,
                                Scorer.PARTS, Scorer.SHREDS, Scorer.RUBBLE, Scorer.IDEAS,
@@ -771,6 +790,9 @@ class DescribeMixin:
             if resonance is not None:
                 rows.append(resonance)
             rows += self._pair_description_rows(item)
+            # ...and, for a block that DESTROYS the item beside it (Wasteful),
+            # what that destruction pays (see _destroy_rows).
+            rows += self._destroy_rows(item)
             if item.scorer in (Scorer.CHIPS_ADD, Scorer.MULT_ADD, Scorer.MULT_MUL,
                                Scorer.QUICK, Scorer.CASH, Scorer.SHARP,
                                Scorer.PARTS, Scorer.SHREDS, Scorer.RUBBLE, Scorer.IDEAS,
@@ -811,7 +833,7 @@ class DescribeMixin:
                 version_text = "v2 — fully upgraded (the strongest version)"
             else:
                 version_text = ("v1 — upgrade to v2 for "
-                                f"${self._inflated(ACTION_UPGRADE_COST)}")
+                                f"${self._action_upgrade_cost(item)}")
             # An action is a CARD too (user request: "make all cards homogenous"):
             # its own line says what it does, and its keywords say what using it
             # costs it — "consume" when the card is FREE, nothing at all when it
@@ -841,6 +863,10 @@ class DescribeMixin:
                 rows.append(("Magnitude",
                              f"{self._particle_amount_text(item.amount)} a use"))
             rows += self._magnitude_rows(item)
+            # An action that DESTROYS an item (Toad juice, a v1 Stormcloud) says
+            # what that pays: the destroyed item leaves a pack behind (see
+            # _destroy_rows).
+            rows += self._destroy_rows(item)
             return rows
         if getattr(item, "kind", None) == "modifier":
             # A GRAFT (user request: "add 'modifier packs'"): what the modifier
@@ -952,6 +978,23 @@ class DescribeMixin:
                           "a marble passes through its Key. Locks close again at the "
                           "start of each run."))]
 
+    def _destroy_rows(self, item):
+        """The row an item that DESTROYS another item wears in its info box.
+
+        User request: "for all items that can destroy other items, add this to
+        their info pop-ups." Destroying is neither selling (which pays cash, see
+        Game._sell_selected_item) nor being spent, so the box has to say what it
+        does pay: what it destroys leaves a random pack behind (see
+        Game._pack_from_destruction), seated around the START block like
+        everything else the player gains. The items that answer are the tables'
+        (see components.destroys_other_items), not this file's, so a tile cannot
+        promise a pack the game would not hand over.
+        """
+        if not destroys_other_items(item):
+            return []
+        return [("Destroying", ("a destroyed item leaves a random pack, centred "
+                                "on the Start block"))]
+
     def _cash_breakdown_rows(self):
         """Sidebar rows for the shop's "Last run cash gained" readout.
 
@@ -989,27 +1032,30 @@ class DescribeMixin:
         ]
 
     def _energy_rows(self):
-        """Sidebar rows for the top bar's ENERGY bar (see ui.draw_energy_bar).
+        """Sidebar rows for the top bar's ENERGY stat box (see ui.draw_stat_boxes).
 
-        Energy is the run's budget for every card that asks for it — the four
+        Energy is the budget for every card that asks for it — the four
         tools the player starts with, the one-shot tools, and the actions whose
         table names an energy cost (`Action.ENERGY`) — so the readout says what
-        it is for, what it stands at right now, and that it comes back with the
-        next run (user request: "the player's max energy is 3, and energy resets
-        to max each run").
+        it is for, what it stands at right now, and that it is set back to the
+        player's max whenever a roll or a level changes (user request: "When the
+        roll or level changes, set the player's current energy to its 'max
+        energy', which starts at 3 in the game. The player can have a higher
+        current energy than their max energy.").
         """
         spenders = ", ".join(
             f"{Action.name(value)} ({Action.energy(value)} energy)"
             for value in Action.ORDER
             if Action.energy(value))
         return [
-            ("Energy", (f"{self.energy} of {self.max_energy} left this run.")),
+            ("Energy", (f"{self.energy} of {self.max_energy} left this roll.")),
             ("Spent by", ("Using a card that asks for it: the shovel (digs), "
                           "the flashlight (reveals), the screwdriver (fixes) or "
                           "the hammer (breaks) costs 1 energy a use, and so do "
                           f"{spenders}.")),
-            ("Refills", ("Back to full at the start of every run — resetting the "
-                         "roll gives the same budget again.")),
+            ("Refills", ("Back to full at every roll — and at the start of every "
+                         "level, so a build phase always opens on a whole bar. An "
+                         "item that grants energy can push the bar past it.")),
         ]
 
 
@@ -1111,17 +1157,23 @@ class DescribeMixin:
                     "along the row to change the order the marbles fall")
         if source == "energy":
             # The bar is a resource, not an item: its hint is the one thing the
-            # player needs to know when it runs dry. It is a LEVEL's budget — a
-            # level is what Y ends and a roll spends none of it (see
-            # Game.reset_run) — so it comes back at the next level, not at the
-            # next roll.
+            # player needs to know when it runs dry. It is a ROLL's budget — the
+            # bar is set back to the player's max whenever a roll or a level
+            # changes (see Game._refill_energy) — so it comes back at the next
+            # roll, and the level hands it back too.
             if self.energy <= 0:
-                return "No energy left this level — it refills at the next one"
+                return "No energy left this roll — it refills at the next one"
             return (f"{self.energy} opening{'' if self.energy == 1 else 's'} left "
-                    "this level | one per tool use, refilled at the next level")
+                    "this roll | one per tool use, refilled at the next roll")
         if source == "board":
             if getattr(item, "kind", None) == "structure":
-                return Structure.description(item.value)
+                hint = Structure.description(item.value)
+                if self.owns_item(item):
+                    # A door is the player's item (user request: "treat
+                    # structures as if the player owns them, with no
+                    # exceptions"), so its hint says what selling it pays.
+                    hint += f" | B sells it for ${self._sell_price(item)}"
+                return hint
             if getattr(item, "kind", None) == "tool":
                 verbs = getattr(item, "verbs", None) or (item.verb,)
                 return (f"{'/'.join(Verb.name(v) for v in verbs).capitalize()}: "
@@ -1192,9 +1244,11 @@ class DescribeMixin:
                 hint = ("S with one other item selected: throw both away and draw "
                         "a new item from the deck")
             elif self.is_mime(item):
-                # Mime is used with nothing selected (see _use_mime), and it is
-                # still a block: the pick-up and disassemble hints stay.
-                hint = ("S to draw a tool out of the deck "
+                # Mime is used with nothing selected (see _use_mime) and the use
+                # DISCARDS the block (user request: "When a block with the 'mime'
+                # effect is used to draw a tool, discard that block"), so the
+                # hint says both.
+                hint = ("S to draw a tool out of the deck and discard this block "
                         f"({Ability.energy(Ability.DRAW_TOOL)} energy) "
                         "| click to pick the block up and move it "
                         "(V takes every block up) | F to disassemble")
@@ -1207,6 +1261,12 @@ class DescribeMixin:
                         "| F to disassemble")
             else:
                 hint = "Click to select it for the next block | S to assemble"
+            # A block is the player's item like any other, so the hint says what
+            # B would pay for it — unless the game refuses the sale (see
+            # _unsellable), where naming a price would be a lie.
+            if ((isinstance(item, Block) or kind == "block")
+                    and not self._unsellable(item)):
+                hint += f" | B sells it for ${self._sell_price(item)}"
             # Odyssey's own verb, where the player is looking when they use it.
             if self._has_card(Card.ODYSSEY) and self.can_bank_selected():
                 hint += " | G to put it away for the run"

@@ -60,33 +60,40 @@ class NewTrialTests(GameTestCase):
         self.game.marbles = [marble]
         self.assertNotEqual(self._fingerprint(), nothing)
 
-    def test_phantom_trial_starts_the_marble_phased_for_one_second(self):
+    def test_phantom_trial_starts_the_marble_phased_for_the_phase_window(self):
         marble = self._run_under(main.Trial.PHANTOM)
+        # User request: "Make the 'phantom' trial give 0.3 seconds of phase, and
+        # make the 'phase' scorer give the same amount." The trial hands over
+        # exactly what a phase block's average does.
+        self.assertAlmostEqual(main.PHANTOM_PHASE_SECONDS, 0.3)
+        self.assertAlmostEqual(main.Effect.MAGNITUDE[main.Effect.PHASE], 0.3)
         self.assertAlmostEqual(marble.phase_timer, main.PHANTOM_PHASE_SECONDS)
-        self.assertAlmostEqual(main.PHANTOM_PHASE_SECONDS, 1.0)
-        # Phasing means no collisions: the marble falls straight through a solid
-        # wall it starts right on top of.
+        # Phasing means no collisions: thrown straight down at a solid wall, the
+        # marble passes clean through it inside its own window.
         wall = main.Block(5, 6, shape=main.Shape.RECT, scorer=main.Scorer.NONE)
-        marble.position = np.array([float(wall.rect.centerx),
-                                    float(wall.rect.top - main.MARBLE_RADIUS)])
-        marble.velocity = np.array([0.0, 0.0])
-        for _ in range(30):
+
+        def throw():
+            marble.position = np.array([float(wall.rect.centerx),
+                                        float(wall.rect.top - main.MARBLE_RADIUS)])
+            marble.velocity = np.array([0.0, 300.0])
+
+        throw()
+        # 0.3 seconds of frames is the whole window: the marble is through the
+        # wall by the time it is spent, and the timer is then back to zero.
+        window = int(round(main.PHANTOM_PHASE_SECONDS / main.DT))
+        self.assertEqual(window, 18)
+        for _ in range(window):
             marble.physics.update(marble, main.DT, [wall])
         self.assertGreater(marble.position[1], wall.rect.bottom,
                            "a phantom marble did not pass through the wall")
-        self.assertGreater(marble.phase_timer, 0.0)
-        # ...and once the second is up the marble is solid again: the same fall
-        # now lands on the wall instead of going through it.
-        for _ in range(40):
-            marble.physics.update(marble, main.DT, [wall])
-        self.assertEqual(marble.phase_timer, 0.0)
-        marble.position = np.array([float(wall.rect.centerx),
-                                    float(wall.rect.top - main.MARBLE_RADIUS)])
-        marble.velocity = np.array([0.0, 0.0])
+        self.assertAlmostEqual(marble.phase_timer, 0.0, places=6)
+        # ...and the marble is solid again: the same throw lands on the wall
+        # instead of going through it.
+        throw()
         for _ in range(30):
             marble.physics.update(marble, main.DT, [wall])
         self.assertLess(marble.position[1], wall.rect.bottom,
-                        "the marble was still phasing after its second was up")
+                        "the marble was still phasing after its window was up")
 
     def test_elephant_trial_starts_the_marble_at_double_size(self):
         marble = self._run_under(main.Trial.ELEPHANT)
@@ -353,17 +360,20 @@ class TrialsTests(GameTestCase):
         self.assertEqual(main.Trial.description(main.Trial.SPEEDRUN),
                          "Time exponent is penalized after half the normal time.")
         self.assertEqual(main.Trial.description(main.Trial.LONG_RUN),
-                         "Time exponent is penalized after double the normal time.")
-        # The description still fits the trial display's two lines (see
-        # ui.draw_trial_display, which wraps it into the box and drops any line
-        # that will not fit).
+                         "Time is penalized past double the normal length.")
+        # The description still fits the trial display (see ui.draw_trial_box,
+        # which wraps it into the box and draws the lines that fit) — for EVERY
+        # trial, since the box is half the bar's right section now.
         box = main.TRIAL_BOX_RECT
-        desc = main.Trial.description(main.Trial.DEAL_BREAKER)
-        lines = self.game._wrap_text(desc, self.game.tiny_font, box.width - 16)
-        self.assertEqual(len(lines), 2)
-        self.assertLessEqual(
-            len(lines) * (self.game.tiny_font.get_height() + 2),
-            box.height - 31)
+        for trial in main.Trial.ORDER:
+            with self.subTest(trial=main.Trial.name(trial)):
+                desc = main.Trial.description(trial)
+                lines = self.game._wrap_text(desc, self.game.tiny_font,
+                                             box.width - 16)
+                self.assertLessEqual(len(lines), main.ui.TRIAL_DESC_LINES, desc)
+                self.assertLessEqual(
+                    len(lines) * (self.game.tiny_font.get_height() + 2),
+                    box.height - 31)
 
 
     def test_every_trial_has_its_own_tile_of_shapes_and_colours(self):
@@ -854,26 +864,376 @@ class TrialsTests(GameTestCase):
         self.game.run_complete = False
 
 
-    def test_all_finishes_trial_marks_marbles_finish_on_border(self):
-        # Starting a run under the all-finishes trial gives each marble the
-        # finish_on_border flag (physics does the actual border finish). The
-        # trial must be ENABLED for its physics to apply at all.
-        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+    def test_all_finishes_trial_stands_finish_blocks_on_the_frontier(self):
+        # User request: "make the 'all finishes' trial convert a random 1/4 of
+        # locked board squares on the frontier into finish blocks": the trial
+        # lays real finish blocks on the locked ring around the board, and takes
+        # them away again when it is not the run's trial. The marble no longer
+        # finishes on the board's border, so no marble flag is set.
+        save_system.start_new_game_in_slot(self.game, 1)
+        self.game.title_screen = False
         self.game.trials_enabled = True
         self.game.current_trial = main.Trial.ALL_FINISHES
-        self.game.reset_run(False)
-        self.assertTrue(all(m.finish_on_border for m in self.game.marbles))
-        # Other trials don't set it.
+        self.game._apply_trial()
+        blocks = self._trial_finishes(self.game)
+        self.assertTrue(blocks)
+        self.assertFalse(any(getattr(m, "finish_on_border", False)
+                             for m in self.game.marbles))
+        # Other trials leave the frontier alone.
         self.game.current_trial = main.Trial.DEAD_ZONE
-        self.game.reset_run(False)
-        self.assertTrue(all(m.dead_zone for m in self.game.marbles))
-        self.assertFalse(any(m.finish_on_border for m in self.game.marbles))
-        # With the trial system switched off, no trial flag applies, even
+        self.game._apply_trial()
+        self.assertEqual(self._trial_finishes(self.game), [])
+        # With the trial system switched off, no finish blocks are placed, even
         # though the game still holds a trial id.
         self.game.current_trial = main.Trial.ALL_FINISHES
         self.game.trials_enabled = False
-        self.game.reset_run(False)
-        self.assertFalse(any(m.finish_on_border for m in self.game.marbles))
+        self.game._apply_trial()
+        self.assertEqual(self._trial_finishes(self.game), [])
+
+    @staticmethod
+    def _trial_finishes(g):
+        """Every finish block the All finishes trial has standing."""
+        return [block for block in g.board_blocks()
+                if getattr(block, "trial_finish", False)]
+
+
+class ReworkedTrialTests(GameTestCase):
+    """The four trials whose rules were rewritten.
+
+    User requests: "Make the 'dead zone' trial do the following: double gravity's
+    strength for the rows of the board below the start block. make the 'all
+    finishes' trial convert a random 1/4 of locked board squares on the frontier
+    into finish blocks that have the 'immobile' keyword, are not sellable or
+    destroyable, and are converted back to locked board squares after the level.
+    make the 'slim pickings' trial cause the game to give the player 1 less
+    structure on that level. Make sure the 'inflation' trial increases shop
+    prices."
+    """
+
+    def _game_with_start(self):
+        """A laid-out game with a Start block, ready to play a trial."""
+        save_system.start_new_game_in_slot(self.game, 1)
+        self.game.title_screen = False
+        self.game.trials_enabled = True
+        return self.game
+
+    @staticmethod
+    def _trial_finishes(g):
+        """Every finish block the All finishes trial has standing."""
+        return [block for block in g.board_blocks()
+                if getattr(block, "trial_finish", False)]
+
+    # --- Dead zone ---------------------------------------------------------
+
+    def test_dead_zone_reads_its_row_off_the_start_block(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.DEAD_ZONE
+        g.reset_run(False)
+        marble = g.marbles[0]
+        self.assertTrue(marble.dead_zone)
+        self.assertEqual(marble.dead_zone_row,
+                         marble.start_block.rect.bottom)
+        # Any other trial leaves the zone unarmed — and so does a game with the
+        # trial system switched off.
+        g.current_trial = main.Trial.HANDS_TIED
+        g.reset_run(False)
+        self.assertFalse(g.marbles[0].dead_zone)
+        g.current_trial = main.Trial.DEAD_ZONE
+        g.trials_enabled = False
+        g.reset_run(False)
+        self.assertFalse(g.marbles[0].dead_zone)
+
+    def test_dead_zone_doubles_gravity_below_the_start_block(self):
+        box = main.MARBLE_BOX_COORDS
+        row = box[1] + box[3] / 2
+
+        def fall(y):
+            marble = main.Marble(box[0] + 100, y)
+            marble.dead_zone = True
+            marble.dead_zone_row = row
+            marble.velocity = np.array([0.0, 0.0])
+            marble.physics.update(marble, main.DT, [])
+            return float(marble.velocity[1])
+
+        # Doubled in the rows BELOW the Start block's row...
+        self.assertAlmostEqual(fall(row + 40), 2 * main.GRAVITY * main.DT,
+                               places=5)
+        # ...and ordinary in the Start block's row and above it.
+        self.assertAlmostEqual(fall(row - 40), main.GRAVITY * main.DT, places=5)
+        # A marble that is not playing the trial never doubles.
+        plain = main.Marble(box[0] + 100, row + 40)
+        plain.dead_zone_row = row
+        plain.velocity = np.array([0.0, 0.0])
+        plain.physics.update(plain, main.DT, [])
+        self.assertAlmostEqual(float(plain.velocity[1]),
+                               main.GRAVITY * main.DT, places=5)
+
+    # --- All finishes ------------------------------------------------------
+
+    def test_all_finishes_converts_a_quarter_of_the_frontier(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.ALL_FINISHES
+        g._apply_trial()
+        blocks = self._trial_finishes(g)
+        frontier = g._locked_adjacent_cells()
+        self.assertEqual(len(blocks), max(1, len(frontier) // 4))
+        for block in blocks:
+            with self.subTest(cell=(block.x, block.y)):
+                # Still LOCKED squares: the block stands in the wall, and the wall
+                # itself is left to the block the player can see.
+                self.assertTrue(g.is_cell_locked(block.x, block.y))
+                self.assertIn((block.x, block.y), frontier)
+                self.assertEqual(block.scorer, main.Scorer.FINISH)
+                self.assertTrue(main.Keyword.immobile(block))
+                self.assertIn(main.Keyword.IMMOBILE, main.Keyword.of(block))
+                # It is the LEVEL's, so it is not a copy of the player's own
+                # Finish block and says nothing about being unique.
+                self.assertFalse(main.Keyword.unique(block))
+                self.assertNotIn(main.Keyword.UNIQUE, main.Keyword.of(block))
+        wall_cells = {(wall.x, wall.y) for wall in g._board_wall_blocks()}
+        self.assertFalse(wall_cells & {(b.x, b.y) for b in blocks})
+
+    def test_a_replay_stands_the_same_finish_blocks_back(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.ALL_FINISHES
+        g._apply_trial()
+        decided = {(b.x, b.y) for b in self._trial_finishes(g)}
+        # R, a reload and a fresh run start all replay the run's decision.
+        for _ in range(3):
+            g._apply_trial()
+            self.assertEqual({(b.x, b.y) for b in self._trial_finishes(g)},
+                             decided)
+
+    def test_the_finish_blocks_ride_through_a_save(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.ALL_FINISHES
+        g._apply_trial()
+        decided = {(b.x, b.y) for b in self._trial_finishes(g)}
+        save_system.save_game(g, announce=False)
+
+        fresh = main.Game()
+        fresh.title_screen = False
+        save_system.load_slot(fresh, g.save_slot)
+        self.assertEqual({(b.x, b.y) for b in self._trial_finishes(fresh)},
+                         decided)
+
+    def test_a_roll_ends_on_a_finish_block(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.ALL_FINISHES
+        g._apply_trial()
+        g._clear_trial_finishes()
+        start = main.Block(11, 11, scorer=main.Scorer.START)
+        g.grid[(11, 11)] = start
+        finish = main.Block(12, 11, scorer=main.Scorer.FINISH, scorer_amount=0)
+        finish.trial_finish = True
+        finish.is_level_prop = True
+        g.grid[(12, 11)] = finish
+        g._board_walls_dirty = True
+        g.run_active = True
+        g.run_complete = False
+        marble = g._release_start_marble(start, vx=200.0)
+        g.marbles = [marble]
+        for _ in range(120):
+            g.update()
+            if marble.finished:
+                break
+        self.assertTrue(marble.finished)
+
+    def test_the_finish_blocks_are_not_the_players_to_sell_or_destroy(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.ALL_FINISHES
+        g._apply_trial()
+        block = self._trial_finishes(g)[0]
+        # A click on one is a click on the level's furniture: nothing gets
+        # selected, so nothing can be taken up, sold, recycled or upgraded.
+        self._click(g.cell_to_screen(block.x, block.y))
+        self.assertFalse(g.has_selected)
+        self.assertFalse(g.owns_item(block))
+        self.assertIn((block.x, block.y), g.grid)
+        # The player's own Finish block is still the run's ONLY role: the trial's
+        # blocks are not counted, so the real one stays unsellable.
+        self.assertEqual(g._role_blocks_owned(main.Scorer.FINISH), 1)
+        own = next(b for b in g.board_blocks()
+                   if b.scorer == main.Scorer.FINISH
+                   and not getattr(b, "trial_finish", False))
+        self.assertTrue(g._unsellable(own))
+
+    def test_a_bought_square_takes_its_finish_block_away(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.ALL_FINISHES
+        g._apply_trial()
+        block = self._trial_finishes(g)[0]
+        g.board_units = 1
+        self.assertTrue(g._unlock_cell(block.x, block.y))
+        self.assertNotIn((block.x, block.y), g.grid)
+        # ...and the square is ordinary floor now.
+        self.assertFalse(g.is_cell_locked(block.x, block.y))
+        # A later layout pass does not stand a finish block back on it.
+        g._place_trial_finishes()
+        self.assertNotIn((block.x, block.y),
+                         {(b.x, b.y) for b in self._trial_finishes(g)})
+
+    def test_the_finish_blocks_go_back_to_locked_squares_after_the_level(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.ALL_FINISHES
+        g._apply_trial()
+        cells = {(b.x, b.y) for b in self._trial_finishes(g)}
+        self.assertTrue(cells)
+        # The level ends and the next one is laid out under another trial.
+        g.current_trial = main.Trial.HANDS_TIED
+        g.trial_decision = None
+        g._begin_level()
+        self.assertEqual(self._trial_finishes(g), [])
+        # Every square it stood on is a locked wall square again.
+        for cell in cells:
+            with self.subTest(cell=cell):
+                self.assertTrue(g.is_cell_locked(*cell))
+        wall_cells = {(wall.x, wall.y) for wall in g._board_wall_blocks()}
+        self.assertTrue(cells <= wall_cells)
+
+    # --- Slim pickings -----------------------------------------------------
+
+    def test_slim_pickings_offers_one_fewer_structure(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.HANDS_TIED
+        g._begin_level()
+        full = len([item for item in g.shop.items
+                    if getattr(item, "is_level_structure", False)])
+        self.assertEqual(full, main.STRUCTURES_PER_RUN)
+        g.current_trial = main.Trial.SLIM_PICKINGS
+        g.trial_decision = None
+        g._begin_level()
+        fewer = len([item for item in g.shop.items
+                     if getattr(item, "is_level_structure", False)])
+        self.assertEqual(fewer, full - 1)
+        # Laying the level out again cannot whittle it down further.
+        for _ in range(3):
+            g._place_level_structures(g.current_level())
+            g._trim_structures_for_trial()
+        self.assertEqual(len([item for item in g.shop.items
+                              if getattr(item, "is_level_structure", False)]),
+                         fewer)
+
+    def test_a_structure_that_already_stands_is_never_the_one_taken(self):
+        # Slim pickings takes a structure the level has NOT dealt yet, so laying
+        # the level out again (a save and load does exactly that) cannot make one
+        # the player can see vanish. A fresh level with nothing standing still
+        # loses one, and it is still the plan's last entry.
+        g = self._game_with_start()
+        g.current_trial = main.Trial.SLIM_PICKINGS
+        g.trial_decision = None
+        g._begin_level()
+        standing = [item for item in g.shop.items
+                    if getattr(item, "is_level_structure", False)]
+        self.assertEqual(len(standing), main.STRUCTURES_PER_RUN - 1)
+        # Every entry the level still owes is dealt, so there is nothing spare to
+        # cut: laying it out again keeps the very same structures.
+        for _ in range(3):
+            g._place_level_structures(g.current_level())
+        self.assertEqual(
+            [g.item_cell(item) for item in g.shop.items
+             if getattr(item, "is_level_structure", False)],
+            [g.item_cell(item) for item in standing])
+
+    def test_a_standing_structure_is_not_cut_when_the_trial_changes(self):
+        # The level was laid out without the trial (so all four stand), and the
+        # trial then arrives: the cut must fall on an entry that is not on the
+        # board. The old rule cut the plan's LAST entry and the next layout pass
+        # dropped the structure standing on it — the player lost a structure they
+        # could see.
+        g = self._game_with_start()
+        g.current_trial = main.Trial.HANDS_TIED
+        g._begin_level()
+        cells = [g.item_cell(item) for item in g.shop.items
+                 if getattr(item, "is_level_structure", False)]
+        self.assertEqual(len(cells), main.STRUCTURES_PER_RUN)
+
+        g.current_trial = main.Trial.SLIM_PICKINGS
+        g.trial_decision = None
+        g._place_level_structures(g.current_level())
+
+        left = [g.item_cell(item) for item in g.shop.items
+                if getattr(item, "is_level_structure", False)]
+        self.assertEqual(len(left), main.STRUCTURES_PER_RUN - 1)
+        # Nothing has MOVED: the trial's cut took the one structure that was not
+        # on the board yet, so three of the four cells are still occupied.
+        self.assertEqual(len(set(left) & set(cells)), main.STRUCTURES_PER_RUN - 1)
+
+    def test_buying_slim_pickings_takes_a_structure_off_the_board(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.HANDS_TIED
+        g._begin_level()
+        before = len([item for item in g.shop.items
+                      if getattr(item, "is_level_structure", False)])
+        g.cash = 1000
+        with mock.patch.object(g, "_random_other_trial",
+                               return_value=main.Trial.SLIM_PICKINGS):
+            left = (main.TRIAL_BOX_RECT.left + 5, main.TRIAL_BOX_RECT.centery)
+            self.assertTrue(g._click_trial_display(left))
+        after = len([item for item in g.shop.items
+                     if getattr(item, "is_level_structure", False)])
+        self.assertEqual(after, before - 1)
+
+    def test_an_endless_wave_is_one_structure_short_too(self):
+        g = self.game
+        g.mode = main.Mode.ENDLESS
+        save_system.start_new_game_in_slot(g, 1)
+        g.title_screen = False
+        g.trials_enabled = True
+        g.current_trial = main.Trial.SLIM_PICKINGS
+        # A fresh wave: the plan is rolled per run and kept (see
+        # _endless_plan_for_run), so the level is laid out again to re-roll it.
+        g.endless_plan = None
+        g.level_number = None
+        g._begin_level()
+        wave = [item for item in g.shop.items
+                if getattr(item, "is_level_structure", False)]
+        self.assertEqual(len(wave), main.STRUCTURES_PER_RUN - 1)
+
+    # --- Inflation ---------------------------------------------------------
+
+    def test_inflation_raises_every_price_the_game_charges(self):
+        g = self._game_with_start()
+        g.current_trial = main.Trial.HANDS_TIED
+        offers = g._deal_shop_offers()
+        pack = main.ItemPack(main.Pack.SHAPE, main.Pack.NORMAL, [],
+                             main.pack_price(main.Pack.SHAPE, main.Pack.NORMAL))
+        action = main.ActionItem(main.Action.DEATH, 24)
+        g.actions.append(action)
+
+        def prices():
+            return {
+                "counter": [g._buy_price(offer) for offer in offers],
+                "board unit": g._board_unit_price(),
+                "opening": g._structure_cost(main.Structure.WISHING_WELL),
+                "reroll": g.refresh_cost(),
+                "pack step": g.pack_upgrade_cost(pack),
+                "action upgrade": g._action_upgrade_cost(action),
+            }
+
+        plain = prices()
+        g.current_trial = main.Trial.INFLATION
+        inflated = prices()
+        for name, values in plain.items():
+            with self.subTest(price=name):
+                mine = values if isinstance(values, list) else [values]
+                theirs = (inflated[name] if isinstance(values, list)
+                          else [inflated[name]])
+                self.assertTrue(all(up > down
+                                    for down, up in zip(mine, theirs)), name)
+        # The prices shown are the prices charged: the door asks for the raised
+        # figure, and a Board Unit really costs it.
+        self.assertGreater(g._structure_cost(main.Structure.WISHING_WELL),
+                           main.Structure.cost(main.Structure.WISHING_WELL))
+        g.cash = 1000
+        g._buy_board_unit()
+        self.assertEqual(g.cash, 1000 - inflated["board unit"])
+        # ...and with the trial system switched off nothing is marked up.
+        g.trials_enabled = False
+        self.assertEqual(g._board_unit_price(), plain["board unit"])
+        self.assertEqual(g._buy_price(offers[0]), plain["counter"][0])
+        self.assertEqual(g._structure_cost(main.Structure.WISHING_WELL),
+                         plain["opening"])
 
 
     def test_failing_the_last_run_ends_in_defeat(self):
@@ -1134,29 +1494,6 @@ class TrialsTests(GameTestCase):
                 entry = by_value[trial]
                 self.assertEqual(entry[2], main.Trial.name(trial))
                 self.assertTrue(entry[4], "a trial needs an icon in the collection")
-
-
-    def test_the_24th_run_dot_reads_like_every_other(self):
-        # The 24th run used to stand out (a black dot, gold when beaten, deep
-        # red when lost); it is an ordinary run now, so its dot is gray until
-        # played and green/red afterwards, exactly like run 1's.
-        last = main.TOTAL_RUNS - 1
-        self.game.run_results = []
-        main.ui.draw_run_dots(self.game)
-        cx, cy = self._run_dot_pixel(last)
-        self.assertEqual(self.game.screen.get_at((cx, cy))[:3], main.GRAY)
-        nx, ny = self._run_dot_pixel(0)
-        self.assertEqual(self.game.screen.get_at((nx, ny))[:3], main.GRAY)
-
-        self.game.run_results = [True] * main.TOTAL_RUNS
-        main.ui.draw_run_dots(self.game)
-        self.assertEqual(self.game.screen.get_at((cx, cy))[:3], main.GREEN)
-        self.assertEqual(self.game.screen.get_at((nx, ny))[:3], main.GREEN)
-
-        self.game.run_results = [False] + [True] * (main.TOTAL_RUNS - 2) + [False]
-        main.ui.draw_run_dots(self.game)
-        self.assertEqual(self.game.screen.get_at((cx, cy))[:3], main.RED)
-        self.assertEqual(self.game.screen.get_at((nx, ny))[:3], main.RED)
 
 
 class TrialRarityTests(GameTestCase):

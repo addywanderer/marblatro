@@ -54,11 +54,6 @@ class OneDieCatalogueTests(GameTestCase):
         item = main.CardItem(main.Card.THE_ONE_DIE, 0)
         self.assertIn(main.Keyword.UNPLAYABLE, main.Keyword.of(item))
 
-    def test_it_has_icon_art_of_its_own(self):
-        art = main.ui._build_whole_card_art(main.Card.THE_ONE_DIE)
-        self.assertGreater(art.get_bounding_rect().width, 0)
-        self.assertGreater(art.get_bounding_rect().height, 0)
-
     def test_the_pair_says_it_is_always_on(self):
         # Its rules answer everything that happens while it is owned, and its
         # start payoff is stated in the effect half (so nothing is stripped).

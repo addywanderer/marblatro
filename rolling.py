@@ -71,7 +71,8 @@ def random_action_version(value=None):
 
     Every action the shop offers (and every one granted by a conversion or a
     card) is rolled here, so ACTION_V2_CHANCE of them arrive already upgraded —
-    a free saving of ACTION_UPGRADE_COST. Actions loaded from a save keep the
+    a free saving of that action's own upgrade price (see
+    Game._action_upgrade_cost). Actions loaded from a save keep the
     version they were saved with (save_system never rolls).
 
     ``value`` is the action being created. An action with no upgrade (see

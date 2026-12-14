@@ -465,12 +465,10 @@ class DeckMixin:
         """True for the items that are always on the board, never dealt.
 
         The START and FINISH role blocks (a run can always be built), Spirit
-        tokens (live for the run they were made in), the MARBLE packs (user
+        tokens (live for the run they were made in) and the MARBLE packs (user
         request: "each run, a 'ball pack' appears on the board" — a marble pack
         is the pick a ball pack was opened for, so it stands where it was kept
-        until the player opens it) and the STRUCTURES (a persistent item stands
-        where the level put it until the level is left — see Keyword.PERSISTENT /
-        Game.owned_structures). The BALL pack is NOT one of these any more (user
+        until the player opens it). The BALL pack is NOT one of these any more (user
         request: "Currently, ball packs are never discarded. remove this
         mechanic."): it is an ordinary item, so a roll or a level the player
         leaves it through discards it into the deck like anything else, and the
@@ -480,12 +478,25 @@ class DeckMixin:
         "shovel, flashlight, screwdriver, hammer all count as items, meaning they
         are part of the condition that only 4 items can be drawn"), so the draw
         can deal them and the ones it did not deal wait in the deck.
+
+        A STRUCTURE is not one of these either (user request: "treat structures
+        as if the player owns them, with no exceptions. The player should be able
+        to discard structures, destroy structures, and sell structures"): its
+        square is the LEVEL's while the level lasts (see _place_level_structures),
+        and a door that is not standing anywhere — one Recycling put back in the
+        deck — waits there like any other item, so a draw can deal it out again.
         """
         if isinstance(item, ScorerToken):
             return True
         if getattr(item, "pack_type", None) == "marble":
             return True
         if getattr(item, "is_level_structure", False):
+            # A structure is the player's item (user request: "treat structures
+            # as if the player owns them, with no exceptions"), but its SQUARE is
+            # the level's: a door is not a card the deck holds, it is dealt out
+            # with the level's cast (see _place_level_structures), so one that is
+            # not standing is not a deck item. Recycling sends one back to the
+            # level rather than into the deck (see _action_recycling).
             return True
         return getattr(item, "scorer", None) in (Scorer.START, Scorer.FINISH)
 
@@ -666,9 +677,10 @@ class DeckMixin:
         structure standing as a level ends is taken out of the game — they are
         the level's cast, re-laid by _place_level_structures for the level that
         follows — so its square, its reward and its plan entry are gone for good.
-        Nothing is refunded and nothing is discarded: a structure was never
-        bought, so it cannot be sold back, and it is the level's furniture rather
-        than the player's trash (see _discard_item).
+        Nothing is refunded here: the level boundary is not a sale. A structure is
+        the player's item like any other while the level lasts, though, so a door
+        the player wants gone can be SOLD, destroyed or discarded before it (see
+        _sell_selected_item / _discard_item / _consume_structure).
         """
         for item in self.owned_structures():
             self.set_item_cell(item, None)

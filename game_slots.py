@@ -447,8 +447,8 @@ class SlotsMixin:
         User request: "make the player able to have any number of cards". A card
         is a board square (see Game.ensure_board_cells), so the board's own
         squares are the only thing that bounds them, and the card area no longer
-        refuses anything: CARD_SLOTS_UNLIMITED is what every capacity check
-        compares against (see _card_capacity_for).
+        refuses anything: SLOTS_UNLIMITED is what every capacity check compares
+        against (see _card_capacity_for).
 
         The two cards whose RULE was written against a five-slot area read
         MAX_CARDS directly instead of this: Stencil counts empty slots and
@@ -456,18 +456,24 @@ class SlotsMixin:
         would make both pay off forever (see cards.stencil_units and
         Game._action_cleansweep).
         """
-        return CARD_SLOTS_UNLIMITED
+        return SLOTS_UNLIMITED
 
     @property
     def max_actions(self):
-        """How many actions the player may own: MAX_ACTIONS.
+        """How many actions the player may own — any number of them.
+
+        User request: "make the player able to have infinitely many actions". An
+        action is a board square too (it is dealt one by _adopt_action ->
+        Game._on_item_gained), so the board bounds them exactly as it bounds the
+        cards, and no area does: SLOTS_UNLIMITED is the answer every path that
+        checks for room gets — a purchase, a pack's pick, a Brain Loop roll, a
+        1000-handed action. The checks themselves are kept where they were, so
+        nothing that hands an action over had to change.
 
         Foresight used to widen this; it hands over an extra item drawn every run
-        instead (see Game._action_foresight), so nothing moves the action area
-        now and every path that checks for room — a purchase, a 1000-handed
-        grant, a Brain Loop roll — has the same answer.
+        instead (see Game._action_foresight).
         """
-        return MAX_ACTIONS
+        return SLOTS_UNLIMITED
 
     @property
     def hand_size(self):
@@ -497,21 +503,11 @@ class SlotsMixin:
         """
         return self.card_magnitude(Card.DEALER, "draws")
 
-    def action_slot_room(self):
-        """How many more action slots could be won.
-
-        Nothing wins action slots any more — Foresight, the one action that used
-        to, hands over an extra drawn item instead (see Game._action_foresight) —
-        but the action area lies on the board's own squares, so a use that fills
-        the last one is never refused for want of a panel.
-        """
-        return 1
-
     def _card_capacity_for(self, value):
         """The card area's size once ``value`` is owned — any number of cards.
 
         User request: "make the player able to have any number of cards". The
-        area has no cap, so this is CARD_SLOTS_UNLIMITED whatever is being added;
+        area has no cap, so this is SLOTS_UNLIMITED whatever is being added;
         it is kept as the one place every path that adds a card asks (a purchase,
         a pack's pick, a random grant, a Recognition copy), because a card still
         needs a board square to lie on and this is where that is checked.
@@ -520,7 +516,7 @@ class SlotsMixin:
         to shrink now that there is no limit (see Card.DESCRIPTIONS). The
         parameter is kept because every caller passes the card it is adding.
         """
-        return CARD_SLOTS_UNLIMITED
+        return SLOTS_UNLIMITED
 
     def _card_sold_message(self, card, message):
         """``message`` plus whatever the card does when it LEAVES by sale.

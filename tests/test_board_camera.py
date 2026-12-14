@@ -38,9 +38,27 @@ class CameraTests(GameTestCase):
             self.game.handle_events()
 
     def _empty_spot(self):
-        """A screen position over the board with no item on it."""
+        """A screen position over the board with no item on it, clear of the HUD.
+
+        The bar's panels and the marble column float OVER the board (see
+        Game.hud_panel_at), and a press on one belongs to that panel, so the
+        scan walks the window from its bottom-right corner inwards and takes
+        the first square that has nothing standing or lying on it.
+        """
         view = self.game.board_viewport()
-        return (view.right - 12, view.bottom - 12)
+        for gy in range(view.height // main.GRID_SIZE - 1, 0, -1):
+            for gx in range(view.width // main.GRID_SIZE - 1, 0, -1):
+                centre = (view.left + gx * main.GRID_SIZE + main.GRID_SIZE // 2,
+                          view.top + gy * main.GRID_SIZE + main.GRID_SIZE // 2)
+                if self.game.hud_panel_at(centre) is not None:
+                    continue
+                cell = self.game.screen_to_cell(centre)
+                if cell in self.game.grid:
+                    continue
+                if self.game.item_at_cell(cell) is not None:
+                    continue
+                return centre
+        raise AssertionError("no empty square on the board to drag from")
 
     def test_a_new_game_starts_with_the_camera_at_rest(self):
         self.assertEqual(self.game.camera, (0, 0))
@@ -153,8 +171,12 @@ class CameraTests(GameTestCase):
         # A drag that STARTS on a locked square: the press deselects everything
         # (a click on anything that is not an item does, user request) and the
         # drag that follows only scrolls the view — the item stays on its own
-        # square.
-        locked = (0, 0)
+        # square. The square has to be one the HUD is not floating over (see
+        # Game.hud_panel_at).
+        locked = next((gx, gy) for gx in range(main.GRID_WIDTH)
+                      for gy in range(main.GRID_HEIGHT)
+                      if self.game.is_cell_locked(gx, gy)
+                      and self.game.hud_panel_at(self._cell_centre(gx, gy)) is None)
         self.assertTrue(self.game.is_cell_locked(*locked))
         self._drag(self._cell_centre(*locked), (-80, 0))
 
@@ -164,13 +186,19 @@ class CameraTests(GameTestCase):
 
     def test_a_click_without_a_drag_still_places_the_item_in_hand(self):
         # The press is a click until it moves: putting an item down still takes
-        # one click, and only a DRAG scrolls the view.
+        # one click, and only a DRAG scrolls the view. The square it is put down
+        # on is taken from the board itself — the hand is seated around the Start
+        # block (see Game._free_board_cell), so no square is "the empty one".
         item = self.game.owned_items()[0]
         self._click(self._cell_centre(*self.game.item_cell(item)))
-        self._click(self._cell_centre(16, 8))
+        free = next(cell for cell in sorted(self.game.unlocked_cells)
+                    if cell not in self.game.grid
+                    and self.game.item_at_cell(cell) is None
+                    and self.game.hud_panel_at(self._cell_centre(*cell)) is None)
+        self._click(self._cell_centre(*free))
 
         self.assertEqual(self.game.camera, (0, 0))
-        self.assertIsInstance(self.game.grid.get((16, 8)), main.Block)
+        self.assertIsInstance(self.game.grid.get(free), main.Block)
 
     def test_an_item_is_clicked_where_the_camera_draws_it(self):
         item = self.game.owned_items()[0]
@@ -427,44 +455,194 @@ class InfiniteBoardTests(GameTestCase):
         self.assertEqual(padded[2:], (5 * main.GRID_SIZE, 5 * main.GRID_SIZE))
 
 
+class VoidTests(GameTestCase):
+    """A marble that gets out of the board falls for ever, until the player says R.
+
+    User report: "When the marble has the phase effect and is falling through
+    locked board squares, it stops at a certain point, even though it isn't
+    colliding with anything. It shouldn't do this" — and the rule the player
+    wants instead: "Nothing should happen. it should keep falling into the void
+    indefinitely until the player presses 'r' to restart the roll."
+
+    The void is every LOCKED square (see Game._board_wall_blocks): no block, no
+    floor, and — now — no clamp either. An ordinary marble never gets out there
+    (the frontier wall is solid); the Phase effect is what carries one through.
+    """
+
+    ISLAND = ((5, 5), (5, 6), (6, 5), (6, 6))
+
+    def _island(self):
+        """A tiny unlocked region the marble can fall out of."""
+        self.game.unlocked_cells = set(self.ISLAND)
+        self.game._board_walls_dirty = True
+        self.game.run_active = True
+        self.game.reset_camera()
+
+    def _drop(self, cell, phase=0.0):
+        """A marble at the centre of ``cell``, falling towards the void."""
+        x, y = self.game.cell_to_screen(*cell)
+        marble = main.Marble(x + main.GRID_SIZE // 2, y + main.GRID_SIZE // 2)
+        marble.position = np.array([x + main.GRID_SIZE / 2,
+                                    y + main.GRID_SIZE / 2], dtype=float)
+        marble.velocity = np.array([0.0, 300.0])
+        marble.phase_timer = phase
+        self.game.marbles.append(marble)
+        return marble
+
+    def test_a_square_outside_the_unlocked_region_is_adrift(self):
+        self._island()
+        on_board = self._drop((5, 5))
+        self.assertFalse(self.game._marble_adrift(on_board))
+        # One square below the island is a locked square — the void.
+        on_board.position = np.array([on_board.position[0],
+                                      self.game.cell_to_screen(0, 8)[1] + 20.0])
+        self.assertTrue(self.game._marble_adrift(on_board))
+
+    def test_a_marble_on_the_board_is_still_held_by_its_bounds(self):
+        # Nothing changes for a marble still inside the region.
+        self._island()
+        marble = self._drop((5, 5))
+        self.game.update()
+        self.assertEqual(tuple(marble.bounds), self.game.board_pixel_bounds(pad=2))
+
+    def test_an_adrift_marble_is_not_clamped_at_all(self):
+        # The engine has one answer to "out in the void": leave it alone.
+        marble = main.Marble(300, 5000)
+        marble.velocity = np.array([12.0, 500.0])
+        marble.bounds = main.UNBOUNDED
+        marble.physics.keep_in_bounds(marble)
+        self.assertEqual(float(marble.position[1]), 5000.0)
+        self.assertEqual(float(marble.velocity[1]), 500.0)
+        self.assertTrue(np.array_equal(marble.velocity, [12.0, 500.0]))
+
+    def test_a_phasing_marble_keeps_falling_through_the_void(self):
+        self._island()
+        marble = self._drop((5, 5), phase=main.PHASE_DURATION)
+        bounds = self.game.board_pixel_bounds(pad=2)
+        for _ in range(90):
+            self.game.update()
+        self.assertTrue(self.game._marble_adrift(marble))
+        self.assertEqual(marble.bounds, main.UNBOUNDED)
+        # Past the clamp it used to stop dead at...
+        for _ in range(90):
+            self.game.update()
+        self.assertGreater(marble.position[1], bounds[1] + bounds[3])
+        # ...and still going, a second later.
+        falling_from = float(marble.position[1])
+        for _ in range(60):
+            self.game.update()
+        self.assertGreater(float(marble.position[1]), falling_from + main.GRID_SIZE)
+        self.assertGreater(float(marble.velocity[1]), 0.0)
+
+    def test_r_is_what_brings_the_roll_back_from_the_void(self):
+        self._island()
+        marble = self._drop((5, 5), phase=main.PHASE_DURATION)
+        self.game._roll_undo = self.game._roll_snapshot()
+        self.game._roll_undo_done = False
+        for _ in range(90):
+            self.game.update()
+        self.assertTrue(self.game.marbles)          # still out there...
+        self.assertTrue(self.game.run_active)
+        self.assertTrue(self.game.reset_roll())     # ...until the player says R
+        self.assertEqual(self.game.marbles, [])
+        self.assertFalse(self.game.run_active)
+
+
 class TopBarTests(GameTestCase):
-    """The game's furniture lives in a bar along the top; the board has the rest."""
+    """The game's furniture floats over the board as plates, not as a bar.
+
+    User request: "Make each part of the top bar an overlay over the board
+    instead of a separate section, so each part of the top bar should have a gap
+    between it and the edge of the screen."
+    """
 
     def _cell_centre(self, gx, gy):
         x, y = self.game.cell_to_screen(gx, gy)
         return (x + main.GRID_SIZE // 2, y + main.GRID_SIZE // 2)
 
-    def test_the_board_fills_everything_under_the_bar(self):
-        view = self.game.board_viewport()
-        self.assertEqual(view.top, main.TOP_BAR_HEIGHT)
-        self.assertEqual(view.left, 0)
-        self.assertEqual(view.width, main.SCREEN_WIDTH)
-        self.assertEqual(view.bottom, main.SCREEN_HEIGHT)
+    def _plates(self):
+        """The bar's plates, name -> rect (the bar's three sections, in order)."""
+        return {"stats": main.TOP_BAR_LEFT_RECT,
+                "score": main.TOP_BAR_MIDDLE_RECT,
+                "trial and buttons": main.TOP_BAR_RIGHT_RECT}
 
-    def test_the_furniture_is_in_the_bar(self):
-        bar = main.pygame.Rect(0, 0, main.SCREEN_WIDTH, main.TOP_BAR_HEIGHT)
-        pieces = {
-            "trial box": main.TRIAL_BOX_RECT,
-            "main menu": main.RETURN_TO_MENU_BUTTON_RECT,
-            "score": main.SCORE_PANEL_RECT,
-            "action upgrade": main.ACTION_UPGRADE_RECT,
-            "deck": main.DECK_BUTTON_RECT,
-            "board unit": main.BOARD_UNIT_BUTTON_RECT,
+    def test_the_board_fills_the_whole_window(self):
+        # The bar no longer takes a strip off the top: the board has the whole
+        # screen and the plates are drawn over it.
+        view = self.game.board_viewport()
+        self.assertEqual((view.left, view.top), (0, 0))
+        self.assertEqual((view.width, view.height),
+                         (main.SCREEN_WIDTH, main.SCREEN_HEIGHT))
+        self.assertEqual(main.MARBLE_BOX_COORDS,
+                         (0, 0, main.SCREEN_WIDTH, main.SCREEN_HEIGHT))
+
+    def test_the_furniture_sits_on_the_plates(self):
+        owners = {
+            "trial box": (main.TRIAL_BOX_RECT, "trial and buttons"),
+            "main menu": (main.RETURN_TO_MENU_BUTTON_RECT, "trial and buttons"),
+            "deck": (main.DECK_BUTTON_RECT, "trial and buttons"),
+            "board unit": (main.BOARD_UNIT_BUTTON_RECT, "trial and buttons"),
+            "unlock": (main.UNLOCK_BUTTON_RECT, "trial and buttons"),
         }
-        for name, rect in pieces.items():
+        plates = self._plates()
+        for name, (rect, plate) in owners.items():
             with self.subTest(piece=name):
-                self.assertTrue(bar.contains(rect), (name, rect))
-        # The cash readouts and the shop's messages share the bar's left corner:
-        # the shop BOX is gone, and its offers lie on the board (see
-        # ui.draw_bar_readouts).
-        readout = main.pygame.Rect(main.BAR_TEXT_X, main.BAR_TEXT_Y,
-                                   main.BAR_TEXT_WIDTH,
-                                   main.TOP_BAR_HEIGHT - main.BAR_TEXT_Y)
-        self.assertTrue(bar.contains(readout), readout)
-        # ...and so does the run/round display (RUN_DOT_GRID is the first dot).
-        x0, y0 = main.RUN_DOT_GRID
-        self.assertLess(y0 + 2 * main.RUN_DOT_DY, main.TOP_BAR_HEIGHT)
-        self.assertGreater(x0, readout.right)
+                self.assertTrue(plates[plate].contains(rect), (name, rect))
+        for index, rect in enumerate(main.STAT_BOX_RECTS):
+            with self.subTest(stat=index):
+                self.assertTrue(plates["stats"].contains(rect), rect)
+        for index, rect in enumerate(main.SCORE_BOX_RECTS):
+            with self.subTest(score=index):
+                self.assertTrue(plates["score"].contains(rect), rect)
+
+    def test_every_plate_keeps_a_gap_to_the_screen_edges(self):
+        # "each part of the top bar should have a gap between it and the edge of
+        # the screen" — the marble column too, which is the board's own plate in
+        # the bottom-right corner.
+        plates = dict(self._plates())
+        plates["marbles"] = main.MARBLE_COLUMN_RECT
+        for name, rect in plates.items():
+            with self.subTest(plate=name):
+                self.assertGreaterEqual(rect.left, main.PANEL_GAP, rect)
+                self.assertGreaterEqual(rect.top, main.PANEL_GAP, rect)
+                self.assertLessEqual(rect.right,
+                                     main.SCREEN_WIDTH - main.PANEL_GAP, rect)
+                self.assertLessEqual(rect.bottom,
+                                     main.SCREEN_HEIGHT - main.PANEL_GAP, rect)
+
+    def test_the_three_plates_keep_their_reading_order(self):
+        # Left, middle, right across the top of the screen, each clear of the
+        # next by the gap the plates keep from the screen's edges.
+        left, middle, right = (main.TOP_BAR_LEFT_RECT, main.TOP_BAR_MIDDLE_RECT,
+                               main.TOP_BAR_RIGHT_RECT)
+        self.assertEqual(left.left, main.PANEL_GAP)
+        self.assertEqual(right.right, main.SCREEN_WIDTH - main.PANEL_GAP)
+        self.assertLessEqual(left.right + main.PANEL_GAP, middle.left)
+        self.assertLessEqual(middle.right + main.PANEL_GAP, right.left)
+        for plate in (left, middle, right):
+            self.assertEqual(plate.top, main.PANEL_GAP, plate)
+
+    def test_no_two_plates_overlap(self):
+        plates = dict(self._plates())
+        plates["marbles"] = main.MARBLE_COLUMN_RECT
+        plates["action upgrade"] = main.ACTION_UPGRADE_RECT
+        for name, rect in plates.items():
+            for other, rect2 in plates.items():
+                if other == name:
+                    continue
+                with self.subTest(plate=name, other=other):
+                    self.assertFalse(rect.colliderect(rect2), (name, other))
+
+    def test_the_round_box_is_gone(self):
+        # User request: "Remove the 'round' box ui."
+        self.assertEqual(len(main.ui.STAT_BOXES), 5)
+        self.assertEqual([label for _key, label in main.ui.STAT_BOXES],
+                         ["CASH", "LAST RUN", "ENERGY", "FAILED", "LEVEL"])
+
+    def test_the_board_has_no_title(self):
+        # User request: "Remove the board's label." Nothing draws it any more:
+        # the hook that decided whether to show it is gone.
+        self.assertFalse(hasattr(self.game, "_show_marble_box_title"))
 
     def test_a_locked_square_wears_the_backgrounds_pattern(self):
         g = self.game
@@ -475,42 +653,94 @@ class TopBarTests(GameTestCase):
         self.assertEqual(g.screen.get_at(self._cell_centre(0, 0))[:3], behind)
 
 
+class ScorePanelTests(GameTestCase):
+    """The score panel is the bar's middle plate, and it is always there."""
+
+    def test_the_panel_is_always_drawn(self):
+        # The panel used to drop in from above the screen and climb away again
+        # when the roll ended; that mechanic is gone (user request: "Remove the
+        # scoring display dropping-down mechanic"), so the run's numbers are on
+        # screen between rolls as well as during them.
+        game = self.game
+        self.assertFalse(game.run_active)
+        corner = (main.SCORE_PANEL_RECT.x + 4, main.SCORE_PANEL_RECT.y + 4)
+        with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
+            game.screen.fill(main.BLACK)
+            game.draw()
+        self.assertEqual(tuple(game.screen.get_at(corner))[:3], main.BAR_COLOR)
+        # ...and the nine boxes are inside it, reading in order.
+        self.assertEqual(len(main.SCORE_BOX_RECTS), 9)
+        for box in main.SCORE_BOX_RECTS:
+            self.assertTrue(main.SCORE_PANEL_RECT.contains(box), box)
+
+    def test_the_plate_takes_the_clicks(self):
+        game = self.game
+        for panel in (main.TOP_BAR_LEFT_RECT, main.SCORE_PANEL_RECT,
+                      main.TOP_BAR_RIGHT_RECT, main.MARBLE_COLUMN_RECT):
+            with self.subTest(panel=panel):
+                self.assertEqual(game.hud_panel_at(panel.center),
+                                 main.pygame.Rect(panel))
+        # The board between them is the player's.
+        self.assertIsNone(game.hud_panel_at((main.SCREEN_WIDTH // 2,
+                                             main.SCREEN_HEIGHT - 20)))
+
+    def test_a_click_on_a_panel_never_reaches_the_board(self):
+        # A block in hand clicking a panel is not a build: the panel's own
+        # widgets get the press and nothing else does.
+        game = self.game
+        game.toolbox.items.clear()
+        block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.CHIPS_ADD, 10, 20, "B")
+        game.toolbox.add(block)
+        game._equip_block(block)
+        before = dict(game.grid)
+
+        self._click(main.TOP_BAR_LEFT_RECT.center)
+
+        self.assertEqual(game.grid, before)   # nothing was built on the board
+
+
 class CompactTopBarTests(GameTestCase):
-    """The bar is COMPACT (user request: "make the top bar more compact by moving
-    the energy bar, board square and deck buttons, and main menu button up and
-    making the top bar's height smaller")."""
+    """The bar is COMPACT: three sections, a third less tall than it used to be
+    (user requests: "make the top bar more compact ... and making the top bar's
+    height smaller", "Reorganize the top bar into 3 sections: left, middle, and
+    right", "the top bar should be at least 30% less tall after this change")."""
 
     def _pieces(self):
-        """The bar's laid-out pieces, name -> rect."""
-        x0, y0 = main.RUN_DOT_GRID
-        dots = main.pygame.Rect(
-            x0 - main.RUN_DOT_RADIUS, y0 - main.RUN_DOT_RADIUS,
-            7 * main.RUN_DOT_DX + 2 * main.RUN_DOT_RADIUS,
-            2 * main.RUN_DOT_DY + 2 * main.RUN_DOT_RADIUS)
-        return {"energy": main.ENERGY_BAR_RECT,
-                "deck": main.DECK_BUTTON_RECT,
+        """The bar's laid-out pieces, name -> rect (everything but the boxes)."""
+        return {"deck": main.DECK_BUTTON_RECT,
                 "board unit": main.BOARD_UNIT_BUTTON_RECT,
+                "unlock": main.UNLOCK_BUTTON_RECT,
                 "main menu": main.RETURN_TO_MENU_BUTTON_RECT,
                 "trial": main.TRIAL_BOX_RECT,
-                "upgrade": main.ACTION_UPGRADE_RECT,
-                "run dots": dots}
+                "marble column": main.MARBLE_COLUMN_RECT}
 
-    def test_the_bar_is_short(self):
-        # Smaller than it was (200), and the board takes everything freed.
-        self.assertLessEqual(main.TOP_BAR_HEIGHT, 170)
-        self.assertEqual(main.MARBLE_BOX_COORDS[1], main.TOP_BAR_HEIGHT)
-        self.assertEqual(self.game.board_viewport().top, main.TOP_BAR_HEIGHT)
+    def test_the_plates_are_a_third_shorter(self):
+        # The bar they replaced was 160 px; the plates are shorter still — and
+        # they no longer take a strip off the board, which is the whole window
+        # (see TopBarTests.test_the_board_fills_the_whole_window).
+        self.assertLessEqual(main.TOP_BAR_HEIGHT, 160 * 0.7)
+        self.assertEqual(self.game.board_viewport().top, 0)
 
-    def test_every_piece_is_up_off_the_bars_bottom_edge(self):
-        # "Move them up": every piece except the score panel (which is defined to
-        # fill the bar) ends with room to spare above the board.
-        for name, rect in self._pieces().items():
+    def test_every_piece_sits_inside_a_plate(self):
+        plates = (main.TOP_BAR_LEFT_RECT, main.TOP_BAR_MIDDLE_RECT,
+                  main.TOP_BAR_RIGHT_RECT, main.MARBLE_COLUMN_RECT)
+        pieces = dict(self._pieces())
+        pieces.update({f"stat {index}": rect
+                       for index, rect in enumerate(main.STAT_BOX_RECTS)})
+        pieces.update({f"score {index}": rect
+                       for index, rect in enumerate(main.SCORE_BOX_RECTS)})
+        for name, rect in pieces.items():
             with self.subTest(piece=name):
-                self.assertLessEqual(rect.bottom, main.TOP_BAR_HEIGHT - 8, rect)
-        self.assertLessEqual(main.SCORE_PANEL_RECT.bottom, main.TOP_BAR_HEIGHT)
+                self.assertTrue(any(plate.contains(rect) for plate in plates),
+                                (name, rect))
 
     def test_no_two_pieces_overlap(self):
-        pieces = self._pieces()
+        pieces = dict(self._pieces())
+        pieces.update({f"stat {index}": rect
+                       for index, rect in enumerate(main.STAT_BOX_RECTS)})
+        pieces.update({f"score {index}": rect
+                       for index, rect in enumerate(main.SCORE_BOX_RECTS)})
         for name, rect in pieces.items():
             for other, rect2 in pieces.items():
                 if other == name:
@@ -518,50 +748,103 @@ class CompactTopBarTests(GameTestCase):
                 with self.subTest(piece=name, other=other):
                     self.assertFalse(rect.colliderect(rect2), (name, other))
 
-    def test_the_buttons_share_the_bars_lower_row(self):
-        # The DECK and BOARD UNIT buttons stack in their own column, and the
-        # MAIN MENU button lines up with the lower one across the bar.
-        deck, unit = main.DECK_BUTTON_RECT, main.BOARD_UNIT_BUTTON_RECT
-        menu = main.RETURN_TO_MENU_BUTTON_RECT
-        self.assertGreaterEqual(unit.top, deck.bottom)
-        self.assertEqual(unit.bottom, menu.bottom)
-        # ...and they sit under the run/round display, which is above them.
-        self.assertLessEqual(main.RUN_DOT_GRID[1] + 2 * main.RUN_DOT_DY
-                             + main.RUN_DOT_RADIUS, deck.top)
+    def test_the_five_boxes_are_one_row_of_equal_size(self):
+        # User request: "Above the marble area, put 6 boxes of equal size ... In
+        # order from left to right the boxes should contain: current cash, last
+        # run cash gained, [current energy]/[max energy], number of runs failed
+        # so far, current level, current round" — five of them now (user request:
+        # "Remove the 'round' box ui"), standing in the left plate that floats
+        # over the board's top-left corner.
+        boxes = [main.pygame.Rect(rect) for rect in main.STAT_BOX_RECTS]
+        self.assertEqual(len(boxes), 5)
+        self.assertEqual({box.size for box in boxes}, {boxes[0].size})
+        self.assertEqual([box.left for box in boxes],
+                         sorted(box.left for box in boxes))
+        # One row: every box shares its top, and the row sits inside the plate.
+        self.assertEqual(len({box.top for box in boxes}), 1)
+        for box in boxes:
+            self.assertTrue(main.TOP_BAR_LEFT_RECT.contains(box), box)
+        self.assertEqual([main.ui.stat_box_key(index) for index in range(5)],
+                         ["cash", "last_run", "energy", "failures", "level"])
 
-    def test_the_energy_bar_sits_under_the_readouts_in_the_bars_left_column(self):
-        energy = main.ENERGY_BAR_RECT
-        self.assertGreater(energy.y, main.ui.last_run_cash_rect(self.game).bottom)
-        self.assertLessEqual(energy.bottom, main.TOP_BAR_HEIGHT - 8)
-        # A two-line message still clears the bar's caption above the pips.
-        lines, rect = main.ui.shop_message_layout(self.game, "x " * 120)
-        self.assertEqual(len(lines), 2)
-        self.assertLess(rect.bottom, energy.y - 16)
+    def test_the_nine_score_boxes_are_equal_and_in_reading_order(self):
+        # User requests: "separate each part of the display into organized boxes:
+        # these are distance, time, chips, mult, total score, required score,
+        # distance score, time score, and uniqueness score", and then "Make the
+        # top row of the middle section in the top bar have the following order:
+        # distance, required score, time. the middle row should have the
+        # following order: chips, total score, mult."
+        boxes = [main.pygame.Rect(rect) for rect in main.SCORE_BOX_RECTS]
+        self.assertEqual(len(boxes), 9)
+        self.assertEqual({box.size for box in boxes}, {boxes[0].size})
+        self.assertEqual([main.ui.score_box_key(index) for index in range(9)],
+                         ["distance", "required", "time",
+                          "chips", "total", "mult",
+                          "distance_score", "time_score", "unique_score"])
+        # Reading order: left to right, then down.
+        self.assertEqual([box.top for box in boxes[:3]], [boxes[0].top] * 3)
+        self.assertLess(boxes[0].top, boxes[3].top)
+        self.assertLess(boxes[3].top, boxes[6].top)
+        self.assertEqual([box.left for box in boxes[:3]],
+                         sorted(box.left for box in boxes[:3]))
+        # ...and the whole display is the middle section.
+        for box in boxes:
+            self.assertTrue(main.TOP_BAR_MIDDLE_RECT.contains(box), box)
 
-    def test_the_run_round_display_is_actually_drawn(self):
-        # The display was painted BEFORE the bar's backplate, which then covered
-        # it: the dots, their caption and the round/run count were invisible.
-        # A drawn frame shows the dots on the bar.
+    def test_the_count_sits_beside_the_columns_front_slot(self):
+        # The marble count ("9/15") is painted to the LEFT of the vertical tube,
+        # level with the marble the next T rolls — the bottom one (see
+        # ui.draw_marble_column).
+        column = main.MARBLE_COLUMN_RECT
+        game = self.game
+        front = game.marble_column.slot_rect(0)
+        right_edge = column.left - 22            # where the count ends
+        self.assertLess(right_edge, column.left)
+        self.assertEqual(front.centery, column.bottom - main.MARBLE_COLUMN_PAD
+                         - main.MARBLE_COLUMN_SLOT // 2)
+        # ...and the count really is painted there, clear of the screen's edge.
+        caption = game.tiny_font.render("15/15", True, main.MARBLE_TRAY_COLOR)
+        self.assertGreaterEqual(right_edge - caption.get_width(), main.PANEL_GAP)
         with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
-            self.game.draw()
-        x0, y0 = main.RUN_DOT_GRID
-        self.assertEqual(tuple(self.game.screen.get_at((x0, y0)))[:3], main.GRAY)
-        # ...and the caption sits above them, inside the bar.
-        heading_top = y0 - self.game.tiny_font.get_height() - 6
-        self.assertGreaterEqual(heading_top, 0)
-        self.assertLess(heading_top, y0)
+            game.screen.fill(main.BLACK)
+            game.draw()
+        seen = {tuple(game.screen.get_at((x, y)))[:3]
+                for x in range(right_edge - caption.get_width(), right_edge)
+                for y in range(front.top, front.bottom)}
+        self.assertIn(main.MARBLE_TRAY_COLOR, seen)
 
-    def test_the_score_readout_fits_the_shorter_bar(self):
-        # Its five lines were pulled together to fit, and the resource-point
-        # lines still have room for three rows under them (their own ink, not
-        # their 16px line boxes, is what has to clear the bar's bottom edge).
-        region = main.SCORE_PANEL_RECT
-        self.assertLessEqual(region.bottom, main.TOP_BAR_HEIGHT)
-        resource_start = region.top + 100
-        ink_bottom = self.game.tiny_font.render(
-            "0.5 shred point to next card", True, main.WHITE).get_bounding_rect().bottom
-        third_row_ink = resource_start + 2 * 16 + ink_bottom
-        self.assertLessEqual(third_row_ink, main.TOP_BAR_HEIGHT - 4)
+    def test_the_right_section_is_the_trial_and_three_rows(self):
+        # User request: "the rightmost box contains the trial box and its left
+        # half. In its right half, from the top, it contains the main menu
+        # button, the deck view button, and the board square button, in that
+        # order." The bottom row is the old board-square button split in two
+        # (user request: "split the board square button into 2 buttons: one that
+        # buys a board square, and the other that unlocks board squares when
+        # toggled"), so it is two halves side by side.
+        section = main.TOP_BAR_RIGHT_RECT
+        trial = main.TRIAL_BOX_RECT
+        rows = [[main.RETURN_TO_MENU_BUTTON_RECT],
+                [main.DECK_BUTTON_RECT],
+                [main.BOARD_UNIT_BUTTON_RECT, main.UNLOCK_BUTTON_RECT]]
+        buttons = [rect for row in rows for rect in row]
+        self.assertTrue(section.contains(trial), trial)
+        self.assertLessEqual(trial.right, rows[0][0].left)
+        self.assertGreaterEqual(trial.height, main.TOP_BAR_HEIGHT - 8)
+        # Stacked top to bottom, in that order; the top two rows are one button
+        # each (same size), the bottom row is two equal halves of that width.
+        tops = [row[0].top for row in rows]
+        self.assertEqual(tops, sorted(tops))
+        self.assertEqual(rows[0][0].size, rows[1][0].size)
+        self.assertEqual(rows[2][0].size, rows[2][1].size)
+        self.assertEqual(rows[2][0].width * 2 + 4, rows[1][0].width)
+        for upper, lower in zip(rows, rows[1:]):
+            self.assertGreaterEqual(lower[0].top, upper[0].bottom)
+        # The two halves share their row, one left of the other, with a gap.
+        buy, unlock = rows[2]
+        self.assertEqual(buy.top, unlock.top)
+        self.assertLess(buy.right, unlock.left)
+        self.assertLessEqual(unlock.right, section.right)
+        self.assertLessEqual(buttons[-1].bottom, section.bottom)
 
     def test_the_bar_keeps_its_slot_grid(self):
         # The shelf's logical grid is a slot count, not the bar's height: the

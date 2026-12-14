@@ -154,8 +154,10 @@ class EndingMixin:
         self.cash += award
         # The run's "cash gained" covers every dollar the run earned: the whole
         # award PLUS the scorer cash already paid out mid-run, so the display
-        # covers every dollar earned.
-        self.last_run_cash_gained = award + scorer_cash
+        # covers every dollar earned. It goes through note_last_run_cash so the
+        # bar's LAST RUN box keeps the save's own record of it (see
+        # Game.max_last_run_cash_gained).
+        self.note_last_run_cash(award + scorer_cash)
         self.last_run_cash_breakdown = {
             "base": base_cash,
             "interest": interest,
@@ -347,8 +349,9 @@ class EndingMixin:
             self.card_magnitude(Card.CONQUISTADOR, "units"), announce=False)
         self._announce_board_expansion(blasted, drilled, conquered)
         # 1000-handed: after every run, its thousand hands fetch one random
-        # action (the same grant the Ideas conversion gives; a full action area
-        # refuses it, and the offer is simply withheld).
+        # action (the same grant the Ideas conversion gives; the action area
+        # holds any number of them, so the gift always lands — see
+        # Game.max_actions).
         if (self._has_card(Card.THOUSAND_HANDED)
                 and self.card_magnitude(Card.THOUSAND_HANDED, "actions")
                 and self._grant_random_action()):
@@ -432,7 +435,9 @@ class EndingMixin:
         # already been flushed), so the next run starts without it.
         self.run_xmult_bonus = 0.0
         self.shop.refresh()
-        # Slim pickings removes two random shop options for this run.
+        # Slim pickings removes two random shop options for this run. The level
+        # being laid out below is dealt one structure fewer by its own plan (see
+        # _place_level_structures), so nothing here touches the board.
         self._trim_shop_for_trial()
         # The LEVEL is over, so the board is cleared and a fresh hand drawn: every
         # item the player owns — the hand's non-blocks AND the blocks they built —
@@ -440,12 +445,19 @@ class EndingMixin:
         # dealt (user request: "Reset everything on the board, excluding the
         # start and finish blocks, each level." and "After each level, discard all
         # items INCLUDING blocks and draw new ones equal to hand size").
+        #
+        # A level change also hands the bar back whole (user request: "When the
+        # roll or level changes, set the player's current energy to its 'max
+        # energy', which starts at 3 in the game"), so the new level is built with
+        # a full bar before its first T — the roll boundary refills it too (see
+        # _end_roll).
+        self._refill_energy()
         self._cycle_deck()
         self.run_number += 1
         # Once the player has clicked CONTINUE on a game-over screen, the
         # overlay never shows again for this save: those runs just advance
         # normally (the else below), so the game keeps going endless.
-        if not self.continue_past_game_over and self.failed_runs >= 3:
+        if not self.continue_past_game_over and self.failed_runs >= FAILURES_ALLOWED:
             # Defeat: three lost runs ends the game immediately with a game
             # over screen (once a third loss is confirmed the game is over).
             self.game_over = True
@@ -865,10 +877,21 @@ class EndingMixin:
         frame, which is what used to make the picture strobe between filtered
         and unfiltered. Nothing else in the game presents a frame, so this is
         the only flip. F2 toggles the filter.
+
+        The frame is presented OFF-CENTRE while the board is on fire, and for a
+        moment after a bomb goes off (user requests: "Add screen shake with a
+        shake amount proportional to fire intensity" and "add screen shake when a
+        bomb goes off"): the throw is `ui.shake_offset`, the bigger of the fire's
+        and a bang's own burst, so the window is cleared first and the whole
+        picture lands that many pixels away. A quiet frame's offset is (0, 0),
+        which is the plain full-window blit.
         """
         if self.crt_filter:
             crt.apply(self.screen)
-        self.display.blit(self.screen, (0, 0))
+        offset = ui.shake_offset(self)
+        if offset != (0, 0):
+            self.display.fill(BLACK)
+        self.display.blit(self.screen, offset)
         pygame.display.flip()
 
     def run(self):

@@ -206,7 +206,10 @@ class ResonanceCatalogueTests(GameTestCase):
                        main.Scorer.MULT_MUL, main.Scorer.SHARP,
                        main.Scorer.SATANIC, main.Scorer.EFFECTIVE,
                        main.Scorer.CASH, main.Scorer.CLUSTER,
-                       main.Scorer.SUMMIT, main.Scorer.SEED):
+                       main.Scorer.SUMMIT, main.Scorer.SEED,
+                       # Gilded's magnitude is the rate it gilds at (user
+                       # request: "make 0.2 its magnitude").
+                       main.Scorer.GILDED):
             with self.subTest(scorer=main.Scorer.name(scorer)):
                 self.assertIn(scorer, main.Scorer.RESONANT)
         # The count-payers and the fixed-reward ones pay something that is not
@@ -215,8 +218,7 @@ class ResonanceCatalogueTests(GameTestCase):
                        main.Scorer.PARTS, main.Scorer.FRESH, main.Scorer.DRILL,
                        main.Scorer.PACKED, main.Scorer.WHISTLE,
                        main.Scorer.QUICK, main.Scorer.RANDOM,
-                       main.Scorer.LUCKY, main.Scorer.GILDED,
-                       main.Scorer.BOMB, main.Scorer.ECHO):
+                       main.Scorer.LUCKY, main.Scorer.BOMB, main.Scorer.ECHO):
             with self.subTest(scorer=main.Scorer.name(scorer)):
                 self.assertNotIn(scorer, main.Scorer.RESONANT)
         # ...and no enemy resonates: it never pays the player anything.

@@ -300,15 +300,56 @@ class GolemTests(ToolCase):
         golem = self._structure(main.Structure.GOLEM)
         build = dict(shape=main.Shape.RECT, scorer=main.Scorer.CHIPS_ADD,
                      scorer_amount=30)
-        first = main.Block(0, 0, **build)
-        second = main.Block(1, 1, **build)
-        self.game.grid[(0, 0)] = first
-        self.game.grid[(1, 1)] = second
+        first = main.Block(2, 4, **build)
+        second = main.Block(3, 4, **build)
+        self.game.grid[(2, 4)] = first
+        self.game.grid[(3, 4)] = second
 
         self._combine(main.Verb.BREAK, golem, first, second)
 
         self.assertEqual(first.scorer_amount, 60)
-        self.assertNotIn((1, 1), self.game.grid)
+        self.assertNotIn((3, 4), self.game.grid)
+
+    def test_two_blocks_of_the_same_scorer_combine_whatever_their_parts(self):
+        # User request: "If a golem combines two blocks, make the new block
+        # inherit a random shape from one of its parents, all effects from each
+        # one, and its scorer has the sum of the magnitudes of each parent. Block
+        # combination for golems works as long as the scorers are the same."
+        golem = self._structure(main.Structure.GOLEM)
+        first = main.Block(3, 3, shape=main.Shape.PIPE,
+                           scorer=main.Scorer.CHIPS_ADD, scorer_amount=30,
+                           effects=[main.Effect.BOUNCY])
+        second = main.Block(4, 4, shape=main.Shape.SLOPE,
+                            scorer=main.Scorer.CHIPS_ADD, scorer_amount=40,
+                            effects=[main.Effect.STICKY])
+        self.game.grid[(3, 3)] = first
+        self.game.grid[(4, 4)] = second
+
+        self._combine(main.Verb.BREAK, golem, first, second)
+
+        # The scorers add up, one parent's shape survives, and both effects do.
+        self.assertEqual(first.scorer_amount, 70)
+        self.assertIn(first.shape, (main.Shape.PIPE, main.Shape.SLOPE))
+        self.assertTrue(first.has_effect(main.Effect.BOUNCY))
+        self.assertTrue(first.has_effect(main.Effect.STICKY))
+        self.assertEqual(main.Quality.of(first), main.Quality.GOLDEN)
+        self.assertNotIn((4, 4), self.game.grid)
+        self.assertFalse(self.game.owns_item(second))
+
+    def test_two_blocks_with_different_scorers_are_refused(self):
+        # ...and the scorer is the ONE thing they must share.
+        golem = self._structure(main.Structure.GOLEM)
+        first = main.Block(3, 3, scorer=main.Scorer.CHIPS_ADD, scorer_amount=30)
+        second = main.Block(4, 4, scorer=main.Scorer.MULT_ADD, scorer_amount=2)
+        self.game.grid[(3, 3)] = first
+        self.game.grid[(4, 4)] = second
+
+        self._combine(main.Verb.BREAK, golem, first, second)
+
+        self.assertIn("same scorer", self.game.shop_message)
+        self.assertEqual(first.scorer_amount, 30)
+        self.assertIn((4, 4), self.game.grid)          # nothing was folded
+        self.assertIsNotNone(self.game.item_cell(golem))
 
     def test_the_golem_answers_to_any_tool(self):
         # It is a workbench, not a lock: every verb wakes it.
@@ -463,10 +504,10 @@ class GoldenTests(GolemTests):
         golem = self._structure(main.Structure.GOLEM)
         build = dict(shape=main.Shape.RECT, scorer=main.Scorer.CHIPS_ADD,
                      scorer_amount=30)
-        first = main.Block(0, 0, **build)
-        second = main.Block(1, 1, **build)
-        self.game.grid[(0, 0)] = first
-        self.game.grid[(1, 1)] = second
+        first = main.Block(2, 4, **build)
+        second = main.Block(3, 4, **build)
+        self.game.grid[(2, 4)] = first
+        self.game.grid[(3, 4)] = second
 
         self._combine(main.Verb.BREAK, golem, first, second)
 
@@ -973,7 +1014,8 @@ class StructureToolTests(ToolCase):
         hole = self._item_cell(pit)          # the first free square, as dealt
         self.assertIsNotNone(hole)
         # Move the pit to a LATER square, so the one it came from is free and
-        # comes first in the layout's reading order (see _free_board_cell).
+        # comes first in the layout's seating order (see _free_board_cell: the
+        # rings around the Start block).
         claimed = {self._item_cell(item) for item in self.game.owned_items()}
         home = self.game._free_board_cell(claimed)
         self.assertIsNotNone(home)
@@ -1219,11 +1261,13 @@ class StructureToolTests(ToolCase):
 
 
 class EnergyTests(ToolCase):
-    """ENERGY: the run's budget for the four tools.
+    """ENERGY: the budget for the four tools.
 
     "give the player an energy bar, located in the top bar. the player's max
     energy is 3, and energy resets to max each run. using any of flashlight,
-    screwdriver, shovel, or hammer consumes 1 energy" (user request).
+    screwdriver, shovel, or hammer consumes 1 energy" (user request) — the bar
+    refills at every ROLL and every LEVEL change now (user request: "When the
+    roll or level changes, set the player's current energy to its 'max energy'").
     """
 
     def test_a_new_run_starts_with_full_energy(self):
@@ -1284,36 +1328,49 @@ class EnergyTests(ToolCase):
         self.game._equip_block(start)
         self.game._place_block_at(3, 3)
 
-    def test_energy_refills_at_the_start_of_every_run(self):
+    def test_a_roll_change_sets_the_bar_to_max(self):
+        # User request: "When the roll or level changes, set the player's current
+        # energy to its 'max energy', which starts at 3 in the game. The player
+        # can have a higher current energy than their max energy."
         self._place_start_block()
-        self._use_tool(main.Verb.DIG, self._structure(main.Structure.PIT))
-        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
-
-        # Starting a run (T) refills it: the run that was thrown away does not
-        # keep what it spent. T rolls the marble loaded in the hole, so one is
-        # dragged in first.
-        self.game._load_hole_marble(0)
-        self._press(main.pygame.K_t)
+        self.assertTrue(self.game.start_roll())
+        # Out of reach, so a roll coming home ends the ROLL and not the level
+        # (see still_rolling in game_contact).
+        self.game.required_score = 10 ** 9
         self.assertEqual(self.game.energy, main.MAX_ENERGY)
 
-        # Rewinding the ROLL (R) hands back the roll, not the run: energy is the
-        # RUN's budget ("energy resets to max each run"), so what the run has
-        # already spent on tools is not refunded by replaying one roll.
-        self._use_tool(main.Verb.DIG, self._structure(main.Structure.PIT))
-        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
-        self._press(main.pygame.K_r)
-        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
+        # A spent bar is back to the whole budget when the roll comes home.
+        self.game.energy = 0
+        self._finish_the_roll()
+        self.assertFalse(self.game.run_complete)          # the LEVEL goes on
+        self.assertEqual(self.game.energy, main.MAX_ENERGY)
 
-        # A finished run is never replayed, so its energy is gone for good:
-        # the NEXT run hands the bar back when it is laid out.
-        self._use_tool(main.Verb.DIG, self._structure(main.Structure.PIT))
-        self.assertEqual(self.game.energy, main.MAX_ENERGY - 2)
+        # ...and a bar ABOVE the budget is set back DOWN to it: the bar is SET,
+        # not topped up (user request: "Energy should drop back to max after a
+        # roll or level change").
+        self.assertTrue(self.game.start_roll())
+        self.game.energy = main.MAX_ENERGY + 2
+        self._finish_the_roll()
+        self.assertEqual(self.game.energy, main.MAX_ENERGY)
+
+    def test_a_level_change_sets_the_bar_to_max(self):
+        # The LEVEL change is the other boundary: the next level is built with a
+        # whole bar before its first T.
+        self._place_start_block()
+        self.game.energy = 0
+
         self.game.run_complete = True
         self.game.awaiting_after_run = True
         self.game._continue_run()
-        self.assertEqual(self.game.energy, main.MAX_ENERGY - 2)
-        self.assertTrue(self.game.reset_run(False))
+
         self.assertEqual(self.game.energy, main.MAX_ENERGY)
+        self.assertEqual(self.game.run_number, 1)
+
+    def _finish_the_roll(self):
+        """Everything the roll released comes home, which ends the ROLL."""
+        for marble in self.game.marbles:
+            marble.finished = True
+        self.game._handle_block_contacts([])
 
     def _board_event(self, kind, pos):
         """Send one real mouse event to the play screen (press or release)."""
@@ -1365,9 +1422,8 @@ class EnergyTests(ToolCase):
         self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
 
         # A fresh run is the one thing that still refills the bar: laying one out
-        # (see test_energy_refills_at_the_start_of_every_run). Committing a
-        # finished run does not: the next run refills when it is
-        # laid out.
+        # (see test_a_roll_change_sets_the_bar_to_max). Committing a finished run
+        # refills it too — that is the LEVEL change.
         self.assertIs(self.game.reset_run(False), True)
         self.assertEqual(self.game.energy, main.MAX_ENERGY)
         self._use_tool(main.Verb.FIX, self._structure(main.Structure.MIRROR))
@@ -1375,7 +1431,7 @@ class EnergyTests(ToolCase):
         self.game.run_complete = True
         self.game.awaiting_after_run = True
         self.game._continue_run()
-        self.assertEqual(self.game.energy, main.MAX_ENERGY - 1)
+        self.assertEqual(self.game.energy, main.MAX_ENERGY)
 
     def test_energy_saves_and_loads(self):
         self._use_tool(main.Verb.DIG, self._structure(main.Structure.PIT))
@@ -1394,44 +1450,78 @@ class EnergyTests(ToolCase):
         save_system._load_save_data(fresh, data, 1)
         self.assertEqual(fresh.energy, main.MAX_ENERGY)
 
+    def test_energy_above_the_budget_survives_a_save(self):
+        # User request: "The player can have a higher current energy than their
+        # max energy" — so a save keeps the count instead of clipping it back to
+        # the budget.
+        self.game.energy = main.MAX_ENERGY + 2
+
+        fresh = main.Game()
+        save_system._load_save_data(fresh, save_system._save_data(self.game), 1)
+
+        self.assertEqual(fresh.energy, main.MAX_ENERGY + 2)
+        self.assertEqual(fresh.max_energy, main.MAX_ENERGY)
+
 
 class EnergyBarTests(GameTestCase):
-    """The bar itself: the pips, where it sits, and what hovering it says."""
+    """The energy stat box: its number, its bar, and what hovering it says."""
 
-    def test_the_bar_is_in_the_top_bar_and_one_pip_per_energy(self):
-        rect = main.ENERGY_BAR_RECT
+    def test_the_box_is_in_the_bars_left_section(self):
+        rect = main.ui.energy_bar_rect(self.game)
         self.assertLessEqual(rect.bottom, main.TOP_BAR_HEIGHT)
-        pips = main.ui.energy_pip_rects(self.game)
-        self.assertEqual(len(pips), main.MAX_ENERGY)
-        for pip in pips:
-            self.assertTrue(rect.contains(pip), pip)
-        for left, right in zip(pips, pips[1:]):
-            self.assertLess(left.right, right.left)   # no overlap
-        # It sits under the cash captions and clear of the bar's buttons.
-        self.assertGreater(rect.y, main.ui.last_run_cash_rect(self.game).bottom)
+        self.assertTrue(main.TOP_BAR_LEFT_RECT.contains(rect), rect)
+        self.assertEqual(rect, main.ui.stat_box_rect("energy"))
+        # It is the third of the six boxes (user request: "In order from left to
+        # right the boxes should contain: current cash, last run cash gained,
+        # [current energy]/[max energy], ...").
+        self.assertEqual(main.ui.stat_box_key(2), "energy")
         for other in (main.DECK_BUTTON_RECT, main.BOARD_UNIT_BUTTON_RECT,
                       main.SCORE_PANEL_RECT, main.TRIAL_BOX_RECT):
             self.assertFalse(rect.colliderect(other), other)
 
-    def test_the_label_reads_the_pips(self):
+    def test_the_box_reads_now_over_max(self):
         self.assertEqual(main.ui.energy_bar_label(self.game), "ENERGY 3/3")
+        self.assertEqual(main.ui.stat_box_value(self.game, "energy"), "3/3")
         self.game.energy = 1
         self.assertEqual(main.ui.energy_bar_label(self.game), "ENERGY 1/3")
+        self.assertEqual(main.ui.stat_box_value(self.game, "energy"), "1/3")
+        # The bar under it is that same fraction of the budget.
+        self.assertEqual(main.ui.stat_box_fraction(self.game, "energy"), (1, 3))
 
-    def test_the_pips_draw_charged_and_spent(self):
+    def test_energy_above_the_budget_is_drawn_as_extra(self):
+        # User request: "The player can have a higher current energy than their
+        # max energy" — the box still reads 4/3, its bar is full, and the number
+        # wears the bonus colour so the extra point is not hidden behind a
+        # full-looking bar.
+        self.game.energy = main.MAX_ENERGY + 1
+        self.assertEqual(main.ui.energy_bar_label(self.game), "ENERGY 4/3")
+        held, cap = main.ui.stat_box_fraction(self.game, "energy")
+        self.assertEqual((held, cap), (main.MAX_ENERGY + 1, main.MAX_ENERGY))
+        rect = main.ui.energy_bar_rect(self.game)
+        bar = main.ui.stat_bar_rect(rect)
+        self.game.screen.fill(main.BLACK)
+        main.ui.draw_stat_box(self.game, 2)
+        self.assertEqual(tuple(self.game.screen.get_at(bar.center))[:3],
+                         main.ENERGY_BONUS_COLOR)
+
+    def test_the_bar_fills_by_the_fraction_held(self):
+        # A half-empty budget draws a half-full trough, and a full one fills it.
+        rect = main.ui.energy_bar_rect(self.game)
+        bar = main.ui.stat_bar_rect(rect)
         self.game.energy = 2
-        with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
-            self.game.screen.fill(main.BLACK)
-            main.ui.draw_energy_bar(self.game)
-        pips = main.ui.energy_pip_rects(self.game)
-        for pip, charged in zip(pips, (True, True, False)):
-            pixel = self.game.screen.get_at(pip.center)
-            if charged:
-                self.assertEqual(tuple(pixel)[:3], main.ENERGY_COLOR)
-            else:
-                self.assertNotEqual(tuple(pixel)[:3], main.ENERGY_COLOR)
+        self.game.screen.fill(main.BLACK)
+        main.ui.draw_stat_box(self.game, 2)
+        left = self.game.screen.get_at((bar.x + 2, bar.centery))[:3]
+        right = self.game.screen.get_at((bar.right - 3, bar.centery))[:3]
+        self.assertEqual(left, main.ENERGY_COLOR)      # the filled two thirds
+        self.assertNotEqual(right, main.ENERGY_COLOR)  # ...and the empty rest
+        self.game.energy = 0
+        self.game.screen.fill(main.BLACK)
+        main.ui.draw_stat_box(self.game, 2)
+        self.assertEqual(self.game.screen.get_at((bar.x + 2, bar.centery))[:3],
+                         (24, 24, 30))
 
-    def test_hovering_the_bar_explains_energy(self):
+    def test_hovering_the_box_explains_energy(self):
         item, source = self.game._info_target_at(
             main.ui.energy_bar_rect(self.game).center)
         self.assertIs(item, main.ENERGY_READOUT)
@@ -1439,7 +1529,7 @@ class EnergyBarTests(GameTestCase):
         rows = dict(self.game._describe_item(item))
         self.assertIn(f"{self.game.energy} of {self.game.max_energy}",
                       rows["Energy"])
-        self.assertIn("start of every run", rows["Refills"])
+        self.assertIn("every roll", rows["Refills"])
         self.assertIn(f"{self.game.energy} opening",
                       self.game._action_hint(item, source))
         self.game.energy = 1
@@ -1447,6 +1537,234 @@ class EnergyBarTests(GameTestCase):
         self.game.energy = 0
         self.assertIn("No energy left",
                       self.game._action_hint(item, source))
+
+
+class StructureOwnershipTests(ToolCase):
+    """A structure is the player's item, with no exceptions.
+
+    User request: "treat structures as if the player owns them, with no
+    exceptions. The player should be able to discard structures, destroy
+    structures, and sell structures."
+    """
+
+    def setUp(self):
+        super().setUp()
+        # A brand-new game lays its level out, and the level's cast of four
+        # structures is what the player owns (see Game.owned_structures).
+        save_system.start_new_game_in_slot(self.game, 1)
+        self.game.title_screen = False
+        self.game.trials_enabled = False
+        self.game.ensure_board_cells()
+
+    def _level_door(self, value=None):
+        """One of the level's own structures, standing on its square.
+
+        The level's cast is rolled, so a test that wants a particular door asks
+        for one and is given a NEW door of that kind, flagged as the level's,
+        when the cast has none.
+        """
+        doors = [item for item in self.game.shop.items
+                 if getattr(item, "is_level_structure", False)]
+        if value is None:
+            return doors[0]
+        for item in doors:
+            if item.value == value:
+                return item
+        item = main.StructureItem(value, main.Structure.PRICES[value])
+        item.is_level_structure = True
+        self.game.shop.items.append(item)
+        self._seat(item)
+        return item
+
+    def _level_doors(self):
+        return [item for item in self.game.shop.items
+                if getattr(item, "is_level_structure", False)]
+
+    # --- what a door is worth ------------------------------------------------
+
+    def test_every_door_is_worth_what_its_opening_pays(self):
+        # A structure is FREE (Structure.PRICES), so its worth is what opening it
+        # hands over, priced as the shop prices that thing.
+        self.assertEqual(
+            main.Structure.worth(main.Structure.CRYSTAL_POOL),
+            main.Action.PRICES[main.Action.CLEANSING])
+        self.assertEqual(
+            main.Structure.worth(main.Structure.CHEST),
+            (main.MAGNITUDES.CHEST_CASH_MIN
+             + main.MAGNITUDES.CHEST_CASH_MAX) // 2)
+        squares = ((main.MAGNITUDES.SURVEY_STONE_SQUARES_MIN
+                    + main.MAGNITUDES.SURVEY_STONE_SQUARES_MAX) / 2)
+        self.assertEqual(main.Structure.worth(main.Structure.SURVEY_STONE),
+                         int(squares * main.MAGNITUDES.BOARD_UNIT_WORTH))
+        # A door that only rearranges what the player already has is worth
+        # nothing; the anvil's tier is worth the graft it hands over.
+        self.assertEqual(main.Structure.worth(main.Structure.GOLEM), 0)
+        self.assertEqual(main.Structure.worth(main.Structure.SHOP), 0)
+        self.assertEqual(main.Structure.worth(main.Structure.ANVIL),
+                         main.Modifier.PRICES[main.Modifier.GOLDEN])
+
+    def test_the_board_unit_worth_is_the_button_price(self):
+        # components.py prices things without importing the game's tunables, so
+        # the two numbers are kept in step here.
+        self.assertEqual(main.MAGNITUDES.BOARD_UNIT_WORTH,
+                         main.BOARD_UNIT_PRICE)
+
+    def test_every_structure_has_a_worth(self):
+        for value in main.Structure.ORDER:
+            with self.subTest(structure=main.Structure.name(value)):
+                self.assertGreaterEqual(main.Structure.worth(value), 0)
+        # The doors that hand over an item are worth something real.
+        for value in (main.Structure.PIT, main.Structure.LIBRARY,
+                      main.Structure.SPRING, main.Structure.RELIQUARY,
+                      main.Structure.BELLOWS):
+            with self.subTest(structure=main.Structure.name(value)):
+                self.assertGreater(main.Structure.worth(value), 0)
+
+    def test_a_door_sells_for_half_of_its_worth(self):
+        door = self._level_door(main.Structure.CRYSTAL_POOL)
+        cash = self.game.cash
+
+        self.game.selected_toolbox_item = door
+        self.game._sell_selected_item()
+
+        self.assertEqual(self.game.cash,
+                         cash + main.Structure.worth(door.value) // 2)
+        self.assertIn("Sold Crystal Pool", self.game.shop_message)
+        self.assertFalse(self.game.owns_item(door))
+        self.assertIsNone(self.game.item_cell(door))
+
+    def test_the_market_card_raises_what_a_door_sells_for(self):
+        door = self._level_door(main.Structure.MIRROR)
+        self.game.cards.append(main.CardItem(main.Card.MARKET, 40))
+        cash = self.game.cash
+
+        self.game.selected_toolbox_item = door
+        self.game._sell_selected_item()
+
+        self.assertEqual(self.game.cash,
+                         cash + int(main.Structure.worth(door.value) * 0.75))
+
+    def test_a_sold_door_is_gone_for_the_level(self):
+        # It is spent for the level VISIT (see _consume_structure), so laying the
+        # level out again cannot deal it back (user report: "when I opened a
+        # chest and then began a roll, the chest reappeared on the board").
+        door = self._level_door()
+        self.game.selected_toolbox_item = door
+        self.game._sell_selected_item()
+
+        self.game._begin_level()
+
+        self.assertFalse(any(item.value == door.value
+                             and item is not door
+                             and getattr(item, "is_level_structure", False)
+                             and self.game.item_cell(item) == self.game.item_cell(door)
+                             for item in self._level_doors()))
+        self.assertFalse(self.game.owns_item(door))
+
+    # --- destroy and discard -------------------------------------------------
+
+    def test_toad_juice_destroys_a_door(self):
+        door = self._level_door(main.Structure.CRYSTAL_POOL)
+        action = main.ActionItem(main.Action.TOAD_JUICE, 24)
+        self.game.actions.append(action)
+
+        self.assertTrue(self.game._action_toad_juice(action, door))
+
+        self.assertFalse(self.game.owns_item(door))
+        self.assertIn("destroyed Crystal Pool", self.game.shop_message)
+        self.assertGreaterEqual(self.game.discarded_items_run, 1)
+
+    def test_wasteful_throws_a_door_away(self):
+        # A Wasteful block takes one other item with it, and a door is one of the
+        # player's items (user request: "The player should be able to discard
+        # structures...").
+        door = self._level_door()
+        spare = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.CHIPS_ADD, 10, 20, "Spare")
+        self.game.toolbox.add(spare)
+        self.game._to_deck(spare)                # something to draw
+        wasteful = main.Block(0, 0, effect=main.Effect.WASTEFUL)
+        cell = next(c for c in sorted(self.game.unlocked_cells)
+                    if self.game.item_at_cell(c) is None
+                    and c not in self.game.grid)
+        self.game.grid[cell] = wasteful
+        self.game.selection = [wasteful, door]
+        self.game._refresh_actor()
+        self.game.selected_toolbox_item = wasteful
+        before = self.game.discarded_items_run
+
+        self.assertTrue(self.game._use_wasteful())
+
+        self.assertFalse(self.game.owns_item(door))
+        self.assertGreaterEqual(self.game.discarded_items_run, before + 2)
+
+    def test_a_discarded_door_does_not_come_back(self):
+        door = self._level_door()
+        self.assertTrue(self.game._discard_item(door))
+
+        self.game._begin_level()
+
+        self.assertFalse(any(item.value == door.value
+                             and getattr(item, "is_level_structure", False)
+                             and item is not door
+                             and self.game.item_cell(item) == self.game.item_cell(door)
+                             for item in self._level_doors()))
+
+    def test_a_door_the_player_does_not_own_cannot_be_thrown_away(self):
+        # An offer still on the shelf is not the player's yet.
+        offer = main.StructureItem(main.Structure.PIT, 0)
+        self.game.shop.items.append(offer)
+
+        self.assertFalse(self.game._discard_item(offer))
+
+    # --- selling with Death --------------------------------------------------
+
+    def test_death_sells_a_door_for_its_worth(self):
+        door = self._level_door(main.Structure.CRYSTAL_POOL)
+        death = main.ActionItem(main.Action.DEATH, 24)
+        self.game.actions.append(death)
+        cash = self.game.cash
+
+        self.assertTrue(self.game._action_death(death, door))
+
+        self.assertEqual(self.game.cash,
+                         cash + int(main.Structure.worth(door.value) * 1.5))
+        self.assertIn("Death sold Crystal Pool", self.game.shop_message)
+        self.assertFalse(self.game.owns_item(door))
+
+    def test_recycling_sends_a_door_back_to_the_level(self):
+        # A door's square is the LEVEL's, so the deck cannot hold one: recycling
+        # it spends it for this visit and draws the card's items as always.
+        door = self._level_door()
+        recycling = main.ActionItem(main.Action.RECYCLING, 24)
+        self.game.actions.append(recycling)
+
+        self.assertTrue(self.game._action_recycling(recycling, door))
+
+        self.assertFalse(self.game.owns_item(door))
+        self.assertIn("back to the level", self.game.shop_message)
+        self.assertIn("drew", self.game.shop_message)
+
+    # --- the box and the hint ------------------------------------------------
+
+    def test_the_box_says_what_a_door_sells_for(self):
+        door = self._level_door()
+        self._seat(door)
+        rows = dict(self.game._describe_item(door))
+        self.assertIn("Sells for", rows)
+        self.assertIn(f"${self.game._sell_price(door)}", rows["Sells for"])
+        self.assertIn("B sells it",
+                      self.game._action_hint(door, "board"))
+
+    def test_a_shelf_offer_has_no_sell_row(self):
+        # Only a door the player OWNS is theirs to sell.
+        offer = main.StructureItem(main.Structure.PIT, 0)
+        self.game.shop.items.append(offer)
+        self.game.ensure_board_cells()
+
+        rows = dict(self.game._describe_item(offer))
+
+        self.assertNotIn("Sells for", rows)
 
 
 class StructureSaveTests(GameTestCase):

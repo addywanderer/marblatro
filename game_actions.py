@@ -189,6 +189,13 @@ class ActionsMixin:
             # whatever its own handler takes (see Verb.of / Action.carried_verbs):
             # a Multicard that ate one, and any item a +Break-style BUFF taught.
             return True
+        if (self.is_structure(item) and action is not None
+                and getattr(action, "value", None) == Action.DEATH):
+            # Death SELLS what it is aimed at, and a structure is the player's
+            # item like any other (user request: "treat structures as if the
+            # player owns them, with no exceptions. The player should be able to
+            # discard structures, destroy structures, and sell structures").
+            return True
         if Action.targets_structures(getattr(action, "value", None)):
             return self.is_structure(item)
         if Action.targets_anything(getattr(action, "value", None)):
@@ -210,12 +217,15 @@ class ActionsMixin:
         own blocks, an offer still on the shelf — cannot be picked up by the
         highlight either.
 
-        A STRUCTURE is the player's item now (see Game.owned_structures) but it
-        is still not something a card is aimed at: a door is opened with a TOOL
-        (see _apply_tool), and its own verbs are the only use it has, so a buff
-        card, the Lacquer, Recycling and the rest refuse it by kind.
+        A STRUCTURE is the player's item like any other (user request: "treat
+        structures as if the player owns them, with no exceptions. The player
+        should be able to discard structures, destroy structures, and sell
+        structures"), so the cards that take any of the player's items take a door
+        too: Toad juice destroys one, Recycling puts it back in the deck, and a
+        +buff card can be grafted onto it. Opening a door with a TOOL is still
+        what its own verbs are for (see _apply_tool).
         """
-        if getattr(item, "kind", None) in ("token", "structure"):
+        if getattr(item, "kind", None) == "token":
             return False
         return self.owns_item(item) or isinstance(item, Block)
 
@@ -330,16 +340,21 @@ class ActionsMixin:
         cost = item_energy_cost(action)
         if self.energy < cost:
             self._set_shop_message(
-                f"Out of energy — {self.max_energy} a run, back at the next one")
+                f"Out of energy — {self.max_energy} a roll, back at the next one")
             return False
         subject = targets[0] if targets else None
         self.selected_action_subject = subject
         applied = False
         if (self.is_structure(subject)
-                and not Action.targets_structures(action.value)):
+                and not Action.targets_structures(action.value)
+                and Verb.of(action)):
             # A card that carries a verb (a BUFF taught it, or a Multicard stole
             # one) opened on a structure OPENS it, exactly as a tool does (see
             # is_action_target, which is what let the structure be its target).
+            # A structure is the player's item like any other, so an action that
+            # does not open anything — Death, which SELLS it — falls through to
+            # its own handler (user request: "The player should be able to
+            # discard structures, destroy structures, and sell structures").
             applied = self._open_with_verb(action, subject)
         elif action.value == Action.CLEANSWEEP:
             applied = self._action_cleansweep(action)
@@ -499,9 +514,10 @@ class ActionsMixin:
 
         The sweep is paid for with the whole purse — v1 leaves the player with
         $0 — while v2 spares it. The cards come from the same pool a converted
-        card does (see _draw_random_card_value): a card the player does not
-        already own while one is left, so the sweep is not wasted on a
-        duplicate.
+        card does (see _draw_random_card_value), and the sweep's OWN cards are
+        kept apart from each other: one sweep never fills two slots with the
+        same card, even though duplicates are allowed everywhere now (the
+        one-copy rule is gone — user request: "remove the one-copy rule").
 
         The sweep fills the FIVE-SLOT AREA its rule was written against
         (MAX_CARDS), not the card area's size: the player may hold any number of
@@ -516,10 +532,12 @@ class ActionsMixin:
         spent = 0 if action.version >= 2 else self.cash
         self.cash -= spent
         drawn = 0
+        drawn_values = set()
         while len(self.cards) < MAX_CARDS:
-            value = self._draw_random_card_value()
+            value = self._draw_random_card_value(drawn_values)
             if value is None:
                 break
+            drawn_values.add(value)
             self._adopt_card(make_card_item(value))
             self._discover_owned_card(value)
             drawn += 1
@@ -813,8 +831,12 @@ class ActionsMixin:
             if self.is_enemy_item(subject):
                 self._set_shop_message(
                     f"The level's {self._item_name(subject)} can't be sold")
+            elif getattr(subject, "is_level_prop", False):
+                self._set_shop_message(
+                    "That block is part of the level -- it can't be sold")
             else:
-                self._set_shop_message("Your last Start or Finish block can't be sold")
+                self._set_shop_message(
+                    "A Start or Finish block can't be sold — a run needs both")
             return False
         multiplier = 6 if action.version >= 2 else 1.5
         if getattr(subject, "kind", None) == "card":
@@ -846,9 +868,25 @@ class ActionsMixin:
             self._set_shop_message(f"{action.name} sold {self._item_name(subject)} for ${gained}")
             sounds.play_coin()
             return True
-        if subject not in self.toolbox.items:
+        if subject not in self.toolbox.items and not self.is_structure(subject):
             self._set_shop_message("Action target is not owned")
             return False
+        # A STRUCTURE is the player's item like any other (user request: "treat
+        # structures as if the player owns them, with no exceptions"): Death
+        # takes it for its worth, exactly as it takes a card's price, and the
+        # door is spent for this level visit (see _consume_structure).
+        if self.is_structure(subject):
+            if not self.owns_item(subject):
+                self._set_shop_message("Action target is not owned")
+                return False
+            gained = int(Structure.worth(subject.value) * multiplier)
+            name = self._item_name(subject)
+            self._consume_structure(subject, discover=False)
+            self.cash += gained
+            self._set_shop_message(
+                f"{action.name} sold {name} for ${gained}")
+            sounds.play_coin()
+            return True
         gained = int(subject.price * multiplier)
         self.toolbox.remove(subject)
         self.assigned_toolbox_indexes.pop(subject, None)
@@ -900,7 +938,7 @@ class ActionsMixin:
             copy = BlockItem(0, 0, subject.shape, Effect.NONE, subject.scorer,
                              subject.scorer_amount, price,
                              f"{Shape.name(subject.shape)} {Scorer.name(subject.scorer)}",
-                             portal_number=getattr(subject, "portal_number", 0),
+                             portal_number=self._copy_pair_number(subject),
                              key_number=getattr(subject, "key_number", 0),
                              trigger_limit=getattr(subject, "trigger_limit", 1),
                              trigger_paid=getattr(subject, "trigger_paid", 0),
@@ -914,7 +952,7 @@ class ActionsMixin:
             price = subject.price
             copy = BlockItem(0, 0, subject.shape, Effect.NONE, subject.scorer,
                              subject.scorer_amount, subject.price, subject.name,
-                             portal_number=getattr(subject, "portal_number", 0),
+                             portal_number=self._copy_pair_number(subject),
                              key_number=getattr(subject, "key_number", 0),
                              trigger_limit=getattr(subject, "trigger_limit", 1),
                              trigger_paid=getattr(subject, "trigger_paid", 0),
@@ -932,9 +970,59 @@ class ActionsMixin:
             return False
         self.toolbox.add(copy)
         self.cash -= price
-        self._set_shop_message(f"Recognized a copy of {self._item_name(subject)} (${price})")
+        if getattr(copy, "portal_number", 0):
+            self._set_shop_message(
+                f"Recognized a copy of {self._item_name(subject)} "
+                f"(portal pair #{copy.portal_number}, ${price})")
+        else:
+            self._set_shop_message(
+                f"Recognized a copy of {self._item_name(subject)} (${price})")
         sounds.play_coin()
         return True
+
+    def _copy_pair_number(self, subject):
+        """The portal number a duplicate of ``subject`` should arrive with.
+
+        User request: "when duplicating a portal, make the duplicate have the
+        same key as the original (so the original and the duplicate are linked and
+        teleport marbles to each other) unless there is already another portal
+        with that key." So the copy is a HALF of the same pair when the key is the
+        original's alone (a lone portal gains the partner it needs), and a fresh
+        key when the original already has another portal on it — a third portal
+        in a pair's group would teleport between three doors instead of two.
+
+        Anything that is not a portal has no pairing number, so it reads 0.
+        """
+        number = getattr(subject, "portal_number", 0)
+        if not number:
+            return 0
+        if self._other_portal_with_key(number, subject):
+            return next_portal_number()
+        return number
+
+    def _other_portal_with_key(self, number, subject):
+        """Whether a portal other than ``subject`` already carries ``number``.
+
+        A placed block and the inventory item it was built from are ONE
+        existence (see Game._place_block_at), so the block's own item — and the
+        item's own block — are not counted as somebody else.
+        """
+        if not number:
+            return False
+        source = getattr(subject, "source_item", None)
+        for block in self.board_blocks():
+            if block is subject or getattr(block, "portal_number", 0) != number:
+                continue
+            if getattr(block, "source_item", None) is subject:
+                continue
+            return True
+        for item in self.toolbox.every_item():
+            if item is subject or item is source:
+                continue
+            if getattr(item, "portal_number", 0) != number:
+                continue
+            return True
+        return False
 
     def _action_deja_vu(self, action, subject):
         """Deja Vu gives a chosen block more triggers: +1 (v1) or +100 (v2).
@@ -1734,6 +1822,15 @@ class ActionsMixin:
         enemies, and an offer the player has not bought, are refused — as is a
         deck with nothing in it to draw, where the card would be spent for
         nothing.
+
+        A STRUCTURE is one of the player's items like any other (user request:
+        "treat structures as if the player owns them, with no exceptions. The
+        player should be able to discard structures, destroy structures, and sell
+        structures"), but a door's square is the LEVEL's — the deck does not hold
+        one (see _stays_out_of_the_deck) — so recycling one sends it back to the
+        level: it is spent for this visit exactly as opening it would be, and the
+        card draws its two as it always does. That is the card's own word for what
+        it does ("discard selected item").
         """
         target = subject
         if isinstance(target, Block):
@@ -1758,7 +1855,11 @@ class ActionsMixin:
             return False
         was = self._item_name(target)
         origin = self.item_cell(target)
-        self._to_deck(target)
+        was_structure = self.is_structure(target)
+        if was_structure:
+            self._consume_structure(target, discover=False)
+        else:
+            self._to_deck(target)
         drawn = []
         for index in range(max(0, int(action.amount))):
             item = self._draw_one_item(origin if index == 0 else None)
@@ -1766,8 +1867,9 @@ class ActionsMixin:
                 break
             drawn.append(self._item_name(item))
         drew = ", ".join(drawn) if drawn else "nothing"
+        where = "back to the level" if was_structure else "back in the deck"
         self._set_shop_message(
-            f"{action.name} put {was} back in the deck and drew {drew}")
+            f"{action.name} put {was} {where} and drew {drew}")
         sounds.play_mech()
         return True
 
@@ -1830,6 +1932,7 @@ class ActionsMixin:
         # it tears nothing down whatever number it is holding.
         torn = []
         kept = 0
+        packs = []
         destroys = 0 if action.version >= 2 else max(0, int(action.amount))
         for _ in range(destroys):
             standing = self.takeable_structures()
@@ -1839,6 +1942,13 @@ class ActionsMixin:
             victim = random.choice(standing)
             torn.append(self._item_name(victim).lower())
             self._consume_structure(victim, discover=False)
+            # What the wind tore down leaves a pack behind, centred on the Start
+            # block (user request: "If an item is destroyed (which is different
+            # from being sold) then create a pack, centered around the start
+            # block like drawn items and structures" — see
+            # Game._pack_from_destruction). A v2 storm tears nothing down, so it
+            # leaves no pack either.
+            packs.append(self._pack_from_destruction())
         message = (f"{action.name} {Verb.done(verb)} the {was} — {made}")
         if torn:
             plural = "" if len(torn) == 1 else "s"
@@ -1851,6 +1961,9 @@ class ActionsMixin:
                         f"{'' if kept == 1 else 's'} still standing")
         else:
             message += " — no other structure was left to tear down"
+        if packs:
+            message += (f" — {', '.join(pack.name for pack in packs)} appeared "
+                        f"beside the Start block")
         self._set_shop_message(message)
         sounds.play_mech()
         return True
@@ -1933,15 +2046,21 @@ class ActionsMixin:
             return False
         if self._unsellable(subject):
             self._set_shop_message(
-                "Your last Start or Finish block can't be destroyed")
+                "A Start or Finish block can't be destroyed — a run needs both")
             return False
         name = self._item_name(subject)
         if not self._discard_item(subject):
             self._set_shop_message(
                 f"{action.name} could not destroy {name} — kept")
             return False
+        # What it destroyed leaves a pack behind, centred on the Start block
+        # (user request: "If an item is destroyed (which is different from being
+        # sold) then create a pack, centered around the start block like drawn
+        # items and structures" — see Game._pack_from_destruction).
+        pack = self._pack_from_destruction()
         self._set_shop_message(
-            f"{action.name} destroyed {name} — it is gone for good")
+            f"{action.name} destroyed {name} — it is gone for good, and "
+            f"{pack.name} took its place")
         sounds.play_mech()
         return True
 
@@ -2372,7 +2491,7 @@ class ActionsMixin:
         cost = self._tool_energy_cost(tool)
         if self.energy < cost:
             self._set_shop_message(
-                f"Out of energy — {self.max_energy} a run, back at the next one")
+                f"Out of energy — {self.max_energy} a roll, back at the next one")
             return False
         kind, value = result
         if kind == "shop" and self.run_active:
@@ -2490,7 +2609,7 @@ class ActionsMixin:
         cost = self._tool_energy_cost(tool)
         if self.energy < cost:
             self._set_shop_message(
-                f"Out of energy — {self.max_energy} a run, back at the next one")
+                f"Out of energy — {self.max_energy} a roll, back at the next one")
             return False
         modifier, stacks = pour
         card = cards[0]
@@ -2669,11 +2788,19 @@ class ActionsMixin:
 
 
     def _consume_structure(self, structure, discover=True):
-        """The structure is spent when it opens: it leaves the board for good.
+        """The structure leaves the player: it is spent for the level visit.
 
         A shelf structure is one of the shop's FREE offers, so it leaves the shelf
         with it: nothing of it may be left for the next layout pass to deal a new
         square to, and the next refresh deals new structures anyway.
+
+        This is the one door a structure leaves by, however it goes: OPENED by a
+        tool (which is what ``discover`` names), SOLD with B or Death, DESTROYED by
+        a Toad juice and DISCARDED by a Wasteful block or a Recycling (user
+        request: "treat structures as if the player owns them, with no exceptions.
+        The player should be able to discard structures, destroy structures, and
+        sell structures"). Only an OPENING teaches the collection its entry, which
+        is why the other doors pass ``discover=False``.
 
         What it opened on is REMEMBERED for the level visit (see
         Game.spent_structures / _spent_structure_entry): laying the level out
@@ -2765,6 +2892,17 @@ class ActionsMixin:
             self._shape_reward_quality(reward, tool)
         return rewards
 
+    def _structure_cost(self, structure):
+        """What opening ``structure`` asks for, Inflation's markup included.
+
+        `Structure.cost` is the catalogue's price for a door's opening (the
+        wishing well's silver is the one that has one). It is a PRICE the player
+        pays, so the Inflation trial marks it up like every other one (user
+        request: "Make sure the 'inflation' trial increases shop prices") — read
+        here so the refusal, the charge and the sidebar's quote are one number.
+        """
+        return self._inflated(Structure.cost(structure))
+
     def _structure_ready(self, structure, verb, opener):
         """Check what an opening asks for before anything is spent.
 
@@ -2774,7 +2912,7 @@ class ActionsMixin:
         is checked BEFORE the opener's energy is spent, so a refused opening
         costs nothing at all.
         """
-        cost = Structure.cost(structure.value)
+        cost = self._structure_cost(structure.value)
         if cost and self.cash < cost:
             self._set_shop_message(
                 f"The {self._item_name(structure).lower()} asks for ${cost} — "
@@ -2792,7 +2930,11 @@ class ActionsMixin:
         it in the selection exactly as they bring a golem's pair (see
         _golem_pair): everything selected besides the opener and the structure
         must be one of the player's own items. The anvil also refuses a diamond,
-        which has no tier left to rise to.
+        which has no tier left to rise to, and the SINKHOLE refuses anything with
+        no sell value (user request: "Make the 'sinkhole' structure not able to
+        destroy items with a sell value of 0"): swallowing an item the player
+        could not have sold for a penny would be a trade with nothing on their
+        side of it.
         """
         items = [item for item in self.selection
                  if item is not opener and item is not structure]
@@ -2808,6 +2950,12 @@ class ActionsMixin:
                 f"items")
             return None
         kind, _value = Structure.result(structure.value, verb)
+        if kind == "trade" and self._sell_price(item) <= 0:
+            # A free item is not worth swallowing (see the docstring above).
+            self._set_shop_message(
+                f"The sinkhole only swallows something worth selling — "
+                f"{self._item_name(item)} sells for $0, so it is kept")
+            return None
         if kind == "gild" and Quality.combines_into(Quality.of(item)) is None:
             self._set_shop_message(
                 f"{self._item_name(item)} is a "
@@ -2833,7 +2981,11 @@ class ActionsMixin:
         # row (see Structure.marble_result), which is why ``verb`` may be None.
         kind, value = (Structure.marble_result(structure.value) if verb is None
                        else Structure.result(structure.value, verb))
-        cost = Structure.cost(structure.value)
+        # What the opening ASKS FOR is a PRICE, so the Inflation trial marks it
+        # up like every other one (user request: "Make sure the 'inflation' trial
+        # increases shop prices"); _structure_cost is the one reader, so the
+        # sidebar's quote and the till agree.
+        cost = self._structure_cost(structure.value)
         if cost:
             self.cash -= cost
         self._shatter_for_structure(structure, verb)
@@ -2984,7 +3136,7 @@ class ActionsMixin:
             if verb is None:
                 continue
             kind, _value = Structure.result(other.value, verb)
-            if (kind == "merge" or Structure.cost(other.value)
+            if (kind == "merge" or self._structure_cost(other.value)
                     or kind in ("trade", "gild")):
                 continue
             found.append((other, verb))
@@ -2997,7 +3149,8 @@ class ActionsMixin:
         reward: ``count`` (Structure.merge_count) of the player's OWN items are
         what it works on, so everything selected besides the tool and the golem
         is checked before anything is spent -- there must be that many, they must
-        be the same item, they must be at the same TIER (see Quality: a golden
+        be the same item (two BLOCKS are the same item when their scorers match:
+        see _same_item), they must be at the same TIER (see Quality: a golden
         item never folds with a plain one, and a diamond folds with nothing), and
         they must carry a magnitude, because a magnitude is the only thing the
         golem's answer is made of (two plain Rects would buy nothing). Returns
@@ -3017,9 +3170,20 @@ class ActionsMixin:
                 return None
         for item in absorb:
             if not self._same_item(keep, item):
-                self._set_shop_message(
-                    f"The golem combines two of the SAME item — "
-                    f"{self._item_name(keep)} and {self._item_name(item)} differ")
+                if self._is_block_item(keep) and self._is_block_item(item):
+                    # Blocks pair on their SCORER alone (user request: "Block
+                    # combination for golems works as long as the scorers are
+                    # the same"): the shapes and effects are what the fold
+                    # merges, so only a different scorer refuses.
+                    self._set_shop_message(
+                        f"The golem combines two blocks of the same scorer — "
+                        f"{self._item_name(keep)} and "
+                        f"{self._item_name(item)} differ")
+                else:
+                    self._set_shop_message(
+                        f"The golem combines two of the SAME item — "
+                        f"{self._item_name(keep)} and "
+                        f"{self._item_name(item)} differ")
                 return None
         # A golem's work is a TIER, not just a number (see Quality): two plain
         # items make a golden one and two golden items make a diamond (user
@@ -3051,25 +3215,37 @@ class ActionsMixin:
         """True when two items are the SAME item, so a golem may combine them.
 
         The kind and the value are the whole test for a component, an action or
-        a card (two Lanterns, two +30 chip scorers); two blocks also have to be
-        built the same way (shape, effects and scorer), and two actions have to
-        be at the same version.
+        a card (two Lanterns, two +30 chip scorers); two actions also have to be
+        at the same version.
+
+        Two BLOCKS are the same item when their SCORERS match and nothing else
+        (user request: "Block combination for golems works as long as the
+        scorers are the same"): the golem takes a random shape from one parent
+        and every effect from both (see _combine_items), so a Pipe +Chips and a
+        Slope +Chips are a legal pair, while a +Chips and a +Mult block are not.
         """
         if first is second:
             return False
         if getattr(first, "kind", None) != getattr(second, "kind", None):
             return False
-        if isinstance(first, Block) or isinstance(second, Block):
-            if not (isinstance(first, Block) and isinstance(second, Block)):
+        if self._is_block_item(first) or self._is_block_item(second):
+            if not (self._is_block_item(first) and self._is_block_item(second)):
                 return False
-            return (first.shape == second.shape
-                    and tuple(first.effects) == tuple(second.effects)
-                    and first.scorer == second.scorer)
+            return getattr(first, "scorer", None) == getattr(second, "scorer", None)
         if getattr(first, "value", None) != getattr(second, "value", None):
             return False
         if getattr(first, "kind", None) == "action":
             return (getattr(first, "version", 1) == getattr(second, "version", 1))
         return True
+
+    def _is_block_item(self, item):
+        """True for a block, whether it stands on the board or lies in the hand.
+
+        A placed block is a ``Block`` (no ``kind`` at all) and its inventory copy
+        is a ``BlockItem`` (``kind == "block"``); the golem treats both the same
+        way, because they are one existence (see _place_block_at).
+        """
+        return isinstance(item, Block) or getattr(item, "kind", None) == "block"
 
     def _item_magnitudes(self, item):
         """Every magnitude an item carries, keyed by where it lives.
@@ -3123,11 +3299,58 @@ class ActionsMixin:
         diamond ends up carrying 4x what the plain item did, exactly as the
         request asked ("combine two golden items into a diamond item, with 4x
         the magnitude of the original item").
+
+        Two BLOCKS fold their PARTS as well as their numbers (user request: "If a
+        golem combines two blocks, make the new block inherit a random shape from
+        one of its parents, all effects from each one, and its scorer has the sum
+        of the magnitudes of each parent"): the block that survives takes one
+        parent's shape at random, wears every effect either parent had, and its
+        scorer pays the two magnitudes added together (which is what
+        _add_item_magnitudes already does, a shared effect's strengths summed the
+        same way).
         """
         for item in absorb:
+            if self._is_block_item(keep) and self._is_block_item(item):
+                self._merge_block_parts(keep, item)
             self._add_item_magnitudes(keep, self._item_magnitudes(item))
             self._discard_item(item)
         self._set_quality(keep, Quality.combines_into(Quality.of(keep)))
+
+    def _merge_block_parts(self, keep, other):
+        """Give the surviving block one parent's SHAPE and both parents' EFFECTS.
+
+        User request: "make the new block inherit a random shape from one of its
+        parents, all effects from each one". The shape is a coin toss between the
+        two, so a Pipe +Chips folded with a Slope +Chips comes out as either; the
+        effects are the UNION, so a Bouncy +Chips folded with a Sticky +Chips
+        comes out Bouncy and Sticky. Each parent's effect STRENGTHS are summed
+        afterwards by _add_item_magnitudes, which is why the map is only merged
+        here.
+
+        A block standing on the board is a live physical thing: its geometry is
+        built from its shape, so a new shape is followed by a rebuild (see
+        Block._refresh_geometry) and by putting the shape's own rules back — a
+        Lock locks, anything else does not, exactly as a fresh build would.
+        """
+        keep_effects = list(getattr(keep, "effects", ()) or ())
+        for effect in (getattr(other, "effects", ()) or ()):
+            if effect not in keep_effects:
+                keep_effects.append(effect)
+        # A block built with no effect at all carries Effect.NONE; once it also
+        # wears a real one that placeholder is noise (its own line would read
+        # "No special effect" beside the effect that matters).
+        if len(keep_effects) > 1 and Effect.NONE in keep_effects:
+            keep_effects = [effect for effect in keep_effects
+                            if effect != Effect.NONE]
+        keep.effects = keep_effects
+        shape = random.choice([keep.shape, other.shape])
+        if shape != keep.shape:
+            keep.shape = shape
+            if isinstance(keep, Block):
+                keep.locked = shape == Shape.LOCK
+                keep._refresh_geometry()
+        if self._is_block_item(keep):
+            keep.name = f"{Shape.name(keep.shape)} {Scorer.name(keep.scorer)}"
 
     def _set_quality(self, item, quality):
         """Mark an item with the tier a golem left it at, wherever it lives.
@@ -3200,39 +3423,55 @@ class ActionsMixin:
         return bool(has is not None and has(Effect.MIME))
 
     def _use_mime(self, actor=None):
-        """Mime: draw a tool out of the deck, for one energy.
+        """Mime: draw a tool out of the deck, for one energy — and be discarded.
 
         User request: "add an item, 'Mime': ... on use, draw a tool (0 targets, 1
         energy)." The block is the actor and it needs nothing selected: the use
-        deals ONE tool out of the deck (see deck_tools) onto a free square, and
-        the run pays one energy for it (see Ability.ENERGY — the only energy a
-        BLOCK ever asks for). With the budget short, or no tool left in the deck,
-        nothing happens and nothing is spent.
+        deals ONE tool out of the deck (see deck_tools) onto the square the block
+        gives up, and the run pays one energy for it (see Ability.ENERGY — the
+        only energy a BLOCK ever asks for). With the budget short, or no tool left
+        in the deck, nothing happens and nothing is spent.
 
-        The block itself stays where it is: the energy is the price of the use,
-        so unlike a used card it is not consumed, and the collision half keeps
-        its own triggers (see _mime_draw_block).
+        The block is used UP by the draw (user request: "When a block with the
+        'mime' effect is used to draw a tool, discard that block"): it leaves the
+        game through the ordinary discard door (see _discard_item), so it comes
+        off the board with the item it was built from and the run counts the
+        discard (the Trash Can whole card pays for those). Its COLLISION half
+        keeps its own triggers while it stands there (see _mime_draw_block) —
+        only the S use spends it.
         """
         if actor is None:
             actor = self.selected_toolbox_item
         if not self.is_mime(actor):
             return False
+        if not (isinstance(actor, Block) or self.owns_item(actor)):
+            # A block the player no longer owns cannot be used (the discard
+            # below takes it out of the selection, so this is the defensive
+            # half of "the block is spent").
+            return False
         cost = Ability.energy(Ability.DRAW_TOOL)
         if self.energy < cost:
             self._set_shop_message(
-                f"Out of energy — {self.max_energy} a run, back at the next one")
+                f"Out of energy — {self.max_energy} a roll, back at the next one")
             return False
         if not self.deck_tools():
             self._set_shop_message("Mime needs a tool in the deck to draw — kept")
             return False
-        drawn = self._draw_one_item(pool=self.deck_tools())
+        origin = self.item_cell(actor)
+        self.energy -= cost
+        # The block is spent by the use, and it goes through the same door every
+        # discard does (user request: "When a block with the 'mime' effect is used
+        # to draw a tool, discard that block"). It goes FIRST so the tool it drew
+        # takes the square it gave up, exactly as Wasteful's replacement does.
+        self._discard_item(actor)
+        drawn = self._draw_one_item(origin, pool=self.deck_tools())
         if drawn is None:
             self._set_shop_message(
-                "There is no free square to draw the tool onto — kept")
-            return False
-        self.energy -= cost
+                "There is no tool left in the deck — the block was discarded")
+            sounds.play_mech()
+            return True
         self._set_shop_message(
-            f"Mime drew {self._item_name(drawn)} out of the deck")
+            f"Mime drew {self._item_name(drawn)} out of the deck and was discarded")
         sounds.play_mech()
         return True
 
@@ -3269,9 +3508,17 @@ class ActionsMixin:
         self._discard_item(target)
         self._discard_item(actor)
         drawn = self._draw_one_item(origin)
+        # The pair it threw away leaves a pack behind, centred on the Start block
+        # (user request: "If an item is destroyed (which is different from being
+        # sold) then create a pack, centered around the start block like drawn
+        # items and structures" — see Game._pack_from_destruction). The pack
+        # comes AFTER the draw so the replacement still takes the square the
+        # block gave up, exactly as it always has.
+        pack = self._pack_from_destruction()
         self._set_shop_message(
             f"Wasteful threw away {actor_name} and {target_name} — drew "
-            f"{self._item_name(drawn) if drawn is not None else 'nothing'}")
+            f"{self._item_name(drawn) if drawn is not None else 'nothing'}, and "
+            f"{pack.name} appeared")
         sounds.play_mech()
         return True
 

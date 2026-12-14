@@ -390,22 +390,23 @@ class MulticardTheftTests(MulticardCase):
 class MulticardOpenTests(MulticardCase):
     """The other half: a structure, opened with a verb it has learned."""
 
-    def test_a_card_with_no_verb_cannot_be_aimed_at_a_door(self):
-        # The door is only a target once the card can actually open it (see
-        # is_action_target / Verb.of): a Multicard that has eaten nothing has no
-        # verb to use on it.
+    def test_a_card_with_no_verb_cannot_open_a_door(self):
+        # A Multicard is aimed at a door only once it can actually open it (see
+        # is_action_target / Verb.of): one that has eaten nothing is still a
+        # TARGET — it takes any of the player's items, a structure included (user
+        # request: "treat structures as if the player owns them, with no
+        # exceptions") — but using it on the door opens nothing.
         action = self._multicard()
         pit = self._structure(main.Structure.PIT)
 
-        self.assertFalse(self.game.is_action_target(pit, action))
+        self.assertTrue(self.game.is_action_target(pit, action))
         self.assertFalse(self._use(action, pit))
 
-        self.assertIn("needs 1 target", self.game.shop_message)
-        self.assertEqual(self.game.energy, 3)
+        self.assertTrue(self.game.owns_item(pit))      # the door is untouched
         self.assertTrue(self.game.owns_item(action))
         self.assertIsNotNone(self.game.item_cell(pit))
 
-        # ...and once it has learned one, the very same door is a target.
+        # ...and once it has learned one, the very same door is opened with it.
         self._learn(action, main.Verb.DIG)
         self.assertTrue(self.game.is_action_target(pit, action))
 

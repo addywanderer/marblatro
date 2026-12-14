@@ -125,12 +125,15 @@ class StoreMixin:
     def _inflation_factor(self):
         """The inflation trial's price multiplier: 1.5 while active, else 1.0.
 
-        The inflation trial makes everything money-related cost 50% more while
-        it is the current trial (it is chosen before the run, so the shop you
-        buy from under it is inflated). Gated by trials_enabled so a random
-        trial never leaks into non-trial tests.
+        User request: "Make sure the 'inflation' trial increases shop prices."
+        Every cash price the game charges reads it through _inflated: a counter
+        offer (_buy_price), a pack's size step (_upgrade_price), an action's
+        upgrade (Game._action_upgrade_cost), a reroll, a disassembly, a door's
+        opening (_structure_cost) and a Board Unit. It reads ACTIVE_TRIAL, so a
+        game with the trial system switched off never pays a surcharge for an id
+        it is not playing (see Game.active_trial).
         """
-        if self.trials_enabled and self.current_trial == Trial.INFLATION:
+        if self.active_trial == Trial.INFLATION:
             return 1.5
         return 1.0
 
@@ -247,10 +250,6 @@ class StoreMixin:
             # Card.RARITIES): the joke card pays out a cheap card far more often
             # than a Legendary one.
             value = rarity_weighted_choice(pool, Card.rarity)
-            # Duplicates are blocked unless the player owns the Showman card.
-            if self._owns_card(value) and not self._has_card(Card.SHOWMAN):
-                self._set_shop_message("Already own this card")
-                return
             # ERR 404 grants a different card, so it cannot be unlocked in place
             # itself; the card it pays out takes the tile's square instead.
             home = self.item_cell(item)
@@ -271,10 +270,6 @@ class StoreMixin:
             if len(self.cards) >= self._card_capacity_for(item.value):
                 self._set_shop_message(f"You can only hold {self.max_cards} cards")
                 return
-            # Duplicates are blocked unless the player owns the Showman card.
-            if self._owns_card(item.value) and not self._has_card(Card.SHOWMAN):
-                self._set_shop_message("Already own this card")
-                return
             # The card is unlocked ON THE SPOT: it leaves the shelf (it was never
             # the player's stock) and takes the square the locked offer was lying
             # on, so the player can use it during this run (user request: "when
@@ -285,8 +280,8 @@ class StoreMixin:
             self._set_shop_message(f"Bought card: {item.name}")
             sounds.play_coin()
             return
-        # An action goes to the action area above the toolbox (max
-        # self.max_actions) and doesn't drive component prices.
+        # An action goes to the action area (which holds any number of them —
+        # see Game.max_actions) and doesn't drive component prices.
         if getattr(item, "kind", None) == "action":
             if len(self.actions) >= self.max_actions:
                 self._set_shop_message(
@@ -463,9 +458,13 @@ class StoreMixin:
         (paid, or free with a banked reroll) and clicking REROLL (CARD) does the
         same by spending a Reroll card the player holds (user request: "add
         rerolls to packs for the same price as in the shop"). Clicking SKIP takes
-        nothing more and closes the pack (a click that is not on the panel does
-        the same). The pack is closed from here only once nothing is left to
-        pick: a mega pack stays open for its second choice.
+        nothing more and closes the pack. A click anywhere else — the board, the
+        bar, the dimmed backdrop around the panel — does NOTHING: the pack waits
+        until the player picks, rerolls or skips (user request: "when clicking
+        outside of the pack option pop-up, don't close the pop-up"), so a stray
+        click can no longer throw the rest of a paid pack away. The pack is
+        closed for a pick only once nothing is left to pick: a mega pack stays
+        open for its second choice.
         """
         if ui.pack_reroll_rect(self).collidepoint(pos):
             self._reroll_open_pack()
@@ -478,11 +477,8 @@ class StoreMixin:
             self._close_pack()
             return
         index = self.pack_option_at(pos)
-        if index is not None:
-            if index < len(self.open_pack.options):
-                self._keep_pack_option(index)
-            return
-        self._close_pack()
+        if index is not None and index < len(self.open_pack.options):
+            self._keep_pack_option(index)
 
     def _close_pack(self, message=None):
         """Close the open pack, leaving whatever was not kept behind."""
@@ -977,8 +973,6 @@ class StoreMixin:
         if kind == "card":
             if len(self.cards) >= self._card_capacity_for(option.value):
                 return False, f"You can only hold {self.max_cards} cards — kept as an option"
-            if self._owns_card(option.value) and not self._has_card(Card.SHOWMAN):
-                return False, "Already own this card — kept as an option"
             self._adopt_card(option)
             self._discover_owned_card(option.value)
             return True, f"Kept card: {option.name}"
@@ -986,9 +980,10 @@ class StoreMixin:
             # An action from ANY pack joins the action area, exactly as one
             # bought (user request: "make action packs not need their actions to
             # be used on the spot"): it is a card in hand to be used when the
-            # player wants it, never fired by the pick. It takes an action slot
-            # like any other, so a full area refuses the pick and the option is
-            # kept.
+            # player wants it, never fired by the pick. The area holds any number
+            # of them, so the room check (kept here, as the card one is) always
+            # passes (user request: "make the player able to have infinitely many
+            # actions").
             if len(self.actions) >= self.max_actions:
                 return False, f"You can only hold {self.max_actions} actions — kept as an option"
             self._adopt_action(option)
@@ -1059,8 +1054,12 @@ class StoreMixin:
             # fits — the overlay warns how many would be lost before the pick is
             # made (see ui.draw_pack_overlay). Satoru Gojo lifts the cap and
             # doubles the copies in one place each (see Game.marble_grant_count /
-            # Game.marble_column_free), so nothing here knows about the card.
-            copies = self.marble_grant_count(max(1, int(option.amount)))
+            # Game.marble_column_free), so nothing here knows about the card — and
+            # an ENDLESS save's packs hand over half as many marbles (see
+            # Game.marble_pack_grant), asked BEFORE the card's doubling so the
+            # card still doubles what the pack really gives.
+            copies = self.marble_grant_count(
+                self.marble_pack_grant(max(1, int(option.amount))))
             free = self.marble_column_free()
             if free <= 0:
                 return False, ("The marble column is full — 15 marbles is all "

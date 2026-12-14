@@ -14,6 +14,7 @@ packs not need their actions to be used on the spot") — and the save round tri
 from tests.game_test_case import *  # noqa: F401,F403
 
 import collections
+import math
 
 
 def _pack(pack_type, size, options):
@@ -323,7 +324,6 @@ class PackRollTests(GameTestCase):
         # rarity: a Common shape comes up five times as often as the Key or the
         # Lock, whatever the tiers' sizes.
         random.seed(31337)
-        held = set(self.game.shop.owned_actions())
         cases = (
             (main.Pack.SHAPE, lambda value: main.Rarity.of_kind(
                 main.Component.SHAPE, value),
@@ -332,14 +332,14 @@ class PackRollTests(GameTestCase):
                 main.Component.EFFECT, value),
              [e for e in main.Effect.ORDER if e != main.Effect.NONE]),
             (main.Pack.ACTION, lambda value: main.Rarity.of_kind("action", value),
-             [a for a in main.Action.ORDER if a not in held]),
+             list(main.Action.ORDER)),
             (main.Pack.TOOL, lambda entry: main.Rarity.of_kind(*entry),
              list(main.tool_pack_options())),
         )
         for pack_type, tier_of, pool in cases:
             sizes = collections.Counter(tier_of(entry) for entry in pool)
             counted = collections.Counter()
-            draws = 3000
+            draws = 8000
             for _ in range(draws):
                 option = self.game.shop._roll_pack_option(pack_type, set())
                 counted[tier_of((option.kind, option.value)
@@ -350,9 +350,16 @@ class PackRollTests(GameTestCase):
                 with self.subTest(pack=main.Pack.name(pack_type),
                                   tier=main.Rarity.name(tier)):
                     rate = counted[tier] / sizes[tier]
+                    # A tier holding ONE entry (Rare effects, Legendary shapes)
+                    # is measured from that entry alone, so its estimate carries
+                    # the counting error of the draw itself: the band is three
+                    # standard errors of the per-item rate, never tighter than
+                    # the 0.12 the well-populated tiers are held to.
+                    sigma = (math.sqrt(max(counted[tier], 1))
+                             / sizes[tier] / common)
                     self.assertAlmostEqual(rate / common,
                                            main.Rarity.weight(tier),
-                                           delta=0.12)
+                                           delta=max(0.12, 3 * sigma))
 
         # The options are deduped like the shelf's slots (see OFFER_DUPLICATE_TRIES),
         # so a giga pack of six shapes never shows one shape twice.
@@ -638,11 +645,36 @@ class PackShopTests(GameTestCase):
         self.assertIsNone(self.game.open_pack)
         self.assertEqual(len(self.game.toolbox.items), before)
         self.assertIn("left", self.game.shop_message)
-        # A right-click anywhere leaves the pack too (see handle_events).
+        # _close_pack is the one door out, whatever calls it.
         pack2 = self._place_pack(main.Pack.SHAPE, main.Pack.JUMBO)
         self._buy_pack(pack2)
         self.assertTrue(pack2.options)  # nothing was taken
         self.game._close_pack()
+        self.assertIsNone(self.game.open_pack)
+
+    def test_clicking_outside_the_panel_leaves_the_pack_open(self):
+        # User request: "when clicking outside of the pack option pop-up, don't
+        # close the pop-up." The overlay owns the click, and a click that is not
+        # on it — the bar, the dimmed backdrop, the board behind it — does
+        # nothing at all: the pack waits for a pick, a reroll or SKIP.
+        pack = self._place_pack(main.Pack.SHAPE, main.Pack.JUMBO)
+        self._buy_pack(pack)
+        before = len(self.game.toolbox.items)
+        panel = main.ui.pack_panel_rect(self.game)
+        outside = [(panel.left - 20, panel.centery),        # left backdrop
+                   (panel.centerx, panel.bottom + 20),      # below the panel
+                   (panel.centerx, 15),                     # the top bar
+                   (1000, 700)]                             # the board
+        for pos in outside:
+            self._click(pos)
+            self.assertIs(self.game.open_pack, pack)
+            self.assertEqual(len(self.game.toolbox.items), before)
+            self.assertEqual(len(pack.options), 5)
+        # A right-click is not a way out either.
+        self._right_click((1000, 700))
+        self.assertIs(self.game.open_pack, pack)
+        # SKIP still is.
+        self._click(main.ui.pack_skip_rect(self.game).center)
         self.assertIsNone(self.game.open_pack)
 
     def test_an_open_pack_owns_the_click_and_the_hover(self):
@@ -1232,17 +1264,18 @@ class PackKeepTests(GameTestCase):
         self.assertIn(card, self.game.cards)
         self.assertNotIn(card, self.game.toolbox.items)
 
-    def test_a_card_the_player_owns_is_refused_and_stays_on_the_table(self):
-        # An option that cannot be taken right now is refused rather than lost:
-        # the pack keeps it so the player can pick another or skip.
+    def test_a_card_the_player_owns_is_kept_again(self):
+        # The one-copy rule is gone (user request: "remove the one-copy rule"),
+        # so a pack's card the player already owns is picked like any other: the
+        # option leaves the table and the second copy joins the card area.
         self.game.cards.append(main.CardItem(main.Card.GARDEN, 36))
         card = main.CardItem(main.Card.GARDEN, 36)
         pack = self._open([card], main.Pack.CARD)
         self.game._keep_pack_option(0)
-        self.assertEqual(pack.options, [card])
-        self.assertEqual(pack.kept, 0)
-        self.assertIs(self.game.open_pack, pack)
-        self.assertIn("Already own", self.game.shop_message)
+        self.assertEqual(pack.options, [])
+        self.assertIsNot(self.game.open_pack, pack)
+        self.assertIn(card, self.game.cards)
+        self.assertEqual(len(self.game.cards), 2)
 
     def test_a_counted_out_board_still_takes_a_pack_part(self):
         # The board can be full, but a part kept from a pack is never refused: it
@@ -1328,22 +1361,25 @@ class PackActionRuleTests(GameTestCase):
         self.assertIs(self.game.selected_action, other)
         self.assertNotIn("packed action", self.game.shop_message)
 
-    def test_a_full_action_area_refuses_the_pick_and_keeps_the_option(self):
+    def test_a_pick_past_the_old_two_still_lands(self):
+        # The action area holds any number of actions (user request: "make the
+        # player able to have infinitely many actions"), so a third picked up
+        # from an Action Pack joins the ones already owned.
         first = main.ActionItem(main.Action.DEATH, main.Action.PRICES[main.Action.DEATH])
         second = main.ActionItem(main.Action.STRENGTH, main.Action.PRICES[main.Action.STRENGTH])
         self.game._adopt_action(first)
         self.game._adopt_action(second)
-        self.assertEqual(len(self.game.actions), main.MAX_ACTIONS)
         action = main.ActionItem(main.Action.GRACE, main.Action.PRICES[main.Action.GRACE])
         pack = self._open([action], main.Pack.ACTION)
-        thrown = self.game.discarded_items_run
 
         self.game._keep_pack_option(0)
 
-        self.assertNotIn(action, self.game.actions)
-        self.assertEqual(pack.options, [action], "the option was not kept")
-        self.assertIn("kept as an option", self.game.shop_message)
-        self.assertEqual(self.game.discarded_items_run, thrown)
+        self.assertIn(action, self.game.actions)
+        self.assertEqual(len(self.game.actions), 3)
+        self.assertIn("Kept action", self.game.shop_message)
+        self.assertEqual(pack.options, [], "the option was kept")
+        self.assertNotIn("only hold", self.game.shop_message)
+        self.assertEqual(self.game.discarded_items_run, 0)
 
     def test_a_random_packs_action_is_shelved_too(self):
         # An Action Pack and a Random pack now hand an action over the same way.

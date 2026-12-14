@@ -150,13 +150,48 @@ class ContactMixin:
 
         The cells are added to visited_cells, a set, so a unit the marble sits in
         for many frames counts once, and two marbles in one unit do not double
-        count — "the fraction of grid units a marble has been in", not a
-        fraction of marble-time. Reset with the run (see reset_run), so the
-        card measures this run only, and never saved: it is per-run state like
+        count — the set is the ROLL's, not a marble's ("a board unit that no
+        marble has been in for that roll", user request: "Make the 'explorer'
+        card give +0.2 mult when any marble visits a board unit that no marble
+        has been in for that roll, where 0.2 is a magnitude"). It is cleared
+        wherever a roll begins — a new marble, an R restart and a fresh level
+        (see _forget_visited_cells) — and never saved: it is per-roll state like
         air_time.
+
+        Every unit entered for the FIRST time this roll pays the Explorer card's
+        mult (see _pay_explorer_visits).
         """
-        for cell in self._overlapped_cells(marble):
+        fresh = [cell for cell in self._overlapped_cells(marble)
+                 if cell not in self.visited_cells]
+        for cell in fresh:
             self.visited_cells.add(cell)
+        self._pay_explorer_visits(fresh)
+
+    def _pay_explorer_visits(self, cells):
+        """Explorer: +EXPLORER_MULT mult for each unit the roll has just reached.
+
+        User request: "Make the 'explorer' card give +0.2 mult when any marble
+        visits a board unit that no marble has been in for that roll, where 0.2
+        is a magnitude." The card is a LIVE payoff — the mult lands the moment
+        the unit is entered, mid-roll, exactly as a MULT_ADD block's does (see
+        Game._apply_block_score_effect) — because a run's score is the roll's: a
+        roll is scored by the time it finishes, so a total paid at the run's end
+        could never reach it.
+
+        The work is done once per unit, not once per marble or per frame: what
+        arrives here is the units _note_visited_cell has just added to
+        visited_cells. A disabled card (the Card cutter) paints nothing and pays
+        nothing, the same rule ui.draw_board follows when it decides whether to
+        paint the trail.
+        """
+        if not cells or not self._has_card(Card.EXPLORER):
+            return
+        for cell in cells:
+            self.score_mult += MAGNITUDES.EXPLORER_MULT
+            rect = self._board_item_rect(*cell)
+            self._spawn_score_particle(
+                rect.centerx, rect.centery,
+                f"+{self._particle_amount_text(MAGNITUDES.EXPLORER_MULT)}", BLUE)
 
     def _count_inside_time(self, marble):
         """Accumulate the time a marble spends inside a block, and in a lock.
@@ -315,7 +350,7 @@ class ContactMixin:
         copy.mass = marble.mass
         copy.radius = marble.radius
         copy.dead_zone = getattr(marble, "dead_zone", False)
-        copy.finish_on_border = getattr(marble, "finish_on_border", False)
+        copy.dead_zone_row = getattr(marble, "dead_zone_row", None)
         copy.bouncy_castle = getattr(marble, "bouncy_castle", False)
         copy.effect_mass_mult = getattr(marble, "effect_mass_mult", 1.0)
         copy.start_block = getattr(marble, "start_block", None)
@@ -397,15 +432,20 @@ class ContactMixin:
         if glass_blow:
             marble.shattered = True
             damage *= GLASS_BALL_DAMAGE_FACTOR
-        # The blow HALVES what the marble is worth — unless Blunt Instrument is
-        # in the card area, or the marble is itself a BLUNT BALL (whose whole
-        # rule is that it never loses what it has built): then it keeps the chips
-        # and mult it hit with and lands one full blow instead of being ground
-        # down by quarters (see Card.BLUNT_INSTRUMENT / MARBLE_STATS "keeps").
-        if not (self._has_card(Card.BLUNT_INSTRUMENT)
-                or getattr(marble, "keeps_value", False)):
-            marble.chips = float(marble.chips) / 2.0
-            marble.mult = float(marble.mult) / 2.0
+        # The blow costs the marble most of what it is worth — it HALVES its
+        # chips and mult — unless Blunt Instrument is in the card area (the blow
+        # costs nothing at all), or the marble is itself a BLUNT BALL, which
+        # shaves only a tenth off each (user request: "Make the 'blunt' marble
+        # multiply the chips and mult by 0.9 instead of 1"). See
+        # Card.BLUNT_INSTRUMENT / MARBLE_STATS "keeps".
+        if self._has_card(Card.BLUNT_INSTRUMENT):
+            keep = 1.0
+        elif getattr(marble, "keeps_value", False):
+            keep = float(marble.keeps_value)     # the Blunt Ball: 0.9
+        else:
+            keep = 0.5                            # every other marble: half
+        marble.chips = float(marble.chips) * keep
+        marble.mult = float(marble.mult) * keep
         self._spawn_block_particle(
             enemy, self._particle_amount_text(damage), ORANGE)
         sounds.play_mech()
@@ -611,9 +651,10 @@ class ContactMixin:
                     continue
                 if self._apply_block_score_effect(marble, block):
                     block.triggers_left = max(0, block.triggers_left - 1)
-                    # Portal pairs share one trigger count: using one portal
-                    # uses up the pair, so the partner's count moves in step.
-                    self._sync_portal_pair_triggers(block, blocks)
+                    # A portal shares its count with the ONE partner the marble
+                    # travelled to (and nobody else — see
+                    # _sync_portal_pair_triggers).
+                    self._sync_portal_pair_triggers(block, blocks, marble=marble)
                     # A splitter splits the marble once per trigger: the copy is
                     # flung out along -reflect(v, n) (see _split_marble).
                     if block.has_effect(Effect.SPLITTER):

@@ -133,8 +133,9 @@ class EconomyMixin:
         # shows where the last run's dollars came from.
         if ui.last_run_cash_rect(self).collidepoint(pos):
             return CASH_BREAKDOWN, "cash"
-        # The energy bar is not an item either: hovering it says what the run's
-        # energy is spent on and when it comes back (see ui.draw_energy_bar).
+        # The energy stat box is not an item either: hovering it says what the
+        # run's energy is spent on and when it comes back (see
+        # ui.draw_stat_boxes).
         if ui.energy_bar_rect(self).collidepoint(pos):
             return ENERGY_READOUT, "energy"
         # The marble COLUMN is a readout too: hovering a marble says what it
@@ -165,7 +166,8 @@ class EconomyMixin:
 
         Every action the shop offers is rolled for its version (see
         random_action_version), so roughly one in a hundred actions arrives
-        already upgraded — a straight saving of ACTION_UPGRADE_COST, and easy to
+        already upgraded — a straight saving of that action's own upgrade price
+        (see Game._action_upgrade_cost), and easy to
         miss among the shop's other tiles. The shelf sells structures, so the
         actions come inside the action packs on it: a pack's own options are
         read too, and the tile itself is gold-framed and tagged (see
@@ -182,8 +184,12 @@ class EconomyMixin:
         if not upgraded:
             return ""
         names = ", ".join(self._item_name(i) for i in upgraded)
+        # The saving is what each action's OWN upgrade would have cost (see
+        # Game._action_upgrade_cost), so an Expansion found already upgraded is
+        # worth its twenty-fold price.
+        saving = sum(self._action_upgrade_cost(item) for item in upgraded)
         return (f" — {names} already upgraded "
-                f"(a free ${self._inflated(ACTION_UPGRADE_COST)})")
+                f"(a free ${saving})")
 
     def _clip_shop_locks(self):
         """Release hoarded structures past what the player can hoard right now.
@@ -655,24 +661,24 @@ class EconomyMixin:
         sounds.play_coin()
         return True
 
-    def _draw_random_card_value(self):
+    def _draw_random_card_value(self, exclude=()):
         """A random card value for a grant, or None when none can be drawn.
 
-        Like the shop's card slots, the draw skips the cards the player already
-        owns (see Shop.owned_cards): a second copy is the Showman card's perk,
-        so without it this hands over a card the player can actually use. If
-        every candidate is somehow owned already, the plain pool is used — a
-        grant is always delivered while the area has a free slot.
+        Duplicates are freely allowed now (the one-copy rule is gone — user
+        request: "remove the one-copy rule"), so what is left out is the joke
+        card, a card the area has no room for, and anything in ``exclude`` —
+        which is how a Cleansweep keeps its OWN cards apart (one sweep never
+        fills two slots with the same card; see _action_cleansweep).
         """
         if len(self.cards) >= self.max_cards:
             return None
-        owned = self.shop.owned_cards()
         pool = [v for v in rolling.prebuilt_card_pool()
-                if v != Card.ERR_404 and v not in owned
+                if v != Card.ERR_404 and v not in exclude
                 and len(self.cards) < self._card_capacity_for(v)]
         if not pool:
             pool = [v for v in rolling.prebuilt_card_pool()
-                    if v != Card.ERR_404 and len(self.cards) < self._card_capacity_for(v)]
+                    if v != Card.ERR_404
+                    and len(self.cards) < self._card_capacity_for(v)]
         if not pool:
             return None
         # Drawn by rarity (see Card.RARITIES): the cheap utility cards come up
@@ -704,7 +710,13 @@ class EconomyMixin:
         return True
 
     def _grant_random_action(self):
-        """Grant a random action to the action area."""
+        """Grant a random action to the action area — which holds any number.
+
+        The room check stays where it always was, exactly as the card grant's
+        does: ``max_actions`` is SLOTS_UNLIMITED now (user request: "make the
+        player able to have infinitely many actions"), so an action handed over
+        by a conversion or a Brain Loop roll always has room.
+        """
         if len(self.actions) >= self.max_actions:
             self._set_shop_message(f"You can only hold {self.max_actions} actions — action withheld")
             return False
@@ -923,6 +935,19 @@ class EconomyMixin:
             self._release_block_item(block)
             self._count_discard()
             return True
+        # A STRUCTURE is the player's item like any other (user request: "treat
+        # structures as if the player owns them, with no exceptions. The player
+        # should be able to discard structures, destroy structures, and sell
+        # structures"). It goes through the same door an opening does — spent
+        # for the level VISIT, so the next layout pass cannot deal it back (see
+        # _consume_structure) — without revealing its collection entry, which
+        # only OPENING it teaches.
+        if self.is_structure(item):
+            if not self.owns_item(item):
+                return False
+            self._consume_structure(item, discover=False)
+            self._count_discard()
+            return True
         kind = getattr(item, "kind", None)
         if kind == "card" and item in self.cards:
             self.cards.remove(item)
@@ -934,16 +959,48 @@ class EconomyMixin:
                 # A pairing block cannot exist without its partner.
                 self._delete_pairing_partners(item)
         elif item in self.shop.items:
-            # A free structure the shelf is showing: nothing was paid for it.
+            # Any other free offer the shelf is showing: nothing was paid for
+            # it. (A structure never reaches here — the branch above owns it.)
             self.shop.items.remove(item)
         else:
             return False
         self.assigned_toolbox_indexes.pop(item, None)
         self._forget_item(item)
+        # A discarded item is nowhere: it keeps no board square either, so
+        # nothing reading the item can be told it still stands somewhere (see
+        # _use_mime, which spends the block it used).
+        self.set_item_cell(item, None)
         self._count_discard()
         if getattr(item, "value", None) == Action.REROLL:
             self._settle_one_die_loss(1)
         return True
+
+    def _pack_from_destruction(self):
+        """A destroyed item leaves a RANDOM PACK behind, centred on the Start.
+
+        User request: "If an item is destroyed (which is different from being
+        sold) then create a pack, centered around the start block like drawn
+        items and structures." Destroying used to be the one fate that paid
+        nothing at all: a SOLD item pays cash (see _sell_selected_item), a spent
+        one has done its job, and what an effect destroys — Toad juice, a
+        Stormcloud's wind, a Wasteful block (see
+        components.destroys_other_items) — simply vanished.
+
+        The pack is the one Deep Pockets makes: the shop's own roller picks the
+        TYPE by rarity out of the types the game still deals and the SIZE flat
+        (see Pack.DEALABLE), so it obeys the same ownership and opening rules
+        every other pack does (see _adopt_pack). It joins the player's items
+        through the ordinary door, which seats it in rings around the START block
+        exactly as a drawn item or a dealt structure is (see _on_item_gained and
+        _free_board_cell). Returns the pack, so the caller can name it in its
+        message.
+        """
+        pack = self.shop._roll_pack(
+            rarity_weighted_choice(Pack.DEALABLE, Pack.rarity),
+            random.choice(Pack.SIZE_ORDER))
+        self._adopt_pack(pack)
+        self._on_item_gained(pack)
+        return pack
 
     def _count_discard(self):
         """Note one item thrown away FOR GOOD this run.
@@ -958,17 +1015,68 @@ class EconomyMixin:
         self.discarded_items_run = getattr(self, "discarded_items_run", 0) + 1
 
     def _delete_pairing_partners(self, item):
-        """Delete the blocks that pair with a removed block.
+        """Delete the halves a removed block leaves with nothing to pair with.
 
-        A Portal block and a Key/Lock block are useless without their other
-        half, so removing one block (by disassembling it, selling it, or
-        selling it with an action) removes its partner too — the block sharing
-        its portal or key number, in the toolbox or on the grid.
+        A Portal block and a Key/Lock block need a partner to do anything, so
+        removing one block (by disassembling it, selling it, or selling it with
+        an action) removes the half it leaves stranded — the block sharing its
+        portal or key number, in the toolbox or on the grid.
+
+        A GROUP of portal copies is not sentenced with the one that leaves: two
+        doors left are still a pair, so only a copy that would be left ALONE goes
+        with it (user report: "when I sold one of the 3 duplicate portals I told
+        you about, it sold the other two duplicates too"). Keys and locks still
+        go as a group (see _delete_paired_key), because a key opens every lock
+        that shares its number rather than pairing with one of them.
         """
         if item.has_effect(Effect.PORTAL) and getattr(item, "portal_number", 0):
-            self._delete_paired_portal(item.portal_number)
+            number = item.portal_number
+            if len(self._portal_copies_of(number, without=item)) < 2:
+                # Nothing usable would be left behind, so the stranded copy (and
+                # anything else on the number) goes with it.
+                self._delete_paired_portal(number)
         if getattr(item, "key_number", 0):
             self._delete_paired_key(item.key_number)
+
+    def _portal_copies_of(self, number, without=None):
+        """Every portal EXISTENCE carrying ``number``, minus ``without``.
+
+        A placed block and the inventory item it was built from are one
+        existence (see Game._place_block_at), so the block is what is counted and
+        its item is skipped. ``without`` is the copy that is leaving: both the
+        block and its item are left out, wherever the caller has got to in
+        removing it.
+        """
+        copies = []
+        for block in self.grid.values():
+            if getattr(block, "is_level_prop", False):
+                continue
+            if not block.has_effect(Effect.PORTAL):
+                continue
+            if getattr(block, "portal_number", 0) != number:
+                continue
+            copies.append(block)
+        placed_items = {getattr(block, "source_item", None) for block in copies}
+        for item in self.toolbox.every_item():
+            if item in placed_items:
+                continue
+            if getattr(item, "kind", None) != "block":
+                continue
+            if not item.has_effect(Effect.PORTAL):
+                continue
+            if getattr(item, "portal_number", 0) != number:
+                continue
+            copies.append(item)
+        if without is not None:
+            # Leave out the copy that is going: the thing itself, the block it
+            # was built from (when it is an item) and the item it was built from
+            # (when it is a block) — whichever way round the caller holds it.
+            my_item = getattr(without, "source_item", None)
+            copies = [copy for copy in copies
+                      if copy is not without
+                      and copy is not my_item
+                      and getattr(copy, "source_item", None) is not without]
+        return copies
 
     def _delete_paired_key(self, number):
         """Delete every Key/Lock block paired with the given key number.
@@ -1008,13 +1116,14 @@ class EconomyMixin:
                 self._release_block_item(block)
 
     def _delete_paired_portal(self, number):
-        """Delete every portal block paired with the given pairing number.
+        """Delete every portal block carrying the given pairing number.
 
-        Portals come in pairs (two blocks with the same number). Removing one
-        portal (via disassembly) deletes the rest so a lone, unusable portal
-        never lingers — every block sharing the number, because Recognition can
-        leave more than two of them (see _delete_paired_key). The paired blocks
-        live either in the toolbox or, if placed, on the grid.
+        The blunt door: it removes the whole set, which is what a portal that
+        would be left ALONE needs (see _delete_pairing_partners — a lone portal
+        can never teleport) and what a test or a reset that clears a group wants.
+        Removing one door of a group of three leaves a working pair, so that door
+        no longer comes through here. The paired blocks live either in the
+        toolbox or, if placed, on the grid.
         """
         if not number:
             return
@@ -1037,7 +1146,15 @@ class EconomyMixin:
                 self._release_block_item(block)
 
     def _sell_selected_item(self):
-        """Sell the selected item (block, component, card, or action) for half its price."""
+        """Sell the selected item for half its price.
+
+        Every kind of item is for sale — a block, a component, a card, an action
+        and a STRUCTURE (user request: "treat structures as if the player owns
+        them, with no exceptions. The player should be able to discard
+        structures, destroy structures, and sell structures"): a structure has no
+        purchase price (it is free, see Structure.PRICES), so it sells for half
+        of what opening it would have paid (see _sell_price).
+        """
         # A selected action is sold first (actions are selected independently).
         if self.selected_action is not None:
             self._sell_selected_action()
@@ -1045,17 +1162,22 @@ class EconomyMixin:
         item = self.selected_toolbox_item
         if item is None:
             return
-        # A spare Start/Finish block is a normal good; the LAST one is not (see
-        # _unsellable). Neither is one of the LEVEL's enemies: it can be taken
-        # apart (F) but never sold, because a sale would leave the level owing a
-        # kill the player no longer has the parts to settle.
+        # Every item the player owns is for sale; the refusals are the player's
+        # own list — a Start or Finish block, an enemy, a prop (see _unsellable).
+        # An ENEMY can be taken apart (F) but never sold, because a sale would
+        # leave the level owing a kill the player no longer has the parts to
+        # settle.
         if self._unsellable(item):
             if self.is_enemy_item(item):
                 self._set_shop_message(
                     f"{self._item_name(item)} is one of the level's — "
                     f"F takes it apart")
+            elif getattr(item, "is_level_prop", False):
+                self._set_shop_message(
+                    "That block is part of the level -- it can't be sold")
             else:
-                self._set_shop_message("Your last Start or Finish block can't be sold")
+                self._set_shop_message(
+                    "A Start or Finish block can't be sold — a run needs both")
             return
         # A card sells for a fraction of its original price. Cards live in the
         # card area (not the toolbox), so they are handled separately here.
@@ -1070,8 +1192,56 @@ class EconomyMixin:
             self._set_shop_message(self._card_sold_message(
                 item, f"Sold {item.name} for ${sell_price}"))
             return
+        # A STRUCTURE is the player's item like any other (user request: "treat
+        # structures as if the player owns them, with no exceptions. The player
+        # should be able to discard structures, destroy structures, and sell
+        # structures"): it sells for half of what opening it would have paid
+        # (see Structure.worth), and selling it spends it for this level visit
+        # exactly as opening it would, so the level's next layout does not deal
+        # it back.
+        if self.is_structure(item):
+            if not self.owns_item(item):
+                self._set_shop_message("Item is not owned")
+                return
+            sell_price = self._sell_price(item)
+            name = self._item_name(item)
+            self._consume_structure(item, discover=False)
+            self.cash += sell_price
+            self._set_shop_message(f"Sold {name} for ${sell_price}")
+            sounds.play_coin()
+            return
         if item not in self.toolbox.items:
-            self._set_shop_message("Item is not in the inventory")
+            # A block STANDING ON THE BOARD is sold where it stands: the board
+            # IS the inventory (user request: "remove the card, action, and
+            # inventory ui. move them all to the board"), so the block is the
+            # player's item and a sale takes it off the board, takes the
+            # inventory copy it was built from with it (see _release_block_item)
+            # and refunds its stored worth (user report: "If i just press s to
+            # assemble a block with a random shape, no effect, and no scorer, I
+            # can't sell that block when I should be able to. I should be able
+            # to sell everything on the board except for the start and finish
+            # blocks, enemies, and props"). A wall assembled from nothing is
+            # worth $0 and sells for $0 — the sale still happens, which is how
+            # junk comes off the board.
+            if not isinstance(item, Block):
+                self._set_shop_message("Item is not in the inventory")
+                return
+            sell_price = (self._sell_price(item)
+                          + getattr(item, "trigger_paid", 0))
+            name = self._item_name(item)
+            self.grid.pop((item.x, item.y), None)
+            if item.scorer == Scorer.START:
+                self.marbles = [m for m in self.marbles
+                                if getattr(m, "start_block", None) is not item]
+            # A pairing block can't exist without its partner: selling one also
+            # deletes the matching portal / the other half of its key/lock pair.
+            self._delete_pairing_partners(item)
+            self._forget_item(item)
+            self._release_block_item(item)
+            self.cash += sell_price
+            self.ensure_board_cells()
+            self._set_shop_message(f"Sold {name} for ${sell_price}")
+            sounds.play_coin()
             return
         # Resale value includes any cash paid to raise the trigger limit.
         sell_price = self._sell_price(item) + getattr(item, "trigger_paid", 0)

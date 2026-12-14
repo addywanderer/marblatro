@@ -132,6 +132,10 @@ ROLL_STATE_FIELDS = (
     "next_roll_energy", "roll_energy_paid", "drill_run_units",
     "wrecking_run_gain", "spent_enemies", "enemies_defeated", "bomb_cells",
     "fire_intensity", "run_xmult_bonus", "run_xmult_pending", "visited_cells",
+    # The board itself: a square a BOMB opened mid-roll is not the player's to
+    # keep once the roll is undone (user request: "when a bomb has gone off and
+    # the player presses r, undo the board squares it unlocked").
+    "unlocked_cells",
     "armed_quick",
     "touched_shapes", "touched_effects", "touched_scorers",
     "touch_shape_counts", "touch_effect_counts", "touch_scorer_counts",
@@ -166,12 +170,13 @@ class RunsMixin:
         _spend_roll_marble).
 
         Laying a run out always hands its ENERGY back: a run that begins or is
-        laid out again is a fresh budget ("energy resets to max each
-        run"). A BOARD EDIT no longer comes through here at all — an edit resets
-        the ROLL it invalidated and nothing else (see _reset_roll_for_edit), which
-        is what keeps a placement from minting energy (user report: "when I fixed
-        a structure using a screwdriver, it consumed 1 energy like it is supposed
-        to. then I placed down the screwdriver and gained 1 energy somehow").
+        laid out again is a whole bar (see _refill_energy — a LEVEL change, just
+        as a roll boundary is). A BOARD EDIT no longer comes through here at all —
+        an edit resets the ROLL it invalidated and nothing else (see
+        _reset_roll_for_edit), which keeps a placement from minting energy (user
+        report: "when I fixed a structure using a screwdriver, it consumed 1
+        energy like it is supposed to. then I placed down the screwdriver and
+        gained 1 energy somehow").
         """
         if self.game_over or self.awaiting_after_run:
             return False
@@ -334,24 +339,29 @@ class RunsMixin:
         self._reset_wrecking_run_gain()
         # Fresh run: no air time has accumulated yet (plane).
         self.air_time = 0.0
-        # Fresh run: no board unit has been visited yet (Explorer). The marble
-        # records the unit it is in every frame (see _note_visited_cell).
-        self.visited_cells = set()
+        # Fresh roll: no board unit has been visited yet this roll (Explorer).
+        # The marble records the unit it is in every frame (see
+        # _note_visited_cell), and each unit the roll reaches for the first time
+        # pays the card's mult — so the map is the ROLL's and starts over here.
+        self._forget_visited_cells()
         # Fresh run: no Drill-scorer locked squares earned yet.
         self.drill_run_units = 0
-        # Fresh run: the TOOLS are back to full energy (user request: "energy
-        # resets to max each run"). Every use of a tool spends one (see
-        # _apply_tool), so this is what makes opening structures a per-run
-        # decision, and laying the run out again gives the same budget
-        # back — the run being thrown away did not keep what it spent.
+        # The TOOLS are back to full energy: laying a run out is a LEVEL change,
+        # and the bar is set to the player's max at every roll AND every level
+        # (user request: "When the roll or level changes, set the player's
+        # current energy to its 'max energy', which starts at 3 in the game").
+        # Every use of a tool spends one (see _apply_tool), so a whole bar is what
+        # a build phase is planned with.
         #
         # A BOARD EDIT does not come through here at all: it resets the ROLL it
         # invalidated, never the run (see _reset_roll_for_edit), so nudging an
         # item cannot top the bar back up.
-        self.energy = self.max_energy
-        # The TINKERER card's free tool use is part of the same bar: a run that
-        # gets its energy back is a run that gets its free use back, and an edit
-        # must not hand it out again any more than it hands back the energy.
+        self._refill_energy()
+        # The TINKERER card's free tool use is part of the same bar: a level that
+        # gets its energy back is a level that gets its free use back, and an edit
+        # must not hand it out again any more than it hands back the energy. It is
+        # a LEVEL's gift, unlike the bar itself — a roll boundary leaves it spent
+        # (see _refill_energy).
         self.tinkerer_used = False
         # Fresh run: no blocks destroyed yet (Undertaker) and no Debt block has
         # cancelled the run's interest yet.
@@ -401,16 +411,21 @@ class RunsMixin:
         # debuffed (see _trigger_limit) — rotating blocks
         # return to their base angle (continuous spin reset to 0), and fragile
         # blocks that shattered are rebuilt to their original shape.
+        self._refill_block_triggers()
+        # ...and every portal pair gets its travels back: the level's first ROLL
+        # is a fresh roll, so it begins with the whole budget (user request:
+        # "portals should be able to teleport a marble 100 times per roll, not
+        # per level" — see _refill_portal_uses, which every roll start calls).
+        self._refill_portal_uses()
+        # ...and the marble-opened doors start their strike count over, so the
+        # three blows a bellows takes must all fall inside one roll (see
+        # _refill_marble_strikes).
+        self._refill_marble_strikes()
         for block in self.board_blocks():
-            block.triggers_left = self._trigger_limit(block)
             # A cable car starts every run back on its own cell, facing the way
             # its arrow points (see _reset_gondola).
             if block.has_effect(Effect.GONDOLA):
                 self._reset_gondola(block)
-            # A portal pair's travel budget refills each run (see
-            # PORTAL_MAX_ACTIVATIONS): 100 travels are allowed per run.
-            if block.has_effect(Effect.PORTAL):
-                block.portal_uses_left = PORTAL_MAX_ACTIVATIONS
             if block.has_effect(Effect.ROTATE):
                 block.spin = 0.0
                 block._refresh_geometry()
@@ -555,6 +570,21 @@ class RunsMixin:
                     "place it on the board, then press T")
                 return False
             self.marbles = []
+            # This is a NEW ROLL, so the portal pairs get their travels back: a
+            # portal's 100 travels belong to the roll, not to the level (user
+            # request: "portals should be able to teleport a marble 100 times per
+            # roll, not per level"). Inside the pair physics keeps the two halves
+            # in step; across rolls each starts whole again.
+            self._refill_portal_uses()
+            # ...and the marble-opened doors start their strike count over: the
+            # three blows a bellows takes are the ROLL's (user request: "make the
+            # 'bellows' structure only give its reward when the marble touches it
+            # 3 times on the same roll").
+            self._refill_marble_strikes()
+            # ...and this roll has not visited a single board unit yet: the
+            # Explorer card pays for the units the ROLL reaches (see
+            # _forget_visited_cells).
+            self._forget_visited_cells()
             # The run's banked xMult (Grace's v1 bonus above all — see
             # run_xmult_bonus) is the RUN's, not the first roll's, so every roll
             # this run takes starts from it. Set before the snapshot below, so a
@@ -620,6 +650,21 @@ class RunsMixin:
         self.sync_marble_column()
         # The next roll's hand, dealt now so the player can use it before T.
         self._cycle_hand_between_rolls()
+        # ...and the build phase it opens runs on a WHOLE bar: the ROLL changed,
+        # so the player's energy is set back to their max (user request: "When
+        # the roll or level changes, set the player's current energy to its 'max
+        # energy', which starts at 3 in the game"). The bar is set BEFORE the
+        # bank below is paid, because what GRANTS energy is applied on top of it
+        # (user request: "items that give the player extra energy (such as the
+        # Packed scorer) should be applied after the player's current energy is
+        # set to its max energy") — which is also how the bar can read more than
+        # the player's max.
+        #
+        # What this roll paid starts again here too: the record R takes back off
+        # the bar (see _restore_roll) belongs to the roll being replayed, and an
+        # earlier roll's payment was already spent or wiped by this refill.
+        self.roll_energy_paid = 0
+        self._refill_energy()
         # ...and the energy Packed banked belongs to THIS build phase, which is
         # the next roll's: it is paid into the bar now, once, before the player
         # can spend it (see _pay_next_roll_energy).
@@ -644,9 +689,14 @@ class RunsMixin:
         spend energy on, so it banks the amount in ``next_roll_energy``
         (see _apply_block_score_effect / cards' flat-card firing) and this —
         called from _end_roll, the moment the roll is over and the build phase
-        begins — pays it into the run's bar. A run that ends instead of rolling
-        again never reaches here, and reset_run clears the bank: energy that no
-        next roll can use is not owed to anybody.
+        begins — pays it into the bar. It lands ON TOP of the whole bar the roll
+        boundary hands back (_refill_energy runs first, user request: "items that
+        give the player extra energy (such as the Packed scorer) should be
+        applied after the player's current energy is set to its max energy"), so
+        the bar reads one past the budget and that extra point is the player's to
+        spend. A run that ends instead of rolling again never reaches here, and
+        reset_run clears the bank: energy that no next roll can use is not owed to
+        anybody.
 
         What this roll PAID is remembered in ``roll_energy_paid`` so that
         resetting the roll (R, a board edit) can take it back off the bar before
@@ -691,6 +741,12 @@ class RunsMixin:
         already queued behind it) goes back to the tray. The snapshot does not carry the marbles at
         all, so nothing here can be counted twice — and a roll that has already
         been reset is not reset again, so holding R cannot mint marbles either.
+
+        A reset is also a FRESH START for the build: every block comes out of it
+        with its full trigger count (user request: "on restarting a roll by
+        pressing r, refill all block triggers"), which the snapshot alone would
+        not give — its counts are the triggers the roll began with, and the rolls
+        before this one may already have spent them (see _refill_block_triggers).
         """
         if self.awaiting_after_run:
             # The run is over and its result is COMMITTED (see _continue_run):
@@ -715,6 +771,27 @@ class RunsMixin:
         rolled = snapshot.get("roll_marble")
         waiting = self.hole_marble
         self._restore_roll(snapshot)
+        # A restart is a fresh start: every block gets its full trigger count
+        # back, including the triggers EARLIER rolls of this run had already
+        # spent (user request: "on restarting a roll by pressing r, refill all
+        # block triggers"). The snapshot's own counts are the roll's starting
+        # ones, so this is the one thing R does not simply put back.
+        self._refill_block_triggers()
+        # ...and the portal pairs get their travels back too: the budget is the
+        # ROLL's, and this is the same roll starting again (user request:
+        # "portals should be able to teleport a marble 100 times per roll, not
+        # per level").
+        self._refill_portal_uses()
+        # ...and the marble-opened doors lose the strikes this attempt landed, so
+        # the replay has to land three fresh blows (user request: "make the
+        # 'bellows' structure only give its reward when the marble touches it 3
+        # times on the same roll").
+        self._refill_marble_strikes()
+        # ...and the roll's visited map goes back with it: the units this
+        # attempt reached were never reached by the roll that starts over (see
+        # _forget_visited_cells — the snapshot would put its own empty map back,
+        # and this says so as plainly as the refills above).
+        self._forget_visited_cells()
         # The marble the roll used was never spent, and the one that had already
         # slid into the front slot was never needed: both go back where the
         # player can see them, the roll's own onto the front slot so the same
@@ -729,8 +806,8 @@ class RunsMixin:
         self.run_started = True
         self.sync_marble_column()
         self._set_shop_message(
-            "Roll reset — the marble is back at the front of the column and the "
-            "roll's damage is undone")
+            "Roll reset — every block has its triggers back, the marble is at "
+            "the front of the column and the roll's damage is undone")
         return True
 
     def _reset_roll_for_edit(self):
@@ -745,10 +822,18 @@ class RunsMixin:
         edit is applied to the board the reset handed back instead of being
         undone with the roll.
 
-        A build phase with nothing rolled has nothing to reset, so this is a
-        quiet no-op there — nothing here may ever throw the run away, and an edit
-        must never do that by accident.
+        Only a roll that is still IN FLIGHT is reset. Once the marble has reached
+        the finish the roll is over — its marble is spent and its damage and
+        score stand — and the build phase that follows is exactly when the player
+        rearranges the board, so an edit there is just an edit (user request:
+        "When I press 't' and the marble reaches the finish, and then I move an
+        item, do not reset the roll"). A build phase with nothing rolled has
+        nothing to reset either, so this is a quiet no-op there — nothing here may
+        ever throw the run away, and an edit must never do that by accident. R is
+        still what takes back a roll that has already ended (see reset_roll).
         """
+        if not self.run_active:
+            return False
         if getattr(self, "_roll_undo", None) is None:
             return False
         if not self.reset_roll():
@@ -757,6 +842,69 @@ class RunsMixin:
             "Board edited — the roll was reset and its marble is back at the "
             "front of the column: press T to roll it again")
         return True
+
+    def _refill_block_triggers(self):
+        """Hand every block on the board its full trigger count back.
+
+        The count is `Game._trigger_limit` — the block's own limit plus the
+        Concert card's bonus, or one fewer for the blocks Hands tied debuffed —
+        so a refill is the same number a fresh run deals. Both boundaries that
+        start a board over use it: the RUN (see reset_run) and the ROLL (see
+        reset_roll — user request: "on restarting a roll by pressing r, refill
+        all block triggers").
+        """
+        for block in self.board_blocks():
+            block.triggers_left = self._trigger_limit(block)
+
+    def _refill_portal_uses(self):
+        """Hand every portal pair its travel budget back (see PORTAL_MAX_ACTIVATIONS).
+
+        User request: "portals should be able to teleport a marble 100 times per
+        roll, not per level." A portal's 100 travels are the ROLL's, so the budget
+        is handed back wherever a roll begins — the level's own first roll (see
+        reset_run), every later marble of that level (see start_roll) and the
+        restart of a roll (see reset_roll) — rather than only when a level is laid
+        out. Both halves of a pair are set here, and physics keeps them in step
+        from then on (see _sync_portal_pair_triggers).
+        """
+        for block in self.board_blocks():
+            if block.has_effect(Effect.PORTAL):
+                block.portal_uses_left = PORTAL_MAX_ACTIVATIONS
+
+    def _refill_marble_strikes(self):
+        """Start every marble-opened door's strike count over (see the bellows).
+
+        User request: "make the 'bellows' structure only give its reward when the
+        marble touches it 3 times on the same roll." A bellows still takes
+        `MAGNITUDES.BELLOWS_STRIKES` blows in all (see Structure.MARBLE_OPENS),
+        but the blows have to fall inside ONE roll, so the count is forgotten
+        wherever a roll begins — the level's first roll (see reset_run), every
+        later marble of that level (see start_roll) and the restart of a roll
+        (see reset_roll, which hands back everything else the roll did too).
+        """
+        for item in self.shop.items:
+            if getattr(item, "kind", None) != "structure":
+                continue
+            if not Structure.marble_strikes(getattr(item, "value", None)):
+                continue                # only the doors the marble opens count
+            item.strikes = 0
+
+    def _forget_visited_cells(self):
+        """Start the board's visited map over: it belongs to the ROLL.
+
+        User request: "Make the 'explorer' card give +0.2 mult when any marble
+        visits a board unit that no marble has been in for that roll, where 0.2
+        is a magnitude." The set is what that card pays for — one payment per
+        unit — so it is cleared wherever a roll begins: the level's first roll
+        (see reset_run), every later marble of it (see start_roll) and an R
+        restart (see reset_roll, whose snapshot carries the roll's own empty
+        map). Those are the same three boundaries the portal budget, the block
+        triggers and the bellows' strikes are handed back on.
+
+        It is also what ui.draw_board paints while the card is owned, so the
+        trail on the board is this roll's coverage rather than the level's.
+        """
+        self.visited_cells = set()
 
     def _load_hole_marble(self, index=0):
         """Move one marble from the tray onto the column's FRONT slot.
@@ -941,6 +1089,27 @@ class RunsMixin:
             return copies
         return copies * self.card_magnitude(Card.SATORU_GOJO, "multiplier")
 
+    def marble_pack_grant(self, copies):
+        """How many marbles a MARBLE PACK's pick of ``copies`` hands over.
+
+        User request: "In endless mode, make marble packs give half as many
+        marbles, rounded up." An endless run is fed by the run's own marbles
+        rather than by a level's worth of them, so a pack is worth half what it
+        is in an adventure — and rounding UP keeps the rarest pack (one copy)
+        worth a marble rather than nothing: 5->3, 4->2, 3->2, 2->1, 1->1.
+
+        One door, read by the pick itself (see _receive_pack_item) and by every
+        place that STATES the number — the pack's rule line, its Copies row, the
+        marble's own Copies row and the overlay's lost-marble warning — so the
+        figure the player is shown is the figure the pick hands over. What it
+        halves is the copies a pick is worth, not the picks: the top of the ball
+        pack's ladder still keeps two of them.
+        """
+        copies = max(0, int(copies))
+        if not self.is_endless():
+            return copies
+        return (copies + 1) // 2
+
     def marble_column_free(self):
         """How many more marbles the column can take (see MARBLE_COLUMN_CAPACITY).
 
@@ -1030,6 +1199,23 @@ class RunsMixin:
             "hand": [(item, self.item_cell(item)) for item in self.owned_items()],
             "drawn": list(getattr(self, "deck_drawn", ())),
         }
+
+    def _keep_open_cell(self, cell):
+        """Fold a square the player BOUGHT into the roll R goes back to.
+
+        R undoes the squares a roll opened (a Bomb's blast, Dynamite, the Survey
+        Stone — see ROLL_STATE_FIELDS), because those were the roll's payoff. A
+        square opened with a Board Unit the player was HOLDING is not: it was
+        paid for, and the unit is not in the snapshot to be handed back, so the
+        rewind would take the square and keep the price. Adding it to the live
+        snapshot makes it part of the board the roll started on.
+        """
+        snapshot = getattr(self, "_roll_undo", None)
+        if snapshot is None:
+            return
+        opened = snapshot.get("fields", {}).get("unlocked_cells")
+        if opened is not None:
+            opened.add(cell)
 
     def _restore_hand(self, snapshot):
         """Put the ROLL's hand back: the same items on the same squares.
@@ -1203,8 +1389,12 @@ class RunsMixin:
         a SCORE (see _handle_block_contacts): a wave with no foe in it can only
         be passed by beating the run's required score.
 
-        User request: "all structures are random". The squares come from the
-        unlocked board and avoid what the player has already built on (their
+        User request: "all structures are random". The squares are the free ones
+        NEAREST the wave's Start — the board's centre — so an endless wave's
+        structures gather around the block its marble is released from, exactly
+        as an adventure level's do (user request: "Make structures that spawn in
+        also centered around the start block"); what is rolled is the KIND of
+        each one. The squares avoid what the player has already built on (their
         blocks and their items' squares), so the wave lands on free ground
         rather than under the player's furniture; the spawns are stored as
         offsets from the board's centre, the way every level's own plan is (see
@@ -1228,16 +1418,23 @@ class RunsMixin:
             cell = self.item_cell(item)
             if cell is not None:
                 taken.add(cell)
-        free = [cell for cell in sorted(self.unlocked_cells) if cell not in taken]
-        random.shuffle(free)
+        free = [cell for cell in self.unlocked_cells
+                if cell not in taken and cell != (cx, cy)]
+        # Nearest the centre first, reading order only inside one ring (the
+        # CHEBYSHEV ring, as the game's own seating counts it — see
+        # Game._free_board_cell).
+        free.sort(key=lambda cell: (max(abs(cell[0] - cx), abs(cell[1] - cy)),
+                                    cell[1], cell[0]))
         # No enemies for now (ENDLESS_ENEMY_COUNT is kept for when they come
         # back); the wave's enemy list stays in the plan so a save written
         # either way reads the same shape.
         enemies = []
+        # The plan rolls the LEVEL's full offer; the SLIM PICKINGS cut is applied
+        # where the wave is laid out, so both modes lose their structure in the
+        # same one place (see _place_level_structures).
         wanted_structures = STRUCTURES_PER_RUN
         structures = []
-        for _ in range(min(wanted_structures, len(free))):
-            cell = free.pop()
+        for cell in free[:min(wanted_structures, len(free))]:
             structures.append([rarity_weighted_choice(Structure.ORDER,
                                                       Structure.rarity),
                                cell[0] - cx, cell[1] - cy])
@@ -1296,6 +1493,11 @@ class RunsMixin:
         self._place_level_props(level)
         self._place_level_structures(level, keep=same_level)
         self._place_level_enemies(level, keep=same_level)
+        # The all-finishes trial's goals stand on the locked frontier, so they are
+        # part of the layout — placed here, after the props that share the grid
+        # with them, and before the Start block is fixed (which reads what is
+        # already claimed).
+        self._place_trial_finishes()
         if not same_level and not self.is_endless():
             # A NEW level begins somewhere else (user request: "In adventure,
             # make the start block be fixed in a different part of the level map
@@ -1451,6 +1653,28 @@ class RunsMixin:
                 if not getattr(block, "is_level_prop", False)
                 and not self.is_level_enemy(block)}
 
+    def _claim_level_square(self, cell):
+        """Give ``cell`` to the LEVEL, moving an ITEM lying there aside.
+
+        The level's props, its cast and its structures stand on the squares the
+        level planned for them (see components.Level), and an item lying on one
+        of those squares is SCENERY: it steps aside to another free square rather
+        than taking the level's own furniture's square away, exactly as an item
+        already does for a structure (see _place_level_structures).
+
+        A BLOCK is different: a square the player has built on is theirs, and the
+        level never moves their build out of the way (a foe whose square has been
+        built over is simply not dealt — see _place_level_enemies). True when the
+        square is free for the level's thing.
+        """
+        if cell in self.grid:
+            return False
+        for item in list(self.owned_items()):
+            if self.item_cell(item) == cell:
+                self._seat_aside(item, cell)
+        return cell not in self.grid and all(
+            self.item_cell(other) != cell for other in self.owned_items())
+
     def _place_level_props(self, level):
         """Build the blocks the level places for the player.
 
@@ -1469,7 +1693,11 @@ class RunsMixin:
         taken = self._player_cells()
         for marker, dx, dy in level.props:
             cell = self._level_cell(dx, dy)
-            if cell not in self.unlocked_cells or cell in taken:
+            if cell not in self.unlocked_cells:
+                continue
+            if cell in taken and not self._claim_level_square(cell):
+                # A BLOCK of the player's stands there: the prop gives way, the
+                # way it always has.
                 continue
             parts = PROP_PARTS.get(marker)
             if parts is None:
@@ -1482,6 +1710,146 @@ class RunsMixin:
             block.is_level_prop = True
             self.grid[cell] = block
             taken.add(cell)
+
+    def _trial_finish_at(self, cell):
+        """The trial's finish block standing on ``cell``, or None.
+
+        The all-finishes trial turns some of the board's LOCKED edge squares into
+        finish blocks (see _place_trial_finishes), and they are ordinary blocks
+        in the grid — that is what `_board_wall_blocks` asks here, so the wall it
+        would build on that square is left to the block the player can see.
+        """
+        block = self.grid.get(tuple(cell))
+        if getattr(block, "trial_finish", False):
+            return block
+        return None
+
+    def _clear_trial_finish(self, cell):
+        """Take the finish block off ``cell``, if the trial put one there.
+
+        Returns the block it removed (None when there was none): unlocking that
+        square turns the wall back into floor (see _unlock_cell), and every
+        layout pass clears the whole set (see _clear_trial_finishes).
+        """
+        block = self._trial_finish_at(cell)
+        if block is not None:
+            del self.grid[tuple(cell)]
+        return block
+
+    def _structures_taken_by_trial(self):
+        """How many structures the run's trial takes off a level's plan.
+
+        User request: "make the 'slim pickings' trial cause the game to give the
+        player 1 less structure on that level." One under Slim pickings, none
+        under any other trial (and none with the trial system switched off — see
+        active_trial), read wherever a level's or a wave's structures are
+        planned so the offer the player sees is the offer they get.
+        """
+        return 1 if self.active_trial == Trial.SLIM_PICKINGS else 0
+
+    def _trim_structures_for_trial(self):
+        """Slim pickings: take a structure off the level already laid out.
+
+        The plan is cut by one for a level laid out under the trial (see
+        _place_level_structures), but a trial BOUGHT while the player is building
+        has to bite the board on screen, exactly as it bites the shop (see
+        _trim_shop_for_trial). The last structures the LEVEL put out go — never
+        one Picky generated (see _place_bonus_structures) and never one the
+        player has already opened.
+
+        The count is measured against the level's own plan, so calling this again
+        (the player switching away from the trial and back) can never whittle the
+        level down further than one. Returns how many were removed.
+        """
+        taken = self._structures_taken_by_trial()
+        if not taken:
+            return 0
+        level = self.current_level()
+        wanted = max(0, len(getattr(level, "structure_spawns", ())) - taken)
+        standing = [item for item in self.shop.items
+                    if getattr(item, "is_level_structure", False)
+                    and not getattr(item, "is_bonus_structure", False)]
+        excess = len(standing) - wanted
+        if excess <= 0:
+            return 0
+        victims = sorted(standing,
+                         key=lambda item: getattr(item, "plan_index", -1))[-excess:]
+        for victim in victims:
+            self.shop.items.remove(victim)
+            self.set_item_cell(victim, None)
+            self._forget_item(victim)
+        return len(victims)
+
+    def _clear_trial_finishes(self):
+        """Convert every finish block the trial put out back into a locked square.
+
+        User request: "are converted back to locked board squares after the
+        level." The squares were never unlocked — the blocks merely stood on the
+        wall — so converting back is taking the blocks away: the wall cache is
+        marked dirty, which puts the solid wall back where each one stood.
+        Returns how many were removed.
+        """
+        cleared = 0
+        for cell in [cell for cell, block in self.grid.items()
+                     if getattr(block, "trial_finish", False)]:
+            del self.grid[cell]
+            cleared += 1
+        if cleared:
+            self._board_walls_dirty = True
+        return cleared
+
+    def _place_trial_finishes(self):
+        """Stand the all-finishes trial's finish blocks on the locked frontier.
+
+        User request: "make the 'all finishes' trial convert a random 1/4 of
+        locked board squares on the frontier into finish blocks that have the
+        'immobile' keyword, are not sellable or destroyable, and are converted
+        back to locked board squares after the level."
+
+        The squares are the board's FRONTIER — the locked squares that share an
+        edge with an unlocked one (see Game._locked_adjacent_cells), which is the
+        only locked ring a marble can reach — and a quarter of them are picked at
+        random. The pick is part of the run's trial DECISION (see
+        _roll_trial_decision), so replaying the run, restarting it or loading the
+        save puts the same finish blocks back; only a new run, or buying a
+        different trial, picks again.
+
+        Each one is a FINISH-scorer block flagged `trial_finish`: it finishes the
+        marble exactly as the player's own Finish block does, wears the
+        `immobile` keyword, and is refused by every door that moves, sells or
+        destroys (see Keyword.immobile / Game._unsellable). The wall that would
+        otherwise stand on that square is skipped, so the block the player sees
+        is the surface the marble meets (see Game._board_wall_blocks).
+        """
+        self._clear_trial_finishes()
+        if self.active_trial != Trial.ALL_FINISHES:
+            return 0
+        decision = self.trial_decision
+        if decision is None or decision.get("trial") != self.current_trial:
+            decision = self.trial_decision = self._roll_trial_decision()
+        placed = 0
+        for cell in sorted(decision.get("finish_cells", ())):
+            if not self.is_cell_locked(*cell):
+                # The player bought that square with a Board Unit: it is their
+                # floor now, and a finish block standing on it would be a free
+                # goal they paid themselves into.
+                continue
+            if self.item_at_cell(cell) is not None:
+                continue
+            origin = (MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1])
+            block = Block(cell[0], cell[1], shape=Shape.RECT,
+                          effect=Effect.NONE, scorer=Scorer.FINISH,
+                          scorer_amount=0, origin=origin)
+            block.trial_finish = True
+            # The level's, not the player's: `is_level_prop` is what every
+            # door that moves, sells or destroys the player's own blocks
+            # already refuses, and what the build phase leaves alone.
+            block.is_level_prop = True
+            self.grid[cell] = block
+            placed += 1
+        if placed:
+            self._board_walls_dirty = True
+        return placed
 
     def _place_level_structures(self, level, keep=True):
         """Put the level's structures on the board, where its plan puts them.
@@ -1503,11 +1871,34 @@ class RunsMixin:
         shape (see Game.structure_rerolls): the plan deals what the reroll made
         of it, so the reroll survives every later layout pass exactly as an
         opened structure's absence does.
+
+        The SLIM PICKINGS trial takes one of them away (user request: "make the
+        'slim pickings' trial cause the game to give the player 1 less structure
+        on that level"): the plan is cut by one, so the level really offers
+        fewer — the CONTRACTOR card's own extra is a purchase of the player's and
+        is never what the trial takes.
         """
         rerolled = getattr(self, "structure_rerolls", None) or {}
-        planned = [(index, rerolled.get(index, value), dx, dy)
-                   for index, (value, dx, dy)
-                   in enumerate(level.structure_spawns)]
+        own = [(index, rerolled.get(index, value), dx, dy)
+               for index, (value, dx, dy)
+               in enumerate(level.structure_spawns)]
+        # Slim pickings: the level hands out one fewer structure than it would
+        # (see the note above). The trial takes an entry the level has NOT
+        # already dealt, so a structure standing on the board is never the one it
+        # takes away — a save/load lays the level out again, and the cut entry
+        # used to be dropped on the way back in even though the player could see
+        # it. With nothing standing (a level laid out afresh) that is its last
+        # entry, exactly as before.
+        cut = self._structures_taken_by_trial()
+        planned = own
+        if cut > 0 and own:
+            standing = {getattr(item, "plan_index", None)
+                        for item in self.shop.items
+                        if getattr(item, "is_level_structure", False)}
+            spare = [entry for entry in own if entry[0] not in standing]
+            taken = (spare if len(spare) >= cut else own)[-cut:]
+            gone = {entry[0] for entry in taken}
+            planned = [entry for entry in own if entry[0] not in gone]
         # The CONTRACTOR card's extra structure is one more entry of the same
         # plan, keyed by the next free plan index so a reroll of it is its own
         # (see _contractor_spawn).
@@ -1590,7 +1981,8 @@ class RunsMixin:
             # of always at the top"). It has to be the item's BOARD SQUARE, not
             # its shelf col/row: those are the shop's drawing cells, and an item
             # with no board square is laid out by the next ensure_board_cells in
-            # reading order -- which is the top of the board.
+            # rings around the START block -- which is the middle of the level,
+            # not where its level wants it (see Game._free_board_cell).
             self.set_item_cell(item, cell)
             self.shop.items.append(item)
             taken.add(cell)
@@ -1602,7 +1994,8 @@ class RunsMixin:
 
         User request: "contractor: every run lays out one more structure." It is
         one more entry of the level's OWN plan — the level's next authored kind,
-        on the first of its squares the plan does not already use — so it is
+        on the nearest of its squares the plan does not already use (the START's
+        own square is not one of them; see Level._start_cell) — so it is
         DERIVED rather than rolled: an R, a board edit and a load all
         land the same structure on the same square, and nothing needs saving.
         """
@@ -1610,12 +2003,19 @@ class RunsMixin:
             return None
         kinds = tuple(getattr(level, "authored_structures", ()) or (Structure.PIT,))
         value = kinds[level.number % len(kinds)]
+        start_cell = level._start_cell()
         used = {(dx, dy) for _, dx, dy in level.structure_spawns}
-        free = [cell for cell in sorted(level.cells) if cell not in used]
-        if not free:
+        if start_cell is not None:
+            used.add(start_cell)
+        cells = [cell for cell in level.cells if cell not in used]
+        if not cells:
             return None
-        dx, dy = free[0]
-        return (value, dx, dy)
+        # The next square OUT from the START, in the same rings the level's own
+        # four are laid on (see Level._structure_spawns), so the extra structure
+        # joins them around the block the marble is released from.
+        ax, ay = start_cell if start_cell is not None else (0, 0)
+        return (value, *min(cells, key=lambda cell: (
+            max(abs(cell[0] - ax), abs(cell[1] - ay)), cell[1], cell[0])))
 
     def _reroll_bonus_structures(self):
         """Roll this run's Picky structures: one random structure per point.
@@ -1700,10 +2100,17 @@ class RunsMixin:
             self.set_item_cell(item, None)
             self._forget_item(item)
         placed = {getattr(item, "bonus_index", None) for item in kept}
+        # Picky's structures gather round the START as the level's own do (user
+        # request: "Make structures that spawn in also centered around the start
+        # block"): `_free_level_cell` measures from a plan OFFSET, so the block
+        # the marble is released from is given as one.
+        origin = self._layout_origin()
+        offset = ((origin[0] - GRID_WIDTH // 2, origin[1] - GRID_HEIGHT // 2)
+                  if origin is not None else (0, 0))
         for index, value in enumerate(values):
             if index in placed or index in spent:
                 continue
-            cell = self._free_level_cell(level, taken, 0, 0)
+            cell = self._free_level_cell(level, taken, *offset)
             if cell is None:
                 # The level has no square left: the structure waits for a run
                 # with room rather than being forced onto the player's build.
@@ -1905,10 +2312,15 @@ class RunsMixin:
                     # would leave the run unwinnable. It takes the nearest free
                     # square instead (see _free_endless_cell).
                     if not getattr(level, "is_endless", False):
-                        continue
-                    cell = self._free_endless_cell(cell)
-                    if cell is None:
-                        continue
+                        # An ITEM lying on the foe's square steps aside to another
+                        # one (see _claim_level_square); a BLOCK of the player's
+                        # is theirs to keep, so the foe is not dealt there at all.
+                        if not self._claim_level_square(cell):
+                            continue
+                    else:
+                        cell = self._free_endless_cell(cell)
+                        if cell is None:
+                            continue
                 enemy = Enemy(cell[0], cell[1], enemy_type)
                 enemy.plan_index = index
                 self.grid[cell] = enemy
@@ -2057,10 +2469,11 @@ class RunsMixin:
         """Let the marble work on the structures only IT can open (the bellows).
 
         User request (the structure design pass): doors the marble opens rather
-        than a tool. A bellows takes its strikes in all, not per run (see
-        Structure.MARBLE_OPENS), and a strike is EDGE-triggered — the marble has
-        to come into the square — so one roll over a bellows is one blow and a
-        marble resting against it is not a drill. The whole thing lives here
+        than a tool. A bellows takes its three strikes in ONE ROLL — a new roll
+        starts the count over (see _refill_marble_strikes) — and a strike is
+        EDGE-triggered: the marble has to come into the square, so one pass over a
+        bellows is one blow and a marble resting against it is not a drill. The
+        whole thing lives here
         rather than in the block contacts because a structure is furniture, not a
         block: it has no hitbox for the physics to bounce off.
 
@@ -2163,7 +2576,8 @@ class RunsMixin:
         sounds.play_mech()
         if strikes < needed:
             structure.strikes = strikes
-            self._set_shop_message(f"The {was} takes the blow — {strikes}/{needed}")
+            self._set_shop_message(
+                f"The {was} takes the blow — {strikes}/{needed} this roll")
             return False
         origin = self.item_cell(structure)
         self._consume_structure(structure)
@@ -2365,9 +2779,11 @@ class RunsMixin:
             self.cash -= change_cost
             self.current_trial = self._random_other_trial()
             self._apply_trial()
-            # A bought Slim pickings bites the shop already on screen, exactly
-            # as a rerolled one would (see _trim_shop_for_trial).
+            # A bought Slim pickings bites the shop and the board already on
+            # screen, exactly as a rerolled one would (see _trim_shop_for_trial
+            # and _trim_structures_for_trial).
             self._trim_shop_for_trial()
+            self._trim_structures_for_trial()
             self._set_shop_message(f"Trial changed: {Trial.name(self.current_trial)}"
                                    f" (${change_cost})")
             sounds.play_coin()
@@ -2402,9 +2818,10 @@ class RunsMixin:
 
         The picks are: which cells Hands tied debuffs, which card slot Card
         cutter disables, the order Shuffled leaves the cards in, which cells
-        Crumbling makes fragile, whether Marble weight is heavy or light, and
-        which way Vertigo's gravity pulls. A trial that makes no random pick
-        (the rest of them) returns just its own id.
+        Crumbling makes fragile, whether Marble weight is heavy or light, which
+        way Vertigo's gravity pulls, and which locked edge squares All finishes
+        turns into finish blocks. A trial that makes no random pick (the rest of
+        them) returns just its own id.
         """
         decision = {"trial": self.current_trial}
         if self.current_trial == Trial.HANDS_TIED:
@@ -2447,6 +2864,17 @@ class RunsMixin:
             # VERTIGO_DIRECTIONS (every direction but straight down), so the
             # pick rides through a save as a plain number.
             decision["gravity"] = random.randrange(len(VERTIGO_DIRECTIONS))
+        elif self.current_trial == Trial.ALL_FINISHES:
+            # A QUARTER of the board's locked frontier becomes finish blocks
+            # (user request: "convert a random 1/4 of locked board squares on the
+            # frontier into finish blocks"). The frontier is where a marble can
+            # reach a locked square at all (see _locked_adjacent_cells), and the
+            # cells are decided once so a replay, a restart or a load puts the
+            # same goals back (see _place_trial_finishes).
+            frontier = sorted(self._locked_adjacent_cells())
+            if frontier:
+                count = max(1, len(frontier) // 4)
+                decision["finish_cells"] = set(random.sample(frontier, count))
         return decision
 
     def _apply_shuffled_order(self, order):
@@ -2490,9 +2918,9 @@ class RunsMixin:
         board the player has already freed: a later Deal breaker run simply
         starts free.
 
-        Three trials have nothing to apply here: Slim pickings acts on the SHOP
-        rather than on the board or the card area, so it is applied wherever a
-        shop is built or met instead (see _trim_shop_for_trial), and Phantom and
+        Three trials have nothing to apply here: Slim pickings takes a structure
+        off the level rather than acting on the board or the card area (see
+        _place_level_structures / _trim_structures_for_trial), and Phantom and
         Elephant are applied to each marble as it is released (see
         _release_start_marble).
 
@@ -2565,6 +2993,11 @@ class RunsMixin:
         # bought trial change lands here too (see _click_trial_display), so the
         # target follows whatever trial the run ends up playing.
         self._refresh_run_target()
+        # All finishes stands its finish blocks on the locked frontier — and
+        # takes them back off it when the trial is bought away or disabled — so
+        # the board always shows the goals this run really plays (see
+        # _place_trial_finishes).
+        self._place_trial_finishes()
 
     def _apply_cards(self):
         """Apply the start-of-run card effects.
@@ -2577,9 +3010,11 @@ class RunsMixin:
         cards.apply_cards(self)
 
     def _apply_cards_on_finish(self):
-        """Apply the cards that fire when the run ends (Explorer's visited-units
-        xMult, Astronaut's black-hole mult, Plane's air-time chips, Skater's
-        slippery xMult) — see cards.apply_cards_on_finish."""
+        """Apply the cards that fire when the run ends (Astronaut's black-hole
+        mult, Plane's air-time chips, Skater's slippery xMult) — see
+        cards.apply_cards_on_finish. Explorer is not here: it pays mid-roll, the
+        moment a marble enters a unit the roll has not seen yet (see
+        _note_visited_cell)."""
         cards.apply_cards_on_finish(self)
 
     def _apply_cards_on_collision(self, block, marble=None):
@@ -2627,37 +3062,90 @@ class RunsMixin:
         process while the numbers themselves come from the save, so the loaded
         board's numbers are claimed here before any new pair is built — and a
         board saved with two pairs sharing a number is re-paired on the way in
-        (see adopt_pairing_numbers).
+        (see adopt_pairing_numbers). A portal saved with NO number at all is
+        given one back here too (see _pair_unnumbered_portals).
         """
         adopt_pairing_numbers(self.board_blocks()
                               + list(self.toolbox.items)
                               + list(self.shop.items))
+        self._pair_unnumbered_portals()
 
-    def _sync_portal_pair_triggers(self, block, blocks):
-        """Make a portal share its trigger count with every portal it pairs with.
+    def _pair_unnumbered_portals(self):
+        """Give portals that were saved without a pairing number one back.
 
-        Portal pairs have ONE trigger count: a marble passing through either
-        portal uses up the whole pair. Both portals are set to the lowest of the
-        remaining counts so they stay in lockstep and their red borders agree —
-        e.g. a freshly placed portal inherits an exhausted partner's count of
-        zero. Recognition can leave more than two portals sharing a number (see
-        _delete_paired_portal), so EVERY partner is synced, not just the first
-        one found: a third copy left at its own count would spend triggers its
-        partners never agreed to.
+        A portal's number is what links it to its partner: one whose number is 0
+        can never teleport, so a marble falls straight through its cell — and
+        through every other copy in the group, scoring each one on the way (user
+        report: "I duplicated a portal twice. When the marble passes through one
+        of them, the marble is not teleported, and the other two duplicates are
+        triggered even though the marble didn't touch them"). A save written
+        before the number was kept reads every portal back as 0, so the whole set
+        is given ONE fresh number on the way in: they were copies of one another
+        when they were made, and one number is what makes them doorways again
+        (each teleports to the nearest of the others — see
+        PhysicsEngine._paired_portal).
+
+        Returns the number the loose portals were given, or None when every
+        portal already had one.
+        """
+        loose = [block for block in self.board_blocks()
+                 if block.has_effect(Effect.PORTAL)
+                 and not getattr(block, "portal_number", 0)]
+        loose_items = [item for item in self.toolbox.every_item()
+                       if getattr(item, "kind", None) == "block"
+                       and item.has_effect(Effect.PORTAL)
+                       and not getattr(item, "portal_number", 0)]
+        if not loose and not loose_items:
+            return None
+        number = next_portal_number()
+        for thing in loose + loose_items:
+            thing.portal_number = number
+        return number
+
+    def _sync_portal_pair_triggers(self, block, blocks, marble=None):
+        """Share a portal's trigger count with the ONE partner it just used.
+
+        Each portal spends its OWN trigger when the marble passes through it, so
+        a copy the marble never touched keeps its trigger (user report: "I
+        duplicated a portal twice. When the marble passes through one of them,
+        the marble is not teleported, and the other two duplicates are triggered
+        even though the marble didn't touch them"). The two halves of a pair are
+        still one doorway, though, so the count is shared with the partner the
+        marble actually travelled to — the one the physics recorded on the
+        marble (`marble.last_portal_partner`, see PhysicsEngine._portal_teleport)
+        — and with nobody else: a third copy of the same number is not dragged
+        down by a travel it had nothing to do with.
+
+        ``marble`` is None when a portal is being PUT DOWN (see _place_block_at):
+        a new half then takes the count of the partner it will travel to, so a
+        spent doorway hands its exhaustion on rather than opening again.
         """
         if not block.has_effect(Effect.PORTAL):
             return
         number = getattr(block, "portal_number", 0)
+        if not number:
+            return
         partners = [other for other in blocks
                     if other is not block and other.has_effect(Effect.PORTAL)
                     and getattr(other, "portal_number", 0) == number]
         if not partners:
             return
-        shared = min([block.triggers_left]
-                     + [other.triggers_left for other in partners])
+        if marble is not None:
+            partner = getattr(marble, "last_portal_partner", None)
+            if partner is None or partner is block or partner not in partners:
+                return
+        else:
+            # The partner the teleport would pick: the nearest one, board order
+            # breaking a tie.
+            def distance(other):
+                return (abs(int(getattr(block, "x", 0)) - int(getattr(other, "x", 0)))
+                        + abs(int(getattr(block, "y", 0)) - int(getattr(other, "y", 0))),
+                        int(getattr(other, "y", 0)), int(getattr(other, "x", 0)))
+
+            partner = min(partners, key=distance)
+        shared = min(block.triggers_left, partner.triggers_left)
         block.triggers_left = shared
-        for other in partners:
-            other.triggers_left = shared
+        partner.triggers_left = shared
 
     def _score_factors(self):
         """The run's normalized score factors, each in 0..1 (1 = best).
@@ -2667,8 +3155,9 @@ class RunsMixin:
         zero-length one, is best) and a quadratic penalty past it; distance and
         uniqueness grow with their value. The three are the whole of the total
         score's exponent (see _compute_total_score), so the cards that rewrite
-        them are rewriting the run's final payoff: Watch pins time at its best,
-        Infinity un-caps distance and uniqueness.
+        them are rewriting the run's final payoff: Watch slows time's decay
+        (MAGNITUDES.WATCH_TIME_PENALTY_CUT), Infinity un-caps distance and
+        uniqueness.
         """
         total_distance = sum(getattr(m, "distance", 0.0) for m in self.marbles)
         # The uniqueness score counts every distinct type touched — EXCEPT under
@@ -2698,16 +3187,19 @@ class RunsMixin:
         # the dial on that penalty: it pays half the curve's own overshoot (user
         # request: "halve the penalty for having time longer than the threshold").
         if 0 <= self.run_time <= ideal_time:
-            time_good = 1.0
-        else:
-            time_good = 1 - (TIME_PENALTY_SHARE
-                             * (self.run_time - ideal_time) ** 2 / TIME_SCALE)
-        # The Watch whole card makes the time factor always the best it can be:
-        # the run's LENGTH never costs score again (it still earns no more than
-        # the ceiling). Without it the factor is a quadratic penalty on a long
-        # run, so this is the card that makes a slow, long build legal.
-        if self._has_card(Card.WATCH):
             time_good = TIME_GOOD_MAX
+        else:
+            penalty = (TIME_PENALTY_SHARE
+                       * (self.run_time - ideal_time) ** 2 / TIME_SCALE)
+            # The Watch whole card slows the time score's DECAY by 80%: a long
+            # run pays MAGNITUDES.WATCH_TIME_PENALTY_CUT less of the penalty it
+            # would (user request: "make the 'watch' card decrease the amount
+            # that the time score goes down by 80%"). It used to pin the factor
+            # at its ceiling; now a slow run still loses some score, just a
+            # fifth as fast.
+            if self._has_card(Card.WATCH):
+                penalty *= 1 - MAGNITUDES.WATCH_TIME_PENALTY_CUT
+            time_good = TIME_GOOD_MAX - penalty
         # The Infinity whole card swaps the two saturating curves for straight
         # lines pinned to them at INFINITY_ANCHOR — traded for a slower start in
         # exchange for never levelling off (see infinity_factor).
@@ -2789,6 +3281,23 @@ class RunsMixin:
             return 0.0
         excess = (self.score_total - self.required_score) / max(self.required_score, 1)
         return min(FIRE_MAX_INTENSITY, max(0.0, excess))
+
+    def _shake_burst(self):
+        """Throw the screen: a HIT's own shake, over and above the fire's.
+
+        User request: "add screen shake when a bomb goes off." The fire's shake
+        follows the SCORE (see _update_fire / ui.shake_amount), so it says
+        nothing about a bomb going off mid-roll on a board that is not burning:
+        this is the second source, a fixed burst that starts at
+        SHAKE_BURST_PIXELS and dies away in SHAKE_BURST_SECONDS (see
+        ui.shake_offset). Called by a bomb's blast (Game._blast_bomb); a second
+        bang while one is still ringing simply restarts the burst.
+        """
+        self.shake_burst_timer = SHAKE_BURST_SECONDS
+
+    def _update_shake(self, dt):
+        """Let a bang's screen shake die away (see _shake_burst)."""
+        self.shake_burst_timer = max(0.0, self.shake_burst_timer - dt)
 
     def _update_fire(self, dt):
         """Move the marble-box fire toward its target, then let it die down.

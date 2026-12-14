@@ -90,6 +90,26 @@ class CollectionCoverageTests(GameTestCase):
                 self.assertNotEqual(desc, "???")
                 self.assertTrue(has_icon)
 
+    def test_every_card_and_action_is_listed_once_under_its_own_name(self):
+        # Tools, passives and structures have a "listed once" test each; cards
+        # and actions used to be checked one item at a time, in the file of the
+        # item (a "the codex lists it" test per card or action: a value missing
+        # from the codex, listed twice, or wearing another item's name). One pass
+        # over both kinds says the same thing for every one of them.
+        self.game._unlock_entire_collection()
+        by_kind = {}
+        for kind, value, name, desc, has_icon, discovered in self._entries():
+            by_kind.setdefault(kind, []).append((value, name))
+        for kind, order, namer in (("card", main.Card.ORDER, main.Card.name),
+                                   ("action", main.Action.ORDER,
+                                    main.Action.name)):
+            listed = by_kind.get(kind, [])
+            self.assertEqual(sorted(value for value, _ in listed), sorted(order),
+                             f"{kind}s are not listed exactly once")
+            for value, name in listed:
+                with self.subTest(kind=kind, item=name):
+                    self.assertEqual(name, namer(value))
+
     def test_an_unseen_entry_says_question_marks(self):
         self.assertFalse(collection.is_structure_discovered(main.Structure.RIFT))
         for kind, value, name, desc, has_icon, discovered in self._entries():

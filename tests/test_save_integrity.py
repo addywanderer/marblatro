@@ -112,7 +112,9 @@ class AtomicWriteTests(SaveIntegrityCase):
             before = f.read()
 
         self.game.save_slot = 1
-        self.game.cash = {1, 2, 3}  # a set: not serializable
+        # A set inside a saved list: not something json can write, and not
+        # something the purse's own record needs to understand.
+        self.game.run_results = [{1, 2, 3}]
         self.assertFalse(save_system.save_game(self.game, announce=False))
 
         with open(self._path(1), encoding="utf-8") as f:

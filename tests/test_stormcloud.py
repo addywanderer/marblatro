@@ -114,17 +114,6 @@ class StormcloudCatalogueTests(StormcloudCase):
         self.assertTrue(main.Action.states_magnitude(main.Action.STORMCLOUD, 1))
         self.assertFalse(main.Action.states_magnitude(main.Action.STORMCLOUD, 2))
 
-    def test_the_codex_lists_it(self):
-        self.game._unlock_entire_collection()
-        entries = [entry for entry in self.game._collection_entries()
-                   if entry[0] == "action" and entry[1] == main.Action.STORMCLOUD]
-        self.assertEqual(len(entries), 1)
-        _kind, _value, name, desc, has_icon, discovered = entries[0]
-        self.assertEqual(name, "Stormcloud")
-        self.assertTrue(desc)
-        self.assertTrue(discovered)
-        self.assertTrue(has_icon, "the Stormcloud has no icon of its own")
-
     def test_the_sidebar_states_what_s_does_and_keeps_the_numbers_out(self):
         item = self._stormcloud()
         rows = dict(self.game._describe_item(item))

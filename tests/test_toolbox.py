@@ -80,9 +80,10 @@ class ToolboxTests(GameTestCase):
         self.game.toolbox.add(block)
         self.game._equip_block(block)
 
-        self._click(self._grid_pos(1, 1))  # inside the marble box
+        # Row 4 is clear of the HUD's floating plates (see Game.hud_panel_at).
+        self._click(self._grid_pos(2, 4))
 
-        self.assertIn((1, 1), self.game.grid)
+        self.assertIn((2, 4), self.game.grid)
         self.assertIsNone(self.game.selected_toolbox_item)
         self.assertFalse(self.game.has_selected)
 

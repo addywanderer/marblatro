@@ -49,6 +49,11 @@ MARBLE_BOX_COORDS = _physics_source.MARBLE_BOX_COORDS
 # region the walls enclose — the box rect is the fallback for a marble with no
 # game behind it (a unit test driving the engine directly).
 BOARD_BOUNDS = tuple(MARBLE_BOX_COORDS)
+# What the game hands a marble that has left the board for the VOID — the locked
+# squares outside the unlocked region (see Game._marble_adrift). There is no
+# board out there to clamp it to and nothing to collide with, so keep_in_bounds
+# leaves it alone and the marble simply keeps going until the player presses R.
+UNBOUNDED = "unbounded"
 MAX_MARBLE_RECURSION = _physics_source.MAX_MARBLE_RECURSION
 MIN_MARBLE_RADIUS = _physics_source.MIN_MARBLE_RADIUS
 MAX_MARBLE_SPEED = _physics_source.MAX_MARBLE_SPEED
@@ -166,13 +171,17 @@ class PhysicsEngine:
             # and once the field wears off it falls like any other marble (user
             # request: "antigravity ball: gravity does not affect this ball").
             gravity_force = np.array([0.0, 0.0])
-        # The dead-zone trial triples gravity while the marble is in the bottom
-        # third of the board's playable region.
+        # The dead-zone trial DOUBLES gravity in the board's rows below the
+        # START block (user request: "double gravity's strength for the rows of
+        # the board below the start block"): the marble is released from that
+        # block, so everything it falls through on the way down is the dead
+        # zone. The row boundary is read off the block the marble came from
+        # (see Game._release_start_marble and Marble.dead_zone_row), so a level
+        # that fixes its Start elsewhere moves the zone with it.
         if getattr(marble, "dead_zone", False):
-            bounds = getattr(marble, "bounds", None) or BOARD_BOUNDS
-            bottom_third = bounds[1] + 2 * bounds[3] / 3
-            if marble.position[1] >= bottom_third:
-                gravity_force *= 3
+            row = getattr(marble, "dead_zone_row", None)
+            if row is not None and marble.position[1] >= row:
+                gravity_force = gravity_force * 2
 
         # Apply air resistance
         speed = np.linalg.norm(marble.velocity)
@@ -516,13 +525,21 @@ class PhysicsEngine:
         Portal blocks are pass-through fields: a marble whose center is inside a
         portal's grid cell exits from the matching portal (the other portal with
         the same pairing number). Marbles only teleport between portals that
-        share a number. The two cells of the most recently used pair are
+        share a number. A pair more than its own magnitude apart in ROWS does
+        not work at all (user request: "add a restriction to portals: they don't
+        work if they are more than 10 rows apart, where 10 is a magnitude"): the
+        range is the effect's rolled magnitude (10 rows at the average), the
+        tighter of the two halves governs, and a pair that is too far apart is
+        inert — the marble just passes through the cell. The two cells of the
+        most recently used pair are
         remembered so a marble doesn't instantly bounce back out of the portal
         it just arrived at (or back through the one it came from) until it has
         left BOTH cells. Other portal pairs are never blocked by this, so a
-        marble can chain through several pairs in one run. A pair shares one
-        travel budget of PORTAL_MAX_ACTIVATIONS per run: once used up, the pair
-        stops teleporting (marbles just pass through) until the run resets it.
+        marble can chain through several pairs in one roll. A pair shares one
+        travel budget of PORTAL_MAX_ACTIVATIONS per ROLL (user request: "portals
+        should be able to teleport a marble 100 times per roll, not per level"):
+        once used up, the pair stops teleporting (marbles just pass through)
+        until the next roll hands the budget back (see Game._refill_portal_uses).
         Returns True if the marble teleported.
         """
         # Once the marble is outside both cells of the pair it last used, that
@@ -544,12 +561,18 @@ class PhysicsEngine:
                 continue  # just used this pair; wait until leaving both its cells
             paired = self._paired_portal(blocks, block)
             if paired is None:
-                continue  # the partner portal isn't on the grid
-            # A portal pair can be travelled through at most
-            # PORTAL_MAX_ACTIVATIONS times per run; the pair shares one count,
-            # so both halves must still have uses left. Once a pair is used up
-            # the portal effect stops functioning — the marble just passes
-            # through the cell without teleporting until the run resets it.
+                continue  # no partner of its group can take the marble
+            # A pair only reaches as far as its own magnitude allows (see
+            # _portal_range), and _paired_portal only offers partners inside
+            # that range, so the marble passes straight through a portal whose
+            # partners are all too far away or used up.
+            #
+            # A group of portals shares one travel budget of
+            # PORTAL_MAX_ACTIVATIONS per ROLL (user request: "portals should be
+            # able to teleport a marble 100 times per roll, not per level"): once
+            # used up the effect stops functioning — the marble just passes
+            # through the cell without teleporting until the next roll hands the
+            # budget back (see Game._refill_portal_uses).
             remaining = min(
                 getattr(block, "portal_uses_left", PORTAL_MAX_ACTIVATIONS),
                 getattr(paired, "portal_uses_left", PORTAL_MAX_ACTIVATIONS),
@@ -565,22 +588,70 @@ class PhysicsEngine:
                 cell,
                 (paired.rect.left, paired.rect.top, paired.rect.right, paired.rect.bottom),
             )
-            # Count this travel against BOTH halves so the pair stays in
-            # lockstep (mirrors how their trigger counts are kept in sync).
+            # Which portal the marble came out of, so the pair that was really
+            # used can share its trigger count while the rest of the group (a
+            # third copy, say) is left alone (see
+            # Game._sync_portal_pair_triggers).
+            marble.last_portal_partner = paired
+            # Count this travel against BOTH halves so the pair that was used
+            # stays in lockstep: the two doors share one budget.
             block.portal_uses_left = remaining - 1
             paired.portal_uses_left = remaining - 1
             return True
         return False
 
     def _paired_portal(self, blocks, block):
-        """The other portal block paired with ``block`` (same number), or None."""
+        """The portal ``block`` sends a marble to: the NEAREST one that can take it.
+
+        Portals that share a pairing number are one group, and Recognition can
+        leave MORE than two of them (user report: "I duplicated a portal twice.
+        When the marble passes through one of them, the marble is not teleported,
+        and the other two duplicates are triggered even though the marble didn't
+        touch them"). With three doors the partner has to be chosen, and the
+        choice is the CLOSEST other portal of the group that is within range and
+        still has travels left — picking the first one in the board's list could
+        pick the far side of the board, put the pair out of range, and leave the
+        marble falling through the whole group instead of teleporting.
+
+        Returns None when no portal of the group is close enough or has a travel
+        left to take the marble.
+        """
         number = getattr(block, "portal_number", 0)
+        best = None
+        best_key = None
         for other in blocks:
             if other is block:
                 continue
-            if other.has_effect(Effect.PORTAL) and getattr(other, "portal_number", 0) == number:
-                return other
-        return None
+            if not other.has_effect(Effect.PORTAL):
+                continue
+            if getattr(other, "portal_number", 0) != number:
+                continue
+            if getattr(other, "portal_uses_left", PORTAL_MAX_ACTIVATIONS) <= 0:
+                continue
+            rows_apart = abs(int(getattr(block, "y", 0)) - int(getattr(other, "y", 0)))
+            if rows_apart > self._portal_range(block, other):
+                continue
+            key = (abs(int(block.x) - int(other.x)) + abs(int(block.y) - int(other.y)),
+                   rows_apart, int(other.y), int(other.x))
+            if best_key is None or key < best_key:
+                best, best_key = other, key
+        return best
+
+    def _portal_range(self, block, paired):
+        """The ROWS apart a portal pair still works at (see _portal_teleport).
+
+        User request: "add a restriction to portals: they don't work if they are
+        more than 10 rows apart, where 10 is a magnitude". The magnitude is the
+        effect's own (Effect.MAGNITUDE[PORTAL], 10 at the average), rolled per
+        block exactly as a piston rolls its launch speed, and the block's height
+        bonus multiplies it like every other magnitude (see
+        Block.effective_effect_magnitude). Both halves of a pair are built with
+        one roll, so they agree; a Strength put on one half only would make the
+        two differ, and the TIGHTER of them governs — a pair can only reach as
+        far as its weaker end.
+        """
+        return min(block.effective_effect_magnitude(Effect.PORTAL),
+                   paired.effective_effect_magnitude(Effect.PORTAL))
 
     def _accelerating(self, marble, block):
         """True if an accelerator block should currently push this marble.
@@ -1770,9 +1841,23 @@ class PhysicsEngine:
         is infinite, so what stops the marble is the ring of locked squares, not
         the edge of the screen. A marble with no game behind it (a unit test
         driving this engine directly) falls back to the box rect.
+
+        A marble the game marks UNBOUNDED is out in the VOID — past the unlocked
+        region, where the board has no surface left (see Game._marble_adrift) —
+        and nothing here stops it: it keeps whatever velocity it has and falls
+        for as long as nobody presses R (user report: "When the marble has the
+        phase effect and is falling through locked board squares, it stops at a
+        certain point, even though it isn't colliding with anything. It
+        shouldn't do this.").
         """
         collision = False
-        bounds = getattr(marble, "bounds", None) or BOARD_BOUNDS
+        bounds = getattr(marble, "bounds", None)
+        if bounds is None:
+            bounds = BOARD_BOUNDS
+        if bounds == UNBOUNDED:
+            # Out in the void: there is no surface left to stop it.
+            marble.grounded = False
+            return
         # Rubber-ball marbles bounce off the borders with full energy; a
         # ping-pong ball bounces back a little (its restitution); other marbles
         # just stop at the edge.
@@ -1798,11 +1883,6 @@ class PhysicsEngine:
             marble.velocity[1] = -abs(marble.velocity[1]) * bounce
             collision = True
             marble.grounded = True
-
-        # The all-finishes trial makes the marble-box borders act as a finish:
-        # touching one ends the marble's run.
-        if collision and getattr(marble, "finish_on_border", False):
-            marble.finished = True
 
         if not collision and not marble.on_slope:
             marble.grounded = False

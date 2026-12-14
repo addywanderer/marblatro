@@ -240,10 +240,10 @@ class CardInfoBoxTests(GameTestCase):
         # ...and a tool that charges energy says only what it opens.
         self.assertEqual(
             self._rows(main.ToolItem(main.Tool.SHOVEL, 0))["Keywords"], "dig")
-        # The ENERGY row is what the run has left, not what a use costs: the
+        # The ENERGY row is what the roll has left, not what a use costs: the
         # cost is the corner box (see ui.info_badges).
         self.assertIn("Energy", rows)
-        self.assertEqual(rows["Energy"], f"{self.game.energy} left this run")
+        self.assertEqual(rows["Energy"], f"{self.game.energy} left this roll")
         self.assertEqual(rows["Ability - Open"],
                          f"{main.Ability.usage(main.Ability.OPEN)}.")
 

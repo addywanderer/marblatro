@@ -20,6 +20,11 @@ class StructureCase(GameTestCase):
 
     def setUp(self):
         super().setUp()
+        # Trials off BEFORE the save starts: the level is laid out as the save is
+        # created, and a trial that changes its furniture (Slim pickings takes a
+        # structure, All finishes adds finish blocks) would make every count here
+        # depend on a draw.
+        self.game.trials_enabled = False
         save_system.start_new_game_in_slot(self.game, 1)
         self.game.title_screen = False
         self.game.trials_enabled = False
@@ -347,6 +352,11 @@ class SpentStructuresTests(StructureCase):
         cell = self._open_one()
 
         fresh = main.Game()
+        # The save was written with the trial system switched off (see setUp),
+        # and that switch decides whether a trial cuts the level's structures
+        # (see Game._structures_taken_by_trial): a load with it on would deal the
+        # level one structure short and look like the spent one came back.
+        fresh.trials_enabled = False
         save_system._load_save_data(fresh, save_system._save_data(self.game), 1)
 
         fresh_cells = [fresh.item_cell(item) for item in fresh.shop.items

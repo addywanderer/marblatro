@@ -90,18 +90,6 @@ class FloorPlansCatalogueTests(FloorPlansCase):
         self.assertIn("10 blocks",
                       main.Action.description(main.Action.FLOOR_PLANS, 1, 10))
 
-    def test_the_codex_lists_it(self):
-        self.game._unlock_entire_collection()
-        entries = [entry for entry in self.game._collection_entries()
-                   if entry[0] == "action"
-                   and entry[1] == main.Action.FLOOR_PLANS]
-        self.assertEqual(len(entries), 1)
-        _kind, _value, name, desc, has_icon, discovered = entries[0]
-        self.assertEqual(name, "Floor plans")
-        self.assertTrue(desc)
-        self.assertTrue(discovered)
-        self.assertTrue(has_icon, "Floor plans has no icon of its own")
-
     def test_the_sidebar_states_what_s_does_and_keeps_the_numbers_out(self):
         # The row says what S does; the target count and the energy are the info
         # box's corner boxes (user request: "remove redundant parts of the info

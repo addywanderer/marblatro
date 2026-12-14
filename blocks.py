@@ -115,8 +115,10 @@ class Block(Modifiable):
         self.trigger_paid = trigger_paid
         self.triggers_left = trigger_limit
         # A portal pair can be travelled through at most PORTAL_MAX_ACTIVATIONS
-        # times per run; both portals share one count, and reset_run tops it
-        # back up at the start of each run. Non-portal blocks never use it.
+        # times per ROLL (user request: "portals should be able to teleport a
+        # marble 100 times per roll, not per level"); both portals share one
+        # count, and every roll start tops it back up (see
+        # Game._refill_portal_uses). Non-portal blocks never use it.
         self.portal_uses_left = (
             PORTAL_MAX_ACTIVATIONS if Effect.PORTAL in self.effects else 0)
         # A cable car (Effect.GONDOLA) slides along a lane of its own for the

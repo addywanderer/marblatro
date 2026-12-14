@@ -98,7 +98,11 @@ class InputMixin:
         mouse_pos = pygame.mouse.get_pos()
         grid_x, grid_y = self.screen_to_cell(mouse_pos)
         _view = self.board_viewport()
-        inside_grid = _view.collidepoint(mouse_pos)
+        # The bar's panels float OVER the board, so the board under one is not
+        # clickable: a press there belongs to the panel's own widgets (see
+        # Game.hud_panel_at).
+        inside_grid = (_view.collidepoint(mouse_pos)
+                       and self.hud_panel_at(mouse_pos) is None)
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -434,17 +438,28 @@ class InputMixin:
                             self.toggle_deck()
                             continue
                         if BOARD_UNIT_BUTTON_RECT.collidepoint(mouse_pos):
-                            # The BOARD UNIT button buys one unit (user request:
-                            # "make board slots a button in the top bar instead
-                            # of a shop item"), which a click on a locked square
-                            # then spends.
+                            # The BUY button buys one unit (user request: "make
+                            # board slots a button in the top bar instead of a
+                            # shop item"), which a click on a locked square then
+                            # spends.
                             self._buy_board_unit()
+                            continue
+                        if UNLOCK_BUTTON_RECT.collidepoint(mouse_pos):
+                            # Its neighbour is the UNLOCK TOGGLE (user request:
+                            # "split the board square button into 2 buttons: one
+                            # that buys a board square, and the other that
+                            # unlocks board squares when toggled"), and it is the
+                            # player's switch for expanding at all: on, a click on
+                            # a locked square opens it for a unit in hand (see
+                            # _spend_board_unit_on).
+                            self.toggle_board_unlock()
                             continue
                         if self.open_pack is not None:
                             # An OPEN PACK owns the click: its overlay is what
                             # the player is looking at, so every click goes to
-                            # picking an option or leaving the rest (see
-                            # _click_pack) until the pack is closed.
+                            # picking an option, rerolling or skipping (see
+                            # _click_pack) until the pack is closed — and a click
+                            # that is not on the panel leaves the pack open.
                             self._click_pack(mouse_pos)
                             continue
                         if self.shop_open:
@@ -506,30 +521,22 @@ class InputMixin:
                             else:
                                 self._upgrade_pack_size()
                         elif (cell is not None and self.is_cell_locked(*cell)
-                                and not self.selection
-                                and self.selected_toolbox_item is None):
-                            # With NOTHING selected, a click on a locked square
-                            # means "open it": with a Board Unit in hand the unit
-                            # is spent and the square becomes playable. While an
-                            # item IS selected the same click is not an unlock at
-                            # all — it deselects everything, like any other click
-                            # that is not on an item (user request).
-                            keep_selection = True
-                            if self.board_units > 0:
-                                # Unlocking edits the board like placing a block
-                                # does, so the roll it invalidates is reset FIRST
-                                # — never the run (see _reset_roll_for_edit).
-                                self._reset_roll_for_edit()
-                                self._unlock_cell(*cell)
-                                self.board_units -= 1
-                                self._set_shop_message(
-                                    f"Square unlocked "
-                                    f"({self.board_units} unit(s) left)")
-                                sounds.play_mech()
-                            else:
-                                self._set_shop_message(
-                                    f"Locked square — buy a Board Unit "
-                                    f"(${self._board_unit_price()}) to expand it")
+                                and not self.in_hand_is_block()):
+                            # A click on a locked square is the "expand" gesture
+                            # and nothing else (user request: "split the board
+                            # square button into 2 buttons: one that buys a board
+                            # square, and the other that unlocks board squares
+                            # when toggled"), and it deselects like any other
+                            # click that is not on an item (user request). It
+                            # opens the square only when the bar's UNLOCK toggle
+                            # is ON and a Board Unit is in hand — with the toggle
+                            # off it opens nothing at all, and a player holding no
+                            # units is told to buy one (see
+                            # _spend_board_unit_on). A BLOCK in hand is a build,
+                            # not an expansion, so that case falls through to the
+                            # deselect below.
+                            keep_selection = False
+                            self._spend_board_unit_on(cell)
                         elif board_item is not None:
                             # Clicking an item flips that item's own switch (see
                             # _toggle_item_selection): the first click turns it

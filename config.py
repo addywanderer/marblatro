@@ -81,31 +81,84 @@ GRID_SIZE = 40  # Size of each grid cell in pixels
 # large enough that a shaky click never scrolls the board.
 PAN_THRESHOLD = 4
 
-# How many cards the player may own. The player may now hold ANY NUMBER of them
-# (user request: "make the player able to have any number of cards"), so
-# Game.max_cards answers CARD_SLOTS_UNLIMITED and nothing ever refuses a card for
-# want of room. MAX_CARDS stays as the FIVE-SLOT AREA the two cards whose rule
-# was written against it still read — Stencil's empty slots and Cleansweep's
-# sweep — so those keep the numbers they promise instead of counting to infinity.
+# How many cards and how many actions the player may own. The player may hold ANY
+# NUMBER of either (user requests: "make the player able to have any number of
+# cards", "make the player able to have infinitely many actions"), so
+# Game.max_cards and Game.max_actions both answer SLOTS_UNLIMITED and nothing ever
+# refuses a card or an action for want of room. MAX_CARDS stays as the FIVE-SLOT
+# AREA the two cards whose rule was written against it still read — Stencil's
+# empty slots and Cleansweep's sweep — so those keep the numbers they promise
+# instead of counting to infinity.
 MAX_CARDS = 5
-CARD_SLOTS_UNLIMITED = 999
-MAX_ACTIONS = 2  # Maximum owned actions the action area can hold at once
+SLOTS_UNLIMITED = 999
 
 MARGIN_TOP = 0
-# The top bar: every piece of the game's furniture — the readouts, the run/round
-# display, the score, the trial box, the DECK and BOARD UNIT buttons and the MAIN
-# MENU button — lives in a strip along the top of the screen, and the BOARD fills
-# everything under it (user request). The bar is COMPACT (user request: "make the
-# top bar more compact ... and making the top bar's height smaller"): every piece
-# is laid out inside 160 px, in columns, with the buttons along the bar's bottom.
-TOP_BAR_HEIGHT = 160
-# The board: the whole rest of the screen. It is INFINITELY large (its squares
-# are addressed by any integer coordinate — see Game.board_cell_at), and this
-# rect is only the WINDOW onto it: the part the player can see at once. The
+# The top bar's three parts are PANELS floating over the board (user request:
+# "Make each part of the top bar an overlay over the board instead of a separate
+# section, so each part of the top bar should have a gap between it and the edge
+# of the screen"), not one strip: each is a rounded plate with PANEL_GAP of board
+# showing between it and the screen's edges, and the BOARD runs underneath all of
+# them (see MARBLE_BOX_COORDS). They keep the three-section reading order — the
+# player's own numbers on the left, the run's score in the middle and the run's
+# rule and the buttons on the right — with an equal gap between neighbours.
+PANEL_GAP = 10
+# The height of the TALLEST part (the score panel), which is what the panel
+# heights are measured from.
+TOP_BAR_HEIGHT = 108
+# The three panels, left to right. LEFT holds five stat boxes, MIDDLE the nine
+# score boxes, RIGHT the trial box and the buttons.
+TOP_BAR_LEFT_RECT = pygame.Rect(PANEL_GAP, PANEL_GAP, 373, 86)
+TOP_BAR_MIDDLE_RECT = pygame.Rect(393, PANEL_GAP, 483, TOP_BAR_HEIGHT)
+TOP_BAR_RIGHT_RECT = pygame.Rect(SCREEN_WIDTH - PANEL_GAP - 304, PANEL_GAP,
+                                 304, TOP_BAR_HEIGHT)
+# LEFT's five stat boxes: one row, all the same size, reading left to right as
+# cash, the last run's cash, energy, runs failed and the level (the ROUND box is
+# gone — user request: "Remove the 'round' box ui"). The first four carry a bar
+# (see STAT_BAR_HEIGHT); the level box carries none.
+STAT_BOX_WIDTH = 69
+STAT_BOX_HEIGHT = 74
+STAT_BOX_GAP = 4
+STAT_BOX_PAD = 6
+STAT_BOX_RECTS = tuple(
+    pygame.Rect(TOP_BAR_LEFT_RECT.x + STAT_BOX_PAD
+                + index * (STAT_BOX_WIDTH + STAT_BOX_GAP),
+                TOP_BAR_LEFT_RECT.y + STAT_BOX_PAD,
+                STAT_BOX_WIDTH, STAT_BOX_HEIGHT)
+    for index in range(5))
+# The strip along the bottom of the SCREEN that carries the game's message — the
+# one line of feedback the shop, a sale or a refusal leaves behind (see
+# ui.draw_shop_message).
+BAR_MESSAGE_RECT = pygame.Rect(10, SCREEN_HEIGHT - 30, 400, 26)
+# The bar along the bottom of a stat box: a dark trough with a coloured fill
+# showing what fraction of the box's own cap the number has reached.
+STAT_BAR_HEIGHT = 8
+# The runs the player may fail before losing: the third failure ends the game
+# (see Game._finish_run), so the "runs failed" bar is full at 3. It is defined
+# beside TOTAL_RUNS/REQUIRED_RUNS_TO_WIN below, where those counts are set.
+# MIDDLE's nine score boxes: three rows of three, read left to right then down.
+SCORE_BOX_GAP = 4
+SCORE_BOX_PAD = 6
+SCORE_BOX_WIDTH = (TOP_BAR_MIDDLE_RECT.width - 2 * SCORE_BOX_PAD
+                   - 2 * SCORE_BOX_GAP) // 3
+SCORE_BOX_HEIGHT = (TOP_BAR_HEIGHT - 2 * SCORE_BOX_PAD
+                    - 2 * SCORE_BOX_GAP) // 3
+SCORE_BOX_RECTS = tuple(
+    pygame.Rect(TOP_BAR_MIDDLE_RECT.x + SCORE_BOX_PAD
+                + column * (SCORE_BOX_WIDTH + SCORE_BOX_GAP),
+                TOP_BAR_MIDDLE_RECT.y + SCORE_BOX_PAD
+                + row * (SCORE_BOX_HEIGHT + SCORE_BOX_GAP),
+                SCORE_BOX_WIDTH, SCORE_BOX_HEIGHT)
+    for row in range(3) for column in range(3))
+# The score panel IS the middle section: the nine boxes sit in it.
+SCORE_PANEL_RECT = pygame.Rect(TOP_BAR_MIDDLE_RECT)
+# The board: the whole screen, UNDERNEATH the panels (user request: "Make each
+# part of the top bar an overlay over the board"). It is INFINITELY large (its
+# squares are addressed by any integer coordinate — see Game.board_cell_at), and
+# this rect is only the WINDOW onto it: the part the player can see at once. The
 # camera (Game.camera) decides which squares are in the window, so dragging the
 # board scrolls it, and (0, 0) is simply the square at the window's top-left
 # corner when the camera is at rest.
-MARBLE_BOX_COORDS = (0, TOP_BAR_HEIGHT, SCREEN_WIDTH, SCREEN_HEIGHT - TOP_BAR_HEIGHT)
+MARBLE_BOX_COORDS = (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
 # The right-hand column: the trial box at the top, then the shop. The inventory
 # panel, the card tray and the action row used to live between them; the board
 # IS the inventory now (user request), so those areas are gone and every owned
@@ -120,8 +173,25 @@ CARD_COLOR = (210, 180, 60)  # gold card look for cards in the shop and on the b
 # the top bar's height: the bar is shorter than this grid, and the offers it
 # counts stand on board squares, so the two never had to match.
 SHOP_COORDS = (0, 0, 400, 200)  # x, y, width, height of the shelf's logical grid
-# The trial box, right of the score readout in the top bar.
-TRIAL_BOX_COORDS = (810, 14, 200, 92)
+# The trial box: the LEFT half of the bar's right PANEL (its two buy options are
+# its two halves, see ui.draw_trial_display). The panel floats over the board, so
+# its contents sit PANEL_GAP + 2 in from the screen's top and right edges.
+TRIAL_BOX_COORDS = (SCREEN_WIDTH - PANEL_GAP - 304 + 2, PANEL_GAP + 2, 150, 104)
+# ...and the RIGHT half's three rows, from the top down: the main menu, the deck
+# view, and the board-square row (user request: "the main menu button, the deck
+# view button, and the board square button, in that order"). The board-square
+# row is TWO buttons, side by side: the left one BUYS a Board Unit and the right
+# one UNLOCKS squares when toggled (user request: "split the board square button
+# into 2 buttons: one that buys a board square, and the other that unlocks board
+# squares when toggled").
+RETURN_TO_MENU_BUTTON_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 156,
+                                        PANEL_GAP + 4, 144, 30)
+DECK_BUTTON_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 156,
+                               PANEL_GAP + 38, 144, 30)
+BOARD_UNIT_BUTTON_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 156,
+                                     PANEL_GAP + 72, 70, 30)
+UNLOCK_BUTTON_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 230,
+                                 PANEL_GAP + 72, 70, 30)
 SHOP_GRID_COLS = SHOP_COORDS[2] // GRID_SIZE
 SHOP_GRID_ROWS = SHOP_COORDS[3] // GRID_SIZE
 
@@ -178,14 +248,14 @@ TIME_PENALTY_SHARE = 0.5
 # buys 1.5x the factor it used to and the 1/2 point falls at 3333 px rather than
 # 5000. Infinity's straight line reads the same scale (see rolling.infinity_factor),
 # so its anchor moves with it.
-DISTANCE_SCALE = 5000.0 * 2 / 3
+DISTANCE_SCALE = 10000.0
 UNIQUE_SCALE = 20  # unique shape/effect/scorer types for a 1/2 uniqueness contribution
 CASH_SCALE = 25
-# The Watch whole card pins the run's TIME factor at its ceiling — the value the
-# ideal window pays (see Game._score_factors). The run's length then never costs
-# score again; it simply cannot earn more than the ceiling, so a long slow build
-# scores as well as a fast one (both far better than the quadratic penalty the
-# time factor hands a slow run without the card).
+# The time factor's ceiling: the value a run at or under the ideal time earns
+# (see Game._score_factors). Nothing can earn more than it, however fast the run;
+# the Watch whole card is what slows the DECAY below it (see
+# MAGNITUDES.WATCH_TIME_PENALTY_CUT), so a long run pays a fifth of the time
+# penalty it otherwise would.
 TIME_GOOD_MAX = 1.0
 # The Infinity whole card swaps the DISTANCE and UNIQUENESS factors — both
 # saturating curves, `atan(value / scale) * 2 / pi` — for straight lines. Each
@@ -334,11 +404,14 @@ MAX_TOKENS = 999
 KEPT_ROLL_RUN = "kept"
 # Service fees and upgrade costs are all 20% lower than the original
 # (rounded down): 25->20, 70->56, 50->40, 40->32. Upgrading an action from v1
-# to v2 costs ACTION_UPGRADE_COST (was 300, then 240, now a flat 200).
+# to v2 costs ACTION_UPGRADE_COST (was 300, then 240, now a flat 200), times
+# that action's own multiplier — only the Expansion's is not 1 (see
+# Action.UPGRADE_COST_MULTIPLIER, and Game._action_upgrade_cost for the one
+# place the sum is worked out).
 ACTION_UPGRADE_COST = 200  # Cash to upgrade an action from v1 to v2
 # A shop (or granted) action is usually v1; this often it arrives as v2
-# already, which is a straight saving of ACTION_UPGRADE_COST (see
-# random_action_version).
+# already, which is a straight saving of that action's own upgrade price (see
+# random_action_version and Game._v2_shelf_note).
 ACTION_V2_CHANCE = 0.01
 SHOP_REFRESH_COST = 20  # Cash cost to reroll the shop
 # What the four later actions move (see their handlers in Game._action_*).
@@ -350,7 +423,7 @@ MASS_PRODUCTION_FOREVER_FACTOR = 2.0  # ...and the permanent one its v2 sets
 GRACE_RUN_XMULT = 1.0            # xMult Grace (v1) adds to the run
 TRIAL_CHANGE_COST = 50  # Cash to swap this run's trial for a different random one
 TRIAL_DISABLE_COST = 100  # Cash to play this run with no trial at all
-DISASSEMBLE_COST = 56  # Cash cost to break a block back into its parts
+DISASSEMBLE_COST = 30  # Cash cost to break a block back into its parts (user request: "make disassembling cost $30")
 # COMMENTED OUT with the conditions: the cash cost to split a splittable card
 # back into its two halves. A card is unsplittable now (see the card builder's
 # note below), so nothing charges this fee.
@@ -363,30 +436,42 @@ DUPLICATE_PRICE_INCREMENT = 0.5  # per-purchase price factor: each copy of a com
 # counts as a purchase of that scorer, so both its shop price and the next
 # upgrade rise by the same duplicate-price step a real purchase would cause.
 TRIGGER_UPGRADE_MARKUP = 1.1
-# A portal pair can be travelled through at most this many times per run (a
+# A portal pair can be travelled through at most this many times per ROLL (a
 # marble teleporting through either portal counts once); once the pair is used
-# up it stops teleporting until the run resets it. This caps the free movement
-# a portal pair can provide each run.
+# up it stops teleporting until the next roll hands the budget back (see
+# Game._refill_portal_uses). This caps the free movement a portal pair can
+# provide each roll (user request: "portals should be able to teleport a marble
+# 100 times per roll, not per level").
 PORTAL_MAX_ACTIVATIONS = 100
 ROUND_COUNT = 8  # Rounds in a full game
 RUNS_PER_ROUND = 3  # Marble runs per round
 TOTAL_RUNS = ROUND_COUNT * RUNS_PER_ROUND  # 24 runs per game
 REQUIRED_RUNS_TO_WIN = 22  # Meet the score target in at least 22 of the 24 runs to win (failing 3 runs means defeat)
-# Run/round dots: a transposed 8x3 grid (8 rounds across, 3 runs down) that
-# sits in the top bar, with the final (boss) run at the bottom right.
-# RUN_DOT_GRID is the center of round 1 / run 1 (the top-left dot). The block is
-# compact so the DECK and BOARD UNIT buttons fit under it (see TOP_BAR_HEIGHT).
-RUN_DOT_GRID = (440, 34)
-RUN_DOT_DX = 16  # Horizontal spacing between rounds (columns)
-RUN_DOT_DY = 15  # Vertical spacing between a round's runs (rows)
-RUN_DOT_RADIUS = 6
+# The runs the player may fail before losing: failing 3 runs ends the game (see
+# Game._finish_run), so this is also the cap on the "runs failed" stat box's bar.
+FAILURES_ALLOWED = TOTAL_RUNS - REQUIRED_RUNS_TO_WIN + 1
 # Marble-box fire: when the player's score passes the required score during
-# a run, flames rise along the top edge of the marble box (like Balatro). The
+# a run, flames rise along the screen's BOTTOM edge (like Balatro). The
 # fire is larger the more the score beats the target and gradually dies down
 # once the run is over.
 FIRE_MAX_INTENSITY = 3.0  # cap on the fire's strength (score-excess ratio)
 FIRE_RISE_SPEED = 2.0  # fire strength gained per second while passing the run
 FIRE_DECAY_SPEED = 1.5  # fire strength lost per second after the run ends
+# Screen shake: while the fire burns, the whole frame is thrown off-centre, and
+# the size of the throw follows the fire (user request: "Add screen shake with a
+# shake amount proportional to fire intensity"). At FIRE_MAX_INTENSITY the screen
+# is off by SHAKE_MAX_PIXELS at most; SHAKE_RATE is how fast the jitter swings,
+# which is what makes it a shake rather than a lean.
+SHAKE_MAX_PIXELS = 6.0
+SHAKE_RATE = 26.0
+# A Bomb going off shakes the screen itself, on top of whatever the fire is doing
+# (user request: "add screen shake when a bomb goes off"): the burst throws the
+# frame SHAKE_BURST_PIXELS at the instant of the bang and dies away in a straight
+# line over SHAKE_BURST_SECONDS, so it reads as one sharp hit rather than a
+# rumble. It is a separate source from the fire because the fire follows the
+# SCORE — a bomb on an unburning board would otherwise shake nothing at all.
+SHAKE_BURST_PIXELS = 10.0
+SHAKE_BURST_SECONDS = 0.4
 # Fixed UI button/overlay rects. These used to be Game methods returning a
 # constant rect; they are now module-level constants (the parameterized
 # upgrade_card_rect method stays, since it depends on an index).
@@ -395,20 +480,16 @@ FIRE_DECAY_SPEED = 1.5  # fire strength lost per second after the run ends
 # ui.draw_bar_readouts / InputMixin.handle_events).
 # SHOP_REFRESH_BUTTON_RECT = pygame.Rect(SHOP_COORDS[0] + SHOP_COORDS[2] - 112,
 #                                        SHOP_COORDS[1] + 8, 104, 24)
-# Where the bar's readouts start: the cash caption, the last run's earnings
-# under it and the game's message line under that. The shop panel used to own
-# this corner; the panel is gone (every offer is an item on the board now), so
-# the captions simply stay where the player already looked for them.
+# Where the bar's message strip sits (see BAR_MESSAGE_RECT) and the width the
+# bar's readouts are laid out in.
 BAR_TEXT_X = 10
 BAR_TEXT_Y = 8
 BAR_TEXT_WIDTH = 380
 # The DECK button: a bar button that opens the deck overlay, showing every item
 # the player owns and how many of them were drawn into the hand for the run
 # (the player's hand size — see Game.hand_size / ui.draw_deck_button /
-# ui.draw_deck_overlay). It sits under the
-# run/round display, and the BOARD UNIT button sits under it, both moved up with
-# the rest of the bar's furniture (user request: "make the top bar more compact").
-DECK_BUTTON_RECT = pygame.Rect(440, 74, 140, 30)
+# ui.draw_deck_overlay). It is the middle of the right section's three buttons,
+# under MAIN MENU and over BOARD UNIT (see RETURN_TO_MENU_BUTTON_RECT).
 DECK_OVERLAY_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 90, SCREEN_HEIGHT - 60,
                                       180, 36)
 # The BOARD UNIT button, under the DECK button: buying one adds a Board Unit to
@@ -416,20 +497,26 @@ DECK_OVERLAY_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 90, SCREEN_HEIGHT - 6
 # Game._buy_board_unit / ui.draw_board_unit_button). It is a bar button rather
 # than a shop offer (user request: "make board slots a button in the top bar
 # instead of a shop item"), so it is always buyable and never clutters the shelf.
-BOARD_UNIT_BUTTON_RECT = pygame.Rect(440, 108, 140, 30)
-# The trial display above the cards. Its LEFT half buys a different random
-# trial and its RIGHT half buys no trial for the run (see
+# Its right-hand neighbour, the UNLOCK toggle (see UNLOCK_BUTTON_RECT /
+# Game.toggle_board_unlock), is the other half of the old single button: with it
+# on, clicking a locked square opens it.
+# The trial display in the right section's left half. Its LEFT half buys a
+# different random trial and its RIGHT half buys no trial for the run (see
 # _click_trial_display); hovering it shows both prices.
 TRIAL_BOX_RECT = pygame.Rect(TRIAL_BOX_COORDS)
-# Energy: the run's budget for the four TOOLS (user request). Using the
-# shovel, flashlight, screwdriver or hammer spends one (see Game._apply_tool),
-# and it is back to MAX_ENERGY when a run starts (see Game.reset_run), so
-# opening structures is a per-run decision. The readout is a bar of MAX_ENERGY
-# pips in the top bar, under the cash captions and the message line, where the
-# player already looks for the game's own numbers (see ui.draw_energy_bar).
+# Energy: the budget for the four TOOLS (user request). Using the shovel,
+# flashlight, screwdriver or hammer spends one (see Game._apply_tool), and it is
+# set back to the player's MAX when a ROLL or a LEVEL changes (see
+# Game._refill_energy), so opening structures is a per-roll decision. It is the
+# third of the bar's six stat boxes, written "now/max" over a bar of the same
+# fraction (see ui.draw_stat_boxes).
 MAX_ENERGY = 3
-ENERGY_BAR_RECT = pygame.Rect(BAR_TEXT_X, 106, 150, 24)
-ENERGY_COLOR = (110, 205, 255)  # a charged pip; an empty one is dark
+ENERGY_COLOR = (110, 205, 255)  # a charged point of energy
+# Energy PAST the player's budget — an item granted it on top of the whole bar a
+# roll hands back (user request: "The player can have a higher current energy
+# than their max energy") — is drawn in this colour, so the extra point reads as
+# extra rather than hiding behind a full-looking bar.
+ENERGY_BONUS_COLOR = (255, 208, 84)
 # The marble COLUMN in the top bar (user request: "turn the marble area into
 # just a column of marbles, where the bottom one is used for the run and the
 # other marbles drop to fill its space. the column should be 15 marbles high,
@@ -438,32 +525,34 @@ ENERGY_COLOR = (110, 205, 255)  # a charged pip; an empty one is dark
 # It replaces the box the marbles used to be piled in (and the drain sunk into
 # that box's floor): the marbles stand in ONE column of 15 SLOTS, the FRONT
 # slot holds the marble the next roll uses, and when that one is spent every
-# marble behind it slides up a slot (see marble.MarbleColumn and
+# marble above it slides down a slot (see marble.MarbleColumn and
 # Game.sync_marble_column). There is no physics any more — the column is a
 # queue, and T rolls the marble at its front. Its ORDER is the player's: a
-# marble dragged along the row changes which one falls next (see
+# marble dragged along the column changes which one falls next (see
 # Game.begin_marble_drag).
 #
-# The strip is HORIZONTAL, and its slots are big enough to tell the marbles
-# apart (user request: "make the marble column horizontal and larger so the
-# marbles are more visible"): it runs along the bar's bottom-left, under the
-# cash readouts and the energy pips, with the front marble (the run's) at its
-# LEFT end and the count and the T prompt beside its right end.
+# The column stands at the BOTTOM-RIGHT of the screen, VERTICAL, floating over
+# the board like the bar's panels (user request: "Move the marble area to the
+# bottom-right of the screen, and make it vertical instead of horizontal with the
+# marble about to be used at the bottom"). The FRONT marble — the one the next T
+# rolls — is the BOTTOM slot, and the marbles behind it stack UPWARDS; the count
+# ("9/15") sits to the left of the tube, beside the front slot.
 MARBLE_COLUMN_CAPACITY = 15
 # What that capacity becomes for a player holding Satoru Gojo ("you can have
 # infinite marbles"): a cap no grant can overrun, so nothing is withheld and no
-# marble pick is refused (see Game.marble_column_free). The STRIP is still drawn
-# MARBLE_COLUMN_CAPACITY slots wide — that is the top bar's room, not the tray's
-# limit — and the marbles behind the last visible slot slide up as the run
-# spends the ones in front.
+# marble pick is refused (see Game.marble_column_free). The TUBE is still drawn
+# MARBLE_COLUMN_CAPACITY slots tall — that is the room the HUD has, not the
+# tray's limit — and the marbles behind the last visible slot slide down as the
+# run spends the ones in front.
 MARBLE_COLUMN_UNLIMITED = float("inf")
-MARBLE_COLUMN_SLOT = 24         # px one marble's slot takes, left to right
-MARBLE_COLUMN_PAD = 1           # px between the tube's wall and the slots
+MARBLE_COLUMN_SLOT = 24         # px one marble's slot takes, top to bottom
+MARBLE_COLUMN_PAD = 2           # px between the tube's wall and the slots
 MARBLE_COLUMN_RECT = pygame.Rect(
-    BAR_TEXT_X,
-    TOP_BAR_HEIGHT - MARBLE_COLUMN_SLOT - 2 * MARBLE_COLUMN_PAD - 2,
-    MARBLE_COLUMN_CAPACITY * MARBLE_COLUMN_SLOT + 2 * MARBLE_COLUMN_PAD,
-    MARBLE_COLUMN_SLOT + 2 * MARBLE_COLUMN_PAD)
+    SCREEN_WIDTH - PANEL_GAP - (MARBLE_COLUMN_SLOT + 2 * MARBLE_COLUMN_PAD),
+    SCREEN_HEIGHT - PANEL_GAP
+    - (MARBLE_COLUMN_CAPACITY * MARBLE_COLUMN_SLOT + 2 * MARBLE_COLUMN_PAD),
+    MARBLE_COLUMN_SLOT + 2 * MARBLE_COLUMN_PAD,
+    MARBLE_COLUMN_CAPACITY * MARBLE_COLUMN_SLOT + 2 * MARBLE_COLUMN_PAD)
 MARBLE_TRAY_COLOR = (150, 205, 255)   # the tube's rim and its caption
 MARBLE_COLUMN_COLOR = (12, 14, 20)    # the tube's inside
 MARBLE_LOADED_COLOR = (255, 215, 0)   # the front slot: the marble T rolls
@@ -492,9 +581,10 @@ MARBLE_UPGRADES_TOGGLE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 180, 668, 360, 44)
 # being started reads as Adventure or Endless before its first marble is picked.
 MARBLE_MODE_ADVENTURE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 185, 722, 180, 38)
 MARBLE_MODE_ENDLESS_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 5, 722, 180, 38)
-# Action-upgrade button: a tile in the top bar, drawn while an action is
-# selected, upgrading it from v1 to v2 for ACTION_UPGRADE_COST.
-ACTION_UPGRADE_RECT = pygame.Rect(810, 110, 200, 40)
+# Action-upgrade button: a tile drawn over the board just under the bar's right
+# panel while an action is selected, upgrading it from v1 to v2 for
+# ACTION_UPGRADE_COST.
+ACTION_UPGRADE_RECT = pygame.Rect(996, TOP_BAR_RIGHT_RECT.bottom + 4, 200, 36)
 # --- What the two former "slot" actions give instead (Inaction, Foresight) -----
 # User requests: "after using 2 of the 'inaction' card, make the player gain 1 max
 # energy. after using the card 'foresight', make the player draw 1 extra item
@@ -517,11 +607,6 @@ CHALLENGER_COST_FACTOR = 0.5
 # bar, because those items are put AWAY for the run rather than carried.
 ODYSSEY_CASH_FRACTION = MAGNITUDES.ODYSSEY_CASH_FRACTION
 INACCESSIBLE_COORDS = (1160, 8, GRID_SIZE, GRID_SIZE * 4)
-# The MAIN MENU button on the play screen (bottom right of the bar): leaving the
-# current game and returning to the title screen (same action as the game-over
-# screen's MAIN MENU button). It lines up with the BOARD UNIT button, so the
-# bar's buttons read as one row (user request: "make the top bar more compact").
-RETURN_TO_MENU_BUTTON_RECT = pygame.Rect(1020, 108, 130, 30)
 BLOCK_INTERIOR_COLOR = BLACK
 MARBLE_COLOR = WHITE
 # The board's own extent, in squares: the WINDOW onto the infinite board (see
@@ -530,11 +615,6 @@ MARBLE_COLOR = WHITE
 # is what the drawing and the mouse handling walk.
 GRID_WIDTH = MARBLE_BOX_COORDS[2] // GRID_SIZE
 GRID_HEIGHT = MARBLE_BOX_COORDS[3] // GRID_SIZE
-# The top bar's pieces, left to right: the shop panel (SHOP_COORDS), the run and
-# round display, the score readout, the trial box and the MAIN MENU button. The
-# score readout is the one that needs a region of its own — it stacks five lines
-# — so its rect lives here too.
-SCORE_PANEL_RECT = pygame.Rect(600, 4, 200, TOP_BAR_HEIGHT - 8)
 # The dynamic board: a new game starts with a block of squares unlocked
 # (BOARD_START_WIDTH x BOARD_START_HEIGHT), centered in the window, leaving a
 # locked ring all around it. The start region is a SMALL 4x4 patch (user
@@ -747,10 +827,13 @@ CONVEYOR_SPEED = Effect.MAGNITUDE[Effect.CONVEYOR]  # px/s a conveyor carries a 
 PHASE_DURATION = Effect.MAGNITUDE[Effect.PHASE]  # seconds of no block collisions after a phase touch (the AVERAGE; each phase block rolls its own)
 MAX_MARBLES = 16  # cap on marbles alive at once (splitter copies included)
 # The Phantom trial starts every marble inside a block pass-through window for
-# this many seconds (see Game._release_start_marble): a plain second, not a
-# phase block's rolled PHASE_DURATION, because the trial grants it rather than a
-# block the player built.
-PHANTOM_PHASE_SECONDS = 1.0
+# this many seconds (see Game._release_start_marble): the same 0.3 seconds a
+# phase block's average grants, taken straight from the effect's own magnitude so
+# the trial and the block can never drift apart (user request: "Make the 'phantom'
+# trial give 0.3 seconds of phase, and make the 'phase' scorer give the same
+# amount"). The trial grants it rather than a block the player built, so it is the
+# AVERAGE and not a rolled one.
+PHANTOM_PHASE_SECONDS = Effect.MAGNITUDE[Effect.PHASE]
 # The Vertigo trial's gravity: every direction EXCEPT straight down (the
 # trial-free default — a Vertigo run that changed nothing would just be a
 # missing trial), as unit vectors. Which one a run pulls in is rolled once by

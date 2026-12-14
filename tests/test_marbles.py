@@ -319,17 +319,40 @@ class NewMarbleTests(GameTestCase):
         self.game._handle_block_contacts([])
         self.assertFalse(self.game.run_active)
 
-    def test_the_blunt_ball_keeps_its_chips_and_mult(self):
+    def test_the_blunt_ball_only_shaves_a_tenth_off_its_chips_and_mult(self):
+        # User request: "Make the 'blunt' marble multiply the chips and mult by
+        # 0.9 instead of 1." Its blow lands for everything it was worth, and
+        # the marble keeps 90% of what it had built (instead of all of it, which
+        # is what the marble used to do, and instead of the half every other
+        # marble keeps).
+        self.assertEqual(main.MARBLE_STATS[main.MarbleType.BLUNT_BALL]["keeps"],
+                         0.9)
         marble = self._marble(main.MarbleType.BLUNT_BALL, chips=10, mult=2)
         enemy = main.Enemy(9, 5, main.EnemyType.SLIME, hp=1000)
         self.game.grid[(9, 5)] = enemy
         self.game._damage_enemy(marble, enemy)
-        self.assertEqual((marble.chips, marble.mult), (10, 2))
+        self.assertAlmostEqual(marble.chips, 9.0)
+        self.assertAlmostEqual(marble.mult, 1.8)
         self.assertAlmostEqual(enemy.hp, 1000.0 - 20.0)
         # A vanilla marble is ground down by the same blow.
         vanilla = self._marble(main.MarbleType.VANILLA, chips=10, mult=2)
         self.game._damage_enemy(vanilla, enemy)
         self.assertEqual((vanilla.chips, vanilla.mult), (5.0, 1.0))
+
+    def test_blunt_instrument_still_spares_the_blunt_ball_entirely(self):
+        # The card buys a marble out of the blow's cost altogether, so the Blunt
+        # Ball's own 0.9 does not apply on top of it.
+        self.game.cards.append(main.CardItem(
+            main.Card.BLUNT_INSTRUMENT,
+            main.Card.PRICES[main.Card.BLUNT_INSTRUMENT]))
+        marble = self._marble(main.MarbleType.BLUNT_BALL, chips=10, mult=2)
+        enemy = main.Enemy(9, 5, main.EnemyType.SLIME, hp=1000)
+        self.game.grid[(9, 5)] = enemy
+
+        self.game._damage_enemy(marble, enemy)
+
+        self.assertAlmostEqual(marble.chips, 10.0)
+        self.assertAlmostEqual(marble.mult, 2.0)
 
     def test_the_loaded_ball_pays_twice_every_third_block(self):
         marble = self._marble(main.MarbleType.LOADED_BALL)
@@ -544,6 +567,112 @@ class BallPackOnTheBoardTests(GameTestCase):
         self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
         self.assertEqual(len(self.game.marbles_owned),
                          main.MARBLE_START_COUNT - 1)
+
+
+class EndlessMarblePackTests(GameTestCase):
+    """An endless save's marble packs are worth half as many marbles, rounded up.
+
+    User request: "In endless mode, make marble packs give half as many marbles,
+    rounded up." One door answers it — Game.marble_pack_grant — and the pick, the
+    pack's rule line, its Copies row, the marble's own Copies row and the
+    overlay's lost-marble warning all read it, so the figure stated is the figure
+    handed over.
+    """
+
+    def setUp(self):
+        super().setUp()
+        save_system.start_new_game_in_slot(self.game, 1)
+        self.game.title_screen = False
+        self.game.trials_enabled = False
+
+    def _become_endless(self):
+        self.game.mode = main.Mode.ENDLESS
+        self.assertTrue(self.game.is_endless())
+
+    def test_the_tiers_halve_upwards_and_keep_the_rarest_whole(self):
+        # 5->3, 4->2, 3->2, 2->1, 1->1: a round of half, and the rarest pack is
+        # still worth its one marble rather than none.
+        self._become_endless()
+        for rarity in main.Rarity.ORDER:
+            copies = main.marble_pack_copies(rarity)
+            with self.subTest(rarity=rarity):
+                self.assertEqual(self.game.marble_pack_grant(copies),
+                                 -(-copies // 2))
+        self.assertEqual(
+            [self.game.marble_pack_grant(main.marble_pack_copies(rarity))
+             for rarity in main.Rarity.ORDER], [3, 2, 2, 1, 1])
+
+    def test_an_adventure_pack_hands_over_its_whole_tier(self):
+        self.assertFalse(self.game.is_endless())
+        for rarity in main.Rarity.ORDER:
+            copies = main.marble_pack_copies(rarity)
+            with self.subTest(rarity=rarity):
+                self.assertEqual(self.game.marble_pack_grant(copies), copies)
+
+    def test_an_endless_pick_really_hands_over_half(self):
+        # An Epic pack is 2 marbles in an adventure and 1 here, and the tray
+        # grows by exactly that (nothing else in the pick is halved).
+        self._become_endless()
+        before = list(self.game.marbles_owned)
+        option = main.MarbleItem(main.MarbleType.PING_PONG,
+                                 main.marble_pack_copies(main.Rarity.EPIC))
+        taken, message = self.game._receive_pack_item(option)
+        self.assertTrue(taken, message)
+        self.assertEqual(self.game.marbles_owned[len(before):],
+                         [main.MarbleType.PING_PONG] * 1)
+
+    def test_the_same_pick_in_an_adventure_hands_over_the_tier(self):
+        option = main.MarbleItem(main.MarbleType.PING_PONG,
+                                 main.marble_pack_copies(main.Rarity.EPIC))
+        before = list(self.game.marbles_owned)
+        self.assertTrue(self.game._receive_pack_item(option)[0])
+        self.assertEqual(self.game.marbles_owned[len(before):],
+                         [main.MarbleType.PING_PONG] * 2)
+
+    def test_gojo_doubles_what_the_halved_pack_gives(self):
+        # The card doubles what is OBTAINED, so the endless half is taken first:
+        # a Common pack's 5 is 3 in endless, and 6 with the card.
+        self._become_endless()
+        self.game.cards.append(main.CardItem(main.Card.SATORU_GOJO, 60))
+        copies = main.marble_pack_copies(main.Rarity.COMMON)
+        self.assertEqual(self.game.marble_pack_grant(copies), 3)
+        option = main.MarbleItem(main.MarbleType.VANILLA, copies)
+        before = list(self.game.marbles_owned)
+        self.assertTrue(self.game._receive_pack_item(option)[0])
+        self.assertEqual(self.game.marbles_owned[len(before):],
+                         [main.MarbleType.VANILLA] * 6)
+
+    def test_every_surface_states_the_halved_figure(self):
+        self._become_endless()
+        rarity = main.Rarity.COMMON           # 3 options, 5 copies -> 3
+        copies = self.game.marble_pack_grant(main.marble_pack_copies(rarity))
+        self.assertEqual(copies, 3)
+        pack = main.roll_marble_pack(rarity)
+        # The overlay's rule line under the pack's name.
+        self.assertIn(f"{copies} marbles",
+                      main.ui.pack_rule_text(self.game, pack))
+        # The pack's own info box, and the option's Copy row.
+        rows = dict(self.game._describe_item(pack))
+        self.assertIn(f"{copies} marbles", rows["Copies"])
+        option = pack.options[0]
+        self.assertEqual(dict(self.game._describe_item(option))["Copies"],
+                         f"{copies} per pick")
+        # The overlay's lost-marble warning counts the same copies.
+        self.game.hole_marble = None
+        self.game.marbles_owned = [main.MarbleType.VANILLA] * 13
+        self.game.sync_marble_column()
+        self.assertEqual(self.game.marble_column_free(), 2)
+        self.assertEqual(main.ui.marble_pick_loss(self.game, option), 1)
+
+    def test_the_packs_picks_are_not_halved(self):
+        # What halves is the copies a pick is worth, not how many picks a pack
+        # holds: the top ball pack still keeps two marbles.
+        self._become_endless()
+        top = main.roll_ball_pack(main.BALL_PACK_MAX_SIZE)
+        self.assertEqual(self.game.pack_keep(top), main.BALL_PACK_KEEP)
+        marble = next(option for option in top.options
+                      if option.pack_type == "marble")
+        self.assertEqual(self.game.pack_keep(marble), main.BALL_PACK_TOP_KEEP)
 
 
 class RollLifecycleTests(GameTestCase):
@@ -1144,23 +1273,43 @@ class MarbleAccountingTests(GameTestCase):
 
 
 
-    def test_a_board_edit_resets_the_roll_and_keeps_its_marble_at_the_bottom(self):
+    def test_a_board_edit_resets_the_roll_it_invalidated(self):
         # User request: "make moving a block reset the roll." An edit is not a
-        # run reset any more, so the run's earlier rolls stay spent and only this
-        # roll's marble comes back ? to the BOTTOM of the column, ready to be
+        # run reset any more, so the run's earlier rolls stay spent and only the
+        # roll IN FLIGHT comes back ? to the BOTTOM of the column, ready to be
         # rolled again (user request: "when either the run or roll is reset, keep
         # the marble that was used for that roll in the hole").
-        for _ in range(2):
-            self.assertTrue(self._roll())
-            self._finish()
+        self.assertTrue(self._roll())
+        self._finish()                       # that roll is over, the level is not
+        self.assertTrue(self._roll())        # ...so the next marble rolls
         spent_before = list(self.game.roll_marbles_spent)
-        self.assertTrue(spent_before)
+        self.assertEqual(len(spent_before), 2)
 
         self.assertTrue(self.game._reset_roll_for_edit())
 
         self.assertEqual(self._counted(), self.owned)
         self.assertEqual(self.game.hole_marble, spent_before[-1])
         self.assertEqual(self.game.roll_marbles_spent, spent_before[:-1])
+
+    def test_a_board_edit_after_the_marble_finishes_does_not_reset_the_roll(self):
+        # User request: "When I press 't' and the marble reaches the finish, and
+        # then I move an item, do not reset the roll." The roll is already over —
+        # its marble is spent and its score stands — so an edit in the build
+        # phase that follows is just an edit.
+        self.assertTrue(self._roll())
+        self._finish()
+        spent = list(self.game.roll_marbles_spent)
+        banked = self.game.score_banked
+        self.assertFalse(self.game.run_active)          # the roll has ended
+
+        self.assertFalse(self.game._reset_roll_for_edit())
+
+        self.assertEqual(self.game.roll_marbles_spent, spent)
+        self.assertEqual(self.game.score_banked, banked)
+        self.assertNotIn("Board edited", self.game.shop_message)
+        # R is still what takes back a roll that has already ended.
+        self.assertTrue(self.game.reset_roll())
+        self.assertEqual(self._counted(), self.owned)
 
 
 
@@ -1269,10 +1418,11 @@ class MarbleColumnTests(GameTestCase):
                          [main.MarbleType.VANILLA, main.MarbleType.EIGHT_BALL,
                           main.MarbleType.PING_PONG])
 
-    def test_the_column_is_fifteen_marbles_wide(self):
+    def test_the_column_is_fifteen_marbles_tall(self):
         # User request: "the column should be 15 marbles high, which is its
-        # capacity" — and, once it was turned on its side, "make the marble
-        # column horizontal and larger so the marbles are more visible."
+        # capacity" — and, once it was moved to the screen's bottom-right
+        # corner, "make it vertical instead of horizontal with the marble about
+        # to be used at the bottom".
         self.assertEqual(main.MARBLE_COLUMN_CAPACITY, 15)
         self.assertEqual(self.game.marble_column.capacity, 15)
         self.game.hole_marble = None
@@ -1280,19 +1430,20 @@ class MarbleColumnTests(GameTestCase):
         self.game.sync_marble_column()
         column = self.game.marble_column
         centres = [column.slot_center(index) for index in range(15)]
-        # One slot after another, left to right: 15 distinct columns, the front
-        # one furthest LEFT.
-        self.assertEqual(len({c[0] for c in centres}), 15)
-        self.assertEqual([c[0] for c in centres],
-                         sorted([c[0] for c in centres]))
+        # One slot above another: 15 distinct rows, the front one furthest DOWN.
+        self.assertEqual(len({c[1] for c in centres}), 15)
+        self.assertEqual([c[1] for c in centres],
+                         sorted([c[1] for c in centres], reverse=True))
         for centre in centres:
             self.assertTrue(column.rect.collidepoint(centre))
-        # The strip is a ROW, not a stack, and each slot is big enough to see
+        # The tube is a COLUMN, not a strip, and each slot is big enough to see
         # the marble in it (the old strip was 10px a slot).
-        self.assertGreater(column.rect.width, column.rect.height)
+        self.assertGreater(column.rect.height, column.rect.width)
         self.assertGreaterEqual(main.MARBLE_COLUMN_SLOT, 20)
-        # ...and the whole column lives in the top bar.
-        self.assertLessEqual(column.rect.bottom, main.TOP_BAR_HEIGHT)
+        # ...and the whole tube floats over the board in the bottom-right corner.
+        self.assertEqual(column.rect.bottom,
+                         main.SCREEN_HEIGHT - main.PANEL_GAP)
+        self.assertEqual(column.rect.right, main.SCREEN_WIDTH - main.PANEL_GAP)
         self.assertEqual(column.free, 15)
 
     def test_the_marbles_above_a_spent_one_drop_into_its_place(self):
@@ -1372,9 +1523,9 @@ class MarbleUiTests(GameTestCase):
 
     def test_a_pack_says_its_own_rule(self):
         ball = main.roll_ball_pack()
-        self.assertIn("marble pack", main.ui.pack_rule_text(ball))
+        self.assertIn("marble pack", main.ui.pack_rule_text(self.game, ball))
         pack = main.roll_marble_pack(main.Rarity.EPIC)
-        self.assertIn("2 marbles", main.ui.pack_rule_text(pack))
+        self.assertIn("2 marbles", main.ui.pack_rule_text(self.game, pack))
 
     def test_the_column_and_the_packs_draw_without_raising(self):
         self.game.hole_marble = None
@@ -1392,20 +1543,29 @@ class MarbleUiTests(GameTestCase):
             main.ui.draw_shop_item(
                 self.game.screen, main.roll_marble_pack(rarity), rect)
 
-    def test_the_column_lives_in_the_bar_and_clears_the_bar_s_buttons(self):
+    def test_the_column_floats_in_the_bottom_right_corner(self):
+        # User request: "Move the marble area to the bottom-right of the screen,
+        # and make it vertical instead of horizontal with the marble about to be
+        # used at the bottom."
         rect = main.MARBLE_COLUMN_RECT
-        self.assertGreaterEqual(rect.top, 0)
-        self.assertLessEqual(rect.bottom, main.TOP_BAR_HEIGHT)
-        self.assertLessEqual(rect.right, main.SCREEN_WIDTH)
-        for other in (main.ENERGY_BAR_RECT, main.DECK_BUTTON_RECT,
-                      main.BOARD_UNIT_BUTTON_RECT, main.SCORE_PANEL_RECT,
-                      main.TRIAL_BOX_RECT, main.ACTION_UPGRADE_RECT,
+        self.assertEqual(rect.right, main.SCREEN_WIDTH - main.PANEL_GAP)
+        self.assertEqual(rect.bottom, main.SCREEN_HEIGHT - main.PANEL_GAP)
+        # Clear of every other plate and button on the screen.
+        for other in (main.TOP_BAR_LEFT_RECT, main.TOP_BAR_MIDDLE_RECT,
+                      main.TOP_BAR_RIGHT_RECT, main.DECK_BUTTON_RECT,
+                      main.BOARD_UNIT_BUTTON_RECT, main.UNLOCK_BUTTON_RECT,
+                      main.SCORE_PANEL_RECT, main.TRIAL_BOX_RECT,
+                      main.ACTION_UPGRADE_RECT,
                       main.RETURN_TO_MENU_BUTTON_RECT):
-            self.assertFalse(rect.colliderect(other))
-        # The strip sits UNDER the bar's readouts in its left column, and its
-        # count and T prompt read in the gap between it and the deck column.
-        self.assertGreaterEqual(rect.top, main.ENERGY_BAR_RECT.bottom)
-        self.assertLess(rect.right + 60, main.DECK_BUTTON_RECT.left)
+            self.assertFalse(rect.colliderect(other), other)
+        for box in main.STAT_BOX_RECTS:
+            self.assertFalse(rect.colliderect(box), box)
+        # It is TALL: 15 slots of 24 px stacked up, not a strip of them.
+        self.assertEqual(rect.height,
+                         main.MARBLE_COLUMN_CAPACITY * main.MARBLE_COLUMN_SLOT
+                         + 2 * main.MARBLE_COLUMN_PAD)
+        self.assertEqual(rect.width,
+                         main.MARBLE_COLUMN_SLOT + 2 * main.MARBLE_COLUMN_PAD)
 
     def test_every_slot_is_drawn_and_the_bottom_one_is_ringed(self):
         self.game.hole_marble = None

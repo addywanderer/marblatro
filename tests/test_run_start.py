@@ -121,6 +121,10 @@ class LevelLoadedBeforehandTests(RunStartCase):
     """The level is on the board before the run, and laying it out again keeps it."""
 
     def _brand_new_game(self):
+        # Trials are switched off BEFORE the save is started: the level is laid
+        # out as the save is created, and a trial that changes what the level
+        # hands out would make these counts depend on a random draw.
+        self.game.trials_enabled = False
         save_system.start_new_game_in_slot(self.game, 1)
         self.game.title_screen = False
         self.game.trials_enabled = False
@@ -238,6 +242,10 @@ class StartBlockPlacementTests(RunStartCase):
     """
 
     def _brand_new_game(self):
+        # Trials are switched off BEFORE the save is started: the level is laid
+        # out as the save is created, and a trial that changes what the level
+        # hands out would make these counts depend on a random draw.
+        self.game.trials_enabled = False
         save_system.start_new_game_in_slot(self.game, 1)
         self.game.title_screen = False
         self.game.trials_enabled = False

@@ -202,8 +202,9 @@ class CardItem(Modifiable):
 class ActionItem(Modifiable):
     """A bought action: a one-use power-up that modifies a block or a card.
 
-    Actions come in two versions: v1 (as bought) and v2 (upgraded for
-    ACTION_UPGRADE_COST); v2 is much stronger and cannot be upgraded further.
+    Actions come in two versions: v1 (as bought) and v2 (upgraded for its own
+    price — ACTION_UPGRADE_COST times the action's multiplier, $200 for all but
+    the Expansion's $4,000); v2 is much stronger and cannot be upgraded further.
     """
     kind = "action"
 
@@ -266,6 +267,11 @@ class StructureItem(Modifiable):
         # a pack's. It is here because EVERY item has one (see
         # Game._item_magnitudes).
         self.amount = 0
+        # How many marble blows this door has taken ON THIS ROLL (see
+        # Structure.MARBLE_OPENS). It is not saved and is not part of the item's
+        # worth: a new roll starts the count over (see Game.
+        # _refill_marble_strikes), so every structure starts at 0.
+        self.strikes = 0
 
 
 class ToolItem(Modifiable):

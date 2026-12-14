@@ -1041,8 +1041,11 @@ class ScorersTests(GameTestCase):
         self.assertEqual(self.game.cash, 0)
 
 
-    def test_gilded_adds_one_sixth_of_chips_as_mult(self):
-        # 60 chips -> +10 mult (1/6 of the current chips).
+    def test_gilded_converts_its_magnitude_of_chips_into_mult(self):
+        # 60 chips at the average magnitude (0.2) -> +12 mult (user request:
+        # "make 'gilded''s proportion of converting 1/6 of chips into mult 0.2
+        # instead, and make 0.2 its magnitude").
+        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.GILDED], 0.2)
         self.game.run_active = True
         self.game.score_chips = 60
         self.game.score_mult = 1
@@ -1051,22 +1054,106 @@ class ScorersTests(GameTestCase):
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
         self.game._handle_block_contacts([block])
-        self.assertAlmostEqual(self.game.score_mult, 1 + 10)
+        self.assertAlmostEqual(self.game.score_mult, 1 + 12)
         self.assertEqual(block.triggers_left, 0)
 
-
-    def test_bomb_touch_primes_a_detonation(self):
-        # Touching a Bomb during a run banks its cell; it doesn't explode yet.
+    def test_a_rolled_gilded_magnitude_pays_its_own_rate(self):
+        # The magnitude is rolled like any other, so a block can gild harder or
+        # softer than 0.2 — and an effect rolled above average scales it.
         self.game.run_active = True
-        block = main.Block(0, 0, scorer=main.Scorer.BOMB)
+        self.game.score_chips = 100
+        self.game.score_mult = 1
+        block = main.Block(0, 0, scorer=main.Scorer.GILDED, scorer_amount=0.25)
         self.game.grid[(0, 0)] = block
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
         self.game._handle_block_contacts([block])
-        self.assertEqual(self.game.bomb_cells, {(0, 0)})
-        self.assertEqual(block.triggers_left, 0)
-        self.assertIn((0, 0), self.game.grid)  # still present mid-run
+        self.assertAlmostEqual(self.game.score_mult, 1 + 25)
 
+
+    def test_bomb_touch_detonates_on_the_spot(self):
+        # User request: "make the 'bomb' scorer detonate immediately when the
+        # marble touches it." The contact IS the detonation: the ring around the
+        # bomb opens there and then, and the bomb destroys itself mid-roll
+        # instead of being primed for the run's end.
+        self.game.run_active = True
+        self.game._reset_board_to_start()               # a mostly locked board
+        cell = self.game._locked_adjacent_cells()[0]    # a locked frontier square
+        block = main.Block(cell[0], cell[1], scorer=main.Scorer.BOMB)
+        self.game.grid[cell] = block
+        before = set(self.game.unlocked_cells)
+        marble = self._add_marble()
+        marble.collisions_this_tick = [block]
+
+        self.game._handle_block_contacts([block])
+
+        ring = {(cell[0] + dx, cell[1] + dy)
+                for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
+        self.assertTrue(ring - before, "the blast should have opened squares")
+        self.assertTrue(ring.issubset(self.game.unlocked_cells))
+        self.assertNotIn(cell, self.game.grid)          # it went off
+        self.assertEqual(self.game.bomb_cells, set())   # nothing was primed
+        self.assertEqual(block.triggers_left, 0)
+
+    def test_a_primed_bomb_still_waits_for_the_run_to_end(self):
+        # The BOMB CARD's bomb is a different door: it primes a cell and still
+        # blasts once the run finishes (see Game._detonate_bombs), so the scorer
+        # going off on contact did not take that with it.
+        self.game._reset_board_to_start()               # a mostly locked board
+        cell = self.game._locked_adjacent_cells()[0]
+        self.game.bomb_cells = {cell}
+        self.game.grid[cell] = main.Block(cell[0], cell[1],
+                                          scorer=main.Scorer.BOMB)
+
+        self.game._detonate_bombs()
+
+        self.assertEqual(self.game.bomb_cells, set())
+        self.assertNotIn(cell, self.game.grid)
+        self.assertIn("Bombs detonated", self.game.shop_message)
+
+
+    def test_the_bomb_shakes_the_screen(self):
+        # User request: "add screen shake when a bomb goes off."
+        self.game._reset_board_to_start()
+        cell = self.game._locked_adjacent_cells()[0]
+        block = main.Block(cell[0], cell[1], scorer=main.Scorer.BOMB)
+        self.game.grid[cell] = block
+        self.game.shake_burst_timer = 0.0
+
+        self.game._blast_bomb(cell[0], cell[1])
+
+        self.assertEqual(self.game.shake_burst_timer,
+                         main.SHAKE_BURST_SECONDS)
+
+    def test_resetting_the_roll_locks_the_squares_a_bomb_opened(self):
+        # User request: "when a bomb has gone off and the player presses r,
+        # undo the board squares it unlocked." The board is part of the roll's
+        # state, so R puts it back as the roll found it.
+        # A brand-new game: the board is still mostly locked, so the blast has a
+        # frontier to open (see tests/test_board_units.py — no files written).
+        save_system.start_new_game_in_slot(self.game, 1)
+        self.game.title_screen = False
+        self.game.trials_enabled = False
+        finish = sorted(self.game.unlocked_cells)[-1]
+        self.game.grid[finish] = main.Block(finish[0], finish[1],
+                                            scorer=main.Scorer.FINISH)
+        self.assertTrue(self.game.start_roll())
+        rolled = set(self.game.unlocked_cells)
+
+        opened = None
+        for cell in self.game._locked_adjacent_cells():
+            self.game.grid[cell] = main.Block(cell[0], cell[1],
+                                              scorer=main.Scorer.BOMB)
+            self.game._blast_bomb(cell[0], cell[1])
+            if set(self.game.unlocked_cells) - rolled:
+                opened = cell
+                break
+        self.assertIsNotNone(opened, "the blast should have opened squares")
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertEqual(self.game.unlocked_cells, rolled)
+        self.assertNotIn(opened, self.game.grid)
 
     # ---- Effective pays per EFFECT (user request: "make the 'effective'
     # scorer give +0.4 xmult for each effect its block has") ------------------
@@ -1669,8 +1756,8 @@ class ScorersTests(GameTestCase):
             self.game._scorer_payoff_row(main.Scorer.SEED, 4),
             "Gives +16 mult (8 x 2 Seed blocks)")
         self.game.score_chips = 60
-        self.assertEqual(self.game._scorer_payoff_row(main.Scorer.GILDED, 0),
-                         "Gives +10 mult (1/6 of 60 chips)")
+        self.assertEqual(self.game._scorer_payoff_row(main.Scorer.GILDED, 0.2),
+                         "Gives +12 mult (0.2 of 60 chips)")
         self.game.run_blocks_destroyed = 3
         self.assertEqual(
             self.game._scorer_payoff_row(main.Scorer.UNDERTAKER, 30),
@@ -2066,14 +2153,19 @@ class PackedScorerTests(GameTestCase):
         self.assertEqual(self.game.energy, 2)          # not paid yet
         self.assertEqual(len(self.game.unlocked_cells), before_squares)
 
-    def test_the_energy_arrives_when_the_roll_ends(self):
+    def test_the_energy_arrives_on_top_of_the_whole_bar(self):
+        # The roll boundary hands the bar back whole FIRST, so Packed's point is
+        # extra: the build phase opens holding one more than the player's max
+        # (user request: "items that give the player extra energy (such as the
+        # Packed scorer) should be applied after the player's current energy is
+        # set to its max energy").
         self._start_a_roll_that_will_not_clear()
         self.game.next_roll_energy = 1
-        spent_before = self.game.energy
+        self.game.energy = 0                     # a spent bar is no obstacle
 
         self._finish_the_roll()
 
-        self.assertGreaterEqual(self.game.energy, spent_before + 1)
+        self.assertEqual(self.game.energy, self.game.max_energy + 1)
         self.assertEqual(self.game.next_roll_energy, 0)
         self.assertIn("Packed banked +1 energy", self.game.shop_message)
 
@@ -2085,17 +2177,35 @@ class PackedScorerTests(GameTestCase):
     def test_a_roll_reset_takes_the_energy_back(self):
         # R (and the board edit that resets a roll) must not mint energy: the
         # bank is part of the roll's snapshot and the roll hands back what it
-        # paid (see _restore_roll).
+        # paid (see _restore_roll). The whole bar the boundary handed back stays;
+        # only the payment comes off it.
         self._start_a_roll_that_will_not_clear()
         self.game.next_roll_energy = 2
-        spent_before = self.game.energy
+        self.game.energy = 0
         self._finish_the_roll()
-        self.assertEqual(self.game.energy, spent_before + 2)
+        self.assertEqual(self.game.energy, self.game.max_energy + 2)
 
         self.assertTrue(self.game.reset_roll())
 
-        self.assertEqual(self.game.energy, spent_before)
+        self.assertEqual(self.game.energy, self.game.max_energy)
         self.assertEqual(self.game.next_roll_energy, 0)
+
+    def test_a_reset_takes_back_only_its_own_rolls_payment(self):
+        # The bar is refilled at every boundary, so an earlier roll's payment was
+        # already wiped by the refill that followed it: R subtracts only what the
+        # roll it replays paid (see _end_roll), or a fresh bar would be docked a
+        # point it never held.
+        self._start_a_roll_that_will_not_clear()
+        self.game.next_roll_energy = 1
+        self._finish_the_roll()                      # roll A pays 1
+        self.assertEqual(self.game.energy, self.game.max_energy + 1)
+
+        self.assertTrue(self.game.start_roll())
+        self._finish_the_roll()                      # roll B pays nothing
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertEqual(self.game.energy, self.game.max_energy)
 
     def test_a_new_run_banks_nothing(self):
         # The bar is handed back whole at the start of a run, so a bank that no

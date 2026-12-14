@@ -1,26 +1,26 @@
 {
   "version": 1,
-  "cash": 86,
-  "run_number": 3,
-  "round_index": 1,
-  "run_in_round": 0,
-  "required_score": 800,
+  "cash": 92,
+  "max_cash_held": 92,
+  "max_last_run_cash_gained": 32,
+  "run_number": 1,
+  "round_index": 0,
+  "run_in_round": 1,
+  "required_score": 200,
   "target_forced": false,
   "required_scores": [
     100,
-    200,
-    400,
-    800
+    200
   ],
   "run_results": [
-    false,
-    false,
-    false
+    true
   ],
-  "runs_cleared": 0,
-  "failed_runs": 3,
-  "current_trial": 18,
-  "trial_decision": null,
+  "runs_cleared": 1,
+  "failed_runs": 0,
+  "current_trial": 5,
+  "trial_decision": {
+    "trial": 5
+  },
   "difficulty": 4,
   "cards": [],
   "actions": [],
@@ -31,11 +31,13 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        11,
-        4
+        10,
+        10
       ],
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
@@ -46,15 +48,15 @@
       "key_number": 0,
       "trigger_limit": 1,
       "trigger_paid": 0,
-      "angle": null,
-      "triggers_left": null,
+      "angle": 0,
+      "triggers_left": 1,
       "random_rolls": null,
       "placed_cell": [
-        12,
-        4
+        10,
+        10
       ],
       "modifiers": [],
-      "uid": 1
+      "uid": 75
     },
     {
       "kind": "block",
@@ -62,11 +64,13 @@
       "col": 0,
       "row": 1,
       "board_cell": [
-        12,
-        4
+        19,
+        10
       ],
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 5,
       "scorer_amount": 0.0,
@@ -81,11 +85,11 @@
       "triggers_left": null,
       "random_rolls": null,
       "placed_cell": [
-        12,
-        6
+        10,
+        12
       ],
       "modifiers": [],
-      "uid": 2
+      "uid": 76
     },
     {
       "kind": "tool",
@@ -93,16 +97,13 @@
       "amount": 0.0,
       "col": 0,
       "row": 0,
-      "board_cell": [
-        15,
-        4
-      ],
+      "board_cell": null,
       "name": "Shovel",
       "verbs": [
         0
       ],
       "modifiers": [],
-      "uid": 3
+      "uid": 77
     },
     {
       "kind": "tool",
@@ -110,13 +111,16 @@
       "amount": 0.0,
       "col": 1,
       "row": 0,
-      "board_cell": null,
+      "board_cell": [
+        11,
+        8
+      ],
       "name": "Flashlight",
       "verbs": [
         1
       ],
       "modifiers": [],
-      "uid": 4
+      "uid": 78
     },
     {
       "kind": "tool",
@@ -125,15 +129,15 @@
       "col": 2,
       "row": 0,
       "board_cell": [
-        17,
-        4
+        10,
+        9
       ],
       "name": "Screwdriver",
       "verbs": [
         2
       ],
       "modifiers": [],
-      "uid": 5
+      "uid": 79
     },
     {
       "kind": "tool",
@@ -142,444 +146,15 @@
       "col": 3,
       "row": 0,
       "board_cell": [
-        14,
-        4
+        12,
+        8
       ],
       "name": "Hammer",
       "verbs": [
         3
       ],
       "modifiers": [],
-      "uid": 6
-    },
-    {
-      "kind": "pack",
-      "pack_type": "ball",
-      "size": 3,
-      "keep": 1,
-      "kept": 0,
-      "price": 0,
-      "rarity": null,
-      "col": 0,
-      "row": 0,
-      "board_cell": [
-        13,
-        4
-      ],
-      "name": "Ball pack",
-      "options": [
-        {
-          "kind": "pack",
-          "pack_type": "marble",
-          "size": 3,
-          "keep": 1,
-          "kept": 0,
-          "price": 0,
-          "rarity": 0,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Common marble pack",
-          "options": [
-            {
-              "kind": "marble",
-              "value": 13,
-              "amount": 5,
-              "name": "Boulder",
-              "modifiers": [],
-              "uid": 7
-            },
-            {
-              "kind": "marble",
-              "value": 0,
-              "amount": 5,
-              "name": "Vanilla",
-              "modifiers": [],
-              "uid": 8
-            },
-            {
-              "kind": "marble",
-              "value": 7,
-              "amount": 5,
-              "name": "Steel Ball",
-              "modifiers": [],
-              "uid": 9
-            }
-          ],
-          "modifiers": [],
-          "uid": 10
-        },
-        {
-          "kind": "pack",
-          "pack_type": "marble",
-          "size": 3,
-          "keep": 1,
-          "kept": 0,
-          "price": 0,
-          "rarity": 1,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Unusual marble pack",
-          "options": [
-            {
-              "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 11
-            },
-            {
-              "kind": "marble",
-              "value": 6,
-              "amount": 4,
-              "name": "Ghost Ball",
-              "modifiers": [],
-              "uid": 12
-            },
-            {
-              "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 13
-            }
-          ],
-          "modifiers": [],
-          "uid": 14
-        },
-        {
-          "kind": "pack",
-          "pack_type": "marble",
-          "size": 3,
-          "keep": 1,
-          "kept": 0,
-          "price": 0,
-          "rarity": 2,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Rare marble pack",
-          "options": [
-            {
-              "kind": "marble",
-              "value": 2,
-              "amount": 3,
-              "name": "Rubber Ball",
-              "modifiers": [],
-              "uid": 15
-            },
-            {
-              "kind": "marble",
-              "value": 5,
-              "amount": 3,
-              "name": "Gum Ball",
-              "modifiers": [],
-              "uid": 16
-            },
-            {
-              "kind": "marble",
-              "value": 9,
-              "amount": 3,
-              "name": "Glass Ball",
-              "modifiers": [],
-              "uid": 17
-            }
-          ],
-          "modifiers": [],
-          "uid": 18
-        }
-      ],
-      "modifiers": [],
-      "uid": 19
-    },
-    {
-      "kind": "pack",
-      "pack_type": "ball",
-      "size": 3,
-      "keep": 1,
-      "kept": 0,
-      "price": 0,
-      "rarity": null,
-      "col": 0,
-      "row": 0,
-      "board_cell": [
-        12,
-        5
-      ],
-      "name": "Ball pack",
-      "options": [
-        {
-          "kind": "pack",
-          "pack_type": "marble",
-          "size": 3,
-          "keep": 1,
-          "kept": 0,
-          "price": 0,
-          "rarity": 0,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Common marble pack",
-          "options": [
-            {
-              "kind": "marble",
-              "value": 0,
-              "amount": 5,
-              "name": "Vanilla",
-              "modifiers": [],
-              "uid": 20
-            },
-            {
-              "kind": "marble",
-              "value": 13,
-              "amount": 5,
-              "name": "Boulder",
-              "modifiers": [],
-              "uid": 21
-            },
-            {
-              "kind": "marble",
-              "value": 7,
-              "amount": 5,
-              "name": "Steel Ball",
-              "modifiers": [],
-              "uid": 22
-            }
-          ],
-          "modifiers": [],
-          "uid": 23
-        },
-        {
-          "kind": "pack",
-          "pack_type": "marble",
-          "size": 3,
-          "keep": 1,
-          "kept": 0,
-          "price": 0,
-          "rarity": 1,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Unusual marble pack",
-          "options": [
-            {
-              "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 24
-            },
-            {
-              "kind": "marble",
-              "value": 6,
-              "amount": 4,
-              "name": "Ghost Ball",
-              "modifiers": [],
-              "uid": 25
-            },
-            {
-              "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 26
-            }
-          ],
-          "modifiers": [],
-          "uid": 27
-        },
-        {
-          "kind": "pack",
-          "pack_type": "marble",
-          "size": 3,
-          "keep": 1,
-          "kept": 0,
-          "price": 0,
-          "rarity": 2,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Rare marble pack",
-          "options": [
-            {
-              "kind": "marble",
-              "value": 5,
-              "amount": 3,
-              "name": "Gum Ball",
-              "modifiers": [],
-              "uid": 28
-            },
-            {
-              "kind": "marble",
-              "value": 9,
-              "amount": 3,
-              "name": "Glass Ball",
-              "modifiers": [],
-              "uid": 29
-            },
-            {
-              "kind": "marble",
-              "value": 2,
-              "amount": 3,
-              "name": "Rubber Ball",
-              "modifiers": [],
-              "uid": 30
-            }
-          ],
-          "modifiers": [],
-          "uid": 31
-        }
-      ],
-      "modifiers": [],
-      "uid": 32
-    },
-    {
-      "kind": "pack",
-      "pack_type": "ball",
-      "size": 3,
-      "keep": 1,
-      "kept": 0,
-      "price": 0,
-      "rarity": null,
-      "col": 0,
-      "row": 0,
-      "board_cell": [
-        13,
-        5
-      ],
-      "name": "Ball pack",
-      "options": [
-        {
-          "kind": "pack",
-          "pack_type": "marble",
-          "size": 3,
-          "keep": 1,
-          "kept": 0,
-          "price": 0,
-          "rarity": 0,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Common marble pack",
-          "options": [
-            {
-              "kind": "marble",
-              "value": 0,
-              "amount": 5,
-              "name": "Vanilla",
-              "modifiers": [],
-              "uid": 33
-            },
-            {
-              "kind": "marble",
-              "value": 13,
-              "amount": 5,
-              "name": "Boulder",
-              "modifiers": [],
-              "uid": 34
-            },
-            {
-              "kind": "marble",
-              "value": 7,
-              "amount": 5,
-              "name": "Steel Ball",
-              "modifiers": [],
-              "uid": 35
-            }
-          ],
-          "modifiers": [],
-          "uid": 36
-        },
-        {
-          "kind": "pack",
-          "pack_type": "marble",
-          "size": 3,
-          "keep": 1,
-          "kept": 0,
-          "price": 0,
-          "rarity": 1,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Unusual marble pack",
-          "options": [
-            {
-              "kind": "marble",
-              "value": 6,
-              "amount": 4,
-              "name": "Ghost Ball",
-              "modifiers": [],
-              "uid": 37
-            },
-            {
-              "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 38
-            },
-            {
-              "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 39
-            }
-          ],
-          "modifiers": [],
-          "uid": 40
-        },
-        {
-          "kind": "pack",
-          "pack_type": "marble",
-          "size": 3,
-          "keep": 1,
-          "kept": 0,
-          "price": 0,
-          "rarity": 2,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Rare marble pack",
-          "options": [
-            {
-              "kind": "marble",
-              "value": 5,
-              "amount": 3,
-              "name": "Gum Ball",
-              "modifiers": [],
-              "uid": 41
-            },
-            {
-              "kind": "marble",
-              "value": 9,
-              "amount": 3,
-              "name": "Glass Ball",
-              "modifiers": [],
-              "uid": 42
-            },
-            {
-              "kind": "marble",
-              "value": 2,
-              "amount": 3,
-              "name": "Rubber Ball",
-              "modifiers": [],
-              "uid": 43
-            }
-          ],
-          "modifiers": [],
-          "uid": 44
-        }
-      ],
-      "modifiers": [],
-      "uid": 45
+      "uid": 80
     },
     {
       "kind": "pack",
@@ -593,7 +168,7 @@
       "row": 0,
       "board_cell": [
         11,
-        5
+        9
       ],
       "name": "Ball pack",
       "options": [
@@ -612,11 +187,19 @@
           "options": [
             {
               "kind": "marble",
-              "value": 13,
+              "value": 0,
               "amount": 5,
-              "name": "Boulder",
+              "name": "Vanilla",
               "modifiers": [],
-              "uid": 46
+              "uid": 81
+            },
+            {
+              "kind": "marble",
+              "value": 14,
+              "amount": 5,
+              "name": "Antigravity Ball",
+              "modifiers": [],
+              "uid": 82
             },
             {
               "kind": "marble",
@@ -624,19 +207,11 @@
               "amount": 5,
               "name": "Steel Ball",
               "modifiers": [],
-              "uid": 47
-            },
-            {
-              "kind": "marble",
-              "value": 0,
-              "amount": 5,
-              "name": "Vanilla",
-              "modifiers": [],
-              "uid": 48
+              "uid": 83
             }
           ],
           "modifiers": [],
-          "uid": 49
+          "uid": 84
         },
         {
           "kind": "pack",
@@ -657,15 +232,7 @@
               "amount": 4,
               "name": "8 Ball",
               "modifiers": [],
-              "uid": 50
-            },
-            {
-              "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 51
+              "uid": 85
             },
             {
               "kind": "marble",
@@ -673,11 +240,159 @@
               "amount": 4,
               "name": "Ghost Ball",
               "modifiers": [],
-              "uid": 52
+              "uid": 86
+            },
+            {
+              "kind": "marble",
+              "value": 1,
+              "amount": 4,
+              "name": "8 Ball",
+              "modifiers": [],
+              "uid": 87
             }
           ],
           "modifiers": [],
-          "uid": 53
+          "uid": 88
+        },
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 2,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Rare marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 5,
+              "amount": 3,
+              "name": "Gum Ball",
+              "modifiers": [],
+              "uid": 89
+            },
+            {
+              "kind": "marble",
+              "value": 11,
+              "amount": 3,
+              "name": "Loaded Ball",
+              "modifiers": [],
+              "uid": 90
+            },
+            {
+              "kind": "marble",
+              "value": 2,
+              "amount": 3,
+              "name": "Rubber Ball",
+              "modifiers": [],
+              "uid": 91
+            }
+          ],
+          "modifiers": [],
+          "uid": 92
+        }
+      ],
+      "modifiers": [],
+      "uid": 93
+    },
+    {
+      "kind": "pack",
+      "pack_type": "ball",
+      "size": 3,
+      "keep": 1,
+      "kept": 0,
+      "price": 0,
+      "rarity": null,
+      "col": 0,
+      "row": 0,
+      "board_cell": null,
+      "name": "Ball pack",
+      "options": [
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 0,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Common marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 14,
+              "amount": 5,
+              "name": "Antigravity Ball",
+              "modifiers": [],
+              "uid": 94
+            },
+            {
+              "kind": "marble",
+              "value": 13,
+              "amount": 5,
+              "name": "Boulder",
+              "modifiers": [],
+              "uid": 95
+            },
+            {
+              "kind": "marble",
+              "value": 7,
+              "amount": 5,
+              "name": "Steel Ball",
+              "modifiers": [],
+              "uid": 96
+            }
+          ],
+          "modifiers": [],
+          "uid": 97
+        },
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 1,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Unusual marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 1,
+              "amount": 4,
+              "name": "8 Ball",
+              "modifiers": [],
+              "uid": 98
+            },
+            {
+              "kind": "marble",
+              "value": 6,
+              "amount": 4,
+              "name": "Ghost Ball",
+              "modifiers": [],
+              "uid": 99
+            },
+            {
+              "kind": "marble",
+              "value": 6,
+              "amount": 4,
+              "name": "Ghost Ball",
+              "modifiers": [],
+              "uid": 100
+            }
+          ],
+          "modifiers": [],
+          "uid": 101
         },
         {
           "kind": "pack",
@@ -698,15 +413,7 @@
               "amount": 3,
               "name": "Glass Ball",
               "modifiers": [],
-              "uid": 54
-            },
-            {
-              "kind": "marble",
-              "value": 5,
-              "amount": 3,
-              "name": "Gum Ball",
-              "modifiers": [],
-              "uid": 55
+              "uid": 102
             },
             {
               "kind": "marble",
@@ -714,15 +421,39 @@
               "amount": 3,
               "name": "Rubber Ball",
               "modifiers": [],
-              "uid": 56
+              "uid": 103
+            },
+            {
+              "kind": "marble",
+              "value": 5,
+              "amount": 3,
+              "name": "Gum Ball",
+              "modifiers": [],
+              "uid": 104
             }
           ],
           "modifiers": [],
-          "uid": 57
+          "uid": 105
         }
       ],
       "modifiers": [],
-      "uid": 58
+      "uid": 106
+    },
+    {
+      "kind": "effect",
+      "value": 1,
+      "amount": 101.9,
+      "price": 28,
+      "name": "Bouncy",
+      "quality": 0,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        11,
+        10
+      ],
+      "modifiers": [],
+      "uid": 270
     }
   ],
   "toolbox_stash": [],
@@ -730,38 +461,12 @@
     {
       "kind": "block",
       "placed": true,
-      "x": 12,
-      "y": 6,
+      "x": 10,
+      "y": 10,
       "shape": 0,
-      "effects": [],
-      "effect_amounts": {},
-      "scorer": 5,
-      "scorer_amount": 0.0,
-      "quality": 0,
-      "angle": 0,
-      "portal_number": 0,
-      "key_number": 0,
-      "trigger_limit": 1,
-      "trigger_paid": 0,
-      "spin": 0.0,
-      "triggers_left": 1,
-      "portal_uses_left": 0,
-      "fragile_shape": null,
-      "resale_price": 53,
-      "random_rolls": null,
-      "enemy_type": null,
-      "enemy_hp": null,
-      "enemy_max_hp": null,
-      "modifiers": [],
-      "uid": 59
-    },
-    {
-      "kind": "block",
-      "placed": true,
-      "x": 12,
-      "y": 4,
-      "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
@@ -781,14 +486,107 @@
       "enemy_hp": null,
       "enemy_max_hp": null,
       "modifiers": [],
-      "uid": 60
+      "uid": 108
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 10,
+      "y": 12,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 5,
+      "scorer_amount": 0.0,
+      "quality": 0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 53,
+      "random_rolls": null,
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": [],
+      "uid": 271
     }
   ],
-  "level_enemy_hp": {},
+  "level_enemy_hp": {
+    "0": 200.0
+  },
   "shop": [],
-  "open_pack": null,
+  "open_pack": {
+    "kind": "pack",
+    "pack_type": 3,
+    "size": 0,
+    "keep": 1,
+    "kept": 0,
+    "price": 12,
+    "rarity": null,
+    "col": 0,
+    "row": 0,
+    "board_cell": null,
+    "name": "Normal Part Pack",
+    "options": [
+      {
+        "kind": "effect",
+        "value": 4,
+        "amount": 0,
+        "price": 20,
+        "name": "Gravity",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 272
+      },
+      {
+        "kind": "scorer",
+        "value": 33,
+        "amount": 14.59,
+        "price": 26,
+        "name": "Undertaker",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 273
+      },
+      {
+        "kind": "scorer",
+        "value": 8,
+        "amount": 2.227,
+        "price": 24,
+        "name": "Sharp",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 274
+      }
+    ],
+    "modifiers": [],
+    "uid": 275
+  },
   "shop_locked": [],
-  "component_purchases": [],
+  "component_purchases": [
+    [
+      "effect",
+      1,
+      1
+    ]
+  ],
   "wrecking_bonus": [
     [
       1,
@@ -812,7 +610,7 @@
   "option_points": 0,
   "inaction_used": 0,
   "foresight_draws": 0,
-  "inventory_slots_won": 0,
+  "next_roll_energy": 0,
   "card_sold": false,
   "inaccessible": [],
   "resource_gain_mult": 1.0,
@@ -821,84 +619,43 @@
   "run_xmult_bonus": 0.0,
   "marble_type": 0,
   "marbles_owned": [],
-  "hole_marble": null,
-  "score_banked": 243.83383126334624,
-  "roll_marbles_spent": [],
-  "upgrades_enabled": false,
-  "mode": 1,
-  "endless_plan": {
-    "run": 3,
-    "structures": [
-      [
-        4,
-        -1,
-        3
-      ],
-      [
-        8,
-        2,
-        0
-      ],
-      [
-        14,
-        0,
-        3
-      ],
-      [
-        6,
-        -1,
-        1
-      ]
-    ],
-    "enemies": []
-  },
+  "hole_marble": 0,
+  "score_banked": 120.95468632899312,
+  "roll_marbles_spent": [
+    0
+  ],
+  "upgrades_enabled": true,
+  "mode": 0,
+  "height_magnitude_multiplier": 0.04,
+  "endless_plan": null,
   "game_over": false,
   "game_won": false,
   "game_perfect": false,
-  "continue_past_game_over": true,
+  "continue_past_game_over": false,
   "score_chips": 30,
   "score_mult": 4,
-  "last_run_cash_gained": 26,
+  "last_run_cash_gained": 32,
   "last_run_cash_breakdown": {
     "base": 20,
     "interest": 6,
-    "score": 0,
+    "score": 6,
     "cards": 0,
     "scorers": 0,
     "essence": 0,
+    "buff": 0,
     "debt": false
   },
   "unlocked_cells": [
     [
-      12,
-      4
-    ],
-    [
-      12,
-      7
-    ],
-    [
-      14,
-      4
-    ],
-    [
-      12,
-      10
-    ],
-    [
-      14,
-      7
-    ],
-    [
-      14,
-      10
-    ],
-    [
       17,
+      12
+    ],
+    [
+      19,
       9
     ],
     [
-      17,
+      10,
       6
     ],
     [
@@ -906,112 +663,28 @@
       5
     ],
     [
-      11,
-      8
-    ],
-    [
-      13,
-      5
-    ],
-    [
-      13,
-      11
-    ],
-    [
-      11,
-      11
-    ],
-    [
-      16,
-      4
-    ],
-    [
       13,
       8
     ],
     [
       15,
       5
-    ],
-    [
-      15,
-      11
-    ],
-    [
-      16,
-      7
-    ],
-    [
-      16,
-      10
-    ],
-    [
-      15,
-      8
-    ],
-    [
-      18,
-      4
-    ],
-    [
-      18,
-      7
     ],
     [
       18,
       10
     ],
     [
-      12,
-      9
-    ],
-    [
-      14,
-      6
-    ],
-    [
-      12,
-      6
-    ],
-    [
-      14,
-      9
-    ],
-    [
       17,
       5
     ],
     [
-      17,
+      19,
       11
     ],
     [
-      17,
-      8
-    ],
-    [
-      11,
-      4
-    ],
-    [
       11,
       7
-    ],
-    [
-      13,
-      4
-    ],
-    [
-      11,
-      10
-    ],
-    [
-      13,
-      7
-    ],
-    [
-      15,
-      4
     ],
     [
       13,
@@ -1020,50 +693,14 @@
     [
       15,
       7
-    ],
-    [
-      16,
-      9
     ],
     [
       16,
       6
-    ],
-    [
-      15,
-      10
     ],
     [
       18,
-      9
-    ],
-    [
-      18,
-      6
-    ],
-    [
-      12,
-      5
-    ],
-    [
-      12,
-      11
-    ],
-    [
-      12,
-      8
-    ],
-    [
-      14,
-      5
-    ],
-    [
-      14,
-      11
-    ],
-    [
-      17,
-      4
+      12
     ],
     [
       14,
@@ -1074,32 +711,12 @@
       7
     ],
     [
-      17,
-      10
-    ],
-    [
       11,
       9
     ],
     [
-      11,
-      6
-    ],
-    [
       13,
-      9
-    ],
-    [
-      15,
-      6
-    ],
-    [
-      13,
-      6
-    ],
-    [
-      16,
-      5
+      12
     ],
     [
       15,
@@ -1114,8 +731,232 @@
       5
     ],
     [
+      14,
+      10
+    ],
+    [
+      17,
+      9
+    ],
+    [
+      19,
+      6
+    ],
+    [
+      13,
+      5
+    ],
+    [
+      15,
+      11
+    ],
+    [
+      16,
+      10
+    ],
+    [
+      18,
+      7
+    ],
+    [
+      12,
+      6
+    ],
+    [
+      14,
+      12
+    ],
+    [
+      17,
+      11
+    ],
+    [
+      10,
+      8
+    ],
+    [
+      13,
+      7
+    ],
+    [
+      16,
+      12
+    ],
+    [
+      18,
+      9
+    ],
+    [
+      12,
+      8
+    ],
+    [
+      14,
+      5
+    ],
+    [
+      10,
+      10
+    ],
+    [
+      13,
+      9
+    ],
+    [
+      15,
+      6
+    ],
+    [
+      16,
+      5
+    ],
+    [
       18,
       11
+    ],
+    [
+      12,
+      10
+    ],
+    [
+      14,
+      7
+    ],
+    [
+      10,
+      12
+    ],
+    [
+      13,
+      11
+    ],
+    [
+      11,
+      11
+    ],
+    [
+      16,
+      7
+    ],
+    [
+      12,
+      12
+    ],
+    [
+      14,
+      9
+    ],
+    [
+      19,
+      8
+    ],
+    [
+      10,
+      5
+    ],
+    [
+      16,
+      9
+    ],
+    [
+      12,
+      5
+    ],
+    [
+      14,
+      11
+    ],
+    [
+      19,
+      10
+    ],
+    [
+      10,
+      7
+    ],
+    [
+      11,
+      6
+    ],
+    [
+      12,
+      7
+    ],
+    [
+      17,
+      6
+    ],
+    [
+      19,
+      12
+    ],
+    [
+      10,
+      9
+    ],
+    [
+      11,
+      8
+    ],
+    [
+      15,
+      8
+    ],
+    [
+      12,
+      9
+    ],
+    [
+      14,
+      6
+    ],
+    [
+      17,
+      8
+    ],
+    [
+      19,
+      5
+    ],
+    [
+      10,
+      11
+    ],
+    [
+      11,
+      10
+    ],
+    [
+      15,
+      10
+    ],
+    [
+      18,
+      6
+    ],
+    [
+      12,
+      11
+    ],
+    [
+      17,
+      10
+    ],
+    [
+      19,
+      7
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      13,
+      6
+    ],
+    [
+      15,
+      12
     ],
     [
       16,
@@ -1129,20 +970,28 @@
   "board_units": 0,
   "energy": 2,
   "tinkerer_used": false,
-  "level_number": 3,
+  "level_number": 2,
   "enemies_defeated": 0,
-  "level_enemies_required": 0,
+  "level_enemies_required": 1,
   "spent_enemies": [],
   "stripped_enemies": [],
   "spent_structures": [
     [
-      14,
-      15,
+      0,
+      0,
+      10,
       11
+    ],
+    [
+      0,
+      3,
+      10,
+      9
     ]
   ],
   "bonus_structures": 0,
   "bonus_structure_values": [],
   "spent_bonus_structures": [],
-  "structure_rerolls": []
+  "structure_rerolls": [],
+  "saved_at": 1797203066.6229444
 }

@@ -249,7 +249,8 @@ class BoardItemTests(GameTestCase):
             self.assertTrue(self.game.is_item_selected(item), item)
 
     def test_every_switched_on_item_is_framed_green(self):
-        shape = self._lay(self._component(main.Component.SHAPE, main.Shape.PIPE), 6, 2)
+        # Row 4 is clear of the HUD's floating plates (see Game.hud_panel_at).
+        shape = self._lay(self._component(main.Component.SHAPE, main.Shape.PIPE), 6, 4)
         card = main.CardItem(main.Card.GARDEN, 36)
         self.game._adopt_card(card)
         for item in (shape, card):

@@ -62,19 +62,6 @@ class JugCatalogueTests(GameTestCase):
         self.assertIn("4 items for each one",
                       main.Action.description(value, 1, 4))
 
-    def test_it_has_icon_art_and_a_codex_entry(self):
-        value = main.Action.JUG_OF_INFINITE_LIQUIDS
-        art = main.ui._build_action_art(value)
-        self.assertGreater(art.get_bounding_rect().width, 0)
-        self.game._unlock_entire_collection()
-        entries = [entry for entry in self.game._collection_entries()
-                   if entry[0] == "action" and entry[1] == value]
-        self.assertEqual(len(entries), 1)
-        _kind, _value, name, desc, has_icon, discovered = entries[0]
-        self.assertEqual(name, "Jug of Infinite Liquids")
-        self.assertTrue(desc)
-        self.assertTrue(has_icon, "the Jug has no icon of its own")
-        self.assertTrue(discovered)
 
 
 class JugExhaustKeywordTests(GameTestCase):

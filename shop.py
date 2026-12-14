@@ -10,6 +10,7 @@ import pygame
 
 import rolling
 from components import (
+    MAGNITUDES,
     RESOURCE_PACK_FACTOR,
     Action,
     Card,
@@ -70,49 +71,13 @@ class Shop:
         # things in survives and the last one pinned is the first to be released
         # when the card's cap falls.
         self.locked = []
-        # The Game this shop belongs to, so the card slots can tell which cards
-        # the player already owns (and whether the Showman card lifts the
-        # one-copy rule). None when a shop is built on its own (in a test):
-        # no ownership, so every card is on offer.
+        # The Game this shop belongs to, so an option can ask what the player
+        # owns — the Showman card replaces options with copies of it (see
+        # _showman_option) and Earthquake marks pack magnitudes up. None when a
+        # shop is built on its own (in a test): nothing is owned and no card is
+        # in play, so nothing is swapped.
         self.game = game
         self.refresh()
-
-    def owned_cards(self):
-        """The card values the card slots must not offer again.
-
-        Empty while the player owns the Showman card: that card's whole point is
-        owning more than one copy of the same card, so with it the shop may
-        offer cards the player already has (and _buy_shop_item lets them be
-        bought). See Game._has_card for what owning means for a card the run's
-        trial has disabled.
-        """
-        game = self.game
-        # A shop built during Game.reset_game runs before the card area and the
-        # trial state exist; nothing is owned yet, so nothing is filtered.
-        if (game is None or not hasattr(game, "cards")
-                or not hasattr(game, "disabled_card")):
-            return set()
-        if game._has_card(Card.SHOWMAN):
-            return set()
-        return {card.value for card in game.cards}
-
-    def owned_actions(self):
-        """The actions the shop's action slots must not offer again.
-
-        The same rule the card slots follow (see owned_cards): an action the
-        player is already HOLDING is not offered — a second copy of an action
-        they have in hand is a wasted slot — unless the Showman card lifts the
-        one-copy rule, or the action area has room and they simply want
-        another. Actions are one-use goods, so only what is in hand counts
-        (there is no permanent ownership of an action); a shop built before the
-        game has an action area filters nothing.
-        """
-        game = self.game
-        if game is None or not hasattr(game, "actions"):
-            return set()
-        if game._has_card(Card.SHOWMAN):
-            return set()
-        return {action.value for action in game.actions}
 
     def refresh(self):
         """Clear the shelf: nothing is sold any more.
@@ -152,6 +117,12 @@ class Shop:
         """
         kinds = list(Pack.SHELF_KINDS)
         weights = rarity_weights(kinds, Pack.rarity)
+        # The Showman card can deal the player their own goods instead of the
+        # shelf's: 1 in SHOWMAN_CHANCE of the counter's offers is a copy of a
+        # random item they own (see _showman_option).
+        swap = self._showman_option(col, row)
+        if swap is not None:
+            return swap
         offer = None
         for _ in range(OFFER_DUPLICATE_TRIES if used is not None else 1):
             source = random.choices(kinds, weights=weights, k=1)[0]
@@ -250,6 +221,37 @@ class Shop:
         if self.game is None or not hasattr(self.game, "cards"):
             return 0
         return self.game.shop_lock_cap()
+
+    def _showman_option(self, col=0, row=0):
+        """A copy of a random item the player owns, when the Showman deals one.
+
+        User request: "Make the 'showman' card do the following: 1 in 10 shop or
+        pack options are replaced with a random item you own." The card is a
+        TRANSFORMATION of what the shelf and the packs deal rather than a
+        discount or a payoff: every option a shop counter rolls (see
+        roll_shelf_offer) and every option a pack deals (see _roll_pack_option)
+        asks here first, and with the chance MAGNITUDES.SHOWMAN_CHANCE (1 in 10)
+        the option is not rolled at all — it becomes a COPY of one of the
+        player's own items, so the card turns their build into the shelf's
+        stock. The roll MISSES far more often than it hits, so the option it
+        replaces is simply dealt as usual.
+
+        None when there is nothing to swap: no game to ask (a shop built on its
+        own in a test), no Showman card in play (see Game._has_card, so a card
+        the run's trial disabled deals nothing), the roll missed, or the player
+        owns nothing that could be offered (see Game._showman_copy).
+        """
+        game = self.game
+        if game is None or not hasattr(game, "cards"):
+            return None
+        if not game._has_card(Card.SHOWMAN):
+            return None
+        if random.random() >= MAGNITUDES.SHOWMAN_CHANCE:
+            return None
+        swap = game._showman_copy()
+        if swap is not None:
+            swap.col, swap.row = col, row
+        return swap
 
     def _quake_factor(self):
         """The factor a pack's magnitudes are rolled at (see Card.EARTHQUAKE).
@@ -455,21 +457,18 @@ class Shop:
         if source == Pack.BLOCK:
             return self._random_block_offer(col, row)
         if source == Pack.CARD:
-            value = rolling.random_card_option_value(self.owned_cards())
-            if value is None:
-                value = rolling.random_card_option_value()
+            # Duplicates are freely allowed: a card the player already owns is
+            # just another card on the shelf (the one-copy rule is gone — user
+            # request: "remove the one-copy rule").
+            value = rolling.random_card_option_value()
             return make_card_item(value, col=col, row=row)
         if source == Pack.RESOURCE:
             return self._roll_resource_option()
-        # An action the player is already holding is left out (see
-        # owned_actions) — an offer that would be refused is a wasted slot —
-        # and the whole catalogue is the fallback when the pool comes up short.
-        held = self.owned_actions()
-        pool = [a for a in Action.ORDER if a not in held]
-        if not pool:
-            pool = list(Action.ORDER)
+        # Every action in the catalogue is on offer, held or not: an action is
+        # one-use goods, so a second copy is a card in hand like any other (see
+        # the CARD slot above).
         value = rolling.rarity_weighted_choice(
-            pool, lambda a: Rarity.of_kind("action", a))
+            Action.ORDER, lambda a: Rarity.of_kind("action", a))
         return ActionItem(value, Action.PRICES.get(value, 60),
                           version=rolling.random_action_version(value),
                           col=col, row=row)
@@ -583,6 +582,12 @@ class Shop:
         is a pack TYPE with a tier of its own, so the source comes up as often as
         its tier says too.
         """
+        # The Showman card can deal the player their own goods: 1 in
+        # SHOWMAN_CHANCE of a pack's options is a copy of a random item they own
+        # rather than something the pack rolled (see _showman_option).
+        swap = self._showman_option(0, 0)
+        if swap is not None:
+            return swap
         if pack_type == Pack.PART:
             source = rarity_weighted_choice(Pack.PART_SOURCES, Pack.rarity)
             # A part pack deals PARTS: its scorer draw is a piece, never a run

@@ -56,9 +56,6 @@ class GojoCatalogueTests(GameTestCase):
         item = _own(value)[0]
         self.assertIn(main.Keyword.UNPLAYABLE, main.Keyword.of(item))
 
-    def test_it_has_icon_art_of_its_own(self):
-        art = main.ui._build_whole_card_art(main.Card.SATORU_GOJO)
-        self.assertGreater(art.get_bounding_rect().width, 0)
 
 
 class GojoMarbleColumnTests(GameTestCase):

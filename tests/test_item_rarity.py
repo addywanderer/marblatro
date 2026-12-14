@@ -117,6 +117,23 @@ class ItemRarityTests(GameTestCase):
                 self.assertEqual(components.Rarity.of_kind(kind, value),
                                  components.Rarity.from_price(price))
 
+    def test_a_portal_is_rare(self):
+        # User request: "Make portals have the 'rare' rarity." A portal is a
+        # PAIRED effect (one purchase is two linked blocks), so it is priced into
+        # the Rare band — which is also what makes it come up less often (see
+        # Rarity.WEIGHTS).
+        effect = main.Component.EFFECT
+        self.assertEqual(components.Rarity.of_kind(effect, main.Effect.PORTAL),
+                         components.Rarity.RARE)
+        self.assertEqual(
+            components.Rarity.from_price(
+                main.COMPONENT_PRICES[(effect, main.Effect.PORTAL)]),
+            components.Rarity.RARE)
+        # ...and the band it sits in is really the rare one, not a neighbour's.
+        price = main.COMPONENT_PRICES[(effect, main.Effect.PORTAL)]
+        self.assertGreater(price, 38)     # dearer than the Unusual ceiling
+        self.assertLessEqual(price, 44)   # no dearer than the Rare ceiling
+
     def test_the_dearer_items_of_a_kind_are_never_the_commoner_ones(self):
         # The rule has to READ as a rarity: nothing Common may cost more than
         # anything Unusual inside the same kind.

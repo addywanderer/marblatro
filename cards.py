@@ -211,10 +211,6 @@ def _named_card_units(game, measure):
       +0.5 mult a block second and +15 mult a locked-unit second, and 30 is that
       rate ratio (15 / 0.5), so one ratio serves both clauses (see
       Card.NAMED[Card.INTANGIBLE] and Game._count_inside_time).
-    * visited_units = 4x the fraction of the board's units a marble has been
-      in this run (see card_visited_fraction): the Explorer card's measure, so
-      the whole board multiplies the multiplier by x2 and a quarter of it by
-      x1.25 (see Card.NAMED[Card.EXPLORER]).
     * card_sell_total = the total sell price of the player's cards in dollars
       (see card_sell_total): Swashbuckler pays ratio 1/20 of it as mult, which
       is the fifth of that total the card asks for.
@@ -239,8 +235,6 @@ def _named_card_units(game, measure):
     """
     if measure == "start":
         return 1.0
-    if measure == "visited_units":
-        return 4 * card_visited_fraction(game)
     if measure == "black_hole":
         return getattr(game, "black_hole_time", 0.0)
     if measure == "air_time":
@@ -333,8 +327,8 @@ def _apply_named_card(game, card, value, fx=None, fy=None, units=None):
     # The three standard bases, at scale 1.0 (a whole card has no scorer half to
     # roll) — the same arithmetic _apply_unit_card pays for a unit card. The
     # per-unit chip count is whole, but a fractional unit count (Plane's air
-    # time, Astronaut's black-hole seconds, Explorer's visited units) keeps its
-    # fractional payoff: nothing is rounded internally, only the particle text.
+    # time, Astronaut's black-hole seconds) keeps its fractional payoff: nothing
+    # is rounded internally, only the particle text.
     if scorer == Scorer.CHIPS_ADD:
         gained = int(MAGNITUDES.CHIPS_PER_UNIT * ratio + 0.5) * units
         text, color = game._particle_amount_text(gained), GREEN
@@ -744,8 +738,11 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         game.score_mult += gained
         text, color = game._particle_amount_text(gained), BLUE
     elif scorer == Scorer.GILDED:
-        # Gilded: 1/6 of the current chips as mult.
-        gained = game.score_chips / MAGNITUDES.GILDED_DIVISOR
+        # Gilded: converts its own magnitude (0.2 at the average) of the current
+        # chips into mult (user request: "make 'gilded''s proportion of
+        # converting 1/6 of chips into mult 0.2 instead, and make 0.2 its
+        # magnitude").
+        gained = game.score_chips * amount
         if gained <= 0:
             return
         game.score_mult += gained
@@ -1036,7 +1033,8 @@ def _block_feeds_collision_cards(block):
       (the shop never sells their scorers, and a role block's triggers are
       never spent); and
     - a Portal block with no scorer, whose pass-through is deliberately exempt
-      from the trigger behaviour (it may be travelled through 100 times a run).
+      from the trigger behaviour (it may be travelled through 100 times a ROLL —
+      see PORTAL_MAX_ACTIVATIONS).
     """
     if block.scorer in (Scorer.START, Scorer.FINISH):
         return False
@@ -1087,10 +1085,11 @@ def apply_card_on_collision(game, block, marble=None):
 
 # ---------------------------------------------------------------------------
 # The moments that are NOT a collision: the end of the run and a fragile block
-# breaking. The named cards that fire then are Explorer, Astronaut, Plane and
-# Skater (at the end) and Wrecking Ball (on each break); main.py calls
-# apply_cards_on_finish once the run is over and on_fragile_broken from the
-# block-shatter path.
+# breaking. The named cards that fire then are Astronaut, Plane, Skater and the
+# other measured cards (at the end) and Wrecking Ball (on each break); main.py
+# calls apply_cards_on_finish once the run is over and on_fragile_broken from the
+# block-shatter path. (Explorer is not one of them: it pays as a marble enters a
+# unit, mid-roll — see Game._note_visited_cell.)
 # ---------------------------------------------------------------------------
 def run_finish_pos(game):
     """A screen position where the run ended, for the end-of-run popup.
@@ -1109,10 +1108,10 @@ def run_finish_pos(game):
 def apply_cards_on_finish(game):
     """Apply the end-of-run card effects.
 
-    The named cards whose phase is "end" pay here — Explorer's visited-units
-    xMult, Astronaut's black-hole mult, Plane's air-time chips, Skater's
-    slippery xMult, Fountain's pipe streaks, Island's groups — because their
-    measures are only final once the marbles have stopped (and, for the xMult
+    The named cards whose phase is "end" pay here — Astronaut's black-hole mult,
+    Plane's air-time chips, Skater's slippery xMult, Fountain's pipe streaks,
+    Island's groups — because their measures are only final once the marbles
+    have stopped (and, for the xMult
     ones, because a CARD's xMult is a run-end calculation: the finish path
     flushes the whole banked product right after this, see
     Game._flush_run_xmult). A Blueprint copies the card to its immediate left;
@@ -1143,22 +1142,6 @@ def apply_card_finish(game, card, value, fx, fy):
     if meta is None or meta[0] != "end":
         return
     _apply_named_card(game, card, value, fx, fy)
-
-
-def card_visited_fraction(game):
-    """The fraction of the marble box's grid units a marble has been in.
-
-    Explorer's units are 4x this fraction (so a full board is 4 units, i.e. the
-    x2 the card tops out at). The units counted are the ones the marbles' own
-    frames recorded in Game.visited_cells — the board cell each marble's centre
-    sat in, at most once per unit however long it stayed there and however many
-    marbles passed through (see Game._note_visited_cell) — so the measure is
-    "the fraction of grid units a marble has been in" and the same units
-    ui.draw_board paints while the card is owned.
-    """
-    total_grid_units = GRID_WIDTH * GRID_HEIGHT
-    visited = len(getattr(game, "visited_cells", ()))
-    return min(visited, total_grid_units) / total_grid_units
 
 
 def fullest_column_count(game):

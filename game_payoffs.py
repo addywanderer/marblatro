@@ -534,9 +534,11 @@ class PayoffsMixin:
         contributes exactly 0, so a block built with plain parts pays precisely
         what its scorer says; a strong roll pays more, a weak one less, and
         several strong effects add up (see config.RESONANCE_SHARE / MIN). An
-        ON/OFF effect (Fragile, Portal, Slippery, Zipper, Growing, Shrinking,
+        ON/OFF effect (Fragile, Slippery, Zipper, Growing, Shrinking,
         Splitter, Gravity) has no magnitude to compare, so it neither helps nor
-        hurts — which is what keeps every block's payout finite and honest.
+        hurts — which is what keeps every block's payout finite and honest. A
+        Portal's magnitude is the rows apart its pair still reaches, so it
+        resonates like any other number the block carries.
 
         The floor is RESONANCE_MIN: a pile of weak effects makes a block WEAK,
         never silent or negative.
@@ -927,19 +929,26 @@ class PayoffsMixin:
             self._spawn_block_particle(block, self._particle_amount_text(gained), GREEN)
             return True
         if block.scorer == Scorer.GILDED:
-            # Gilded: +1/6 of the current chips as mult.
-            gained = self.score_chips / MAGNITUDES.GILDED_DIVISOR
+            # Gilded: converts its own magnitude (0.2 at the average) of the
+            # current chips into mult (user request: "make 'gilded''s proportion
+            # of converting 1/6 of chips into mult 0.2 instead, and make 0.2 its
+            # magnitude"). ``amount`` carries the block's roll, its effects'
+            # resonance and its height bonus (see _resonant_amount).
+            gained = self.score_chips * amount
             if gained > 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
             return True
         if block.scorer == Scorer.BOMB:
-            # Bomb: primes this block to detonate after a run — it then unlocks
-            # every board unit within 1 cell (diagonals included) and destroys
-            # itself.
-            self.bomb_cells.add((block.x, block.y))
+            # Bomb: it goes off the instant the marble touches it (user
+            # request: "make the 'bomb' scorer detonate immediately when the
+            # marble touches it"). The 1-cell blast (diagonals included) opens
+            # the units around it and the bomb destroys itself there and then,
+            # mid-roll — the player rolls on through the squares it opened (see
+            # Game._blast_bomb).
             self._spawn_block_particle(block, "Bomb", ORANGE)
+            self._blast_bomb(block.x, block.y)
             return True
         if block.scorer == Scorer.EFFECTIVE:
             # Effective pays +0.4 xMult (its own magnitude) for EACH real effect

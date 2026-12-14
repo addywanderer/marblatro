@@ -186,12 +186,15 @@ class ActionsTests(GameTestCase):
             self.assertLess(frame[2], 200)  # never pulses all the way to white
 
 
-    def test_action_area_caps_at_two(self):
+    def test_action_area_never_caps(self):
+        # User request: "make the player able to have infinitely many actions" —
+        # the old two-slot cap is gone, so a purchase keeps landing.
         self.game.cash = 10000
-        for _ in range(3):
+        for _ in range(5):
             self.game._buy_shop_item(main.ActionItem(main.Action.DEATH, 60))
-        self.assertEqual(len(self.game.actions), main.MAX_ACTIONS)
-        self.assertTrue(self.game.shop_message)
+        self.assertEqual(len(self.game.actions), 5)
+        self.assertNotIn("only hold", self.game.shop_message)
+        self.assertEqual(self.game.max_actions, main.SLOTS_UNLIMITED)
 
 
     def test_action_upgrade_to_v2_costs_200(self):
@@ -202,6 +205,46 @@ class ActionsTests(GameTestCase):
         self.game._upgrade_action()
         self.assertEqual(action.version, 2)
         self.assertEqual(self.game.cash, 1000 - main.ACTION_UPGRADE_COST)
+
+    def test_upgrading_the_expansion_costs_twenty_times_more(self):
+        # User request: "make upgrading to the v2 version of the 'expansion'
+        # action cost 20x more." Its v2 opens EVERY locked square, so it is
+        # priced as the whole-board purchase it is.
+        expansion = main.ActionItem(main.Action.EXPANSION,
+                                    main.Action.PRICES[main.Action.EXPANSION])
+        self.game.actions.append(expansion)
+        price = self.game._action_upgrade_cost(expansion)
+        self.assertEqual(price, main.ACTION_UPGRADE_COST * 20)
+        death = main.ActionItem(main.Action.DEATH, 60)
+        self.assertEqual(self.game._action_upgrade_cost(death),
+                         main.ACTION_UPGRADE_COST)
+        self.game.selected_action = expansion
+        # Not enough for it -> no purchase, and the price is what is named.
+        self.game.cash = price - 1
+        self.game._upgrade_action()
+        self.assertEqual(expansion.version, 1)
+        self.assertEqual(self.game.cash, price - 1)
+        self.assertIn(f"${price}", self.game.shop_message)
+        self.game.cash = price
+        self.game._upgrade_action()
+        self.assertEqual(expansion.version, 2)
+        self.assertEqual(self.game.cash, 0)
+
+    def test_the_expansions_upgrade_price_is_what_its_card_says(self):
+        # One number, three surfaces: the v1 row on the card, the v2-on-the-
+        # shelf note, and the purchase itself (see Game._action_upgrade_cost).
+        self.game.cash = 0
+        expansion = main.ActionItem(main.Action.EXPANSION,
+                                    main.Action.PRICES[main.Action.EXPANSION])
+        self.game.shop.items.append(expansion)
+        price = main.ACTION_UPGRADE_COST * 20
+        self.assertIn(f"${price}",
+                      dict(self.game._describe_item(expansion))["Version"])
+        upgraded = main.ActionItem(main.Action.EXPANSION,
+                                   main.Action.PRICES[main.Action.EXPANSION],
+                                   version=2)
+        self.game.shop.items = [upgraded]
+        self.assertIn(f"a free ${price}", self.game._v2_shelf_note())
 
 
     def test_v2_action_cannot_be_upgraded(self):
@@ -311,6 +354,127 @@ class ActionsTests(GameTestCase):
         self.assertEqual(self.game.actions, [])  # consumed
 
 
+    def _portal(self, number):
+        """A portal block item carrying ``number``, owned by the player."""
+        item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.CHIPS_ADD, 10, 30, "Portal Rect",
+                              portal_number=number,
+                              effects=[main.Effect.PORTAL])
+        self.game.toolbox.add(item)
+        return item
+
+    def _recognise(self, subject):
+        """Run Recognition (v1) on ``subject`` the way the action does."""
+        action = main.ActionItem(main.Action.RECOGNITION,
+                                 main.Action.PRICES[main.Action.RECOGNITION])
+        self.game.cash = 1000
+        return self.game._action_recognition(action, subject)
+
+    def _portal_copies(self, subject):
+        return [item for item in self.game.toolbox.items
+                if item is not subject
+                and getattr(item, "portal_number", 0)]
+
+    def test_a_duplicated_portal_takes_the_original_s_key(self):
+        # User request: "when duplicating a portal, make the duplicate have the
+        # same key as the original (so the original and the duplicate are linked
+        # and teleport marbles to each other)". A LONE portal has no partner, so
+        # its copy is the partner it was missing.
+        lone = self._portal(main.next_portal_number())
+
+        self.assertTrue(self._recognise(lone))
+
+        copies = self._portal_copies(lone)
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].portal_number, lone.portal_number)
+        self.assertIn(f"#{lone.portal_number}", self.game.shop_message)
+
+    def test_a_duplicate_beside_an_existing_partner_takes_a_fresh_key(self):
+        # "...unless there is already another portal with that key": a second
+        # copy would be a THIRD portal in a group meant to be a pair, so it gets
+        # a key of its own.
+        lone = self._portal(main.next_portal_number())
+        self.assertTrue(self._recognise(lone))          # the pair the lone one needed
+        self.assertTrue(self._recognise(lone))          # ...and one too many
+
+        copies = self._portal_copies(lone)
+        self.assertEqual(len(copies), 2)
+        keyed = [item for item in copies
+                 if item.portal_number == lone.portal_number]
+        self.assertEqual(len(keyed), 1)                 # exactly one partner shares it
+        fresh = [item for item in copies
+                 if item.portal_number != lone.portal_number]
+        self.assertEqual(len(fresh), 1)
+        self.assertNotEqual(fresh[0].portal_number, lone.portal_number)
+
+    def test_duplicating_a_placed_portal_reads_the_board_too(self):
+        # A placed block and the item it was built from are one existence (see
+        # Game._place_block_at), so the item is not mistaken for a second portal
+        # on the key — and a real partner on the board is.
+        number = main.next_portal_number()
+        lone = self._portal(number)
+        self.game.grid[(6, 6)] = main.Block(6, 6, shape=main.Shape.RECT,
+                                            scorer=main.Scorer.CHIPS_ADD,
+                                            effects=[main.Effect.PORTAL],
+                                            portal_number=number)
+        placed = self.game.grid[(6, 6)]
+        lone.placed_cell = (6, 6)
+        placed.source_item = lone
+
+        self.assertTrue(self._recognise(placed))
+        self.assertEqual(self._portal_copies(lone)[0].portal_number, number)
+
+        # A different portal already on that key: the next copy needs its own.
+        self.game.grid[(7, 6)] = main.Block(7, 6, shape=main.Shape.RECT,
+                                            scorer=main.Scorer.CHIPS_ADD,
+                                            effects=[main.Effect.PORTAL],
+                                            portal_number=number)
+        self.assertTrue(self._recognise(lone))
+        numbers = [item.portal_number for item in self._portal_copies(lone)]
+        self.assertIn(number, numbers)                  # the first copy kept it
+        self.assertEqual(len([n for n in numbers if n != number]), 1)
+
+    def test_duplicating_a_placed_portal_reads_the_board_too(self):
+        # A placed block and the item it was built from are one existence (see
+        # Game._place_block_at), so the item is not mistaken for a second portal
+        # on the key — and a real partner on the board is.
+        number = main.next_portal_number()
+        lone = self._portal(number)
+        self.game.grid[(6, 6)] = main.Block(6, 6, shape=main.Shape.RECT,
+                                            scorer=main.Scorer.CHIPS_ADD,
+                                            effects=[main.Effect.PORTAL],
+                                            portal_number=number)
+        placed = self.game.grid[(6, 6)]
+        lone.placed_cell = (6, 6)
+        placed.source_item = lone
+
+        self.assertTrue(self._recognise(placed))
+        self.assertEqual(self._portal_copies(placed)[0].portal_number, number)
+
+        # A different portal already on that key: the next copy needs its own.
+        self.game.grid[(7, 6)] = main.Block(7, 6, shape=main.Shape.RECT,
+                                            scorer=main.Scorer.CHIPS_ADD,
+                                            effects=[main.Effect.PORTAL],
+                                            portal_number=number)
+        self.assertTrue(self._recognise(lone))
+        numbers = [item.portal_number for item in self._portal_copies(lone)]
+        self.assertIn(number, numbers)                  # the first copy kept it
+        self.assertEqual(len([n for n in numbers if n != number]), 1)
+
+    def test_duplicating_a_block_that_is_not_a_portal_keeps_no_key(self):
+        item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.CHIPS_ADD, 10, 30, "Rect")
+        self.game.toolbox.add(item)
+        before = list(self.game.toolbox.items)
+
+        self.assertTrue(self._recognise(item))
+
+        copies = [other for other in self.game.toolbox.items
+                  if all(other is not old for old in before)]
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(getattr(copies[0], "portal_number", 0), 0)
+
+
     def test_apply_action_requires_subject(self):
         action = main.ActionItem(main.Action.DEATH, 60)
         self.game.actions.append(action)
@@ -356,11 +520,9 @@ class ActionsTests(GameTestCase):
         # slot of the FIVE-SLOT AREA its rule was written against (MAX_CARDS —
         # the player may hold any number of cards now, so sweeping "every empty
         # slot" would otherwise be every card left in the pool for one price).
-        # The cards are drawn without repeats (the pool skips what the player
-        # owns), so a sweep is never wasted on a duplicate — hence a card that
-        # does NOT lift the one-copy rule: a Showman in hand would allow the
-        # same card twice (see Shop.owned_cards), which is its own perk and not
-        # what this test is measuring.
+        # Its own cards are drawn without repeats (see _draw_random_card_value),
+        # even though duplicates are allowed everywhere else since the one-copy
+        # rule was removed (user request: "remove the one-copy rule").
         self.game.cash = 250
         owned = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
         self.game.cards.append(owned)
@@ -591,22 +753,6 @@ class ActionsTests(GameTestCase):
             self.assertEqual(desc, "???")
             self.assertTrue(has_icon)
             self.assertFalse(discovered)
-
-
-    @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
-    def test_explorer_fraction_is_visited_units_over_total_grid_units(self):
-        # Explorer's xMult is 1 + (units the marble has been in / total grid
-        # units), and it lands as the run settles (the finish path flushes the
-        # xMult bank). 30 of the board's 150 units is a fifth of the board, so
-        # the multiplier goes up by +0.2: x1.2, and 10 x 1.2 = 12.
-        self.game.cards.append(main.CardItem(main.Card.EXPLORER, 25))
-        self.game.visited_cells = {(gx, gy) for gx in range(5)
-                                   for gy in range(6)}
-        self.game.score_mult = 10
-        self.game._apply_cards_on_finish()
-        self.game._flush_run_xmult()
-        expected = 10 * (1 + 30 / (main.GRID_WIDTH * main.GRID_HEIGHT))
-        self.assertAlmostEqual(self.game.score_mult, expected)
 
 
     def test_anointment_rolls_a_magnitude_for_each_new_effect(self):
@@ -1055,10 +1201,12 @@ class ForesightTests(GameTestCase):
         return fresh
 
     def test_it_is_never_refused_for_want_of_room(self):
-        # The cards and actions lie on the board now, so nothing caps how many
-        # slots they may have: a Foresight with no panel to fill always lands.
-        self.assertEqual(self.game.action_slot_room(), 1)
-
+        # Cards and actions lie on the board and neither area is capped (see
+        # Game.max_actions), so a Foresight owned beside a crowd of actions
+        # always lands.
+        self.assertEqual(self.game.max_actions, main.SLOTS_UNLIMITED)
+        self.game.actions = [main.ActionItem(main.Action.DEATH, 48)
+                             for _ in range(4)]
         action = main.ActionItem(main.Action.FORESIGHT, 90)
         self.game.actions.append(action)
         self.game.selected_action = action

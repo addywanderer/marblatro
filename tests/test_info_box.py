@@ -416,6 +416,106 @@ class RarityTagTests(InfoBoxCase):
                 self.assertNotIn("Rarity", [label for label, _text in rows])
 
 
+class SellTagTests(InfoBoxCase):
+    """What an item sells for, right of its tier's tag.
+
+    User request: "to the right of any item's rarity displayed in its info box,
+    show its sell value."
+    """
+
+    def _sellable(self, value=main.Card.JOKER):
+        """A card worth selling (the four starting tools are free)."""
+        return self._card(value)
+
+    def _block(self):
+        """A face-less item, so its tag (and the value) sit under the name."""
+        return self._seat(main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                                         main.Scorer.CHIPS_ADD, 10, 20, "B"))
+
+    def test_the_value_sits_directly_right_of_the_tier_s_tag(self):
+        for item in (self._sellable(), self._block(),
+                     self._seat(main.StructureItem(main.Structure.LIBRARY, 0))):
+            with self.subTest(item=self.game._item_name(item)):
+                rect = self._box(item)
+                tag = main.ui.rarity_tag_rect(self.game, item, rect)
+                sell = main.ui.sell_tag_rect(self.game, item, rect)
+                self.assertIsNotNone(sell)
+                # ...on the tag's own row, one small gap along ...
+                self.assertEqual(sell.left,
+                                 tag.right + main.ui.SELL_TAG_GAP)
+                self.assertEqual((sell.y, sell.height),
+                                 (tag.y, main.ui.RARITY_TAG_HEIGHT))
+                # ...inside the box, whatever row the tag landed on ...
+                self.assertTrue(rect.contains(sell), sell)
+                self.assertLessEqual(sell.right,
+                                     rect.right - main.ui.INFO_BOX_INSET)
+                # ...and clear of everything else drawn up there.
+                for _kind, _text, badge in main.ui.info_badge_rects(
+                        self.game, item, rect):
+                    self.assertFalse(sell.colliderect(badge), badge)
+                group = main.ui.group_badge_rect(self.game, item, rect)
+                if group is not None:
+                    self.assertFalse(sell.colliderect(group))
+
+    def test_the_value_is_what_a_plain_sale_pays(self):
+        card = self._sellable()
+        self.assertEqual(main.ui.sell_tag(self.game, card),
+                         f"sells ${self.game._sell_price(card)}")
+        before = self.game._sell_price(card)
+        # The Market card raises the sale to three quarters, and the tag follows
+        # the same door the sale charges through.
+        self.game.cards.append(main.CardItem(main.Card.MARKET,
+                                             main.Card.PRICES[main.Card.MARKET]))
+        self.assertGreater(self.game._sell_price(card), before)
+        self.assertEqual(main.ui.sell_tag(self.game, card),
+                         f"sells ${self.game._sell_price(card)}")
+
+    def test_a_structure_is_worth_what_its_opening_would_pay(self):
+        door = self._seat(main.StructureItem(main.Structure.LIBRARY, 0))
+
+        self.assertEqual(main.ui.sell_tag(self.game, door),
+                         f"sells ${self.game._sell_price(door)}")
+        self.assertGreater(self.game._sell_price(door), 0)
+
+    def test_an_item_with_nothing_to_sell_wears_no_value(self):
+        free_tool = self._tool()          # the four starting tools cost nothing
+        self.assertEqual(main.ui.sell_tag(self.game, free_tool), None)
+        self.assertIsNone(main.ui.sell_tag_rect(self.game, free_tool,
+                                               self._box(free_tool)))
+        # A marble option is not sold at all, and neither is a readout.
+        marble = main.MarbleItem(main.MarbleType.VANILLA, 3)
+        self.assertIsNone(main.ui.sell_tag(self.game, marble))
+        self.assertIsNone(main.ui.sell_tag(self.game, None))
+        # The player's LAST Start block cannot be sold (the game refuses it), so
+        # the box promises nothing.
+        start_item = next(item for item in self.game.toolbox.items
+                          if getattr(item, "scorer", None) == main.Scorer.START)
+        self.assertTrue(self.game._unsellable(start_item))
+        self.assertIsNone(main.ui.sell_tag(self.game, start_item))
+
+    def test_the_value_is_drawn_in_the_money_colour(self):
+        card = self._sellable()
+        rect = self._box(card)
+        sell = main.ui.sell_tag_rect(self.game, card, rect)
+
+        self._draw(card, (5, 5), rect)
+
+        self.assertEqual(tuple(self.game.screen.get_at((sell.centerx,
+                                                        sell.top)))[:3],
+                         main.GREEN)
+
+    def test_the_box_is_wide_enough_for_both_tags(self):
+        # The two tags are measured into the box's width, so neither can spill
+        # out of it however long a tier's name is.
+        for item in (self._sellable(), self._block()):
+            with self.subTest(item=self.game._item_name(item)):
+                rect = self._box(item)
+                sell = main.ui.sell_tag_rect(self.game, item, rect)
+                self.assertGreaterEqual(rect.width,
+                                        sell.right - rect.left
+                                        + main.ui.INFO_BOX_INSET)
+
+
 class GroupBadgeTests(InfoBoxCase):
     """The group box names the family; its meaning is read by hovering it.
 

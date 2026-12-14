@@ -267,8 +267,8 @@ class ItemKeywordTests(GameTestCase):
         self.assertEqual(rows["Keywords"], "break, dig, consume")
         # The numbers live in the info box's corner boxes, not in the rows (user
         # request: "remove redundant parts of the info pop-up about the item's
-        # energy or targets"): the ENERGY row says what the run has left.
-        self.assertEqual(rows["Energy"], f"{self.game.energy} left this run")
+        # energy or targets"): the ENERGY row says what the roll has left.
+        self.assertEqual(rows["Energy"], f"{self.game.energy} left this roll")
         self.assertEqual(rows["Ability - Open"],
                          f"{main.Ability.usage(main.Ability.OPEN)}.")
         self.assertEqual(dict(main.ui.info_badges(self.game, brick))["energy"],

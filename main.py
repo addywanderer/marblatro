@@ -195,7 +195,7 @@ import sounds  # noqa: F401
 # The physics engine lives in its own module (physics.py) and operates on
 # Marble instances. It imports the enums/constants defined above, so this
 # import must come after them (the tests reach for it through main).
-from physics import PhysicsEngine  # noqa: F401
+from physics import UNBOUNDED, PhysicsEngine  # noqa: F401
 
 
 # The save system, card effects, profile system, and drawing helpers live in

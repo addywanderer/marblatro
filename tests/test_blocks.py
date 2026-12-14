@@ -487,43 +487,112 @@ class BlocksTests(GameTestCase):
         self.assertEqual(self.game.cash, 10)
 
 
-    def test_a_spare_role_block_can_be_sold_but_leaves_the_last_one_in_place(self):
+    def test_no_role_block_can_be_sold(self):
+        # User request: "I should be able to sell everything on the board except
+        # for the start and finish blocks, enemies, and props." A Start or Finish
+        # block is never for sale, spare or not — a run needs both roles and the
+        # shop is not guaranteed to offer another.
         self.game.toolbox.items.clear()
         first = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.START, 0, 0, "Start A")
         second = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                 main.Scorer.START, 0, 109, "Start B")
-        for item in (first, second):
+        plain = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.NONE, 0, 20, "Plain")
+        for item in (first, second, plain):
             self.game.toolbox.add(item)
         self.game.cash = 0
 
-        # While there are two, one can go (half of $109).
-        self.game._equip_block(second)
+        for role in (second, first):
+            self.game._equip_block(role)
+            self.game._sell_selected_item()
+            self.assertIn(role, self.game.toolbox.items)
+            self.assertEqual(self.game.cash, 0)
+            self.assertIn("can't be sold", self.game.shop_message)
+
+        # An ordinary block still sells for half.
+        self.game._equip_block(plain)
         self.game._sell_selected_item()
-        self.assertNotIn(second, self.game.toolbox.items)
-        self.assertEqual(self.game.cash, 54)
-
-        # The remaining block is now the only Start the player has.
-        self.game._equip_block(first)
-        self.game._sell_selected_item()
-        self.assertIn(first, self.game.toolbox.items)
-        self.assertEqual(self.game.cash, 54)
-        self.assertIn("can't be sold", self.game.shop_message)
+        self.assertNotIn(plain, self.game.toolbox.items)
+        self.assertEqual(self.game.cash, 10)
 
 
-    def test_a_placed_role_block_counts_toward_the_role_count(self):
+    def test_a_placed_role_block_can_never_be_sold(self):
         self.game.toolbox.items.clear()
         placed = main.Block(3, 3, scorer=main.Scorer.START)
         self.game.grid[(3, 3)] = placed
-        # The only Start block in the game: not for sale.
+        # The only Start block in the game...
         self.assertTrue(self.game._unsellable(placed))
-
+        # ...and a SPARE one changes nothing: role blocks are not for sale.
         spare = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.START, 0, 109, "Start Block", effects=[])
         self.game.toolbox.add(spare)
-        # Now one of the two is spare, so either may go.
+        self.assertTrue(self.game._unsellable(placed))
+        self.assertTrue(self.game._unsellable(spare))
+        # An ordinary block on the board is the player's item like any other.
+        self.assertFalse(self.game._unsellable(
+            main.Block(4, 3, scorer=main.Scorer.CHIPS_ADD)))
+
+
+    def _free_cell(self):
+        self.game.ensure_board_cells()
+        return next(cell for cell in sorted(self.game.unlocked_cells)
+                    if self.game.item_at_cell(cell) is None)
+
+
+    def test_a_wall_assembled_out_of_nothing_can_be_sold_off_the_board(self):
+        # User report: "If i just press s to assemble a block with a random
+        # shape, no effect, and no scorer, I can't sell that block when I should
+        # be able to. I should be able to sell everything on the board except for
+        # the start and finish blocks, enemies, and props." A block standing on
+        # the board is the player's item like any other, so B sells it where it
+        # stands — a wall built from nothing is worth $0, and the sale still
+        # takes it (and the item it was built from) off the board.
+        self.game.toolbox.items.clear()
+        self.game._assemble_block()
+        wall = [item for item in self.game.toolbox.items
+                if getattr(item, "kind", None) == "block"][-1]
+        self.assertEqual(wall.price, 0)          # free defaults, free block
+        placed = next((block for block in self.game.grid.values()
+                       if getattr(block, "source_item", None) is wall), None)
+        if placed is None:
+            cell = self._free_cell()
+            self.game._equip_block(wall)
+            self.assertTrue(self.game._place_block_at(*cell))
+            placed = self.game.grid[cell]
+        cell = (placed.x, placed.y)
+        cash = self.game.cash
         self.assertFalse(self.game._unsellable(placed))
-        self.assertFalse(self.game._unsellable(spare))
+
+        self.game._toggle_item_selection(placed)     # the click that selects it
+        self.assertIs(self.game.selected_toolbox_item, placed)
+        self.game._sell_selected_item()
+
+        self.assertNotIn(cell, self.game.grid)                  # off the board
+        self.assertNotIn(wall, self.game.toolbox.items)         # item too
+        self.assertFalse(self.game.owns_item(wall))
+        self.assertEqual(self.game.cash, cash)                  # worth nothing
+        self.assertIn("Sold", self.game.shop_message)
+
+    def test_a_placed_block_sells_for_the_price_of_the_item_it_came_from(self):
+        # The same rule for a block that cost money: half of what its item cost,
+        # never a recount of its parts.
+        self.game.toolbox.items.clear()
+        item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.CHIPS_ADD, 10, 20, "Rect +Chips")
+        self.game.toolbox.add(item)
+        cell = self._free_cell()
+        self.game._equip_block(item)
+        self.assertTrue(self.game._place_block_at(*cell))
+        cash = self.game.cash
+
+        self.game._toggle_item_selection(self.game.grid[cell])
+        self.game._sell_selected_item()
+
+        self.assertNotIn(cell, self.game.grid)
+        self.assertNotIn(item, self.game.toolbox.items)
+        self.assertEqual(self.game.cash, cash + 10)             # half of $20
+        self.assertIn("Sold", self.game.shop_message)
 
 
     def test_role_block_parts_force_rect_and_no_effects(self):
@@ -946,7 +1015,7 @@ class BlocksTests(GameTestCase):
         self.game.toolbox.add(block)
         self.game._equip_block(block)
         with mock.patch("main.sounds.play_plop") as play:
-            self._click(self._grid_pos(1, 1))
+            self._click(self._grid_pos(2, 4))
         play.assert_called_once()
 
 
@@ -1221,22 +1290,30 @@ class BlocksTests(GameTestCase):
         #     main.WHITE, "the cradle's flat floor outline is missing")
 
 
-    def test_phase_grants_one_second_of_no_collisions(self):
+    def test_phase_grants_a_third_of_a_second_of_no_collisions(self):
         # Touching a phase block arms PHASE_DURATION of phasing, which lets the
-        # marble fall straight through a solid wall below it.
+        # marble fall straight through a solid wall below it. User request:
+        # "Make the 'phantom' trial give 0.3 seconds of phase, and make the
+        # 'phase' scorer give the same amount."
+        self.assertAlmostEqual(main.PHASE_DURATION, 0.3)
         phase = main.Block(5, 5, effect=main.Effect.PHASE, scorer=main.Scorer.NONE)
+        self.assertAlmostEqual(phase.effect_magnitude(main.Effect.PHASE), 0.3)
         wall = main.Block(5, 6, shape=main.Shape.RECT, scorer=main.Scorer.NONE)
         marble = main.Marble(phase.rect.centerx, phase.rect.top - main.MARBLE_RADIUS)
-        marble.velocity = np.array([0.0, 0.0])
+        marble.velocity = np.array([0.0, 300.0])
         for _ in range(2):
             marble.physics.update(marble, main.DT, [phase, wall])
         self.assertAlmostEqual(marble.phase_timer, main.PHASE_DURATION,
                                delta=2 * main.DT + 1e-6)
-        for _ in range(30):
+        # The window is eighteen frames, and the marble clears the wall inside
+        # them: once it is spent the marble is solid again.
+        window = int(round(main.PHASE_DURATION / main.DT))
+        self.assertEqual(window, 18)
+        for _ in range(window):
             marble.physics.update(marble, main.DT, [phase, wall])
-        self.assertGreater(marble.phase_timer, 0.0)
         self.assertGreater(marble.position[1], wall.rect.bottom,
                            "a phasing marble did not pass through the wall")
+        self.assertAlmostEqual(marble.phase_timer, 0.0, places=6)
 
 
     def test_phase_does_not_rearm_while_the_marble_stays_on_the_block(self):
@@ -1715,16 +1792,17 @@ class BlocksTests(GameTestCase):
 
 
     def test_place_block_at_swaps_out_whatever_stood_in_the_cell(self):
-        old = self._place_priced_block(1, 1, 40)  # a $40 block already standing
+        # Row 4 is clear of the HUD's floating panels (see Game.hud_panel_at).
+        old = self._place_priced_block(2, 4, 40)  # a $40 block already standing
         self.game.cash = 0
         item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                               main.Scorer.CHIPS_ADD, 30, 9, "Rect +Chips")
         self.game.toolbox.add(item)
         self.game._equip_block(item)
 
-        self.assertTrue(self.game._place_block_at(1, 1))
+        self.assertTrue(self.game._place_block_at(2, 4))
 
-        placed = self.game.grid[(1, 1)]
+        placed = self.game.grid[(2, 4)]
         self.assertIsNot(placed, old)
         self.assertEqual(placed.resale_price, 9)
         # The block it displaced came back to the toolbox at ITS own price.
@@ -1733,13 +1811,13 @@ class BlocksTests(GameTestCase):
 
 
     def test_place_block_at_moves_a_placed_block_out_of_its_old_cell(self):
-        placed = self._place_priced_block(1, 1, 7)
+        placed = self._place_priced_block(2, 4, 7)
         self.game._select_placed_block(placed)
 
-        self.assertTrue(self.game._place_block_at(3, 3))
+        self.assertTrue(self.game._place_block_at(3, 4))
 
-        self.assertNotIn((1, 1), self.game.grid)
-        moved = self.game.grid[(3, 3)]
+        self.assertNotIn((2, 4), self.game.grid)
+        moved = self.game.grid[(3, 4)]
         self.assertEqual(moved.scorer, placed.scorer)
         self.assertEqual(moved.resale_price, 7)  # the price travels with it
         self.assertNotIn(placed, self.game.toolbox.items)  # not also refunded
@@ -1912,6 +1990,33 @@ class BlocksTests(GameTestCase):
         self.assertEqual(self.game.grid[(4, 5)].triggers_left, 3)
 
 
+    def test_restarting_a_roll_hands_every_block_its_triggers_back(self):
+        # User request: "on restarting a roll by pressing r, refill all block
+        # triggers." R puts the board back to the roll's start, but the triggers
+        # are a FRESH set: the ones earlier rolls of the run had already spent
+        # come back too, which the rewind on its own would not do (the snapshot
+        # remembers the roll beginning with 0 left).
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        block = main.Block(1, 1, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10,
+                           trigger_limit=3)
+        plain = main.Block(2, 1, scorer=main.Scorer.MULT_ADD, scorer_amount=4)
+        self.game.grid[(1, 1)] = block
+        self.game.grid[(2, 1)] = plain
+        self.assertTrue(self.game.reset_run())
+        # An earlier roll of the run spent both blocks, and this roll began on
+        # the board that roll left behind.
+        block.triggers_left = 0
+        plain.triggers_left = 0
+        self.game._roll_undo = self.game._roll_snapshot()
+        self.game._roll_undo_done = False
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertEqual(block.triggers_left, 3)   # its own limit came back
+        self.assertEqual(plain.triggers_left, 1)   # ...and a plain block's one
+        self.assertIn("triggers back", self.game.shop_message)
+
+
     def test_upgraded_block_scores_multiple_times_per_run(self):
         block = main.Block(0, 0, shape=main.Shape.RECT, effect=main.Effect.NONE,
                            scorer=main.Scorer.CHIPS_ADD, scorer_amount=10, trigger_limit=2)
@@ -2001,14 +2106,14 @@ class BlocksTests(GameTestCase):
         self.game.toolbox.add(portal)
         self.game._equip_block(portal)
 
-        self._click(self._grid_pos(1, 1))
+        self._click(self._grid_pos(2, 4))
 
-        placed = self.game.grid[(1, 1)]
+        placed = self.game.grid[(2, 4)]
         self.assertEqual(placed.effect, main.Effect.PORTAL)
         self.assertEqual(placed.portal_number, 5)  # the placed block keeps its number
         # The item keeps its inventory spot, marked with the square it stands on.
         self.assertIn(portal, self.game.toolbox.items)
-        self.assertEqual(portal.placed_cell, (1, 1))
+        self.assertEqual(portal.placed_cell, (2, 4))
 
 
     def test_using_either_portal_of_a_pair_depletes_both(self):
@@ -2041,9 +2146,9 @@ class BlocksTests(GameTestCase):
         self.game.toolbox.add(portal)
         self.game._equip_block(portal)
 
-        self._click(self._grid_pos(1, 1))
+        self._click(self._grid_pos(2, 4))
 
-        placed = self.game.grid[(1, 1)]
+        placed = self.game.grid[(2, 4)]
         self.assertEqual(placed.portal_number, 7)
         self.assertEqual(placed.triggers_left, 0)  # inherits the pair's exhausted count
         self.assertEqual(partner.triggers_left, 0)
@@ -2068,12 +2173,115 @@ class BlocksTests(GameTestCase):
         self.assertEqual(a.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
         self.assertEqual(b.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
 
+    def test_portal_travel_budget_refills_each_roll(self):
+        # User request: "portals should be able to teleport a marble 100 times per
+        # roll, not per level." A LIVE run's later marbles each begin with the
+        # whole budget, so a pair drained by one roll is usable again by the next
+        # — without the LEVEL being reset (its layout, its foes' damage and its
+        # spent structures all stay).
+        a = main.Block(5, 5, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
+                       scorer=main.Scorer.NONE, portal_number=1)
+        b = main.Block(2, 2, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
+                       scorer=main.Scorer.NONE, portal_number=1)
+        self.game.grid[(5, 5)] = a
+        self.game.grid[(2, 2)] = b
+        self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
+        self.game.marbles_owned = [main.MarbleType.VANILLA] * 3
+        self.game.hole_marble = main.MarbleType.VANILLA
+        self.assertTrue(self.game.start_roll())
+        # The first roll of the level begins with the whole budget...
+        self.assertEqual(a.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
+        # ...and spends it.
+        a.portal_uses_left = 0
+        b.portal_uses_left = 0
+        # A second roll of the SAME level (no reset_run in between) hands it back.
+        level_before = self.game.level_number
+        # The roll that just started is over: its marble is gone, the run is not.
+        self.game.marbles = []
+        self.game.run_active = False
+        self.game.hole_marble = main.MarbleType.VANILLA
+        self.assertTrue(self.game.start_roll())
+        self.assertEqual(self.game.level_number, level_before)
+        self.assertEqual(a.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
+        self.assertEqual(b.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
+
+    def test_restarting_a_roll_hands_the_travels_back(self):
+        a = main.Block(5, 5, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
+                       scorer=main.Scorer.NONE, portal_number=1)
+        b = main.Block(2, 2, shape=main.Shape.NONE, effect=main.Effect.PORTAL,
+                       scorer=main.Scorer.NONE, portal_number=1)
+        self.game.grid[(5, 5)] = a
+        self.game.grid[(2, 2)] = b
+        self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
+        self.game.marbles_owned = [main.MarbleType.VANILLA] * 3
+        self.game.hole_marble = main.MarbleType.VANILLA
+        self.assertTrue(self.game.start_roll())
+        a.portal_uses_left = 4
+        b.portal_uses_left = 4
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertEqual(a.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
+        self.assertEqual(b.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
 
     def test_portal_description_mentions_the_100_use_cap(self):
         desc = main.effect_description(main.Effect.PORTAL)
         self.assertIn("portal", desc.lower())
         self.assertIn("100", desc)
-        self.assertIn("run", desc.lower())
+        self.assertIn("roll", desc.lower())
+
+
+    def test_the_portal_range_is_a_magnitude_in_rows(self):
+        # User request: "add a restriction to portals: they don't work if they
+        # are more than 10 rows apart, where 10 is a magnitude" — so 10 lives in
+        # the magnitude table, is spoken in ROWS, and rolls like every other
+        # effect magnitude (a wider pair is a find, a narrower one a risk).
+        self.assertEqual(main.Effect.magnitude(main.Effect.PORTAL), 10)
+        self.assertEqual(main.Effect.MAGNITUDE_UNIT[main.Effect.PORTAL], "rows")
+        self.assertIn(main.Effect.PORTAL, main.Effect.MAGNITUDE)
+        rolled = {main.roll_effect_magnitude(main.Effect.PORTAL)
+                  for _ in range(40)}
+        self.assertGreater(len(rolled), 1, "the range is rolled, not fixed")
+        self.assertTrue(all(value >= main.effect_magnitude_floor(main.Effect.PORTAL)
+                            for value in rolled))
+
+
+    def test_the_description_states_the_range(self):
+        # An average portal says 10 rows; a wider one says its own number, with
+        # the deviation beside it; and every one of them still says how long the
+        # pair lasts.
+        average = main.effect_description(main.Effect.PORTAL)
+        self.assertIn("within 10 rows", average)
+        self.assertIn("100 times a roll", average)
+        wider = main.effect_description(main.Effect.PORTAL, 12)
+        self.assertIn("within 12 rows", wider)
+        self.assertIn("(+2)", wider)
+        for magnitude in (2, 10, 12, 30):
+            with self.subTest(magnitude=magnitude):
+                text = main.effect_description(main.Effect.PORTAL, magnitude)
+                lines = self.game._wrap_text(text, self.game.tiny_font,
+                                             main.ui.COLLECTION_DESC_WIDTH)
+                self.assertLessEqual(len(lines), main.ui.COLLECTION_DESC_LINES)
+
+
+    def test_a_shelf_portal_rolls_its_own_reach(self):
+        # A portal offer in a pack carries the range it was built with (the
+        # generic effect-pack test proves it ROLLS; this pins that a portal is
+        # one of the effects that gets one), and both halves of the pair it
+        # makes are bought with that one roll (see Game._buy_shop_item).
+        ranges = set()
+        for _ in range(40):
+            for offer in self.game.shop._roll_pack(main.Pack.EFFECT,
+                                                   main.Pack.JUMBO).options:
+                if offer.value != main.Effect.PORTAL:
+                    continue
+                average = main.Effect.MAGNITUDE[main.Effect.PORTAL]
+                with self.subTest(rolled=offer.effect_magnitude):
+                    self.assertGreater(offer.effect_magnitude, 0)
+                    self.assertGreaterEqual(offer.effect_magnitude, average * 0.2)
+                    self.assertLessEqual(offer.effect_magnitude, average * 1.8)
+                ranges.add(offer.effect_magnitude)
+        self.assertTrue(ranges, "no portal turned up in 40 effect packs")
 
 
     def test_v_key_clears_marbles(self):

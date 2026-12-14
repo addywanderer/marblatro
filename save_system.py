@@ -763,7 +763,9 @@ def _serialize_trial_decision(game):
     The picks are stored the way they are held: cells as [x, y] pairs, the
     Shuffled order as card-area SLOT numbers (the card items themselves are
     rebuilt on load, so a slot is what keeps pointing at the same card), and
-    Vertigo's direction as an index into main.VERTIGO_DIRECTIONS.
+    Vertigo's direction as an index into main.VERTIGO_DIRECTIONS. All finishes'
+    finish-block squares are cells too (`finish_cells`, see
+    main.Game._place_trial_finishes), so a load puts the same goals back.
     """
     decision = getattr(game, "trial_decision", None)
     if not decision:
@@ -772,6 +774,9 @@ def _serialize_trial_decision(game):
                      else int(decision["trial"]))}
     if "cells" in decision:
         out["cells"] = [[int(x), int(y)] for x, y in sorted(decision["cells"])]
+    if "finish_cells" in decision:
+        out["finish_cells"] = [[int(x), int(y)]
+                               for x, y in sorted(decision["finish_cells"])]
     if "card_index" in decision:
         out["card_index"] = int(decision["card_index"])
     if "order" in decision:
@@ -796,6 +801,9 @@ def _restore_trial_decision(data, game):
     decision = {"trial": saved.get("trial")}
     if "cells" in saved:
         decision["cells"] = {(int(x), int(y)) for x, y in saved["cells"]}
+    if "finish_cells" in saved:
+        decision["finish_cells"] = {(int(x), int(y))
+                                    for x, y in saved["finish_cells"]}
     if "card_index" in saved:
         decision["card_index"] = int(saved["card_index"])
     if "order" in saved:
@@ -818,6 +826,10 @@ def _save_data(game):
     return {
         "version": 1,
         "cash": game.cash,
+        # The bar's two records (see Game.max_cash_held /
+        # max_last_run_cash_gained): what the stat boxes' bars measure against.
+        "max_cash_held": getattr(game, "max_cash_held", game.cash),
+        "max_last_run_cash_gained": getattr(game, "max_last_run_cash_gained", 0),
         "run_number": game.run_number,
         "round_index": game.round_index,
         "run_in_round": game.run_in_round,
@@ -1148,14 +1160,24 @@ def _load_save_data(game, data, slot):
         game._board_walls_dirty = True
     game.board_units = data.get("board_units", 0)
     # A save written before energy existed reads as a full bar, and a corrupt
-    # count can never leave the player with more than a run's worth. The BUDGET
+    # count can never leave the player owing energy. The count is NOT capped to
+    # the budget, because a bar above it is legal (user request: "The player can
+    # have a higher current energy than their max energy"). The BUDGET
     # is not saved: it is derived from the player's Battery cards (see
     # Game.max_energy), so it is read here from the game itself.
-    game.energy = max(0, min(int(data.get("energy", game.max_energy)),
-                             game.max_energy))
+    game.energy = max(0, int(data.get("energy", game.max_energy)))
     # A save from before Tinkerer has no flag to read, and a run that has not
     # used a tool still owes its free use — which is what False means here.
     game.tinkerer_used = bool(data.get("tinkerer_used", False))
+    # The bar's two records are read BEFORE the purse, so the purse's own setter
+    # (which raises the cash record as it is written) starts from the save's own
+    # number rather than from a fresh game's. A save from before the records
+    # existed reads them as "as much as it holds now" — the honest answer, since
+    # nothing tells us the player ever held more.
+    game.max_cash_held = max(0, int(data.get("max_cash_held",
+                                             data.get("cash", game.cash))))
+    game.max_last_run_cash_gained = max(0, int(data.get(
+        "max_last_run_cash_gained", data.get("last_run_cash_gained", 0))))
     game.cash = data.get("cash", game.cash)
     game.run_number = data.get("run_number", 0)
     game.round_index = data.get("round_index", 0)
@@ -1220,6 +1242,10 @@ def _load_save_data(game, data, slot):
                              if "stripped_enemies" in data
                              else set(game.spent_enemies))
     game.last_run_cash_gained = data.get("last_run_cash_gained", 0)
+    # The record follows the number it belongs to (see note_last_run_cash), so a
+    # loaded save can never print a run's earnings above its own bar's cap.
+    if game.last_run_cash_gained > game.max_last_run_cash_gained:
+        game.max_last_run_cash_gained = game.last_run_cash_gained
     game.last_run_cash_breakdown = dict(data.get("last_run_cash_breakdown", {}))
     game.current_trial = data.get("current_trial")
     game.component_purchases = {}
@@ -1364,12 +1390,13 @@ def _load_save_data(game, data, slot):
                        if d.get("kind") != "unit"]
     game.cards = [_deserialize_item(d) for d in data.get("cards", [])]
     game.actions = [_deserialize_item(d) for d in data.get("actions", [])]
-    # The energy a save holds is a count WITHIN its budget, and the budget is
-    # derived from the Battery cards that were just restored (see
-    # Game.max_energy): read it again now, so a run worth 4 energy is not clipped
-    # back to the base 3 by the read the bar got before the cards were back.
-    game.energy = max(0, min(int(data.get("energy", game.max_energy)),
-                             game.max_energy))
+    # The energy a save holds is read again now that the Battery cards are back:
+    # the budget is derived (see Game.max_energy), so a save from before energy
+    # existed deserves the bar it now has rather than the base 3. The count is
+    # never capped to the budget — a bonus that pushed the bar past it is the
+    # player's to keep (user request: "The player can have a higher current
+    # energy than their max energy").
+    game.energy = max(0, int(data.get("energy", game.max_energy)))
     # The Tinkerer card's free use is part of the same budget, so a load is not
     # a re-arm either (see Game.reset_run, which refills both together).
     game.tinkerer_used = bool(data.get("tinkerer_used", False))

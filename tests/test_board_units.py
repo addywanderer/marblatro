@@ -227,6 +227,29 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(g.cash, price - 1)
         self.assertEqual(g.board_units, 2)
 
+    def test_a_square_bought_with_a_board_unit_survives_a_reset(self):
+        # R takes back the squares a ROLL opened (a Bomb's blast — user request:
+        # "when a bomb has gone off and the player presses r, undo the board
+        # squares it unlocked"), not one the player PAID for: the unit is spent
+        # and is not in the roll's snapshot to be handed back with it.
+        g = self._start_locked_game()
+        finish = sorted(g.unlocked_cells)[-1]
+        g.grid[finish] = main.Block(finish[0], finish[1],
+                                    scorer=main.Scorer.FINISH)
+        self.assertTrue(g.start_roll())
+        g.run_active = False                  # the build phase: the roll ended
+        cell = g._locked_adjacent_cells()[0]
+        g.board_units = 1
+        g.board_unlock_mode = True
+        self.assertTrue(g._spend_board_unit_on(cell))
+        self.assertEqual(g.board_units, 0)
+        self.assertFalse(g.is_cell_locked(*cell))
+
+        self.assertTrue(g.reset_roll())
+
+        self.assertFalse(g.is_cell_locked(*cell),
+                         "a square the player bought is not the roll's to undo")
+
     def test_the_board_unit_button_is_always_buyable(self):
         g = self._start_locked_game()
         price = main.BOARD_UNIT_PRICE
@@ -239,7 +262,7 @@ class BoardTests(unittest.TestCase):
         self._click(main.BOARD_UNIT_BUTTON_RECT.center)
         self.assertEqual(g.board_units, 1)
         self.assertEqual(g.cash, price * 2)
-        self.assertIn("x1", main.ui.board_unit_button_label(g))
+        self.assertIn("x1", main.ui.unlock_button_label(g))
         # It survives a shop refresh (it is not part of the shelf), and the
         # button is still there to be pressed again — the refresh costs cash of
         # its own, so the purse is topped back up first.
@@ -261,22 +284,165 @@ class BoardTests(unittest.TestCase):
         self.assertIn("Need $", g.shop_message)
 
 
+    def test_the_board_square_row_is_two_buttons(self):
+        # User request: "split the board square button into 2 buttons: one that
+        # buys a board square, and the other that unlocks board squares when
+        # toggled." The row is two buttons side by side: BUY carries the price,
+        # UNLOCK is a switch.
+        g = self._start_locked_game()
+        self.assertEqual(main.BOARD_UNIT_BUTTON_RECT.top,
+                         main.UNLOCK_BUTTON_RECT.top)
+        self.assertFalse(main.BOARD_UNIT_BUTTON_RECT.colliderect(
+            main.UNLOCK_BUTTON_RECT))
+        self.assertLess(main.BOARD_UNIT_BUTTON_RECT.right,
+                        main.UNLOCK_BUTTON_RECT.left)
+        self.assertIn(f"${g._board_unit_price()}",
+                      main.ui.board_unit_button_label(g))
+        self.assertFalse(g.board_unlock_mode)
+        self.assertEqual(main.ui.unlock_button_label(g), "UNLOCK OFF")
+        price = main.BOARD_UNIT_PRICE
+        g.cash = price * 2
+        self._click(main.BOARD_UNIT_BUTTON_RECT.center)
+        self.assertEqual((g.board_units, g.cash), (1, price))
+        self.assertFalse(g.board_unlock_mode)  # BUY is not the toggle
+        self.assertIn("x1", main.ui.unlock_button_label(g))
+        self._click(main.UNLOCK_BUTTON_RECT.center)
+        self.assertTrue(g.board_unlock_mode)
+        self.assertEqual((g.board_units, g.cash), (1, price))  # toggling is free
+        self.assertEqual(main.ui.unlock_button_label(g), "UNLOCK x1")
+        self._click(main.UNLOCK_BUTTON_RECT.center)
+        self.assertFalse(g.board_unlock_mode)
+        self.assertIn("x1", main.ui.unlock_button_label(g))
+
+    def test_unlock_mode_opens_any_locked_square_for_the_unit_in_hand(self):
+        g = self._start_locked_game()
+        g.cash = 60
+        g._buy_board_unit()
+        g.toggle_board_unlock()
+        self.assertTrue(g.is_cell_locked(0, 4))
+        self._click(self._cell_center(0, 4))
+        self.assertFalse(g.is_cell_locked(0, 4))
+        self.assertEqual(g.board_units, 0)
+        # The toggle stays on, ready for the next square.
+        self.assertTrue(g.board_unlock_mode)
+
+    def test_unlock_mode_never_buys_the_unit_it_needs(self):
+        # User request: "Make the player only able to unlock board units when
+        # they own board units." The toggle spends the units in HAND: it does
+        # not buy one to open the square, however much cash the player has.
+        g = self._start_locked_game()
+        price = main.BOARD_UNIT_PRICE
+        g.cash = price * 3
+        g.toggle_board_unlock()
+        self._click(self._cell_center(0, 4))
+        self.assertTrue(g.is_cell_locked(0, 4))
+        self.assertEqual(g.cash, price * 3)     # nothing was bought
+        self.assertEqual(g.board_units, 0)
+        self.assertIn(f"${price}", g.shop_message)   # ...and it says to buy one
+        # With a unit bought FIRST the very same click opens the square.
+        g._buy_board_unit()
+        self._click(self._cell_center(0, 4))
+        self.assertFalse(g.is_cell_locked(0, 4))
+        self.assertEqual(g.board_units, 0)
+        self.assertEqual(g.cash, price * 2)
+
+    def test_unlock_mode_with_no_unit_opens_nothing(self):
+        # The cash does not matter at all: a square is paid for with a unit the
+        # player is holding (user request: "Make the player only able to unlock
+        # board units when they own board units").
+        g = self._start_locked_game()
+        g.cash = 0
+        g.toggle_board_unlock()
+        self._click(self._cell_center(0, 4))
+        self.assertTrue(g.is_cell_locked(0, 4))
+        self.assertEqual(g.board_units, 0)
+        self.assertIn(f"${main.BOARD_UNIT_PRICE}", g.shop_message)
+
+    def test_unlock_mode_still_leaves_a_block_in_hand_alone(self):
+        # A block in hand is a BUILD, so a locked square is still a refusal and
+        # still deselects — the toggle expands the board, it does not place.
+        g = self._start_locked_game()
+        g.cash = 60
+        g._buy_board_unit()
+        g._equip_block(g.owned_items()[0])
+        g.toggle_board_unlock()
+        self._click(self._cell_center(0, 4))
+        self.assertTrue(g.is_cell_locked(0, 4))
+        self.assertEqual(g.board_units, 1)
+        self.assertFalse(g.has_selected)
+
+    def test_unlock_mode_opens_a_square_while_an_item_is_selected(self):
+        # With the toggle OFF a selection turns a locked-square click into a
+        # deselect; with it ON the click is the expansion the player asked for.
+        g = self._start_locked_game()
+        g.cash = 60
+        g._buy_board_unit()
+        card = main.CardItem(main.Card.GARDEN, 36)
+        g.cards.append(card)
+        g._toggle_item_selection(card)
+        self.assertTrue(g.selection)
+        g.toggle_board_unlock()
+        self._click(self._cell_center(0, 4))
+        self.assertFalse(g.is_cell_locked(0, 4))
+        self.assertEqual(g.board_units, 0)
+
+    def test_the_unlock_toggle_starts_off_in_a_new_game(self):
+        g = self._start_locked_game()
+        g.toggle_board_unlock()
+        self.assertTrue(g.board_unlock_mode)
+        save_system.start_new_game_in_slot(g, 1)
+        self.assertFalse(g.board_unlock_mode)
+
+
     def test_clicking_locked_square_spends_a_board_unit(self):
         g = self._start_locked_game()
         g.cash = 60
         g._buy_board_unit()  # one unit in hand
-        self.assertTrue(g.is_cell_locked(0, 0))
-        self._click(self._cell_center(0, 0))
-        self.assertFalse(g.is_cell_locked(0, 0))
+        g.toggle_board_unlock()  # the switch that turns expanding on
+        self.assertTrue(g.is_cell_locked(0, 4))
+        self._click(self._cell_center(0, 4))
+        self.assertFalse(g.is_cell_locked(0, 4))
         self.assertEqual(g.board_units, 0)
 
-    def test_clicking_locked_square_without_unit_just_hints(self):
+    def test_the_unlock_toggle_gates_expanding_entirely(self):
+        # User request: "If the player tries to unlock a board unit and unlock is
+        # off, then do not unlock that board unit. The toggle for unlocking being
+        # on/off turns the player's ability to unlock board units on and off."
         g = self._start_locked_game()
-        self.assertTrue(g.is_cell_locked(1, 1))
-        self._click(self._cell_center(1, 1))
-        self.assertTrue(g.is_cell_locked(1, 1))  # still locked
+        g.cash = 60
+        g._buy_board_unit()                      # a unit IS in hand
+        self.assertFalse(g.board_unlock_mode)    # ...but the switch is off
+        self.assertTrue(g.is_cell_locked(0, 4))
+        self._click(self._cell_center(0, 4))
+        self.assertTrue(g.is_cell_locked(0, 4))
+        self.assertEqual(g.board_units, 1)       # the unit was not spent
+        self.assertIn("UNLOCK is off", g.shop_message)
+        # Thrown on, the very same click opens the very same square.
+        g.toggle_board_unlock()
+        self._click(self._cell_center(0, 4))
+        self.assertFalse(g.is_cell_locked(0, 4))
         self.assertEqual(g.board_units, 0)
-        self.assertTrue(g.shop_message)  # a "buy a Board Unit" hint
+        # ...and off again it closes for business once more.
+        g._buy_board_unit()
+        g.toggle_board_unlock()
+        self.assertFalse(g.board_unlock_mode)
+        self._click(self._cell_center(0, 5))
+        self.assertTrue(g.is_cell_locked(0, 5))
+        self.assertEqual(g.board_units, 1)
+
+    def test_clicking_locked_square_without_unit_just_hints(self):
+        # With the switch ON but no Board Unit in hand (user request: "Make the
+        # player only able to unlock board units when they own board units"):
+        # cash is not enough, a unit is.
+        g = self._start_locked_game()
+        g.cash = 500
+        g.toggle_board_unlock()
+        self.assertTrue(g.is_cell_locked(1, 4))
+        self._click(self._cell_center(1, 4))
+        self.assertTrue(g.is_cell_locked(1, 4))  # still locked
+        self.assertEqual(g.board_units, 0)
+        self.assertEqual(g.cash, 500)            # nothing was bought
+        self.assertIn(f"${main.BOARD_UNIT_PRICE}", g.shop_message)  # buy one
 
     def test_clicking_a_locked_square_with_a_block_in_hand_deselects(self):
         # A click on anything that is not an item turns every switch off while
@@ -286,18 +452,19 @@ class BoardTests(unittest.TestCase):
         g = self._start_locked_game()
         g.cash = 60
         g._buy_board_unit()
+        g.toggle_board_unlock()
         block = g.owned_items()[0]
         g._equip_block(block)
         self.assertTrue(g.has_selected)
-        self._click(self._cell_center(0, 0))
-        self.assertTrue(g.is_cell_locked(0, 0))  # not unlocked
+        self._click(self._cell_center(0, 4))
+        self.assertTrue(g.is_cell_locked(0, 4))  # not unlocked
         self.assertEqual(g.board_units, 1)       # unit kept
         self.assertFalse(g.has_selected)         # the block was deselected
         # With nothing selected the same click unlocks.
-        self._click(self._cell_center(0, 0))
-        self.assertFalse(g.is_cell_locked(0, 0))
+        self._click(self._cell_center(0, 4))
+        self.assertFalse(g.is_cell_locked(0, 4))
         self.assertEqual(g.board_units, 0)
-        self.assertNotIn((0, 0), g.grid)  # nothing was put down
+        self.assertNotIn((0, 4), g.grid)  # nothing was put down
 
 
     def test_cannot_place_block_on_locked_square(self):
@@ -311,8 +478,8 @@ class BoardTests(unittest.TestCase):
         # Clicking a locked square must NOT place the block (and, because the
         # block is selected, it deselects instead — see
         # test_clicking_a_locked_square_with_a_block_in_hand_deselects).
-        self._click(self._cell_center(0, 0))
-        self.assertNotIn((0, 0), g.grid)
+        self._click(self._cell_center(0, 4))
+        self.assertNotIn((0, 4), g.grid)
         # Clicking an unlocked square places it normally. (The block's own square
         # is not usable: a click on an item is that item's switch, see
         # _toggle_item_selection, so a free square is picked.)
@@ -769,11 +936,11 @@ class BoardTests(unittest.TestCase):
                                  (30, 30, 30), (dx, dy))
 
     def test_the_all_finishes_trial_keeps_the_locked_boundary_dark(self):
-        # The all-finishes trial paints the WINDOW's outer border in the finish
-        # colour, because that is the edge a marble finishes on. The walls
-        # against the locked squares are invisible physics walls that never
-        # finish anything (see Game._board_wall_blocks), so the boundary between
-        # the playable region and the void stays the board's dark border colour.
+        # The finish blocks the all-finishes trial stands on the frontier are
+        # blocks, not a painted frame (user request: "convert a random 1/4 of
+        # locked board squares on the frontier into finish blocks"), so the
+        # boundary between the playable region and the void is still the board's
+        # dark border colour, and the frame is drawn plain too.
         g = self._start_locked_game()
         finish = main.Scorer.color(main.Scorer.FINISH)
         main.ui.draw_board(g, finish)

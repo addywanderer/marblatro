@@ -132,12 +132,13 @@ class Marble:
         self.on_slope = False
         self.grounded = False
         self.finished = False
-        # Trial modifiers set per run by reset_run: the dead-zone trial triples
-        # gravity in the marble box's bottom third; the all-finishes trial makes
-        # the marble-box borders act as a finish block; the bouncy-castle trial
-        # makes every solid block reflect the marble like a bouncy block.
+        # Trial modifiers set per run by reset_run: the dead-zone trial doubles
+        # gravity in the rows BELOW the Start block (`dead_zone_row` is that
+        # block's bottom edge, see Game._release_start_marble); the
+        # bouncy-castle trial makes every solid block reflect the marble like a
+        # bouncy block.
         self.dead_zone = False
-        self.finish_on_border = False
+        self.dead_zone_row = None
         self.bouncy_castle = False
         # The marble-weight trial scales only EFFECT pushes (pistons, bouncy
         # blocks, rotating shapes, accelerators, black holes) by 1/effect_mass.
@@ -168,6 +169,16 @@ class Marble:
         # recently teleported through; None once it leaves both cells. Only that
         # pair is skipped, so other portal pairs work independently.
         self.last_portal_cells = None
+        # The portal block this marble came out of last (None before its first
+        # teleport): the pair that was really used shares one trigger count (see
+        # Game._sync_portal_pair_triggers).
+        self.last_portal_partner = None
+        # The direction a GRAVITY block last redirected this marble to, or None
+        # while it has never touched one. It is a STATE, not a per-touch push: a
+        # redirected marble keeps the direction after it leaves the block, which
+        # is why it lives on the marble rather than being re-derived each frame
+        # (see PhysicsEngine and Marble.base_gravity_dir).
+        self.gravity_dir_override = None
         self.physics = PhysicsEngine()
         # The marble's last second of motion state, one snapshot per frame:
         # oldest first, and a full deque is exactly PROCRASTINATION_REWIND_FRAMES
@@ -328,19 +339,20 @@ class MarbleColumn:
 
     User request: "turn the marble area into just a column of marbles, where the
     bottom one is used for the run and the other marbles drop to fill its space.
-    the column should be 15 marbles high, which is its capacity." The strip is
-    drawn HORIZONTALLY and with roomy slots (user request: "make the marble
-    column horizontal and larger so the marbles are more visible"), so "the
-    bottom" is the LEFT END.
+    the column should be 15 marbles high, which is its capacity." The column is
+    drawn VERTICALLY at the bottom-right of the screen (user request: "Move the
+    marble area to the bottom-right of the screen, and make it vertical instead of
+    horizontal with the marble about to be used at the bottom"), so "the bottom"
+    is the BOTTOM SLOT and the marbles behind it stack upwards.
 
     It replaces the box the marbles used to be piled in, and the drain sunk into
     that box's floor: there is no gravity and no settling. A column is a QUEUE,
-    and reading it is nearly all there is to it -- slot 0 is the FRONT (the left
-    end), the marble the next roll uses (``Game.hole_marble``), and every marble
-    behind it is one that slides up a slot when the one in front is spent (see
+    and reading it is nearly all there is to it -- slot 0 is the FRONT (the
+    bottom slot), the marble the next roll uses (``Game.hole_marble``), and every
+    marble above it slides down a slot when the one in front is spent (see
     Game.sync_marble_column).
 
-    The ORDER is the player's: a marble can be dragged along the row before it
+    The ORDER is the player's: a marble can be dragged along the column before it
     falls (see Game.begin_marble_drag), which is why the column also answers
     WHERE a cursor is in it (slot_at for a marble, slot_index_at for a
     destination).
@@ -356,8 +368,8 @@ class MarbleColumn:
         self.capacity = (MARBLE_COLUMN_CAPACITY if capacity is None
                          else max(1, int(capacity)))
         self.slot = MARBLE_COLUMN_SLOT if slot is None else max(1, int(slot))
-        # The marble standing in each slot, FRONT FIRST (slot 0 is the left
-        # end of the column, the one the next roll uses).
+        # The marble standing in each slot, FRONT FIRST (slot 0 is the BOTTOM of
+        # the column, the one the next roll uses).
         self.types = []
 
     def sync(self, marble_types):
@@ -375,9 +387,9 @@ class MarbleColumn:
         return max(0, self.capacity - self.used)
 
     def slot_center(self, index):
-        """The centre of slot ``index`` (0 is the FRONT, the left end)."""
-        front = self.rect.left + MARBLE_COLUMN_PAD + self.slot // 2
-        return (front + int(index) * self.slot, self.rect.centery)
+        """The centre of slot ``index`` (0 is the FRONT, the BOTTOM slot)."""
+        front = self.rect.bottom - MARBLE_COLUMN_PAD - self.slot // 2
+        return (self.rect.centerx, front - int(index) * self.slot)
 
     def slot_rect(self, index):
         """The screen square of one slot, centred on its marble."""
@@ -415,8 +427,8 @@ class MarbleColumn:
         """The slot under ``pos``, unclamped, or None outside the column."""
         if not self.rect.collidepoint(pos):
             return None
-        front = self.rect.left + MARBLE_COLUMN_PAD
-        return int((pos[0] - front) // self.slot)
+        front = self.rect.bottom - MARBLE_COLUMN_PAD
+        return int((front - pos[1]) // self.slot)
 
     def type_at(self, index):
         """The marble standing in a slot, or None for an empty slot."""

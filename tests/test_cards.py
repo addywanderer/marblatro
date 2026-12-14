@@ -195,34 +195,45 @@ class CardsTests(GameTestCase):
         self.assertEqual(len(self.game.toolbox.items), 2)
 
 
-    def test_watch_pins_the_time_factor_at_its_maximum(self):
-        # The reworked card's whole effect: however long the run takes, the time
-        # factor is the best the ideal window pays (see TIME_GOOD_MAX), so a
-        # slow, long build never loses score to its length again.
-        self.assertEqual(main.TIME_GOOD_MAX, 1.0)
-        self.game.cards.append(main.CardItem(main.Card.WATCH, 40))
+    def test_watch_slows_the_time_score_s_decay(self):
+        # The card's whole time clause (user request: "make the 'watch' card
+        # decrease the amount that the time score goes down by 80%"): a run past
+        # the ideal time pays a FIFTH of the time penalty it would without it.
+        self.assertEqual(main.MAGNITUDES.WATCH_TIME_PENALTY_CUT, 0.8)
+        penalty = (main.TIME_PENALTY_SHARE
+                   * (20.0 - main.TIME_IDEAL) ** 2 / main.TIME_SCALE)
         self.game.run_time = 20.0                # far outside the ideal window
-        self.assertEqual(self.game._score_factors()[0], main.TIME_GOOD_MAX)
-        # It is the very factor a run inside the window earns, so the run's
-        # length stops mattering to the score at all.
+        plain = self.game._score_factors()[0]
+        self.assertAlmostEqual(plain, main.TIME_GOOD_MAX - penalty)
+
+        self.game.cards.append(main.CardItem(main.Card.WATCH, 40))
+        watched = self.game._score_factors()[0]
+
+        # The amount it goes DOWN by is cut by 80%, so a fifth of the penalty
+        # survives: the factor is much higher, but not at the ceiling.
+        self.assertAlmostEqual(watched,
+                               main.TIME_GOOD_MAX - penalty * 0.2)
+        self.assertLess(watched, main.TIME_GOOD_MAX)
+        self.assertGreater(watched, plain)
+
+    def test_watch_has_nothing_to_slow_inside_the_ideal_window(self):
+        # A run at or under the ideal time earns the ceiling, so the card
+        # changes nothing there and a fast run cannot be pushed past it.
+        self.game.cards.append(main.CardItem(main.Card.WATCH, 40))
         self.game.run_time = main.TIME_IDEAL
         self.assertEqual(self.game._score_factors()[0], main.TIME_GOOD_MAX)
-        # Without the card that same long run is a heavy penalty instead: the
-        # factor goes negative once a run passes
-        # ideal + sqrt(TIME_SCALE / TIME_PENALTY_SHARE).
-        self.game.cards = []
-        self.game.run_time = 20.0
-        self.assertLess(self.game._score_factors()[0], 0)
+        self.game.run_time = main.TIME_IDEAL / 2
+        self.assertEqual(self.game._score_factors()[0], main.TIME_GOOD_MAX)
 
-    def test_a_cut_watch_stops_pinning_the_time_factor(self):
+    def test_a_cut_watch_stops_slowing_the_decay(self):
         # Watch is read through _has_card, so the Card cutter silences it like
         # every other passive whole card (see Game._has_card).
         watch = main.CardItem(main.Card.WATCH, 40)
         self.game.cards = [watch]
         self.game.run_time = 20.0
-        self.assertEqual(self.game._score_factors()[0], main.TIME_GOOD_MAX)
+        watched = self.game._score_factors()[0]
         self.game.disabled_card = watch
-        self.assertLess(self.game._score_factors()[0], 0)
+        self.assertLess(self.game._score_factors()[0], watched)
 
     def test_watch_still_ends_no_run_early(self):
         # The rework took the old forced finish away: Watch never ends a run at
@@ -587,9 +598,9 @@ class CardsTests(GameTestCase):
         # User request: "make the player able to have any number of cards" —
         # Essence used to trade a slot away, and there is no slot to trade now,
         # so it fits at any time and the area never refuses a card.
-        self.assertEqual(self.game.max_cards, main.CARD_SLOTS_UNLIMITED)
+        self.assertEqual(self.game.max_cards, main.SLOTS_UNLIMITED)
         self.assertEqual(self.game._card_capacity_for(main.Card.ESSENCE),
-                         main.CARD_SLOTS_UNLIMITED)
+                         main.SLOTS_UNLIMITED)
         self.game.cash = 100000
         self.game.cards = self._card_fillers(main.MAX_CARDS)
         self.game._buy_shop_item(main.CardItem(main.Card.ESSENCE, 48))
@@ -734,10 +745,10 @@ class CardsTests(GameTestCase):
                               effects=[main.Effect.BOUNCY])
         self.game.toolbox.add(item)
         self.game._equip_block(item)
-        self._click(self._grid_pos(1, 1))
+        self._click(self._grid_pos(2, 4))
         self.game.drawing = False
 
-        placed = self.game.grid[(1, 1)]
+        placed = self.game.grid[(2, 4)]
         self.assertEqual(placed.trigger_limit, 1)
         self.assertEqual(placed.triggers_left, 2)
 
@@ -2591,15 +2602,16 @@ class CardsTests(GameTestCase):
         self.assertNotIn("only hold", self.game.shop_message)
 
 
-    def test_a_granted_card_is_not_one_the_player_already_owns(self):
-        # The Ideas conversion's random card follows the same rule as the shop:
-        # a second copy is the Showman card's perk, so the grant skips the cards
-        # the player already has.
+    def test_a_granted_card_may_be_one_the_player_already_owns(self):
+        # Duplicates are freely allowed now (the one-copy rule is gone — user
+        # request: "remove the one-copy rule"), so the Ideas conversion's random
+        # card no longer filters the cards the player already has.
         self.game.cards.append(main.CardItem(main.Card.GARDEN, 36))
         with mock.patch("rolling.prebuilt_card_pool",
-                        return_value=[main.Card.GARDEN, main.Card.COUPON]):
+                        return_value=[main.Card.GARDEN]):
             self.assertTrue(self.game._grant_random_card())
-        self.assertEqual(self.game.cards[-1].value, main.Card.COUPON)
+        self.assertEqual(self.game.cards[-1].value, main.Card.GARDEN)
+        self.assertEqual(len(self.game.cards), 2)
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -2763,13 +2775,14 @@ class CardsTests(GameTestCase):
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_blueprint_copies_finish_card(self):
-        # A Blueprint next to an Explorer copies its end-of-run xMult.
-        self.game.cards.append(main.CardItem(main.Card.EXPLORER, 25))
+        # A Blueprint next to a Skater copies its end-of-run xMult.
+        self.game.cards.append(main.CardItem(main.Card.SKATER, 30))
         self.game.cards.append(main.CardItem(main.Card.BLUEPRINT, 35))
-        # Half the board visited: 2 units, i.e. x1.5, paid twice.
-        self.game.visited_cells = {
-            (gx, gy) for gx in range(main.GRID_WIDTH // 2)
-            for gy in range(main.GRID_HEIGHT)}
+        self.game.toolbox.items.clear()
+        self.game.grid = {}
+        self.game.toolbox.add(main.BlockItem(
+            0, 0, main.Shape.RECT, main.Effect.NONE, main.Scorer.CHIPS_ADD, 10,
+            20, "S1", effects=[main.Effect.SLIPPERY]))
         marble = self._add_marble()
         marble.finished = True
         self.game.run_active = True
@@ -2777,7 +2790,7 @@ class CardsTests(GameTestCase):
         self.game.score_mult = 1
         self.game._apply_cards_on_finish()
         self.game._flush_run_xmult()
-        self.assertAlmostEqual(self.game.score_mult, 1.5 * 1.5)  # Explorer + copy
+        self.assertAlmostEqual(self.game.score_mult, 1.2 * 1.2)  # Skater + copy
 
 
     def test_blueprint_does_not_chain_another_blueprint(self):
@@ -2917,26 +2930,17 @@ class CardsTests(GameTestCase):
         self.assertNotIn("Tesseract", self.game.shop_message)
 
 
-    def test_a_cut_card_still_cannot_be_bought_again(self):
-        # A disabled card is still owned, so the duplicate rule keeps biting: a
-        # Card cutter run can't be used to buy a second copy of the cut card.
+    def test_a_cut_card_can_still_be_bought_again(self):
+        # The one-copy rule is gone (user request: "remove the one-copy rule"),
+        # so duplicating a card needs no card to lift anything: a Card cutter run
+        # buys a second copy like any other run does.
         self.game.cards = [main.CardItem(main.Card.COUPON, 46)]
         self.game.disabled_card = self.game.cards[0]
         self.game.cash = 1000
         self.game._buy_shop_item(main.CardItem(main.Card.COUPON, 46))
-        self.assertEqual(len(self.game.cards), 1)  # no duplicate added
-        self.assertEqual(self.game.cash, 1000)     # not charged
-        self.assertEqual(self.game.shop_message, "Already own this card")
-        # Showman's own effect is what lifts the rule, so a cut Showman can't
-        # lift it either.
-        showman = main.CardItem(main.Card.SHOWMAN, 100)
-        self.game.cards.append(showman)
-        self.game.disabled_card = showman
-        self.game._buy_shop_item(main.CardItem(main.Card.COUPON, 46))
-        self.assertEqual(len(self.game.cards), 2)   # still no duplicate
+        self.assertEqual(len(self.game.cards), 2)   # the duplicate landed
+        self.assertEqual(self.game.cash, 1000 - 46)
         self.game.disabled_card = None
-        self.game._buy_shop_item(main.CardItem(main.Card.COUPON, 46))
-        self.assertEqual(len(self.game.cards), 3)   # Showman lifts it again
 
 
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
@@ -3047,7 +3051,10 @@ class CardsTests(GameTestCase):
         self.assertIn("1000-handed", self.game.shop_message)
 
 
-    def test_thousand_handed_withholds_the_action_when_the_area_is_full(self):
+    def test_thousand_handed_keeps_landing_past_the_old_two(self):
+        # The action area holds any number of actions (user request: "make the
+        # player able to have infinitely many actions"), so the card's gift is
+        # never withheld.
         self.game.cards.append(main.CardItem(main.Card.THOUSAND_HANDED, 42))
         self.game.actions = [main.ActionItem(main.Action.DEATH, 48),
                              main.ActionItem(main.Action.RECOGNITION, 48)]
@@ -3056,7 +3063,8 @@ class CardsTests(GameTestCase):
 
         self.game._continue_run()
 
-        self.assertEqual(len(self.game.actions), main.MAX_ACTIONS)
+        self.assertEqual(len(self.game.actions), 3)
+        self.assertIn(self.game.actions[0].value, main.Action.ORDER)
 
 
     def test_anointment_refuses_role_blocks_and_cards(self):

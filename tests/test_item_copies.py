@@ -398,16 +398,46 @@ class ItemCopyTests(GameTestCase):
         return blocks
 
 
-    def test_portal_copies_share_the_lowest_trigger_count(self):
+    def test_a_copy_the_marble_never_touched_keeps_its_trigger(self):
+        # User report: "I duplicated a portal twice. When the marble passes
+        # through one of them, the marble is not teleported, and the other two
+        # duplicates are triggered even though the marble didn't touch them."
+        # A portal shares its count only with the partner the marble travelled
+        # to (see Game._sync_portal_pair_triggers) — with three copies, the third
+        # is not dragged down by a travel it had nothing to do with.
         blocks = self._portal_group(3)
-        blocks[0].triggers_left = 4
-        blocks[1].triggers_left = 2
+        used, arrived, untouched = blocks
+        arrived.triggers_left = 2
+        used.triggers_left = 2
+
+        marble = self._add_marble((used.rect.centerx, used.rect.centery))
+        marble.last_portal_partner = arrived
+        self.game._sync_portal_pair_triggers(used, self.game.board_blocks(),
+                                             marble=marble)
+
+        self.assertEqual([arrived.triggers_left, used.triggers_left], [2, 2])
+        self.assertEqual(untouched.triggers_left, 1)   # never touched: untouched
+
+    def test_placing_a_portal_takes_its_nearest_partner_s_count(self):
+        # A portal being put down inherits the count of the partner it will
+        # actually travel to (the nearest one) — a spent doorway hands its
+        # exhaustion on, rather than opening again.
+        blocks = self._portal_group(3)
+        blocks[0].triggers_left = 0      # exhausted
+        blocks[1].triggers_left = 9
         blocks[2].triggers_left = 9
+        fresh = main.Block(7, 7, shape=main.Shape.RECT,
+                           effects=[main.Effect.PORTAL],
+                           portal_number=blocks[0].portal_number)
+        fresh.triggers_left = 1
 
-        self.game._sync_portal_pair_triggers(blocks[2], self.game.board_blocks())
+        self.game._sync_portal_pair_triggers(fresh, self.game.board_blocks()
+                                             + [fresh])
 
-        # EVERY copy in the group agrees, not just the first one found.
-        self.assertEqual([b.triggers_left for b in blocks], [2, 2, 2])
+        # (7, 7) is nearest to (7, 6), which still had 9: the fresh half keeps
+        # its own trigger rather than taking an exhausted copy's count.
+        self.assertEqual((fresh.triggers_left, blocks[1].triggers_left), (1, 1))
+        self.assertEqual(blocks[0].triggers_left, 0)
 
 
     def test_a_portal_upgrade_reaches_every_copy(self):
@@ -423,9 +453,70 @@ class ItemCopyTests(GameTestCase):
         self.assertEqual([b.triggers_left for b in blocks], [6, 6, 6])
 
 
-    def test_removing_a_portal_copy_removes_the_whole_group(self):
-        # A lone portal is unusable, so the group goes as a group — every block
-        # sharing the number, not just the first partner found.
+    def test_selling_one_of_three_portals_leaves_the_other_two(self):
+        # User report: "when I sold one of the 3 duplicate portals I told you
+        # about, it sold the other two duplicates too." Two doors left are still
+        # a pair, so the copy that leaves is the only one sold (see
+        # Game._delete_pairing_partners).
+        blocks = self._portal_group(3)
+        sold = blocks[1]
+        self.game._toggle_item_selection(sold)
+
+        self.game._sell_selected_item()
+
+        self.assertNotIn((sold.x, sold.y), self.game.grid)
+        self.assertEqual(sorted(self.game.grid), [(6, 6), (8, 6)])
+        for cell in ((6, 6), (8, 6)):
+            self.assertTrue(self.game.grid[cell].has_effect(main.Effect.PORTAL))
+        # The two that are left still teleport to each other.
+        entry = self.game.grid[(6, 6)]
+        marble = self._add_marble((entry.rect.centerx, entry.rect.centery))
+        marble.velocity = marble.velocity * 0
+        marble.physics.update(marble, main.DT, list(self.game.grid.values()))
+        self.assertTrue(self.game.grid[(8, 6)].rect.collidepoint(marble.position))
+
+    def test_selling_one_of_two_portals_takes_the_stranded_half(self):
+        # A lone portal can never teleport, so the half left with no partner goes
+        # with the one that is sold.
+        blocks = self._portal_group(2)
+        self.game._toggle_item_selection(blocks[0])
+
+        self.game._sell_selected_item()
+
+        self.assertEqual(self.game.grid, {})
+
+    def test_selling_the_inventory_half_of_a_group_leaves_the_rest(self):
+        # The item behind a placed block is still the player's, and selling it
+        # sells the block with it (one existence) — but it is only ONE copy: a
+        # placed block and its item must not be counted twice when the game
+        # works out whether the rest of a group is left stranded.
+        self.game.toolbox.items.clear()
+        self.game.grid.clear()
+        number = main.next_portal_number()
+        items = []
+        for x in range(3):
+            item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                                  main.Scorer.CHIPS_ADD, 10, 40, "Portal",
+                                  portal_number=number,
+                                  effects=[main.Effect.PORTAL])
+            self.game.toolbox.add(item)
+            self.game.ensure_board_cells()
+            self.game._toggle_item_selection(item)
+            self.assertTrue(self.game._place_block_at(6 + x, 6))
+            items.append(item)
+
+        self.game._toggle_item_selection(items[0])
+        self.game._sell_selected_item()
+
+        self.assertNotIn((6, 6), self.game.grid)          # its block went with it
+        self.assertEqual(sorted(self.game.grid), [(7, 6), (8, 6)])
+        self.assertEqual(len([item for item in self.game.toolbox.every_item()
+                              if getattr(item, "kind", None) == "block"
+                              and item.has_effect(main.Effect.PORTAL)]), 2)
+
+    def test_a_stranded_portal_group_is_cleared_by_its_own_door(self):
+        # The blunt door still clears a whole set (a reset, a test, a lone
+        # portal left behind).
         blocks = self._portal_group(3)
 
         self.game._delete_paired_portal(blocks[0].portal_number)

@@ -53,17 +53,17 @@ class ShopTests(GameTestCase):
         event.type = main.pygame.MOUSEBUTTONDOWN
         event.button = 1
 
-        with mock.patch("main.pygame.mouse.get_pos", return_value=self._grid_pos(1, 1)), \
+        with mock.patch("main.pygame.mouse.get_pos", return_value=self._grid_pos(2, 4)), \
              mock.patch("main.pygame.event.get", return_value=[event]):
             self.game.handle_events()
 
-        self.assertIn((1, 1), self.game.grid)
-        block = self.game.grid[(1, 1)]
+        self.assertIn((2, 4), self.game.grid)
+        block = self.game.grid[(2, 4)]
         self.assertEqual(block.shape, main.Shape.RECT)
         self.assertEqual(block.effect, main.Effect.BOUNCY)
         self.assertEqual(block.scorer, main.Scorer.CHIPS_ADD)
-        self.assertEqual(block.rect.x, main.MARBLE_BOX_COORDS[0] + main.GRID_SIZE)
-        self.assertEqual(block.rect.y, main.MARBLE_BOX_COORDS[1] + main.GRID_SIZE)
+        self.assertEqual(block.rect.x, main.MARBLE_BOX_COORDS[0] + 2 * main.GRID_SIZE)
+        self.assertEqual(block.rect.y, main.MARBLE_BOX_COORDS[1] + 4 * main.GRID_SIZE)
 
 
     def test_cash_scorer_is_defined_and_shop_available(self):
@@ -959,7 +959,10 @@ class ShopTests(GameTestCase):
                          main.Card.description(main.Card.COUPON))
 
 
-    def test_the_death_action_cannot_sell_the_last_role_block(self):
+    def test_the_death_action_cannot_sell_a_role_block(self):
+        # User request: "I should be able to sell everything on the board except
+        # for the start and finish blocks, enemies, and props" — Death obeys it,
+        # and a SPARE role block is no more for sale than the last one.
         action = main.ActionItem(main.Action.DEATH, 48)
         self.game.toolbox.items.clear()
         start = main.Block(3, 3, scorer=main.Scorer.START)
@@ -971,13 +974,12 @@ class ShopTests(GameTestCase):
         self.assertEqual(self.game.cash, 0)
         self.assertIn("can't be sold", self.game.shop_message)
 
-        # Death can still sell a spare role block...
         spare = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.START, 0, 109, "Start Block", effects=[])
         self.game.toolbox.add(spare)
-        self.assertTrue(self.game._action_death(action, start))
-        self.assertNotIn((3, 3), self.game.grid)
-        self.assertGreater(self.game.cash, 100)  # 1.5x a ~$109 role block
+        self.assertFalse(self.game._action_death(action, start))
+        self.assertIn((3, 3), self.game.grid)
+        self.assertEqual(self.game.cash, 0)
 
         # ...and an ordinary block as before.
         self.game.cash = 0
@@ -1073,9 +1075,13 @@ class ShopTests(GameTestCase):
         self.assertIn(main.Scorer.GILDED, main.Scorer.ORDER)
         self.assertIn(main.Scorer.GILDED, main.Scorer.SHOP_ORDER)
         self.assertEqual(main.Scorer.name(main.Scorer.GILDED), "Gilded")
-        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.GILDED], 0)
+        # Its magnitude IS the rate it converts chips at (user request: "make
+        # 'gilded''s proportion of converting 1/6 of chips into mult 0.2
+        # instead, and make 0.2 its magnitude").
+        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.GILDED], 0.2)
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.GILDED)], 0)
-        self.assertIn("1/6", main.scorer_description(main.Scorer.GILDED))
+        self.assertIn("0.2 of your current chips as mult",
+                      main.scorer_description(main.Scorer.GILDED))
 
 
     def test_bomb_scorer_is_defined_and_shop_available(self):
@@ -1085,7 +1091,9 @@ class ShopTests(GameTestCase):
         self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.BOMB], 0)
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.BOMB)], 0)
         desc = main.scorer_description(main.Scorer.BOMB)
-        self.assertIn("after a run", desc)
+        # It goes off on contact (user request: "make the 'bomb' scorer detonate
+        # immediately when the marble touches it").
+        self.assertIn("immediately", desc)
         self.assertIn("within 1", desc)
 
 
@@ -2024,7 +2032,7 @@ class ShopTests(GameTestCase):
         pipe_xmult = main.Card.PRICES[_shape_card_value(pipe, main.Scorer.MULT_MUL)]
         self.assertLess(pipe_chips, pipe_mult)
         self.assertLess(pipe_mult, pipe_xmult)
-        # A pricey effect (Portal, $31 > Bouncy, $28) has the CHEAPER condition,
+        # A pricey effect (Portal, $42 > Bouncy, $28) has the CHEAPER condition,
         # so its magnitude card is cheaper than the cheaper effect's card.
         bouncy = main.Card.PRICES[_effect_card_value(main.Effect.BOUNCY, main.Scorer.MULT_ADD)]
         portal = main.Card.PRICES[_effect_card_value(main.Effect.PORTAL, main.Scorer.MULT_ADD)]
@@ -2087,77 +2095,33 @@ class ShopTests(GameTestCase):
         self.assertEqual(self.game.cash, before_cash - card.price)
 
 
-    def test_cannot_buy_duplicate_card_without_showman(self):
-        # You can't buy a second copy of a card you already own unless you own
-        # the Showman card.
+    def test_a_duplicate_card_can_be_bought(self):
+        # The one-copy rule is gone (user request: "remove the one-copy rule"),
+        # so a second copy of a card is a card like any other: it is bought and
+        # paid for normally.
         card = _card_item(main.match_group_for_shape(main.Shape.PIPE),
                           main.Scorer.MULT_ADD)
         self.game.cards.append(card)
         self.game.cash = 1000
         self.game._buy_shop_item(main.CardItem(card.value, card.price,
                                                amount=card.amount))
-        self.assertEqual(len(self.game.cards), 1)  # no duplicate added
-        self.assertEqual(self.game.cash, 1000)     # not charged
-        self.assertEqual(self.game.shop_message, "Already own this card")
-
-
-    def test_can_buy_duplicate_card_with_showman(self):
-        # Owning the Showman card lets you buy duplicates of any card.
-        card = _card_item(main.match_group_for_shape(main.Shape.PIPE),
-                          main.Scorer.MULT_ADD)
-        self.game.cards.append(main.CardItem(main.Card.SHOWMAN, 100))
-        self.game.cards.append(card)
-        self.game.cash = 1000
-        self.game._buy_shop_item(main.CardItem(card.value, card.price,
-                                               amount=card.amount))
-        self.assertEqual(len(self.game.cards), 3)  # Showman + 2 cards
+        self.assertEqual(len(self.game.cards), 2)  # the duplicate landed
         self.assertEqual(self.game.cash, 1000 - card.price)
 
-
-    def test_the_shop_skips_cards_the_player_already_owns(self):
-        # An offer the player cannot buy is a wasted slot, and a card they own
-        # should not come back around pack after pack: every card offer skips
-        # the cards the player already owns (see Shop.owned_cards).
+    def test_the_shop_offers_cards_and_actions_the_player_already_has(self):
+        # Nothing is filtered out any more: every card of the catalogue and
+        # every action in it is on offer, whether or not the player holds one
+        # (see the CARD and ACTION slots of Shop._offer_of).
         self.game.cards.append(main.CardItem(main.Card.GARDEN, 36))
-        self.assertEqual(self.game.shop.owned_cards(), {main.Card.GARDEN})
-        for _ in range(200):
-            offer = self.game.shop._offer_of(main.Pack.CARD, 0, 0)
-            self.assertEqual(offer.kind, "card")
-            self.assertNotEqual(offer.value, main.Card.GARDEN)
-
-    def test_showman_lets_owned_cards_back_into_the_shop(self):
-        # The Showman card is exactly what allows more than one copy, so with it
-        # nothing is filtered: a card the player already owns can be offered
-        # again (and bought — see test_can_buy_duplicate_card_with_showman).
-        self.game.cards.append(main.CardItem(main.Card.GARDEN, 36))
-        self.game.cards.append(main.CardItem(main.Card.SHOWMAN, 48))
-        self.assertEqual(self.game.shop.owned_cards(), set())
-        with mock.patch("rolling.random_card_option_value",
-                        return_value=main.Card.GARDEN):
-            offer = self.game.shop._offer_of(main.Pack.CARD, 0, 0)
-        self.assertEqual(offer.value, main.Card.GARDEN)
-        # A Showman the run's trial has disabled cannot lift the rule (the same
-        # rule the buy path follows): the owned cards are filtered out again.
-        self.game.disabled_card = self.game.cards[1]
-        self.assertEqual(self.game.shop.owned_cards(),
-                         {main.Card.GARDEN, main.Card.SHOWMAN})
-        self.game.disabled_card = None
-
-    def test_the_shop_skips_actions_the_player_is_holding(self):
-        # The rule the card offers follow, for the actions in hand: an action
-        # the player is already holding is not dealt again.
         self.game.actions = [main.ActionItem(main.Action.DEATH, 24)]
-        self.assertEqual(self.game.shop.owned_actions(), {main.Action.DEATH})
-        for _ in range(200):
-            offer = self.game.shop._offer_of(main.Pack.ACTION, 0, 0)
-            self.assertEqual(offer.kind, "action")
-            self.assertNotEqual(offer.value, main.Action.DEATH)
-        self.game.actions.append(main.ActionItem(main.Action.GRACE, 25))
-        self.assertEqual(self.game.shop.owned_actions(),
-                         {main.Action.DEATH, main.Action.GRACE})
-        # The Showman card lifts the rule here exactly as it does for cards.
-        self.game.cards.append(main.CardItem(main.Card.SHOWMAN, 48))
-        self.assertEqual(self.game.shop.owned_actions(), set())
+        card_values = set()
+        action_values = set()
+        for _ in range(400):
+            card_values.add(self.game.shop._offer_of(main.Pack.CARD, 0, 0).value)
+            action_values.add(
+                self.game.shop._offer_of(main.Pack.ACTION, 0, 0).value)
+        self.assertIn(main.Card.GARDEN, card_values)
+        self.assertIn(main.Action.DEATH, action_values)
 
     def test_a_bought_card_or_action_leaves_the_shelf(self):
         # A bought card moves into the card area and a bought action into the
@@ -2238,7 +2202,18 @@ class ShopTests(GameTestCase):
         # The first three action prices were halved (48 -> 24, 56 -> 28) and
         # upgrading an action to v2 is a flat $200 (it used to be $300, then
         # $240). The three later actions are stronger, so they sit a tier up.
+        # The Expansion is the one exception: its whole-board v2 costs twenty
+        # times that (user request: "make upgrading to the v2 version of the
+        # 'expansion' action cost 20x more"), see
+        # Action.UPGRADE_COST_MULTIPLIER.
         self.assertEqual(main.ACTION_UPGRADE_COST, 200)
+        self.assertEqual(main.Action.upgrade_cost_multiplier(main.Action.EXPANSION),
+                         20)
+        for other in (main.Action.DEATH, main.Action.RECOGNITION,
+                      main.Action.DEJA_VU, main.Action.ANOINTMENT,
+                      main.Action.STRENGTH, main.Action.SPIRIT):
+            with self.subTest(action=other):
+                self.assertEqual(main.Action.upgrade_cost_multiplier(other), 1)
         self.assertEqual(main.Action.PRICES[main.Action.DEATH], 24)
         self.assertEqual(main.Action.PRICES[main.Action.RECOGNITION], 24)
         self.assertEqual(main.Action.PRICES[main.Action.DEJA_VU], 28)
@@ -2623,19 +2598,19 @@ class ShopTests(GameTestCase):
         event = mock.Mock()
         event.type = main.pygame.MOUSEBUTTONDOWN
         event.button = 1
-        with mock.patch("main.pygame.mouse.get_pos", return_value=self._grid_pos(1, 1)), \
+        with mock.patch("main.pygame.mouse.get_pos", return_value=self._grid_pos(2, 4)), \
              mock.patch("main.pygame.event.get", return_value=[event]):
             self.game.handle_events()
 
-        self.assertIn((1, 1), self.game.grid)
-        placed = self.game.grid[(1, 1)]
+        self.assertIn((2, 4), self.game.grid)
+        placed = self.game.grid[(2, 4)]
         self.assertEqual(placed.shape, bought.shape)
         self.assertEqual(placed.scorer, bought.scorer)
         # The block keeps the inventory spot it was bought into (user request:
         # "when a block is placed on the board, make its spot in the inventory
         # still occupied with the block").
         self.assertIn(bought, self.game.toolbox.items)
-        self.assertEqual(bought.placed_cell, (1, 1))
+        self.assertEqual(bought.placed_cell, (2, 4))
         self.assertFalse(self.game.has_selected)
 
 
@@ -3129,7 +3104,7 @@ class ShopTests(GameTestCase):
         # Placing a block stamps it with the price of the item it came from, so
         # its worth never drifts to a re-summed part total: this item was sold
         # for $7 while its parts would price the block differently.
-        placed = self._place_priced_block(1, 1, 7)
+        placed = self._place_priced_block(2, 4, 7)
         self.assertEqual(placed.resale_price, 7)
         self.assertEqual(main.block_resale_price(placed), 7)
         self.assertNotEqual(
@@ -3139,13 +3114,13 @@ class ShopTests(GameTestCase):
     def test_death_and_recognition_use_the_placed_blocks_stored_price(self):
         # Death pays 1.5x the price the block was placed with, and Recognition
         # charges that same price, even though a recount of its parts says more.
-        placed = self._place_priced_block(1, 1, 7)
+        placed = self._place_priced_block(2, 4, 7)
         death = main.ActionItem(main.Action.DEATH, 24)
         self.game.cash = 100
         self.assertTrue(self.game._action_death(death, placed))
         self.assertEqual(self.game.cash, 100 + int(7 * 1.5))
 
-        duplicate = self._place_priced_block(2, 1, 7)
+        duplicate = self._place_priced_block(3, 4, 7)
         recognition = main.ActionItem(main.Action.RECOGNITION, 24)
         self.game.cash = 100
         self.assertTrue(self.game._action_recognition(recognition, duplicate))
@@ -3155,9 +3130,9 @@ class ShopTests(GameTestCase):
     def test_moving_and_erasing_a_placed_block_keeps_its_price(self):
         # A move hands the block back to the inventory at its stored price, so
         # the block that lands in the new cell is worth the same $7.
-        placed = self._place_priced_block(1, 1, 7)
+        placed = self._place_priced_block(2, 4, 7)
         self.assertEqual(placed.resale_price, 7)
-        self._click(self._grid_pos(1, 1))  # select the placed block
+        self._click(self._grid_pos(2, 4))  # select the placed block
         self.game.drawing = False  # release the button before the move click
         self._click(self._grid_pos(3, 3))  # move it
         self.assertEqual(self.game.grid[(3, 3)].resale_price, 7)
@@ -3167,7 +3142,7 @@ class ShopTests(GameTestCase):
 
 
     def test_placed_block_price_survives_a_save_round_trip(self):
-        placed = self._place_priced_block(1, 1, 7)
+        placed = self._place_priced_block(2, 4, 7)
         data = save_system._serialize_item(placed)
         self.assertEqual(data["resale_price"], 7)
 
@@ -3522,18 +3497,18 @@ class ShopTests(GameTestCase):
         event = mock.Mock()
         event.type = main.pygame.MOUSEBUTTONDOWN
         event.button = 1
-        with mock.patch("main.pygame.mouse.get_pos", return_value=self._grid_pos(1, 1)), \
+        with mock.patch("main.pygame.mouse.get_pos", return_value=self._grid_pos(2, 4)), \
              mock.patch("main.pygame.event.get", return_value=[event]):
             self.game.handle_events()
 
-        self.assertIn((1, 1), self.game.grid)
+        self.assertIn((2, 4), self.game.grid)
         self.assertFalse(self.game.has_selected)  # one block per assembly
         # The assembled block keeps the inventory spot it was assembled into
         # (see _place_block_at), so it is still one block there — just marked as
         # standing on the board.
         blocks = [i for i in self.game.toolbox.items if i.kind == "block"]
         self.assertEqual(len(blocks), 1)
-        self.assertEqual(blocks[0].placed_cell, (1, 1))
+        self.assertEqual(blocks[0].placed_cell, (2, 4))
 
 
 class EarthquakeTests(GameTestCase):

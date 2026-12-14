@@ -202,6 +202,46 @@ class CoreMixin:
         self.profile_delete_error = False
         self.profile_name_text = ""
 
+    # --- the purse, and the two records the bar measures it against ----------
+    # User request: "the leftmost four boxes should contain a bar that
+    # represents the current fraction of that box's number ... divided by a
+    # different number, which in order are: (most cash ever held in this save,
+    # most last run cash gained in this save, max energy, and runs that the
+    # player can fail before losing)". The two records are kept HERE rather than
+    # by the (many) places that earn cash: every write to the purse goes through
+    # the property below, so nothing can raise the cash without raising the
+    # record with it.
+    @property
+    def cash(self):
+        """The player's purse (see the setter, which keeps the save's record)."""
+        return self._cash
+
+    @cash.setter
+    def cash(self, value):
+        """Set the purse, remembering the most this save has ever held.
+
+        The value is stored as it comes (the game already writes whole dollars,
+        and nothing here may round a player's money), and the record only
+        follows a NUMBER: a test that drops something the save file cannot write
+        into the purse must still reach the save path (see
+        test_save_integrity), so a non-number is kept but never recorded.
+        """
+        self._cash = value
+        if (isinstance(value, (int, float))
+                and value > getattr(self, "max_cash_held", 0)):
+            self.max_cash_held = value
+
+    def note_last_run_cash(self, gained):
+        """Record a run's earnings, and the most any run has earned this save.
+
+        The end-of-run award writes ``last_run_cash_gained`` through this door
+        (see _award_cash), so the record the bar's LAST RUN box measures against
+        can never fall behind the number the box prints.
+        """
+        self.last_run_cash_gained = gained
+        if gained > getattr(self, "max_last_run_cash_gained", 0):
+            self.max_last_run_cash_gained = gained
+
     # --- the round's ENERGY BUDGET ------------------------------------------
     # User request: a card that raises the run's energy. MAX_ENERGY is the base
     # every run is given; each Battery the player owns adds its own point
@@ -209,15 +249,34 @@ class CoreMixin:
     # Inaction action adds MAGNITUDES.INACTION_ENERGY more (user request: "after
     # using 2 of the 'inaction' card, make the player gain 1 max energy"). It is
     # DERIVED rather than stored, so buying a Battery or using an Inaction takes
-    # effect immediately and a save has nothing extra to keep in step; the energy
-    # already spent this run is still `Game.energy` (see reset_run, which
-    # refills it).
+    # effect immediately and a save has nothing extra to keep in step; what is
+    # left of the bar is still `Game.energy` (see _refill_energy, which sets it
+    # at every roll and level change).
     @property
     def max_energy(self):
         return (MAX_ENERGY
                 + self.card_magnitude(Card.BATTERY, "energy")
                 + MAGNITUDES.INACTION_ENERGY
                 * (self.inaction_used // INACTION_USES_PER_ENERGY))
+
+    def _refill_energy(self):
+        """Set the bar to the player's whole budget at a roll or level change.
+
+        User request: "When the roll or level changes, set the player's current
+        energy to its 'max energy', which starts at 3 in the game." The bar is
+        SET — a build phase that ends with energy unspent does not carry it into
+        the next one — and it is set at BOTH boundaries: a roll coming home
+        (_end_roll, the build phase the next roll is planned in) and a level
+        giving way to the next (_continue_run, and reset_run when a run is laid
+        out).
+
+        "The player can have a higher current energy than their max energy": a
+        bar past the budget is legal, so nothing here or in the save caps it —
+        what GRANTS energy is applied AFTER this (see _pay_next_roll_energy,
+        which pays Packed's bank into the fresh bar, and the actions that hand
+        energy over for eating a card).
+        """
+        self.energy = self.max_energy
 
     # --- the score: one chips/mult pair PER MARBLE ---------------------------
     # Every marble carries its own chips and mult (Marble.chips / Marble.mult),
@@ -269,7 +328,16 @@ class CoreMixin:
             marble.mult = value
 
     def reset_game(self):
-        """Start a brand-new game: clear the board and reset all progress."""
+        """Start a brand-new game: clear the board and reset all progress.
+
+        The TRIAL SYSTEM's on/off switch is the one setting a new game does not
+        touch: a player's game always has it on, and a test that switches it off
+        before starting a save expects it to stay off — `start_new_game_in_slot`
+        resets the game and then lays the first level out, so forcing it back on
+        here would deal that level under a random trial (a Slim pickings level
+        hands out one structure fewer, an All finishes one stands finish blocks
+        on the frontier) and make the level depend on a draw.
+        """
         self.marbles = []
         self.grid = {}
         self._score_marble = None
@@ -407,6 +475,14 @@ class CoreMixin:
         # Dice earned when this game over was a defeat (shown on the game-over
         # screen; 0 for a victory/perfect win).
         self.game_over_dice_gained = 0
+        # The purse, and the two RECORDS the bar's stat boxes measure against
+        # (user requests: "... a bar that represents the current fraction of
+        # that box's number ... divided by ... most cash ever held in this save,
+        # most last run cash gained in this save"). The records are written by
+        # the `cash` setter and by _award_cash, saved with the game and never
+        # lowered (see Game.cash / Game.note_last_run_cash).
+        self.max_cash_held = 0
+        self.max_last_run_cash_gained = 0
         self.cash = 60  # Start with finite cash for gameplay
         # The marble type chosen for this save (see MarbleType); a fresh game
         # starts vanilla until the player picks one on the selection screen.
@@ -610,17 +686,22 @@ class CoreMixin:
         # line above, gated on the marble not phasing (see
         # _count_locked_no_phase_time).
         self.inside_locked_no_phase_time = 0.0
-        # Board units a marble has BEEN IN this run (see _note_visited_cell).
-        # The Explorer card's whole payoff is the fraction of the board this
-        # set covers, and while the card is owned ui.draw_board paints these
-        # units in the title screen's own colour — so the set is the measure
-        # AND the display. Reset with the run, never saved: it is per-run state
-        # like air_time (a save is taken in the build phase, where the set is
-        # cleared by the next run anyway).
+        # Board units a marble has been IN this roll (see _note_visited_cell).
+        # The Explorer card pays for each unit the FIRST time the roll reaches
+        # it, and while the card is owned ui.draw_board paints these units in
+        # the title screen's own colour — so the set is the card's ledger AND
+        # the display. Cleared wherever a roll begins (see
+        # _forget_visited_cells), never saved: it is per-roll state like
+        # air_time.
         self.visited_cells = set()
         # Strength of the marble-box fire (0..FIRE_MAX_INTENSITY): it grows
         # while the score passes the required score and dies down after the run.
         self.fire_intensity = 0.0
+        # Seconds left of a HIT's own screen shake — a Bomb going off (see
+        # _shake_burst). Kept apart from the fire because the two are separate
+        # sources: the fire rumble follows the score, a bang is a fixed burst
+        # that dies away wherever the fire is (see ui.shake_offset).
+        self.shake_burst_timer = 0.0
         # Block types the marbles have touched THIS RUN, for the cash award.
         # They reset at the start of every run (see reset_run).
         self.touched_shapes = set()
@@ -654,17 +735,23 @@ class CoreMixin:
             (x, y) for x in range(GRID_WIDTH) for y in range(GRID_HEIGHT)}
         # Board Units currently in hand (each buys one unlocked square).
         self.board_units = 0
-        # ENERGY: the run's budget for the four TOOLS (user request: "using any
+        # Whether the bar's UNLOCK toggle is on (see toggle_board_unlock): on,
+        # every click on a locked square opens it, buying the unit it needs when
+        # there is none in hand. It is a UI mode, not a resource, so it is not
+        # saved — and a new game starts with it off (see _reset_board_to_start).
+        self.board_unlock_mode = False
+        # ENERGY: the budget for the four TOOLS (user request: "using any
         # of flashlight, screwdriver, shovel, or hammer consumes 1 energy"). It
-        # is back to the whole budget at the start of every run (see
-        # Game.reset_run), so it is a per-run resource rather than a permanent
-        # licence to open every structure on the board (see Game._apply_tool).
-        # The BUDGET itself is derived (see the max_energy property below): the
-        # base plus whatever the player's Battery cards add to it.
+        # is back to the whole budget whenever the ROLL or the LEVEL changes (see
+        # Game._refill_energy), so it is a per-roll resource rather than a
+        # permanent licence to open every structure on the board (see
+        # Game._apply_tool). The BUDGET itself is derived (see the max_energy
+        # property above): the base plus whatever the player's Battery cards add
+        # to it.
         self.energy = MAX_ENERGY
         # Whether the TINKERER card's free tool use has been spent this run (see
-        # Game._spend_tool_energy): the bar and this flag are refilled together
-        # (see Game.reset_run).
+        # Game._spend_tool_energy): the run's layout hands it back (see
+        # Game.reset_run).
         self.tinkerer_used = False
         # Cached solid-wall blocks covering the locked squares (see
         # _board_wall_blocks); rebuilt only when the locked set changes.
@@ -685,8 +772,8 @@ class CoreMixin:
         # effects every run while owned.
         self.cards = []
         # Bought actions (one-use power-ups that modify blocks/cards) lie on the
-        # board too (max MAX_ACTIONS). An action is used by selecting it, picking
-        # a block/card subject, and pressing S.
+        # board too, and any number of them (see max_actions). An action is used
+        # by selecting it, picking a block/card subject, and pressing S.
         self.actions = []
         self.selected_action = None
         self.selected_action_subject = None
@@ -795,8 +882,10 @@ class CoreMixin:
         # _refresh_run_target).
         self.target_forced = False
         # Trials can be disabled (used by tests so a random trial can't
-        # interfere with a test's expected run behavior).
-        self.trials_enabled = True
+        # interfere with a test's expected run behavior). A brand-new game keeps
+        # whatever the switch was (see reset_game); a plain Game plays with them
+        # on, as the game always has.
+        self.trials_enabled = getattr(self, "trials_enabled", True)
         # The shop above was built BEFORE this game's opening run drew its
         # trial (see _choose_trial above), so an opening Slim pickings run
         # still has to shed its two options here. Every later shop is a
@@ -924,6 +1013,10 @@ class CoreMixin:
             for dx in range(width)
             for dy in range(height)}
         self.board_units = 0
+        # The bar's UNLOCK toggle (see toggle_board_unlock) goes back to off
+        # with the units: a new game opens its own squares, it does not inherit
+        # the player's last expansion spree.
+        self.board_unlock_mode = False
         # The level the first run plays is laid out NOW, before the first frame
         # and long before the player presses T (user request: "load the level
         # beforehand ... so that the level does not appear to change randomly"):
@@ -1041,7 +1134,8 @@ class CoreMixin:
 
         User request: "In adventure, make the start block be fixed in a
         different part of the level map for each level." The level names an
-        ANCHOR (see components.Level.start_offset) — a corner, an edge or the
+        ANCHOR (see components.Level.start_offset and Level._start_anchor) — a
+        corner, an edge or the
         middle of its own footprint — and the block stands on the nearest square
         of the level's own map to it that nothing else claims, so a save reopens
         a level with its Start exactly where the level puts it and level N+1
@@ -1065,11 +1159,7 @@ class CoreMixin:
                 cell = self.item_cell(item)
                 if cell is not None:
                     claimed.add(cell)
-        ux, uy = level.start_offset
-        xs = [x for x, _ in cells]
-        ys = [y for _, y in cells]
-        target = (min(xs) + (max(xs) - min(xs)) * (ux + 1) / 2,
-                  min(ys) + (max(ys) - min(ys)) * (uy + 1) / 2)
+        target = level._start_anchor()
         nearest = sorted(
             cells,
             key=lambda c: (abs(c[0] - target[0]) + abs(c[1] - target[1]),
@@ -1245,8 +1335,34 @@ class CoreMixin:
     # ---- The board's window: the camera, and screen <-> square conversions ----
 
     def board_viewport(self):
-        """The screen rect the board is drawn in (everything under the top bar)."""
+        """The screen rect the board is drawn in: the whole window.
+
+        The bar's furniture floats OVER the board rather than reserving a strip
+        for itself (user request: "Make each part of the top bar an overlay over
+        the board instead of a separate section"), so every pixel is board — and
+        the panels are what sits on top of it (see hud_panel_at).
+        """
         return pygame.Rect(MARBLE_BOX_COORDS)
+
+    def hud_panel_at(self, pos):
+        """The rect of the bar's floating panel (or the marble column) at ``pos``.
+
+        The bar is drawn OVER the board (user request: "Make each part of the top
+        bar an overlay over the board instead of a separate section, so each part
+        of the top bar should have a gap between it and the edge of the screen"),
+        so the board underneath a panel is not the player's to click: a press on a
+        panel belongs to the panel's own widgets (a button, the trial box) and to
+        nothing else. The marble column is a panel of its own even though it is
+        not part of the bar.
+
+        Returns the panel's rect, or None when the position is over the board.
+        """
+        if pygame.Rect(MARBLE_COLUMN_RECT).collidepoint(pos):
+            return pygame.Rect(MARBLE_COLUMN_RECT)
+        for panel in (TOP_BAR_LEFT_RECT, SCORE_PANEL_RECT, TOP_BAR_RIGHT_RECT):
+            if panel.collidepoint(pos):
+                return pygame.Rect(panel)
+        return None
 
     def cell_to_screen(self, gx, gy):
         """The screen position of the top-left corner of board square (gx, gy).
@@ -1293,6 +1409,29 @@ class CoreMixin:
         """True when the given board square is not yet unlocked."""
         return (x, y) not in self.unlocked_cells
 
+    def _marble_adrift(self, marble):
+        """True when the marble has left the unlocked board for the VOID.
+
+        The void is every locked square — the board outside the region the
+        player has opened (see _board_wall_blocks). A marble is only ever out
+        there on purpose (the Phase effect carries it through the frontier
+        wall — see board_pixel_bounds) or by squeezing through a seam, and there
+        is nothing out there for it to meet: no block, no wall, no floor. So it
+        is not clamped any more (user report: "When the marble has the phase
+        effect and is falling through locked board squares, it stops at a
+        certain point, even though it isn't colliding with anything. It
+        shouldn't do this") — it keeps falling until the player presses R, which
+        is the only thing that brings a roll back (see reset_roll).
+
+        "Out there" is the SQUARE THE MARBLE'S CENTRE IS IN: a marble still on
+        the board that merely touches the frontier wall stands in an unlocked
+        square, and the frame it crosses into the wall is the first frame it is
+        adrift — which is a long way from the clamp it used to stop at.
+        """
+        x = int((marble.position[0] - MARBLE_BOX_COORDS[0]) // GRID_SIZE)
+        y = int((marble.position[1] - MARBLE_BOX_COORDS[1]) // GRID_SIZE)
+        return self.is_cell_locked(x, y)
+
     def _unlock_cell(self, x, y):
         """Unlock one board square; returns True if it had been locked.
 
@@ -1304,6 +1443,10 @@ class CoreMixin:
         if (x, y) in self.unlocked_cells:
             return False
         self.unlocked_cells.add((x, y))
+        # A square the all-finishes trial turned into a finish block is the
+        # board's WALL, not the player's goal: buying it opens floor, so the
+        # block goes with the wall it stood in (see _place_trial_finishes).
+        self._clear_trial_finish((x, y))
         self._board_walls_dirty = True
         self.ensure_board_cells()
         return True
@@ -1385,13 +1528,48 @@ class CoreMixin:
             sounds.play_coin()
         return count
 
-    def _detonate_bombs(self, announce=True):
-        """Detonate Bomb blocks primed this run (called after a run).
+    def _blast_bomb(self, x, y):
+        """One Bomb goes off at (x, y): unlock the ring around it, then destroy it.
 
-        Each bomb unlocks every board unit within 1 cell of it (Chebyshev
-        distance, so diagonals count), then destroys itself. It is only ever
-        detonated after a run, never mid-roll.
-        Returns how many board units were newly unlocked.
+        The blast and the bomb's own destruction are the same wherever a bomb
+        fires from, so both doors share this: the BOMB SCORER, which goes off the
+        instant the marble touches it (see _apply_block_score_effect), and the
+        run's end, which fires the cells a BOMB CARD primed (see _detonate_bombs).
+        The ring is Chebyshev — diagonals count — and the board is infinite, so a
+        blast opens its neighbours wherever they are. Returns how many board
+        units were newly unlocked.
+        """
+        unlocked = 0
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                if self._unlock_cell(x + dx, y + dy):
+                    unlocked += 1
+        # A bomb destroys itself, and the item it was built from with it (see
+        # _release_block_item): a block whose item stayed behind could be
+        # fielded a second time. The LEVEL's enemies are not the blast's
+        # business — a bomb card can prime the cell of any block it collides
+        # with, and an enemy is not the player's to destroy (user request:
+        # "they cannot be destroyed by cards that can destroy the player's own
+        # items").
+        bomb = self.grid.get((x, y))
+        if bomb is not None and not getattr(bomb, "is_enemy", False):
+            self.grid.pop((x, y), None)
+            self._forget_item(bomb)
+            self._release_block_item(bomb)
+        # A bomb going off kicks the screen (user request: "add screen shake
+        # when a bomb goes off"): a bang on top of whatever the fire is doing.
+        self._shake_burst()
+        return unlocked
+
+    def _detonate_bombs(self, announce=True):
+        """Detonate the Bomb cells primed for the run's end (the BOMB CARD).
+
+        A BOMB SCORER no longer waits for this door: it goes off the moment the
+        marble touches it (user request: "make the 'bomb' scorer detonate
+        immediately when the marble touches it" — see
+        _apply_block_score_effect). What is left here is the cell a BOMB CARD
+        primes on the block it fires from, which still blasts when the run
+        finishes. Returns how many board units were newly unlocked.
 
         ``announce`` is cleared by _continue_run, which reports the finished
         run's whole expansion — bomb blasts and drill/Conquistador grants — in
@@ -1403,27 +1581,7 @@ class CoreMixin:
         self.bomb_cells.clear()
         unlocked = 0
         for x, y in cells:
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    nx, ny = x + dx, y + dy
-                    # The board is infinite, so a blast opens its neighbours
-                    # wherever they are.
-                    if self._unlock_cell(nx, ny):
-                        unlocked += 1
-            # A bomb destroys itself, and the item it was built from with it (see
-            # _release_block_item): a block whose item stayed behind could be
-            # fielded a second time. The LEVEL's enemies are not the blast's
-            # business — a bomb card can prime the cell of any block it collides
-            # with, and an enemy is not the player's to destroy (user request:
-            # "they cannot be destroyed by cards that can destroy the player's
-            # own items").
-            bomb = self.grid.get((x, y))
-            if getattr(bomb, "is_enemy", False):
-                continue
-            bomb = self.grid.pop((x, y), None)
-            if bomb is not None:
-                self._forget_item(bomb)
-                self._release_block_item(bomb)
+            unlocked += self._blast_bomb(x, y)
         if unlocked:
             if announce:
                 plural = "s" if unlocked != 1 else ""
@@ -1490,6 +1648,12 @@ class CoreMixin:
             origin = (MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1])
             walls = []
             for x, y in self._locked_adjacent_cells():
+                # A square a trial FINISH BLOCK stands on is already solid (the
+                # block itself is what the marble meets), so it gets no wall —
+                # otherwise the marble would bounce off the invisible wall one
+                # frame before the finish it can see (see _place_trial_finishes).
+                if self._trial_finish_at((x, y)) is not None:
+                    continue
                 wall = Block(x, y, shape=Shape.RECT, effect=Effect.NONE,
                              scorer=Scorer.NONE, scorer_amount=0,
                              origin=origin)
@@ -1507,10 +1671,12 @@ class CoreMixin:
         (see _board_wall_blocks). An empty board falls back to the window.
 
         ``pad`` grows the rect by that many squares on every side. The marble is
-        clamped to a padded rect, not the exact region: the PHASE effect is meant
-        to let a marble travel into the locked squares around it (Intangible and
-        Matrix both pay for the seconds spent inside one), so the hard clamp has
-        to sit a little outside the region the walls enclose.
+        clamped to a padded rect, not the exact region, so that one which
+        squeezed or phased a little way into a wall is kept near the board while
+        it is pushed back out (Intangible and Matrix both pay for the seconds it
+        spends inside one). A marble whose centre has made it all the way into a
+        locked square is out in the VOID and is not clamped at all — see
+        _marble_adrift and Game.update.
         """
         if not self.unlocked_cells:
             return (MARBLE_BOX_COORDS[0] - pad * GRID_SIZE,
@@ -1797,8 +1963,55 @@ class CoreMixin:
         self.set_item_cell(item, free)
         return True
 
+    def _layout_origin(self):
+        """The square the player's board furniture is CENTRED on: the START block.
+
+        User request: "Make anything, including items, packs, and structures, the
+        player gets or draws, be centered around the start block (instead of the
+        top row from left to right)." The Start block is where the run is
+        released from, so it is the point the player builds around: a new item is
+        seated as close to it as the board allows (see _free_board_cell).
+
+        The LOWEST Start block answers, the same one `height_reference_row`
+        measures from (a spare Start block is not the one a run comes from), and
+        the board's centre square answers when there is no Start block at all —
+        a board the player has taken the Start off is being rebuilt, and its
+        furniture still needs somewhere to sit.
+        """
+        starts = [block for block in self.board_blocks()
+                  if getattr(block, "scorer", None) == Scorer.START]
+        if starts:
+            block = max(starts, key=lambda b: (b.y, -b.x))
+            return (int(block.x), int(block.y))
+        return (GRID_WIDTH // 2, GRID_HEIGHT // 2)
+
+    def _level_planned_cells(self):
+        """The squares the CURRENT level's own furniture is planned for.
+
+        An item is seated in rings around the Start block (see _free_board_cell),
+        which stands in the middle of the level — exactly where a level puts its
+        props, its cast and its structures. Those squares were planned before the
+        player had an item to lay out, so the seating keeps off them and the
+        level's own furniture lands where it says it will (see
+        _claim_level_square for the belt-and-braces check when one is occupied
+        anyway).
+
+        The squares are the level's own offsets, read the way every layout pass
+        reads them (see _level_cell); a level with nothing planned gives an empty
+        set, and so does a board with no level laid out yet.
+        """
+        level = self.current_level()
+        cells = set()
+        for rows in (getattr(level, "props", ()),
+                     getattr(level, "enemy_spawns", ()),
+                     getattr(level, "structure_spawns", ())):
+            for entry in rows:
+                if len(entry) >= 3:
+                    cells.add(self._level_cell(entry[1], entry[2]))
+        return cells
+
     def _free_board_cell(self, claimed):
-        """The first UNLOCKED square nothing stands on, in reading order.
+        """The first UNLOCKED square nothing stands on, nearest the START block.
 
         Items only ever lie on unlocked squares (user request: "make sure all
         items are always in an unlocked square"): a locked square is outside the
@@ -1807,15 +2020,37 @@ class CoreMixin:
         unlocked it would be buried under the marble's playfield.
 
         The board is infinitely large, so the squares to try are the ones the
-        player has UNLOCKED, not a rectangle of the window: reading order (top to
-        bottom, left to right) keeps the layout stable and easy to find, and
-        ``claimed`` is the set of squares already spoken for. An item is laid out
-        where the marble can reach it, which is exactly what "unlocked" means.
+        player has UNLOCKED, not a rectangle of the window. They are read in
+        RINGS around the Start block (user request: "Make anything ... the player
+        gets or draws, be centered around the start block (instead of the top row
+        from left to right)"), so a hand dealt onto the board gathers around the
+        point the run is released from instead of filling the top row of the
+        level: the nearest square wins, and inside one ring the reading order
+        (down, then rightwards across the ring) keeps the layout stable and easy
+        to find. ``claimed`` is the set of squares already spoken for.
+
+        A ring is measured as the CHEBYSHEV distance (the larger of the two axis
+        offsets), so the squares it gathers are a solid square block around the
+        Start rather than a diamond that leaves gaps between the arms. The
+        level's own planned squares are skipped while anything else is free (see
+        _level_planned_cells) — and taken only when they are all that is left, so
+        the seating can never refuse a board it visibly has.
         """
-        for y, x in sorted((cell[1], cell[0]) for cell in self.unlocked_cells):
-            if (x, y) in claimed:
+        ox, oy = self._layout_origin()
+        planned = self._level_planned_cells()
+
+        def seat_order(cell):
+            dx, dy = cell[0] - ox, cell[1] - oy
+            return (max(abs(dx), abs(dy)), dy, dx)
+
+        for cell in sorted(self.unlocked_cells, key=seat_order):
+            if cell in claimed or cell in planned:
                 continue
-            return (x, y)
+            return cell
+        for cell in sorted(self.unlocked_cells, key=seat_order):
+            if cell in claimed:
+                continue
+            return cell
         return None
 
     def _home_owner(self, cell, exclude=None):
@@ -1891,12 +2126,30 @@ class CoreMixin:
         cell = self._free_board_cell(claimed)
         if cell is not None:
             return cell
+        homes = self._kept_spots()
         without_homes = {square for square in claimed
-                         if self._home_owner(square) is None}
+                         if tuple(square) not in homes}
         cell = self._free_board_cell(without_homes)
         if cell is not None:
             self._release_home(cell)
         return cell
+
+    def _kept_spots(self):
+        """Every square a placed block's item keeps for itself (see _item_home).
+
+        One pass over the player's items answers about every claimed square at
+        once. Asking `_home_owner` about each claimed square instead walks the
+        whole inventory PER SQUARE, and a full board of owned items made that
+        multiplication the entire cost of seating one item: a thousand Spirit
+        tokens turned a single sale into a minute of frozen layout (a test
+        holding a full token area took 89 s in it).
+        """
+        spots = set()
+        for item in self.owned_items():
+            home = self._item_home(item)
+            if home is not None:
+                spots.add(home)
+        return spots
 
     def ensure_board_cells(self):
         """Keep every item that is ON the board on a valid square; say which are taken.
@@ -2120,8 +2373,8 @@ class CoreMixin:
     def _buy_board_unit(self):
         """Buy one Board Unit (see _board_unit_price): an expansion for any locked square.
 
-        The top bar's BOARD UNIT button calls this (see ui.draw_board_unit_button
-        / InputMixin.handle_events). It is always available, buyable as many
+        The top bar's BUY button calls this (see ui.draw_board_unit_button /
+        InputMixin.handle_events). It is always available, buyable as many
         times as the player's cash allows, and units in hand are saved/restored
         with the game (see save_system) and only reset when a NEW game starts.
         """
@@ -2134,15 +2387,94 @@ class CoreMixin:
         self._set_shop_message(f"Board Unit ready ({self.board_units} in hand)")
         sounds.play_coin()
 
+    def toggle_board_unlock(self):
+        """Turn the bar's UNLOCK toggle on or off (see board_unlock_mode).
+
+        The toggle is the player's switch for EXPANDING THE BOARD at all (user
+        request: "The toggle for unlocking being on/off turns the player's
+        ability to unlock board units on and off"): on, a click on ANY locked
+        square opens it — that is the whole point of the toggle (user request:
+        "split the board square button into 2 buttons: one that buys a board
+        square, and the other that unlocks board squares when toggled"), so
+        expanding a row of squares is one click each with no trip to the bar
+        between them; off, a locked square is never opened, however many Board
+        Units the player is holding. Either way a square is paid for with a unit
+        in HAND — the toggle never buys one (user request: "Make the player only
+        able to unlock board units when they own board units"), so turning it on
+        with an empty hand says so. The mode is not saved: it is a way of using
+        the bar, not part of the save's state.
+        """
+        self.board_unlock_mode = not self.board_unlock_mode
+        if self.board_unlock_mode:
+            if self.board_units:
+                self._set_shop_message(
+                    f"UNLOCK on — click a locked square "
+                    f"({self.board_units} unit(s) in hand)")
+            else:
+                self._set_shop_message(
+                    f"UNLOCK on — you own no Board Units: buy one for "
+                    f"${self._board_unit_price()}")
+        else:
+            self._set_shop_message("UNLOCK off")
+        return self.board_unlock_mode
+
+    def _spend_board_unit_on(self, cell):
+        """Open ``cell`` for one Board Unit in hand; refuse otherwise.
+
+        The one place a click opens a square — the UNLOCK toggle's click and the
+        bare click on a locked square both end here (see
+        InputMixin.handle_events) — so the whole rule for expanding is written
+        once:
+
+        * the bar's UNLOCK toggle has to be ON. It is the player's switch for
+          expanding the board at all (user request: "If the player tries to
+          unlock a board unit and unlock is off, then do not unlock that board
+          unit. The toggle for unlocking being on/off turns the player's ability
+          to unlock board units on and off"), so with it off a locked square is
+          never opened, units in hand or not;
+        * the square is paid for with a Board Unit the player is HOLDING: a click
+          never buys one (user request: "Make the player only able to unlock
+          board units when they own board units").
+
+        The unit is kept when the square turns out to be open already, which is
+        what a stray double click does. Unlocking edits the board like placing a
+        block does, so the roll it invalidates is reset FIRST — never the run
+        (see _reset_roll_for_edit).
+        """
+        if not self.board_unlock_mode:
+            self._set_shop_message(
+                "UNLOCK is off — turn it on in the bar to open a locked square")
+            return False
+        if self.board_units <= 0:
+            self._set_shop_message(
+                f"Locked square — you own no Board Units: buy one for "
+                f"${self._board_unit_price()}")
+            return False
+        self._reset_roll_for_edit()
+        if not self._unlock_cell(*cell):
+            # Already open: keep the unit (it is in hand for the next square).
+            return False
+        self.board_units -= 1
+        # The square was PAID FOR, so the roll's rewind keeps it (see
+        # _keep_open_cell): R takes back the squares a blast opened, not one the
+        # player bought.
+        self._keep_open_cell(cell)
+        self._set_shop_message(f"Square unlocked ({self.board_units} unit(s) left)")
+        sounds.play_mech()
+        return True
+
     def _board_unit_price(self):
         """The Board Unit price: BOARD_UNIT_PRICE, or the Mineshaft price.
 
         The Mineshaft whole card makes expanding the board cheaper. The bar's
-        BOARD UNIT button and every "unlock this square" message read this
-        method, so the displayed and charged prices always agree.
+        BUY button, the UNLOCK toggle's messages and every "unlock this square"
+        message read this method, so the displayed and charged prices always
+        agree — and the INFLATION trial marks the price up like every other one
+        (user request: "Make sure the 'inflation' trial increases shop prices"),
+        because a Board Unit is bought for cash like anything on the counter.
         """
         price = int(self.card_magnitude(Card.MINESHAFT, "price"))
-        return price or BOARD_UNIT_PRICE
+        return self._inflated(price or BOARD_UNIT_PRICE)
 
     def _reset_profile_popup(self):
         """Close any profile popup (create/rename/delete/unlock) and reset its fields."""

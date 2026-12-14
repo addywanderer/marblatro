@@ -367,28 +367,45 @@ class StructureOfferingTests(LevelCase):
                 self.assertFalse({(dx, dy) for _, dx, dy in level.props} & cells)
 
     def test_a_levels_structures_stand_where_the_level_puts_them(self):
-        # User request: "make structures be placed in different areas of the
-        # level, instead of always at the top." The structure's BOARD SQUARE is
-        # the one its level picked: col/row are the shelf's drawing cells, and an
-        # item with no board square is laid out by the next layout pass in
-        # reading order -- which is the top of the board.
+        # User request: "Make structures that spawn in also centered around the
+        # start block." The structure's BOARD SQUARE is the one its level
+        # picked — col/row are the shelf's drawing cells, and an item with no
+        # board square is laid out by the next layout pass in rings around the
+        # START block — and its level picks the squares nearest that Start.
         level, structures = self._structures(0)
         spawns = [self.game._level_cell(dx, dy)
                   for _, dx, dy in level.structure_spawns]
         self.assertEqual([self.game.item_cell(item) for item in structures],
                          spawns)
-        rows = {cell[1] for cell in spawns}
-        self.assertGreater(max(rows) - min(rows), 1)     # spread, not one row
+        start = level._start_cell()
+        self.assertNotIn(start, {(dx, dy) for _, dx, dy in level.structure_spawns},
+                         "a structure stands on the Start block's own square")
 
-    def test_no_level_lines_its_structures_up_at_the_top(self):
-        # Every level's lowest structure reaches its own bottom half, so the
-        # offer is never a row of scenery along the top edge.
+    def test_every_levels_structures_gather_around_its_start_block(self):
+        # The four are the squares NEAREST the Start, in rings (the CHEBYSHEV
+        # distance, as the game's own seating counts it), so the offer stands
+        # around the block the marble is released from instead of being strung
+        # out along the level's far end (user request: "Make structures that
+        # spawn in also centered around the start block"). A narrow or irregular
+        # level has fewer squares close by, which is why this compares the plan
+        # with the nearest squares rather than with a fixed ring number.
         for level in main.LEVELS:
             with self.subTest(level=level.number):
-                rows = sorted({dy for _, _, dy in level.structure_spawns})
-                span = sorted({cell[1] for cell in level.cells})
-                self.assertGreaterEqual(rows[-1], span[len(span) // 2])
-                self.assertLessEqual(rows[0], span[len(span) // 2])
+                ax, ay = level._start_cell()
+                rings = [max(abs(dx - ax), abs(dy - ay))
+                         for _, dx, dy in level.structure_spawns]
+                self.assertTrue(rings)
+                self.assertEqual(rings, sorted(rings))   # nearest first
+                # No free square is closer than one the plan used.
+                used = {(dx, dy) for _, dx, dy in level.structure_spawns}
+                for cell in level._free_plan_cells():
+                    if cell in used or cell == (ax, ay):
+                        continue
+                    self.assertGreaterEqual(max(abs(cell[0] - ax),
+                                                abs(cell[1] - ay)),
+                                            max(rings),
+                                            f"{cell} is nearer the Start than a "
+                                            f"structure's own square")
 
     def test_a_taken_square_does_not_shrink_the_offer(self):
         # The board is the inventory, so the player's own items can already be
@@ -855,17 +872,18 @@ class LevelOutcomeTests(LevelCase):
         self.assertFalse(self.game.run_cleared)
         self.assertGreater(self.game.enemies_owed(), 0)
 
-    def test_the_run_dot_goes_green_for_a_level_cleared_by_its_score(self):
-        # ...which is what the dot under it reads (see ui.draw_run_dots).
+    def test_a_level_cleared_by_its_score_is_recorded_as_passed(self):
+        # The run dots are gone (the round is one of the bar's six stat boxes
+        # now), so what the bar's FAILED count reads is the run's own record:
+        # a level whose score cleared the target counts as passed.
         self._start_level()
         self.game.required_score = 1
         self._out_of_marbles()
         self._finish_marbles()
 
-        main.ui.draw_run_dots(self.game)
-        cx, cy = self._run_dot_pixel(0)
-
-        self.assertEqual(self.game.screen.get_at((cx, cy))[:3], main.GREEN)
+        self.assertEqual(self.game.run_results, [True])
+        self.assertEqual(self.game.failed_runs, 0)
+        self.assertEqual(main.ui.stat_box_value(self.game, "failures"), "0")
 
     def test_y_does_not_give_up_a_level_its_score_has_cleared(self):
         # A marble still in flight has already won the level, so Y there would

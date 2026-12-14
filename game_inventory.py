@@ -45,6 +45,7 @@ from components import (
     Rarity,
     Scorer,
     Shape,
+    Structure,
     Trial,
     block_price_for,
     card_description,
@@ -82,6 +83,7 @@ from items import (
     _s,
     make_card_item,
     offer_key,
+    owned_copy,
     resource_point_label,
 )
 from marble import Marble, _configure_marble_type
@@ -362,8 +364,21 @@ class InventoryMixin:
                 and Action.can_upgrade(action.value)
                 and getattr(action, "version", 1) < 2)
 
+    def _action_upgrade_cost(self, action):
+        """What taking ``action`` to v2 costs, Inflation's markup included.
+
+        ACTION_UPGRADE_COST for every action, times that action's own multiplier
+        (see Action.upgrade_cost_multiplier — the Expansion's whole-board v2 is
+        twenty times the ordinary price). One number, read by the purchase, the
+        UPGRADE tile's colour, the card's own v1 row and the v2-on-the-shelf
+        note, so no two of them can disagree about the price.
+        """
+        base = ACTION_UPGRADE_COST * Action.upgrade_cost_multiplier(
+            getattr(action, "value", None))
+        return self._inflated(base)
+
     def _upgrade_action(self):
-        """Upgrade the selected action to v2 for ACTION_UPGRADE_COST."""
+        """Upgrade the selected action to v2 for its own upgrade price."""
         action = self.selected_action
         if action is None or action not in self.actions:
             self._set_shop_message("Select an action to upgrade")
@@ -378,7 +393,7 @@ class InventoryMixin:
         if action.version >= 2:
             self._set_shop_message(f"{action.name} is already v2")
             return
-        cost = self._inflated(ACTION_UPGRADE_COST)
+        cost = self._action_upgrade_cost(action)
         if self.cash < cost:
             self._set_shop_message(f"Need ${cost} to upgrade")
             return
@@ -402,8 +417,31 @@ class InventoryMixin:
         return self.card_magnitude(Card.MARKET, "fraction") or 0.5
 
     def _sell_price(self, item):
-        """The cash a plain sale refunds for an item (its price x _sell_fraction)."""
-        return int(item.price * self._sell_fraction())
+        """The cash a plain sale refunds for an item (its worth x _sell_fraction).
+
+        A structure is FREE (see Structure.PRICES), so it has no purchase price
+        to halve: what it is worth is what its OPENING hands over, priced as the
+        shop prices that thing (see Structure.worth — user request: "treat
+        structures as if the player owns them, with no exceptions. The player
+        should be able to discard structures, destroy structures, and sell
+        structures").
+        """
+        return int(self._item_worth(item) * self._sell_fraction())
+
+    def _item_worth(self, item):
+        """What an item is worth in cash, before the sale's fraction is taken.
+
+        A structure's worth is what opening it would pay (Structure.worth); a
+        block STANDING ON THE BOARD is worth the price of the item it was built
+        from (``resale_price``, see _place_block_at / block_resale_price, so a
+        wall assembled from nothing is worth $0 rather than the sum of its free
+        parts); everything else is worth the price it carries.
+        """
+        if self.is_structure(item):
+            return Structure.worth(item.value)
+        if isinstance(item, Block):
+            return block_resale_price(item)
+        return getattr(item, "price", 0)
 
     def _role_blocks_owned(self, scorer):
         """How many Start (or Finish) roles of a kind the player could still field.
@@ -416,7 +454,11 @@ class InventoryMixin:
         both a Start and a Finish block.
         """
         count = sum(1 for block in self.board_blocks()
-                    if getattr(block, "scorer", None) == scorer)
+                    if getattr(block, "scorer", None) == scorer
+                    # A finish block the ALL FINISHES trial put on the wall is
+                    # the level's, not one of the player's spare roles: counting
+                    # them would make every Finish look sellable.
+                    and not getattr(block, "trial_finish", False))
         for item in self.toolbox.items:
             # A block standing on the board is counted above; the item it was
             # built from is that same block, so counting it here would make one
@@ -433,31 +475,37 @@ class InventoryMixin:
     def _unsellable(self, item):
         """True when the item may not be sold at all.
 
-        One reason is the player's LAST run role: Start and Finish blocks are
-        ordinary goods now (the shop sells them as plain Rect blocks, see
-        Shop._scorer_offer), so a SPARE role can be sold back, but selling the
-        last one would leave the player unable to start (or finish) a run and the
-        shop may never offer another. Both plain sales and the Death action
-        refuse it, and the Start/Finish SCORER components are held to the same
-        count because they can be assembled back into a role block.
+        The rule is the player's own (user request: "I should be able to sell
+        everything on the board except for the start and finish blocks, enemies,
+        and props"): every item the player owns is for sale — including a block
+        standing on the board, which is the player's item like any other — and
+        only three things are refused.
 
-        The other is that the item is not the player's at all: the LEVEL's
-        enemies are blocks whose scorer is one of Scorer.ENEMY_SCORERS (user
-        request: "make enemies a scorer"), and nothing that sells or destroys the
-        player's own items may touch them (user request: "they cannot be
-        destroyed by cards that can destroy the player's own items").
+        * A START or FINISH block, spare or not: a run needs both roles, and the
+          shop is not guaranteed to offer another, so neither is ever sold. The
+          matching role SCORER COMPONENTS keep the older, narrower rule (a SPARE
+          part may go, the last one may not) because a part is not a role block
+          and `_role_blocks_owned` can always leave one of each in place.
+        * An ENEMY: it is one of the LEVEL's, a block whose scorer is one of
+          Scorer.ENEMY_SCORERS (user request: "make enemies a scorer"), and
+          nothing that sells or destroys the player's own items may touch one
+          (user request: "they cannot be destroyed by cards that can destroy the
+          player's own items").
+        * A PROP: the level's own furniture — a wall, a bouncer, a square the ALL
+          FINISHES trial turned into a finish block (`is_level_prop`) — belongs
+          to the level visit, not to the player.
         """
         if self.is_enemy_item(item):
             return True
+        if getattr(item, "is_level_prop", False):
+            return True
         if isinstance(item, Block) or getattr(item, "kind", None) == "block":
-            scorer = getattr(item, "scorer", None)
-        elif getattr(item, "kind", None) == Component.SCORER:
-            scorer = item.value
-        else:
-            return False
-        if scorer not in (Scorer.START, Scorer.FINISH):
-            return False
-        return self._role_blocks_owned(scorer) <= 1
+            return getattr(item, "scorer", None) in (Scorer.START, Scorer.FINISH)
+        if getattr(item, "kind", None) == Component.SCORER:
+            if item.value not in (Scorer.START, Scorer.FINISH):
+                return False
+            return self._role_blocks_owned(item.value) <= 1
+        return False
 
     def _unique_refusal(self, item):
         """The message refusing a second copy of a UNIQUE item, or None.
@@ -482,6 +530,51 @@ class InventoryMixin:
         role = Scorer.name(scorer)
         return (f"Only one {role} block can be owned — you already have one "
                 f"(unique)")
+
+    def _showman_copy(self):
+        """A fresh COPY of a random item the player owns, for the Showman card.
+
+        User request: "Make the 'showman' card do the following: 1 in 10 shop or
+        pack options are replaced with a random item you own." This is the copy
+        half: the pool is the player's own PORTABLE goods (see _showman_pool) and
+        the pick is uniform, because the card promises "a random item you own"
+        and nothing about tiers. Returns None when the player owns nothing that
+        could be offered, which leaves the option its roller would have dealt.
+
+        The copy is items.owned_copy — the game's one "a second copy of this
+        offer" door (a fresh deep copy with its own magnitudes and effects, no
+        board square and a NEW item id, so a DeepSeek's memory of the original
+        does not follow it) — and it takes no square of its own: the shelf or the
+        pack seats it (see Shop._showman_option).
+        """
+        pool = self._showman_pool()
+        if not pool:
+            return None
+        copy = owned_copy(random.choice(pool))
+        copy.col = 0
+        copy.row = 0
+        return copy
+
+    def _showman_pool(self):
+        """The owned items the Showman may hand back as an option.
+
+        The player's own PORTABLE goods: what the shelf or a pack can hold. Left
+        out are the level's furniture (a structure is scenery the visit laid
+        out, not stock), the Spirit tokens (a kept block fires on its own rather
+        than being placed or poured), and anything UNIQUE, which has no second
+        copy to own at all (see _unique_refusal — the same answer the shop, a
+        pack's keep and Recognition get).
+        """
+        pool = []
+        for item in self.owned_items():
+            if getattr(item, "kind", None) == "structure" or self.is_structure(item):
+                continue
+            if getattr(item, "kind", None) == "token":
+                continue
+            if self._unique_refusal(item) is not None:
+                continue
+            pool.append(item)
+        return pool
 
     def _sell_selected_action(self):
         """Sell the selected action for a fraction of its price."""

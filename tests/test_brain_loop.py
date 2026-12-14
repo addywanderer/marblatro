@@ -91,16 +91,19 @@ class BrainLoopTests(GameTestCase):
         self._touch(self._sticky(), roll=0.1)
         self.assertEqual(len(self.game.actions), 0)
 
-    def test_a_full_action_area_withholds_the_action(self):
+    def test_a_brain_loop_keeps_landing_past_the_old_two(self):
+        # The action area holds any number of actions (user request: "make the
+        # player able to have infinitely many actions"), so a lucky touch keeps
+        # handing one over however many are already owned.
         self._own()
         self.game.actions = [main.ActionItem(main.Action.DEATH, 24)
-                             for _ in range(main.MAX_ACTIONS)]
+                             for _ in range(4)]
         self.game.shop_message = ""
 
         self._touch(self._sticky(), roll=0.1)
 
-        self.assertEqual(len(self.game.actions), main.MAX_ACTIONS)
-        self.assertIn("only hold", self.game.shop_message)
+        self.assertEqual(len(self.game.actions), 5)
+        self.assertNotIn("only hold", self.game.shop_message)
 
     def test_the_roll_comes_from_the_runs_own_rng(self):
         # Forcing the GLOBAL random to a value that would always pass must not

@@ -32,16 +32,18 @@ BAR_COLOR = _ui_source.BAR_COLOR
 BAR_TEXT_X = _ui_source.BAR_TEXT_X
 BAR_TEXT_Y = _ui_source.BAR_TEXT_Y
 BAR_TEXT_WIDTH = _ui_source.BAR_TEXT_WIDTH
+BAR_MESSAGE_RECT = _ui_source.BAR_MESSAGE_RECT
 DECK_BUTTON_RECT = _ui_source.DECK_BUTTON_RECT
 DECK_OVERLAY_BUTTON_RECT = _ui_source.DECK_OVERLAY_BUTTON_RECT
-ENERGY_BAR_RECT = _ui_source.ENERGY_BAR_RECT
 ENERGY_COLOR = _ui_source.ENERGY_COLOR
+ENERGY_BONUS_COLOR = _ui_source.ENERGY_BONUS_COLOR
 MAX_ENERGY = _ui_source.MAX_ENERGY
 BLACK = _ui_source.BLACK
 BLOCK_INTERIOR_COLOR = _ui_source.BLOCK_INTERIOR_COLOR
 BLUE = _ui_source.BLUE
 BORD_WIDTH = _ui_source.BORD_WIDTH
 BOARD_UNIT_BUTTON_RECT = _ui_source.BOARD_UNIT_BUTTON_RECT
+UNLOCK_BUTTON_RECT = _ui_source.UNLOCK_BUTTON_RECT
 BOARD_UNIT_PRICE = _ui_source.BOARD_UNIT_PRICE
 ACTION_UPGRADE_COST = _ui_source.ACTION_UPGRADE_COST
 ACTION_UPGRADE_RECT = _ui_source.ACTION_UPGRADE_RECT
@@ -63,18 +65,27 @@ points_text = _ui_source.points_text
 resource_point_label = _ui_source.resource_point_label
 RED = _ui_source.RED
 ROUND_COUNT = _ui_source.ROUND_COUNT
-RUN_DOT_DX = _ui_source.RUN_DOT_DX
-RUN_DOT_DY = _ui_source.RUN_DOT_DY
-RUN_DOT_GRID = _ui_source.RUN_DOT_GRID
-RUN_DOT_RADIUS = _ui_source.RUN_DOT_RADIUS
 RUNS_PER_ROUND = _ui_source.RUNS_PER_ROUND
 SCREEN_HEIGHT = _ui_source.SCREEN_HEIGHT
 SCREEN_WIDTH = _ui_source.SCREEN_WIDTH
 SCORE_PANEL_RECT = _ui_source.SCORE_PANEL_RECT
+SCORE_BOX_RECTS = _ui_source.SCORE_BOX_RECTS
+STAT_BOX_RECTS = _ui_source.STAT_BOX_RECTS
+STAT_BAR_HEIGHT = _ui_source.STAT_BAR_HEIGHT
+FAILURES_ALLOWED = _ui_source.FAILURES_ALLOWED
+TOP_BAR_LEFT_RECT = _ui_source.TOP_BAR_LEFT_RECT
+TOP_BAR_MIDDLE_RECT = _ui_source.TOP_BAR_MIDDLE_RECT
+TOP_BAR_RIGHT_RECT = _ui_source.TOP_BAR_RIGHT_RECT
 SHOP_COORDS = _ui_source.SHOP_COORDS
 SHOP_OVERLAY_COLS = _ui_source.SHOP_OVERLAY_COLS
 SHOP_STRUCTURE_OFFERS = _ui_source.SHOP_STRUCTURE_OFFERS
 TOP_BAR_HEIGHT = _ui_source.TOP_BAR_HEIGHT
+PANEL_GAP = _ui_source.PANEL_GAP
+FIRE_MAX_INTENSITY = _ui_source.FIRE_MAX_INTENSITY
+SHAKE_MAX_PIXELS = _ui_source.SHAKE_MAX_PIXELS
+SHAKE_RATE = _ui_source.SHAKE_RATE
+SHAKE_BURST_PIXELS = _ui_source.SHAKE_BURST_PIXELS
+SHAKE_BURST_SECONDS = _ui_source.SHAKE_BURST_SECONDS
 SHOP_REFRESH_COST = _ui_source.SHOP_REFRESH_COST
 TOTAL_RUNS = _ui_source.TOTAL_RUNS
 TRAIL_LIFE = _ui_source.TRAIL_LIFE
@@ -224,8 +235,7 @@ def draw_marble_box(screen, x, y, w, h, border_color=(30, 30, 30), fill=None):
     GRID_SIZE * w by GRID_SIZE * h pixels, divided into a w x h grid of
     cells. The outer border is thick and the interior lines are thin, the
     same look used for the marble box, the toolbox, and the shop.
-    ``border_color`` tints the thick outer border (used by the all-finishes
-    trial to paint the marble box's edges like a finish); ``fill`` overrides
+    ``border_color`` tints the thick outer border; ``fill`` overrides
     the panel's interior colour, which is how a run's panels take the running
     trial's own colour (see panel_fill). The thick border
     lines are drawn last so they sit in front of the thin interior lines.
@@ -242,7 +252,7 @@ def draw_marble_box(screen, x, y, w, h, border_color=(30, 30, 30), fill=None):
         gy_y = y + gy * GRID_SIZE
         pygame.draw.line(screen, (30, 30, 30), (x, gy_y), (x + width - 1, gy_y), 1)
     # The thick outer border, drawn last so it sits in front of the inner
-    # lines at the box's edges (and the all-finishes trial's border color).
+    # lines at the box's edges.
     for gx in (0, w):
         gx_x = x + gx * GRID_SIZE
         bord = -BORD_WIDTH // 2 - 1 if gx == 0 else BORD_WIDTH // 2
@@ -283,11 +293,11 @@ def _draw_locked_boundary(game):
     squares already meet edge to edge, so the outline stays continuous without a
     single pixel of it landing on the region.
 
-    The band is always the dark board border colour, NOT the ``border_color``
-    draw_board was handed: the all-finishes trial paints that one in the finish
-    scorer's colour to say "this edge scores a finish", and the walls against
-    the locked squares (see Game._board_wall_blocks) are invisible physics walls
-    that never finish anything, so they must not claim to.
+    The band is always the dark board border colour, NOT whatever
+    ``border_color`` draw_board was handed: the board's frame is a frame, and
+    the walls against the locked squares (see Game._board_wall_blocks) are
+    invisible physics walls that never finish anything, so they must not be
+    painted as if they did.
     """
     def locked(cx, cy):
         """True when that square is still locked.
@@ -376,8 +386,9 @@ def draw_board(game, border_color=(30, 30, 30)):
       "locked board squares having the background's pattern on them").
 
     While the Explorer card is owned, every board unit a marble has BEEN IN this
-    run (game.visited_cells) is repainted in BG_COLOR instead — so the player
-    watches the card's measure fill up square by square. The thin grid overlay
+    roll (game.visited_cells) is repainted in BG_COLOR instead — so the player
+    watches the card's ledger fill up square by square, one +0.2 mult each (see
+    Game._pay_explorer_visits). The thin grid overlay
     covers the playable region and its edge, but NOT the void inside the locked
     region (see _draw_grid_lines). The boundary between the playable region and
     the locked squares gets a thick border of its own (see
@@ -394,9 +405,9 @@ def draw_board(game, border_color=(30, 30, 30)):
             continue
         pygame.draw.rect(game.screen, unlocked_fill,
                          game._board_item_rect(gx, gy))
-    # Explorer's visited units, painted exactly as the card is measured: the
+    # Explorer's visited units, painted exactly as the card is paid for: the
     # same set Game._note_visited_cell fills in (a unit per board cell a
-    # marble's centre has been in this run, cleared by every new run). Painted
+    # marble's body has been in this roll, cleared by every new roll). Painted
     # after the fills above so the trail reads over the trial's panel and a
     # locked square alike, and before the thin grid lines and every block, so
     # the units' own borders and whatever sits on them are still drawn on top.
@@ -414,8 +425,10 @@ def draw_board(game, border_color=(30, 30, 30)):
     # cover it.
     if game.board_locked():
         _draw_locked_boundary(game)
-    # The window's own frame: the dark board border, or the all-finishes trial's
-    # finish colour, which is the edge a marble finishes on.
+    # The window's own frame: the dark board border. The all-finishes trial
+    # used to paint it in the finish colour, because every border touched
+    # finished the marble; that trial puts finish BLOCKS on the board now, so
+    # the frame is just a frame again (see Game._place_trial_finishes).
     pygame.draw.rect(game.screen, border_color, view, BORD_WIDTH)
 
 
@@ -1399,21 +1412,46 @@ def draw_tool(screen, item, rect, label=True):
 
 
 def board_unit_button_label(game):
-    """The text on the BOARD UNIT button: its price, and the units in hand."""
-    price = game._board_unit_price()
+    """The text on the BUY half of the bar's board-square row: what it buys,
+    and what it costs."""
+    return f"BUY ${game._board_unit_price()}"
+
+
+def unlock_button_label(game):
+    """The text on the UNLOCK half: the switch, and the units it will spend.
+
+    "UNLOCK x2" while the player holds two Board Units. With none in hand it
+    says which way the switch is thrown instead — an UNLOCK that is on can open
+    nothing until a Board Unit is bought, because a square is only ever paid for
+    with a unit already in hand (see Game._spend_board_unit_on). The switch
+    itself gates expanding at all: off, no locked square opens.
+    """
     units = getattr(game, "board_units", 0)
-    return f"BOARD UNIT ${price}" if not units else f"BOARD UNIT ${price} x{units}"
+    if units:
+        return f"UNLOCK x{units}"
+    return "UNLOCK ON" if getattr(game, "board_unlock_mode", False) else "UNLOCK OFF"
+
+
+def _draw_bar_button_text(game, text, rect, colour):
+    """Centre one line of button text, in the biggest font that fits ``rect``."""
+    face = _fit_font(game, text, rect.width - 8, (font("mini"), game.tiny_font))
+    label = face.render(text, True, colour)
+    game.screen.blit(label, label.get_rect(center=rect.center))
 
 
 def draw_board_unit_button(game):
-    """Draw the bar's BOARD UNIT button: buy one unit for a square of board.
+    """Draw the bar's BUY button: one Board Unit for a locked square.
 
     A Board Unit is not an item the player owns — it is counted in
     ``Game.board_units`` and spent by clicking a locked square — so it needs no
     art and no shelf slot: it is a button in the top bar (user request: "make
-    board slots a button in the top bar instead of a shop item"). The label
-    carries the price and the units already in hand, so the button is also the
-    readout.
+    board slots a button in the top bar instead of a shop item"). It used to be
+    one button reading "BOARD UNIT $16 x2", and it is now the LEFT half of a
+    two-button row (user request: "split the board square button into 2 buttons:
+    one that buys a board square, and the other that unlocks board squares when
+    toggled"): this half carries what it buys and its price, red when the purse
+    cannot reach it, and its neighbour (draw_unlock_button) carries the switch
+    and the units in hand.
     """
     rect = BOARD_UNIT_BUTTON_RECT
     price = game._board_unit_price()
@@ -1423,21 +1461,34 @@ def draw_board_unit_button(game):
                      (45, 95, 55) if not hovered else (58, 118, 70),
                      rect, border_radius=4)
     pygame.draw.rect(game.screen, WHITE, rect, 1, border_radius=4)
-    # The glyph the old tile wore: a plus inside a square, "one square of board".
-    glyph = pygame.Rect(rect.x + 8, rect.y + 7, 18, 18)
-    pygame.draw.rect(game.screen, WHITE, glyph, 1)
-    pygame.draw.line(game.screen, WHITE, (glyph.centerx, glyph.y + 3),
-                     (glyph.centerx, glyph.bottom - 3), 1)
-    pygame.draw.line(game.screen, WHITE, (glyph.x + 3, glyph.centery),
-                     (glyph.right - 3, glyph.centery), 1)
-    label = game.tiny_font.render(board_unit_button_label(game), True,
-                                  WHITE if affordable else RED)
-    game.screen.blit(label, (glyph.right + 6, rect.centery - 2
-                             - label.get_height() // 2))
-    if game.board_units:
-        count = game.tiny_font.render(f"x{game.board_units}", True, YELLOW)
-        game.screen.blit(count, count.get_rect(bottomright=(rect.right - 3,
-                                                            rect.bottom - 3)))
+    _draw_bar_button_text(game, board_unit_button_label(game), rect,
+                          WHITE if affordable else RED)
+
+
+def draw_unlock_button(game):
+    """Draw the bar's UNLOCK toggle, right of the BUY button.
+
+    With the toggle ON a click on any locked square opens it — for a Board Unit
+    the player is HOLDING (see Game._spend_board_unit_on), so expanding several
+    squares in a row is one click each instead of a trip to the bar between
+    them; with none in hand the square stays shut and the message says to buy
+    one. With it OFF no locked square opens at all: the switch is what turns
+    expanding on and off. The button is gold, and gold-framed, while it is on and
+    grey while it is off, so the frame reads as a switch rather than a press, and
+    its label carries the units in hand beside the switch's name.
+    """
+    rect = UNLOCK_BUTTON_RECT
+    on = getattr(game, "board_unlock_mode", False)
+    hovered = rect.collidepoint(pygame.mouse.get_pos())
+    if on:
+        fill = (150, 125, 40) if hovered else (120, 98, 30)
+    else:
+        fill = (70, 70, 80) if hovered else (52, 52, 62)
+    pygame.draw.rect(game.screen, fill, rect, border_radius=4)
+    pygame.draw.rect(game.screen, YELLOW if on else WHITE, rect, 2 if on else 1,
+                     border_radius=4)
+    _draw_bar_button_text(game, unlock_button_label(game), rect,
+                          YELLOW if on else WHITE)
 
 
 def draw_resource_option(screen, option, rect):
@@ -1476,12 +1527,14 @@ def pack_glyph(pack_type):
     return Pack.glyph(pack_type)
 
 
-def pack_rule_text(pack):
+def pack_rule_text(game, pack):
     """The one-line rule under a pack's name: what it deals and what is kept.
 
     A shelf pack reads from its SIZE (see Pack.options / Pack.size_description);
     a ball pack is always one pick of the whole ladder, and a marble pack hands
-    over the copies its own tier is worth (see components.MARBLE_PACK_COPIES).
+    over the copies its own tier is worth (see components.MARBLE_PACK_COPIES) —
+    halved in an endless save (see Game.marble_pack_grant), so the line and the
+    pick agree.
     """
     pack_type = getattr(pack, "pack_type", None)
     count = len(getattr(pack, "options", ()) or ())
@@ -1490,6 +1543,7 @@ def pack_rule_text(pack):
                 f"rarity")
     if pack_type == "marble":
         copies = marble_pack_copies(pack.rarity) if pack.rarity is not None else 1
+        copies = game.marble_pack_grant(copies)
         plural = "" if copies == 1 else "s"
         return (f"{count} options, keep 1 — {copies} marble{plural} of the type "
                 f"you pick")
@@ -1667,10 +1721,14 @@ def marble_pick_loss(game, option):
     fit whole has to say how many copies are lost BEFORE the pick is made (see
     draw_pack_overlay). 0 for every other kind of option, and for a marble pick
     the column can take whole.
+
+    The copies counted are what the pick would really hand over, which in an
+    endless save is half the pack's own figure (see Game.marble_pack_grant), so
+    the warning and the grant can never disagree.
     """
     if getattr(option, "kind", None) != "marble":
         return 0
-    copies = max(1, int(getattr(option, "amount", 1) or 1))
+    copies = game.marble_pack_grant(max(1, int(getattr(option, "amount", 1) or 1)))
     return max(0, copies - max(0, game.marble_column_free()))
 
 
@@ -1698,7 +1756,7 @@ def draw_pack_overlay(game):
     title = font("small").render(pack.name, True,
                                  pack_color(pack.pack_type))
     game.screen.blit(title, title.get_rect(midtop=(panel.centerx, panel.y + 8)))
-    rule = f"{pack_rule_text(pack)} — {pack.remaining} left to keep"
+    rule = f"{pack_rule_text(game, pack)} — {pack.remaining} left to keep"
     rule_surf = font("tiny").render(rule, True, (215, 215, 215))
     game.screen.blit(rule_surf,
                      rule_surf.get_rect(midtop=(panel.centerx, panel.y + 26)))
@@ -4275,7 +4333,8 @@ def draw_action(screen, item, rect, selected=False):
     are shown.
 
     A v2 action is gold-framed and gold-tagged, because it is either one the
-    player paid ACTION_UPGRADE_COST to upgrade or one of the rare ones the shop
+    player paid its own upgrade price to upgrade (see Game._action_upgrade_cost)
+    or one of the rare ones the shop
     rolled ALREADY upgraded (see random_action_version) — a windfall worth the
     whole upgrade, and one the player has to be able to spot in a full shop. The
     frame breathes between two golds so it catches the eye and the tag is a
@@ -4604,11 +4663,13 @@ def draw_block(block, screen, ghost=False):
 
 
 def _draw_block_pair_number(block, surface):
-    """Draw a pairing number on a paired block so its partner is identifiable.
+    """Draw a pairing number in a paired block's bottom-left corner.
 
     Portals and Key/Lock blocks come in numbered pairs (two blocks sharing a
-    number); the number sits just below the center so the matching half can be
-    found at a glance.
+    number); the number sits in the block's bottom-left corner (user request:
+    "For keys, locks, and portals, show their id in their bottom left corner"),
+    out of the way of the shape's art and the effect icon at the centre, so the
+    matching half can be found at a glance.
     """
     if block.has_effect(Effect.PORTAL):
         number = getattr(block, "portal_number", 0)
@@ -4619,8 +4680,10 @@ def _draw_block_pair_number(block, surface):
     if not number:
         return
     num = font("tiny").render(str(number), True, WHITE)
-    # The number sits below the shape's art (the effect icon is at the center).
-    surface.blit(num, num.get_rect(center=(block.rect.centerx, block.rect.centery + 16)))
+    # The number's corner is the block's own: two pixels in, so the glyph does
+    # not touch the block's border.
+    surface.blit(num, num.get_rect(bottomleft=(block.rect.left + 2,
+                                              block.rect.bottom - 1)))
 
 
 def _draw_key_glyph(block, surface, color):
@@ -5740,14 +5803,7 @@ def draw(game):
         draw_collection(game)
         return
     draw_background(game)
-    # The all-finishes trial paints the board's frame in the finish scorer
-    # colour so its edges read as a finish. Read from active_trial, not
-    # current_trial: a game with the trial system switched off holds an id it
-    # does not play (see Game.active_trial), and it must not get a finish
-    # border for a trial it is not running.
-    box_border = (Scorer.color(Scorer.FINISH)
-                  if game.active_trial == Trial.ALL_FINISHES else (30, 30, 30))
-    draw_board(game, box_border)
+    draw_board(game)
 
     # Everything the board holds is drawn through the CAMERA: the board is
     # infinitely large, so a square (or a marble) is drawn wherever the window
@@ -5773,7 +5829,8 @@ def draw(game):
     # is over its own square: a turned block then shows one angle, not two (see
     # Game._rotation_pending).
     mouse_pos = pygame.mouse.get_pos()
-    inside_grid = game.board_viewport().collidepoint(mouse_pos)
+    inside_grid = (game.board_viewport().collidepoint(mouse_pos)
+                   and not game.hud_panel_at(mouse_pos))
     if inside_grid:
         grid_x, grid_y = game.screen_to_cell(mouse_pos)
     else:
@@ -5830,11 +5887,8 @@ def draw(game):
         pygame.draw.rect(game.screen, (255, 215, 0),
                          game._board_item_rect(*subject_cell), 3)
 
-    # The board title sits at the top-left of the window. It hides while
-    # the mouse is over the board so it never sits under the cursor.
-    if game._show_marble_box_title():
-        title = game.font.render("BOARD", True, WHITE)
-        game.screen.blit(title, (MARBLE_BOX_COORDS[0] + 8, MARBLE_BOX_COORDS[1] + 6))
+    # The board title used to sit at the top-left of the window; it is gone
+    # (user request: "Remove the board's label").
 
     # Fire along the top edge of the board while the score passes the run.
     draw_fire(game)
@@ -5877,31 +5931,21 @@ def draw(game):
     for particle in game.score_particles:
         particle.draw(game.screen, cam)
     draw_tokens(game)
+    # The bar is three PANELS floating over the board (user request: "Make each
+    # part of the top bar an overlay over the board instead of a separate
+    # section, so each part of the top bar should have a gap between it and the
+    # edge of the screen"): the player's own numbers on the left, the run's score
+    # in the middle (which only exists while a roll is being played — see
+    # draw_score_panel), the run's trial and the buttons on the right, and the
+    # marble column down in the bottom-right corner.
     draw_top_bar(game)
-    # Everything that lives IN the bar is clipped to it, so no panel border,
-    # price label or message can ever spill onto the board below.
-    previous_clip = game.screen.get_clip()
-    game.screen.set_clip(pygame.Rect(0, 0, SCREEN_WIDTH, TOP_BAR_HEIGHT))
-    try:
-        # The run/round display is drawn HERE, on the bar's own backplate: it
-        # used to be drawn before the plate, which painted over it (the dots and
-        # their caption were invisible). It is bar furniture, so it is clipped
-        # with the rest of it.
-        draw_run_dots(game)
-        draw_score_display(game)
-        draw_trial_box(game)
-        draw_inaccessible(game)
-        draw_action_upgrade_button(game)
-        draw_bar_readouts(game)
-        # The MAIN MENU button in the top bar: clicking it returns to the title
-        # screen.
-        btn = RETURN_TO_MENU_BUTTON_RECT
-        pygame.draw.rect(game.screen, (60, 60, 80), btn, border_radius=8)
-        pygame.draw.rect(game.screen, WHITE, btn, 2, border_radius=8)
-        label = game.small_font.render("MAIN MENU", True, WHITE)
-        game.screen.blit(label, label.get_rect(center=btn.center))
-    finally:
-        game.screen.set_clip(previous_clip)
+    # The bar is the three sections and nothing else, so the game's message line
+    # draws in the bottom-left corner of the screen (see draw_shop_message).
+    draw_shop_message(game)
+    # The action-upgrade tile is a tile of its own rather than bar furniture, so
+    # it draws over the board under the bar's right end (see its own note).
+    draw_inaccessible(game)
+    draw_action_upgrade_button(game)
     # An OPEN PACK's overlay goes over the play screen but UNDER the sidebar:
     # the sidebar is the info box that follows the mouse, so hovering an option
     # in the overlay reads out what that option is (see draw_pack_overlay).
@@ -5922,22 +5966,26 @@ def draw(game):
 
 
 def draw_fire(game):
-    """Draw the marble-box fire along its top edge (Balatro-style).
+    """Draw the fire along the screen's BOTTOM edge while the run is clear.
 
-    Flames rise from the top edge of the marble box, sized by the current fire
+    Flames rise from the bottom edge of the screen, sized by the current fire
     intensity (which grows with how much the score beat the required score and
     dies down after the run). Each flame flickers so the fire dances, and the
-    marbles inside the box burn along with it (see draw_marble). The flames are
-    kept inside the box's width, so a strong fire burns along its top edge
-    rather than over the sides.
+    marbles burn along with it (see draw_marble). The flames are kept inside the
+    board's width, so a strong fire burns along the bottom edge rather than over
+    the sides, and they are drawn BEFORE the HUD, so the plates, the marble column
+    and the message line stay readable over them.
+
+    The fire used to rise from the top edge of the screen (user request: "Move
+    the fire, which is currently on the top edge of the screen, to the bottom
+    edge of the screen").
     """
     if game.fire_intensity <= 0.01:
         return
     intensity = game.fire_intensity
-    # The flames rise from the board's TOP edge — the seam between the top bar
-    # and the board — and burn downward into the board, so they never cover the
-    # bar's own furniture.
-    x0, y0 = MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1]
+    # The flames rise from the board's BOTTOM edge — the screen's last row — and
+    # burn upward into the board, so nothing is painted outside the window.
+    x0, y0 = MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1] + MARBLE_BOX_COORDS[3] - 1
     width = MARBLE_BOX_COORDS[2]
     now = pygame.time.get_ticks() / 1000.0
     scale = min(intensity, FIRE_VISUAL_CAP)
@@ -5950,36 +5998,143 @@ def draw_fire(game):
         inner_h = outer_h * 0.55
         # A strong fire's flames are as wide as they are tall, so the flames at
         # the two ends are narrowed to the room they actually have: the fire
-        # hugs the board's top edge instead of burning over its left and right
+        # hugs the board's bottom edge instead of burning over its left and right
         # sides. The board's own pixels span x0 .. x0 + width - 1, so the base
         # stops on the last of them.
         w = max(0.0, min(base, cx - x0, x0 + width - 1 - cx))
         # Outer orange flame with a smaller yellow core (the fire's palette,
         # shared with the marbles' own fire — see FIRE_BODY_COLOR).
         pygame.draw.polygon(game.screen, FIRE_BODY_COLOR,
-                            [(cx - w, y0), (cx + w, y0), (cx, y0 + outer_h)])
+                            [(cx - w, y0), (cx + w, y0), (cx, y0 - outer_h)])
         pygame.draw.polygon(game.screen, FIRE_CORE_COLOR,
-                            [(cx - w * 0.5, y0), (cx + w * 0.5, y0), (cx, y0 + inner_h)])
+                            [(cx - w * 0.5, y0), (cx + w * 0.5, y0), (cx, y0 - inner_h)])
+
+
+def shake_amount(intensity):
+    """How far the screen is thrown off-centre, in pixels, at this fire strength.
+
+    User request: "Add screen shake with a shake amount proportional to fire
+    intensity." The throw grows in a straight line with the intensity, from
+    nothing at a cold board to `SHAKE_MAX_PIXELS` at `FIRE_MAX_INTENSITY` (the
+    cap the fire itself stops at), so no flame can shake the screen harder than a
+    maximal fire does.
+    """
+    scale = max(0.0, min(intensity, FIRE_MAX_INTENSITY)) / FIRE_MAX_INTENSITY
+    return SHAKE_MAX_PIXELS * scale
+
+
+def burst_amount(timer):
+    """How far a HIT throws the screen, in pixels, with ``timer`` seconds left.
+
+    User request: "add screen shake when a bomb goes off." A bang is its own
+    source of shake — the fire's throw follows the score, so a bomb on a board
+    that is not burning would otherwise shake nothing — and it is a one-off: the
+    throw is `SHAKE_BURST_PIXELS` at the instant of the bang and falls in a
+    straight line to nothing over `SHAKE_BURST_SECONDS` (see Game._shake_burst,
+    which sets the timer).
+    """
+    timer = max(0.0, float(timer))
+    if timer <= 0.0:
+        return 0.0
+    return SHAKE_BURST_PIXELS * min(1.0, timer / SHAKE_BURST_SECONDS)
+
+
+def shake_offset(game):
+    """The screen's shake this frame: (dx, dy) pixels to present the frame at.
+
+    Two sources throw the frame, and the bigger one wins: the FIRE, whose throw
+    is `shake_amount` long while the score is over the run, and a HIT's own
+    burst (`burst_amount`, a Bomb going off — user request: "add screen shake
+    when a bomb goes off"). The direction is wherever the clock's jitter
+    currently points — two swings at different speeds, so the screen never
+    settles into a lean — and both die away to (0, 0), which is what makes this
+    free to call every frame.
+    """
+    amount = shake_amount(getattr(game, "fire_intensity", 0.0))
+    amount = max(amount, burst_amount(getattr(game, "shake_burst_timer", 0.0)))
+    if amount <= 0.0:
+        return (0, 0)
+    now = pygame.time.get_ticks() / 1000.0
+    dx = math.sin(now * SHAKE_RATE) * amount
+    dy = math.cos(now * SHAKE_RATE * 1.7) * amount
+    return (int(round(dx)), int(round(dy)))
 
 
 def draw_top_bar(game):
-    """Draw the strip along the top of the screen that holds the game's furniture.
+    """Draw the bar's PANELS over the board, and what lives in them.
 
-    The shop, the score readout, the trial box, the run/round display and the
-    MAIN MENU button all live here (user request), and the board fills the rest
-    of the screen, so the bar gets a backplate of its own to sit on.
+    The bar is no longer one plate across the top of the screen (user request:
+    "Make each part of the top bar an overlay over the board instead of a separate
+    section, so each part of the top bar should have a gap between it and the edge
+    of the screen"): each part is a rounded panel floating over the board with
+    `PANEL_GAP` of board showing around it. The left panel holds the player's
+    five stat boxes, the right one the trial box and the buttons, and the score
+    panel in the middle holds the run's numbers (see draw_score_panel). The
+    marble column hangs in the bottom-right corner, outside the bar altogether
+    (see draw_marble_column).
     """
-    bar = pygame.Rect(0, 0, SCREEN_WIDTH, TOP_BAR_HEIGHT)
-    pygame.draw.rect(game.screen, BAR_COLOR, bar)
-    # A dark seam between the bar and the board, so the two read as separate
-    # surfaces without an outline around the whole window.
-    pygame.draw.line(game.screen, (18, 18, 22),
-                     (0, bar.bottom - 1), (bar.right, bar.bottom - 1), BORD_WIDTH - 4)
+    for panel in (TOP_BAR_LEFT_RECT, TOP_BAR_RIGHT_RECT):
+        _draw_panel(game.screen, panel)
+    previous_clip = game.screen.get_clip()
+    try:
+        game.screen.set_clip(TOP_BAR_LEFT_RECT)
+        draw_stat_boxes(game)                    # LEFT: the five stat boxes
+        game.screen.set_clip(TOP_BAR_RIGHT_RECT)
+        draw_bar_buttons(game)                   # RIGHT: trial + the buttons
+    finally:
+        game.screen.set_clip(previous_clip)
+    draw_score_panel(game)                       # MIDDLE: the nine score boxes
+    draw_marble_column(game)                     # the bottom-right column
+
+
+def _draw_panel(screen, rect):
+    """One of the bar's floating panels: a dark plate with a lit edge."""
+    pygame.draw.rect(screen, BAR_COLOR, rect, border_radius=8)
+    pygame.draw.rect(screen, (64, 64, 78), rect, 2, border_radius=8)
+
+
+def draw_score_panel(game):
+    """Draw the score panel: the middle plate with the nine score boxes in it."""
+    _draw_panel(game.screen, SCORE_PANEL_RECT)
+    previous_clip = game.screen.get_clip()
+    game.screen.set_clip(SCORE_PANEL_RECT)
+    try:
+        draw_score_boxes(game)
+    finally:
+        game.screen.set_clip(previous_clip)
+
+
+def draw_bar_buttons(game):
+    """Draw the bar's RIGHT section: the trial box and the button rows.
+
+    The trial display takes the section's left half — it is the run's rule, and
+    its two halves are its two buy options (see draw_trial_display) — and the
+    right half stacks three rows: MAIN MENU, DECK, and the board-square row, in
+    that order from the top (user request: "In its right half, from the top, it
+    contains the main menu button, the deck view button, and the board square
+    button, in that order"). That last row is the old single board-square button
+    split in two — BUY on the left, UNLOCK on the right (user request: "split the
+    board square button into 2 buttons: one that buys a board square, and the
+    other that unlocks board squares when toggled").
+    """
+    draw_trial_box(game)
+    btn = RETURN_TO_MENU_BUTTON_RECT
+    pygame.draw.rect(game.screen, (60, 60, 80), btn, border_radius=6)
+    pygame.draw.rect(game.screen, WHITE, btn, 2, border_radius=6)
+    label = game.small_font.render("MAIN MENU", True, WHITE)
+    game.screen.blit(label, label.get_rect(center=btn.center))
+    draw_deck_button(game)
+    draw_board_unit_button(game)
+    draw_unlock_button(game)
+
+
+# The trial display's description: how many tiny-font lines the box has room
+# for under its title and above its tier (see draw_trial_box).
+TRIAL_DESC_LINES = 3
 
 
 def draw_trial_box(game):
-    """Draw the current run's trial above the round/run display, with its buy
-    options while the mouse hovers it.
+    """Draw the current run's trial in the bar's right section, left half.
 
     The trial's own TIER is written under its rule, in the tier's colour: a trial
     has a rarity like every other entry in the collection (user request: "give
@@ -6005,11 +6160,12 @@ def draw_trial_box(game):
     # background (see draw_background), not the box's own fill.
     pygame.draw.rect(game.screen, panel_fill(game), box, border_radius=8)
     pygame.draw.rect(game.screen, (255, 215, 0), box, 2, border_radius=8)
-    title_surf = game.font.render(title, True, (255, 215, 0))
+    title_surf = _fit_font(game, title, box.width - 12).render(
+        title, True, (255, 215, 0))
     game.screen.blit(title_surf, title_surf.get_rect(center=(box.centerx, box.top + 13)))
     lines = game._wrap_text(desc, game.tiny_font, box.width - 16)
     y = box.top + 31
-    for line in lines[:3]:
+    for line in lines[:TRIAL_DESC_LINES]:
         line_surf = game.tiny_font.render(line, True, (220, 220, 220))
         game.screen.blit(line_surf, line_surf.get_rect(midtop=(box.centerx, y)))
         y += line_surf.get_height() + 2
@@ -6058,146 +6214,109 @@ def draw_trial_options(game, box):
     return rects
 
 
-def draw_score_display(game):
-    """Draw the level / chips / mult / total score readout in the top bar.
+# The nine score boxes of the bar's middle section, in reading order: the key,
+# the label written over the box, and the colour its number is drawn in. The top
+# row is distance, required score and time; the middle row chips, total and mult
+# (user request: "Make the top row of the middle section in the top bar have the
+# following order: distance, required score, time. the middle row should have the
+# following order: chips, total score, mult."); the bottom row is the three
+# score factors.
+SCORE_BOXES = (
+    ("distance", "DISTANCE", (220, 220, 230)),
+    ("required", "REQUIRED", RED),
+    ("time", "TIME", BLUE),
+    ("chips", "CHIPS", GREEN),
+    ("total", "TOTAL", WHITE),
+    ("mult", "MULT", BLUE),
+    ("distance_score", "DIST SCORE", BLUE),
+    ("time_score", "TIME SCORE", BLUE),
+    ("unique_score", "UNIQUE", BLUE),
+)
 
-    The readout used to sit above the board; the board now fills everything
-    under the bar, so the score takes a fixed slice of the BAR itself (between
-    the run dots and the trial box) and is laid out inside it.
+
+def score_box_key(index):
+    """The reading a score box shows (see SCORE_BOXES)."""
+    return SCORE_BOXES[index][0]
+
+
+def _marble_distance(game):
+    """How far the run's marble has travelled (px), or 0 before a roll."""
+    return sum(getattr(marble, "distance", 0.0) for marble in game.marbles)
+
+
+def _fmt_score(value):
+    """A score number as the bar prints it: a tenth, or scientific notation.
+
+    User request: "If the player's total score, chips, and/or mult cannot fit in
+    its box and is over 1 billion, convert it to scientific notation." A
+    billion is where a score stops being readable at a glance (and where the
+    box runs out of room), so anything past it is written as "1.23e+09" rather
+    than a wall of digits.
     """
-    region = SCORE_PANEL_RECT
-    cx = region.centerx
+    if abs(value) >= 1e9:
+        return f"{value:.2e}"
+    return _fmt_tenth(value)
 
-    # The LEVEL sits where the required score used to: a run IS a level now, and
-    # an ADVENTURE level's goal is the enemies it still owes a KILL for (see
-    # components.LEVELS) — or the score target, which can clear it too. An enemy
-    # that has been disassembled or moved is still owed: only a marble's blow
-    # destroys one (user request: "you can only win if the enemy is destroyed"),
-    # so the count is defeats, not heads.
-    #
-    # An ENDLESS save has no levels (see components.Mode): its runs are numbered
-    # instead of named, and it is passed on SCORE rather than cleared of foes
-    # (user request: "in endless mode, remove enemies for now and just add up
-    # the score when all marbles reach the finish: the player passes if that
-    # score exceeds the requirement"), so the readout shows the target the
-    # settled score has to reach.
-    #
-    # An ADVENTURE level is cleared by its enemies OR by its score reaching that
-    # same target (user request: "when the big number that shows the score the
-    # player has achieved on a level is greater than the required score, the
-    # level should be treated as cleared"): the headline reads CLEARED the
-    # moment the big number underneath it has done it.
-    level = game.current_level()
-    endless = bool(getattr(level, "is_endless", False))
-    if endless:
-        target = max(int(getattr(game, "required_score", 0) or 0), 1)
-        passed = game.score_beats_target()
-        title = f"{level.name}  {_fmt_tenth(target)} TO PASS"
-        title_color = GREEN if passed else RED
-    else:
-        remaining = game.enemies_owed()
-        if game.score_beats_target():
-            title = f"{level.name}  CLEARED"
-            title_color = GREEN
-        elif remaining:
-            title = f"{level.name}  {remaining} FOE{'' if remaining == 1 else 'S'}"
-            title_color = RED
-        else:
-            title = f"{level.name}  CLEARED"
-            title_color = GREEN
-    number = game.run_number + 1 if endless else level.number
-    required = game.required_font.render(f"{number}", True, (255, 215, 0))
-    required_rect = required.get_rect(center=(cx, region.top + 20))
-    game.screen.blit(required, required_rect)
-    label = game.tiny_font.render("RUN" if endless else "LEVEL", True,
-                                  (255, 215, 0))
-    game.screen.blit(label, label.get_rect(midbottom=(cx, region.top + 8)))
 
-    total_distance = sum(getattr(marble, "distance", 0.0) for marble in game.marbles)
-    distance = game.small_font.render(f"DIST {int(total_distance)}", True, GREEN)
-    game.screen.blit(distance, distance.get_rect(
-        midright=(region.centerx - required_rect.width // 2 - 10,
-                  required_rect.centery)))
+def score_box_value(game, key):
+    """The number a score box shows, as text (see SCORE_BOXES).
 
-    time_text = game.small_font.render(f"TIME {game.run_time:.1f}s", True, BLUE)
-    game.screen.blit(time_text, time_text.get_rect(
-        midleft=(region.centerx + required_rect.width // 2 + 10,
-                 required_rect.centery)))
-
-    # Total score is the centerpiece (rounded to a tenth for display).
-    total = game.total_font.render(_fmt_tenth(game.score_total), True, WHITE)
-    total_rect = total.get_rect(center=(cx, region.top + 50))
-    game.screen.blit(total, total_rect)
-
-    # Chips sit left of the total, mult sits right of it.
-    chips = game.small_font.render(f"CHIPS {_fmt_tenth(game.score_chips)}", True, GREEN)
-    game.screen.blit(chips, chips.get_rect(
-        midright=(region.centerx - total_rect.width // 2 - 10, total_rect.centery)))
-
-    mult = game.small_font.render(f"MULT {_fmt_tenth(game.score_mult)}", True, BLUE)
-    game.screen.blit(mult, mult.get_rect(
-        midleft=(region.centerx + total_rect.width // 2 + 10, total_rect.centery)))
-
-    # The level's name and how many of its enemies are still standing (a level
-    # is cleared by killing them all -- there is no score target any more).
+    DISTANCE and TIME are what the marble did, REQUIRED is the score the level
+    asks for, CHIPS and MULT are the pair that decide the sort
+    TOT = (chips x mult) ^ exponent with TOTAL as their product raised, and the
+    last three rows are the three factors the run earns for its distance, its
+    pace and how many different things it touched — each a share of its full
+    credit, 1.00 being the best (see Game._score_factors). The three big score
+    numbers turn scientific past a billion (see _fmt_score).
+    """
     time_good, dist_good, uniq_good, _unique_types = game._score_factors()
-    uniq_label = game.small_font.render(title, True, title_color)
-    game.screen.blit(uniq_label, uniq_label.get_rect(center=(cx, region.top + 78)))
-    factors = game.small_font.render(
-        f"D {dist_good:.2f}  T {time_good:.2f}  U {uniq_good:.2f}", True, WHITE)
-    game.screen.blit(factors, factors.get_rect(center=(cx, region.top + 94)))
+    if key == "distance":
+        return f"{_marble_distance(game):.0f}px"
+    if key == "time":
+        return f"{game.run_time:.1f}s"
+    if key == "chips":
+        return _fmt_score(game.score_chips)
+    if key == "mult":
+        return _fmt_score(game.score_mult)
+    if key == "total":
+        return _fmt_score(game.score_total)
+    if key == "required":
+        return _fmt_tenth(max(int(getattr(game, "required_score", 0) or 0), 0))
+    if key == "distance_score":
+        return f"{dist_good:.2f}"
+    if key == "time_score":
+        return f"{time_good:.2f}"
+    if key == "unique_score":
+        return f"{uniq_good:.2f}"
+    raise KeyError(key)
 
-    # Resource points: "[N] points to next [block/card/component/action]" for
-    # each owned Parts/Shreds/Rubble/Ideas scorer, stacked under the readout on
-    # the tightest line spacing that still reads as separate rows.
-    y = region.top + 100
-    for to_next, label in game._resource_display():
-        res = game.tiny_font.render(
-            f"{points_text(to_next)} point{'' if to_next <= 1 else 's'} "
-            f"to next {label}", True, ORANGE)
-        game.screen.blit(res, res.get_rect(center=(cx, y)))
-        y += res.get_height()
+
+def draw_score_box(game, index):
+    """Draw one of the middle section's nine score boxes."""
+    key, label, colour = SCORE_BOXES[index]
+    rect = pygame.Rect(SCORE_BOX_RECTS[index])
+    pygame.draw.rect(game.screen, (34, 34, 42), rect, border_radius=4)
+    pygame.draw.rect(game.screen, (64, 64, 78), rect, 1, border_radius=4)
+    caption_text = label
+    caption = game.tiny_font.render(caption_text, True, (150, 150, 166))
+    if caption.get_width() > rect.width - 4:
+        caption = font("mini").render(caption_text, True, (150, 150, 166))
+    game.screen.blit(caption, caption.get_rect(midtop=(rect.centerx, rect.top + 1)))
+    text = score_box_value(game, key)
+    value = _fit_font(game, text, rect.width - 6).render(text, True, colour)
+    game.screen.blit(value, value.get_rect(center=(rect.centerx, rect.top + 20)))
 
 
-def draw_run_dots(game):
-    """Draw the 8x3 grid of run indicators in the top bar.
+def draw_score_boxes(game):
+    """Draw the middle panel's nine score boxes (see SCORE_BOXES).
 
-    Rounds go across (8 columns), each round's 3 runs go down (3 rows), and the
-    24th (last) run therefore sits at the bottom right. A dot is gray when its
-    run hasn't been played, green when the score target was met, and red when it
-    wasn't. Every run reads alike now: the 24th used to be a boss run and stood
-    out (black, gold or a deeper red), but it is an ordinary run since the
-    bosses became trials. The caption and the round/run count share one line
-    above the dots, so the bar says where the player is in the space it has.
+    User request: "the middle box contains the score display ... separate each
+    part of the display into organized boxes: these are distance, time, chips,
+    mult, total score, required score, distance score, time score, and
+    uniqueness score."
     """
-    x0, y0 = RUN_DOT_GRID
-    for run_index in range(TOTAL_RUNS):
-        # Rounds go across (columns), runs go down (rows): 8 wide x 3 tall.
-        col = run_index // RUNS_PER_ROUND
-        row = run_index % RUNS_PER_ROUND
-        cx = x0 + col * RUN_DOT_DX
-        cy = y0 + row * RUN_DOT_DY
-        if run_index < len(game.run_results):
-            color = GREEN if game.run_results[run_index] else RED
-        else:
-            color = GRAY
-        pygame.draw.circle(game.screen, color, (cx, cy), RUN_DOT_RADIUS)
-        pygame.draw.circle(game.screen, WHITE, (cx, cy), RUN_DOT_RADIUS, 1)
-    heading = game.tiny_font.render("ROUND / RUN", True, WHITE)
-    where = game.tiny_font.render(
-        f"Round {min(game.round_index + 1, ROUND_COUNT)}/{ROUND_COUNT}  "
-        f"Run {min(game.run_in_round + 1, RUNS_PER_ROUND)}/{RUNS_PER_ROUND}",
-        True, (255, 215, 0))
-    # The caption and the round/run count share ONE line above the dots, so the
-    # whole display stays inside the compact bar (user request: "make the top bar
-    # more compact") and leaves the column under it to the DECK and BOARD UNIT
-    # buttons.
-    gap = 8
-    width = heading.get_width() + gap + where.get_width()
-    left = RUN_DOT_GRID[0] + 4 * RUN_DOT_DX - width // 2
-    top = RUN_DOT_GRID[1] - heading.get_height() - 6
-    game.screen.blit(heading, (left, top))
-    game.screen.blit(where, (left + heading.get_width() + gap, top))
+    for index in range(len(SCORE_BOXES)):
+        draw_score_box(game, index)
 
 
 def draw_token(screen, token, rect):
@@ -6294,9 +6413,9 @@ def draw_action_upgrade_button(game):
     pygame.draw.rect(game.screen, WHITE, rect, 2)
     label = game.tiny_font.render("UP", True, WHITE)
     game.screen.blit(label, label.get_rect(center=(rect.centerx, rect.centery - 4)))
-    price = game.tiny_font.render(f"${game._inflated(ACTION_UPGRADE_COST)}", True,
-                                  WHITE if game.cash >= game._inflated(ACTION_UPGRADE_COST)
-                                  else RED)
+    cost = game._action_upgrade_cost(action)
+    price = game.tiny_font.render(f"${cost}", True,
+                                  WHITE if game.cash >= cost else RED)
     game.screen.blit(price, price.get_rect(center=(rect.centerx, rect.centery + 9)))
 
 
@@ -6320,44 +6439,38 @@ def draw_inaccessible(game):
 
 
 def cash_caption_rect(game):
-    """The screen rect of the top bar's "Cash" caption.
+    """The screen rect of the bar's CASH stat box (the leftmost of the six).
 
-    Cash and the last run's earnings are the two things the bar still reports
-    from the old shop panel (user request: "keep the current cash and last run
-    cash gained captions in the top bar"); everything else the shop owned is now
-    an item lying on the board. Both captions stack in the bar's left corner,
-    where the player already looked for them.
+    The box holds the purse and the bar under it (see draw_stat_boxes); hovering
+    it is not a thing of its own, so the rect is only needed by the drawing.
     """
-    text = game.small_font.render(f"Cash: {game.cash}", True, WHITE)
-    return text.get_rect(topleft=(BAR_TEXT_X, BAR_TEXT_Y))
+    return pygame.Rect(STAT_BOX_RECTS[0])
 
 
 def last_run_cash_rect(game):
-    """The screen rect of the bar's "Last run cash gained" readout.
+    """The screen rect of the bar's LAST RUN stat box (the second of the six).
 
-    The readout is what the player hovers to see where the last run's cash
-    came from (Game._info_target_at turns it into a hover target), so the rect
-    is measured here and shared by the drawing and the hit test. It sits under
-    the cash caption.
+    The box is what the player hovers to see where the last run's cash came from
+    (Game._info_target_at turns it into a hover target), so the rect is measured
+    here and shared by the drawing and the hit test.
     """
-    text = game.small_font.render(
-        f"Last run cash gained: {game.last_run_cash_gained}", True, GREEN)
-    cash = cash_caption_rect(game)
-    return text.get_rect(topleft=(cash.x, cash.bottom + 4))
+    return pygame.Rect(STAT_BOX_RECTS[1])
 
 
 def shop_message_layout(game, message):
-    """Lay a shop message out in the bar, under the cash captions.
+    """Lay the game's one line of feedback out along the bottom of the screen.
 
     The message is the game's one line of feedback — what was bought, sold or
-    unlocked, and why something was refused — so it keeps a permanent place in
-    the top bar now that the shop panel is gone. A message that fits is one
+    unlocked, and why something was refused — and the bar has no room for it (its
+    left section is the six stat boxes flush against the marble column, and the
+    middle and right sections are full). It therefore sits in the bottom-left
+    corner of the screen, where nothing else is drawn and the board's own items
+    are seated from the top (see BAR_MESSAGE_RECT). A message that fits is one
     small-font line; a wider one wraps onto up to two tiny-font lines. Returns
     (lines, rect): the rendered line surfaces and the rect they fill.
     """
-    gap = BAR_TEXT_WIDTH
-    left = BAR_TEXT_X
-    top = last_run_cash_rect(game).bottom + 4
+    gap = BAR_MESSAGE_RECT.width
+    left, top = BAR_MESSAGE_RECT.left, BAR_MESSAGE_RECT.top
     msg = game.small_font.render(message, True, YELLOW)
     if msg.get_width() <= gap:
         return [msg], msg.get_rect(topleft=(left, top))
@@ -6366,6 +6479,21 @@ def shop_message_layout(game, message):
     rect = pygame.Rect(left, top, gap,
                        sum(line.get_height() + 1 for line in lines))
     return lines, rect
+
+
+def draw_shop_message(game):
+    """Draw the bar's message line in the bottom-left corner of the screen."""
+    if not game.shop_message:
+        return
+    lines, rect = shop_message_layout(game, game.shop_message)
+    plate = rect.inflate(8, 4)
+    shade = pygame.Surface(plate.size, pygame.SRCALPHA)
+    shade.fill((0, 0, 0, 150))
+    game.screen.blit(shade, plate.topleft)
+    y = rect.top
+    for line in lines:
+        game.screen.blit(line, (rect.x, y))
+        y += line.get_height() + 1
 
 
 def draw_locked_marker(game, rect):
@@ -6405,92 +6533,177 @@ def draw_locked_marker(game, rect):
 
 
 def draw_bar_readouts(game):
-    """Draw the top bar's remaining shop furniture: cash, earnings and messages.
+    """Draw the bar's LEFT panel: the player's five stat boxes.
 
-    The shop BOX is gone (user request: "completely remove the shop's box"): its
-    offers are items lying on the board, bought by right-clicking them, with
-    their price shown on hover (see ui.info_layout). What is left in the bar is
-    what was never an item.
+    User request: "In the left section, the bottom third should be taken up by
+    the marble area, with its size unchanged. Above the marble area, put 6 boxes
+    of equal size, each with a number or numbers in it. In order from left to
+    right the boxes should contain: current cash, last run cash gained, [current
+    energy]/[max energy], number of runs failed so far, current level, current
+    round." The marble area has moved to the bottom-right of the screen and the
+    ROUND box is gone (user requests: "Move the marble area to the bottom-right of
+    the screen" and "Remove the 'round' box ui"), so the panel is the row of five,
+    and the first four carry a bar of their own fraction (see stat_box_fraction).
     """
-    cash_text = game.small_font.render(f"Cash: {game.cash}", True, WHITE)
-    game.screen.blit(cash_text, cash_caption_rect(game))
-    gained_text = game.small_font.render(
-        f"Last run cash gained: {game.last_run_cash_gained}", True, GREEN)
-    game.screen.blit(gained_text, last_run_cash_rect(game))
-    # COMMENTED OUT: shop rerolling (user request: "comment out shop rerolling
-    # for now"). A reroll is the REROLL CARD now (see Game._action_reroll) —
-    # Fresh and Brainstorm deal it onto the board — so the button stays parked;
-    # it is kept here only so the old refresh can be read back.
-    #
-    # refresh_btn = SHOP_REFRESH_BUTTON_RECT
-    # pygame.draw.rect(game.screen, (60, 60, 160), refresh_btn)
-    # pygame.draw.rect(game.screen, WHITE, refresh_btn, 2)
-    # free = getattr(game, "free_rerolls", 0)
-    # if free > 0:
-    #     label = f"REFRESH FREE ({free})" if free > 1 else "REFRESH FREE"
-    #     refresh_text = game.small_font.render(label, True, YELLOW)
-    # else:
-    #     cost = game.refresh_cost()
-    #     refresh_text = game.small_font.render(f"REFRESH ${cost}", True, WHITE)
-    # game.screen.blit(refresh_text, refresh_text.get_rect(center=refresh_btn.center))
-    if game.shop_message:
-        lines, rect = shop_message_layout(game, game.shop_message)
-        y = rect.top
-        for line in lines:
-            game.screen.blit(line, (rect.x, y))
-            y += line.get_height() + 1
-    draw_deck_button(game)
-    draw_board_unit_button(game)
-    draw_energy_bar(game)
-    draw_marble_column(game)
+    draw_stat_boxes(game)
 
 
-def energy_pip_rects(game=None):
-    """The rects of the bar's energy pips, left to right.
+# The five stat boxes of the bar's left panel, in reading order: the key that
+# answers with the box's number and the short label written over it.
+STAT_BOXES = (("cash", "CASH"), ("last_run", "LAST RUN"),
+              ("energy", "ENERGY"), ("failures", "FAILED"),
+              ("level", "LEVEL"))
+# The boxes that carry a bar: (the number, the cap it is measured against).
+BARRED_STATS = ("cash", "last_run", "energy", "failures")
 
-    MAX_ENERGY of them, shared out evenly across ENERGY_BAR_RECT, so the bar and
-    the pips can never disagree about how much energy a run has.
+
+def stat_box_key(index):
+    """The stat one of the left panel's five boxes shows (see STAT_BOXES)."""
+    return STAT_BOXES[index][0]
+
+
+def stat_box_rect(key):
+    """The rect of the stat box showing ``key`` (see STAT_BOXES)."""
+    for index, (name, _label) in enumerate(STAT_BOXES):
+        if name == key:
+            return pygame.Rect(STAT_BOX_RECTS[index])
+    raise KeyError(key)
+
+
+def stat_box_label(key):
+    """The label written over the stat box showing ``key``."""
+    for name, label in STAT_BOXES:
+        if name == key:
+            return label
+    raise KeyError(key)
+
+
+def stat_box_value(game, key):
+    """The number (or numbers) a stat box shows, as text.
+
+    Cash and the last run's earnings are dollars, energy is "now/max" (user
+    request: "[current energy]/[max energy]"), the failures are a count, and the
+    level and round say where the run stands.
     """
-    rect = ENERGY_BAR_RECT
-    count = max(1, getattr(game, "max_energy", MAX_ENERGY) or MAX_ENERGY)
-    gap = 6
-    width = (rect.width - gap * (count - 1)) // count
-    return [pygame.Rect(rect.x + index * (width + gap), rect.y, width, rect.height)
-            for index in range(count)]
+    if key == "cash":
+        return f"${game.cash}"
+    if key == "last_run":
+        return f"${game.last_run_cash_gained}"
+    if key == "energy":
+        return energy_bar_label(game).replace("ENERGY ", "")
+    if key == "failures":
+        return f"{game.failed_runs}"
+    if key == "level":
+        return f"{game.current_level().number}"
+    raise KeyError(key)
+
+
+def stat_box_cap(game, key):
+    """The number a stat box's bar measures its value against, or None.
+
+    User request: "the leftmost four boxes should contain a bar that represents
+    the current fraction of that box's number ... divided by a different number,
+    which in order are: (most cash ever held in this save, most last run cash
+    gained in this save, max energy, and runs that the player can fail before
+    losing)".
+    """
+    if key == "cash":
+        return max(0, game.max_cash_held)
+    if key == "last_run":
+        return max(0, game.max_last_run_cash_gained)
+    if key == "energy":
+        return max(0, game.max_energy)
+    if key == "failures":
+        return FAILURES_ALLOWED
+    return None
+
+
+def stat_box_fraction(game, key):
+    """(value, cap) for a barred stat box, or None for the two that carry none."""
+    cap = stat_box_cap(game, key)
+    if cap is None:
+        return None
+    if key == "cash":
+        value = game.cash
+    elif key == "last_run":
+        value = game.last_run_cash_gained
+    elif key == "energy":
+        value = game.energy
+    else:
+        value = game.failed_runs
+    return value, cap
+
+
+def stat_bar_rect(rect):
+    """The trough along the bottom of a stat box (see STAT_BAR_HEIGHT)."""
+    return pygame.Rect(rect.x + 6, rect.bottom - STAT_BAR_HEIGHT - 8,
+                       rect.width - 12, STAT_BAR_HEIGHT)
+
+
+def _fit_font(game, text, width, fonts=None):
+    """The biggest readout font that renders ``text`` inside ``width``.
+
+    A stat's number can grow past its box (a purse of six figures, a level in the
+    hundreds), so the number is drawn in the small font while it fits and in the
+    tiny one when it does not — the box is a fixed size, and a clipped number
+    would be a lie. ``fonts`` overrides the pair to choose from.
+    """
+    for font_face in (fonts or (game.small_font, game.tiny_font)):
+        if font_face.size(text)[0] <= width:
+            return font_face
+    return (fonts or (game.small_font, game.tiny_font))[-1]
+
+
+def draw_stat_box(game, index):
+    """Draw one of the left panel's five stat boxes: its label, number and bar."""
+    key = stat_box_key(index)
+    rect = pygame.Rect(STAT_BOX_RECTS[index])
+    pygame.draw.rect(game.screen, (38, 38, 46), rect, border_radius=4)
+    pygame.draw.rect(game.screen, (72, 72, 86), rect, 1, border_radius=4)
+    label_text = stat_box_label(key)
+    label = _fit_font(game, label_text, rect.width - 10,
+                      (game.tiny_font, font("mini"))).render(
+        label_text, True, (168, 168, 184))
+    game.screen.blit(label, label.get_rect(midtop=(rect.centerx, rect.top + 4)))
+    colour = {"cash": WHITE, "last_run": GREEN, "energy": ENERGY_COLOR,
+              "failures": RED, "level": (255, 215, 0)}[key]
+    if key == "energy" and game.energy > game.max_energy:
+        colour = ENERGY_BONUS_COLOR
+    text = stat_box_value(game, key)
+    value = _fit_font(game, text, rect.width - 8).render(text, True, colour)
+    game.screen.blit(value, value.get_rect(center=(rect.centerx, rect.top + 36)))
+    fraction = stat_box_fraction(game, key)
+    if fraction is None:
+        return
+    bar = stat_bar_rect(rect)
+    pygame.draw.rect(game.screen, (24, 24, 30), bar, border_radius=2)
+    held, cap = fraction
+    share = 0.0 if cap <= 0 else max(0.0, min(1.0, held / cap))
+    if share > 0:
+        fill = pygame.Rect(bar.x, bar.y, max(1, int(bar.width * share)), bar.height)
+        pygame.draw.rect(game.screen, colour, fill, border_radius=2)
+    pygame.draw.rect(game.screen, (88, 88, 100), bar, 1, border_radius=2)
+
+
+def draw_stat_boxes(game):
+    """Draw all five of the left panel's stat boxes (see STAT_BOXES)."""
+    for index in range(len(STAT_BOXES)):
+        draw_stat_box(game, index)
 
 
 def energy_bar_rect(game=None):
-    """The hover rect of the bar's ENERGY readout: its caption and its pips."""
-    rect = ENERGY_BAR_RECT
-    caption_height = 18  # the tiny-font caption (16px line) + its 2px gap
-    return pygame.Rect(rect.x, rect.y - caption_height, rect.width,
-                       rect.height + caption_height + 4)
+    """The hover rect of the bar's ENERGY stat box (see STAT_BOXES).
+
+    The name is kept from the bar's old energy PIP strip: it is the one place
+    the hover, the drawing and the tests all ask "where is the energy readout",
+    and the answer is a box of the bar's left section now.
+    """
+    return stat_box_rect("energy")
 
 
 def energy_bar_label(game):
-    """The text over the energy pips: "ENERGY 2/3"."""
+    """The text of the energy readout: "ENERGY 2/3" (the box shows "2/3")."""
     return f"ENERGY {getattr(game, 'energy', 0)}/{getattr(game, 'max_energy', MAX_ENERGY)}"
-
-
-def draw_energy_bar(game):
-    """Draw the run's ENERGY: one pip per point, the charged ones lit.
-
-    Energy is what the four TOOLS run on (user request: "using any of
-    flashlight, screwdriver, shovel, or hammer consumes 1 energy"): each pip is
-    an opening the run can still afford, and the bar refills at the start of
-    every run (see Game.reset_run), so a full bar is what the shelf's structures
-    are opened with. Hovering it explains that (see Game._info_target_at).
-    """
-    rect = ENERGY_BAR_RECT
-    caption = game.tiny_font.render(energy_bar_label(game), True, ENERGY_COLOR)
-    game.screen.blit(caption, (rect.x, rect.y - caption.get_height() - 2))
-    energy = getattr(game, "energy", 0)
-    for index, pip in enumerate(energy_pip_rects(game)):
-        charged = index < energy
-        pygame.draw.rect(game.screen, ENERGY_COLOR if charged else (44, 44, 52),
-                         pip, border_radius=3)
-        pygame.draw.rect(game.screen, (12, 12, 16) if charged else (70, 70, 82),
-                         pip, 1, border_radius=3)
 
 
 def marble_column_rect(game=None):
@@ -6499,32 +6712,31 @@ def marble_column_rect(game=None):
 
 
 def draw_marble_column(game):
-    """Draw the bar's marble COLUMN: 15 slots in a row, the run's marble in front.
+    """Draw the marble COLUMN: 15 slots stacked up, the run's marble at the bottom.
 
     User request: "turn the marble area into just a column of marbles, where the
     bottom one is used for the run and the other marbles drop to fill its space.
-    the column should be 15 marbles high, which is its capacity" — drawn
-    HORIZONTALLY and with roomy slots so the marbles can be told apart (user
-    request: "make the marble column horizontal and larger so the marbles are
-    more visible").
+    the column should be 15 marbles high, which is its capacity" — drawn as a
+    VERTICAL tube in the screen's bottom-right corner (user request: "Move the
+    marble area to the bottom-right of the screen, and make it vertical instead of
+    horizontal with the marble about to be used at the bottom").
 
-    The column is drawn as a wide tube with one socket per slot (see
-    marble.MarbleColumn): the slots are empty from the right until the marbles
-    reach them, and the marbles are drawn from the LEFT, so the front socket is
-    always the one the next T rolls. That front marble wears a gold ring and the
-    T prompt beside the tube, because it is the one the run uses; when a roll
-    spends it the whole row slides up a slot and the ring moves with it.
+    The column is a tube with one socket per slot: the slots are empty from the
+    top until the marbles reach them, and the marbles are drawn from the BOTTOM,
+    so the front socket — the marble the next T rolls — is always the bottom one.
+    That marble wears a gold ring and the T prompt beside it; when a roll spends
+    it the whole column slides down a slot and the ring stays at the bottom.
     """
     screen = game.screen
     column = game.marble_column
     rect = column.rect
-    pygame.draw.rect(screen, MARBLE_COLUMN_COLOR, rect, border_radius=6)
-    pygame.draw.rect(screen, MARBLE_TRAY_COLOR, rect, 2, border_radius=6)
+    pygame.draw.rect(screen, MARBLE_COLUMN_COLOR, rect, border_radius=8)
+    pygame.draw.rect(screen, MARBLE_TRAY_COLOR, rect, 2, border_radius=8)
     filled = column.used
     for index in range(column.capacity):
         cell = column.slot_rect(index)
         # Every slot is a socket, so the column always reads as 15 places; the
-        # filled ones are drawn below (the front of the column first).
+        # filled ones are drawn below (the FRONT of the column first).
         pygame.draw.circle(screen, (30, 34, 44), cell.center,
                            max(1, cell.width // 2), 1)
     for index in range(filled):
@@ -6542,10 +6754,10 @@ def draw_marble_column(game):
                            max(1, loaded.width // 2), 2)
         prompt = game.tiny_font.render("T", True, MARBLE_LOADED_COLOR)
         screen.blit(prompt, prompt.get_rect(
-            midleft=(rect.right + 6, rect.bottom - prompt.get_height())))
+            midright=(rect.left - 4, loaded.centery)))
     dragged = getattr(game, "marble_drag_slot", None)
     if dragged is not None and 0 <= dragged < filled:
-        # A marble being carried along the column is ringed: the row under it
+        # A marble being carried along the column is ringed: the stack under it
         # reorders as the cursor moves (see Game.drag_marble_to), and the ring
         # says which one is in the player's hand.
         held = column.slot_rect(dragged)
@@ -6555,12 +6767,16 @@ def draw_marble_column(game):
     # most it holds (user request: "the column should be 15 marbles high, which
     # is its capacity"). A player holding Satoru Gojo has no ceiling to report
     # (see Game.has_infinite_marbles), so the denominator reads "inf" and the
-    # count is the whole tray — the strip itself is only as wide as the bar.
+    # count is the whole tray — the tube is only as tall as the HUD's room.
     total = len(game.column_marbles())
     ceiling = ("inf" if game.has_infinite_marbles() else str(column.capacity))
     caption = game.tiny_font.render(f"{total}/{ceiling}", True,
                                     MARBLE_TRAY_COLOR)
-    screen.blit(caption, (rect.right + 6, rect.top + 1))
+    # The count sits to the LEFT of the tube, level with the front (bottom) slot,
+    # so it reads as the label of the marble the run is about to use.
+    loaded = column.slot_rect(0)
+    screen.blit(caption, caption.get_rect(midright=(rect.left - 22,
+                                                  loaded.centery)))
 
 
 def _draw_column_marble(screen, marble_type, centre, radius):
@@ -7030,6 +7246,56 @@ RARITY_TAG_HEIGHT = 16
 RARITY_TAG_PAD = 5          # pixels either side of the tier's name
 RARITY_TAG_GAP = 8          # between the card face and the tag, or the name
 RARITY_TAG_FACE_LIFT = 4    # the tag's foot sits this far up from the face's
+SELL_TAG_GAP = 6            # between the tier's tag and the sell value's
+
+
+def sell_tag(game, item):
+    """What a plain sale of the item refunds, as the tag beside its tier.
+
+    User request: "to the right of any item's rarity displayed in its info box,
+    show its sell value." It reads the same door the sale itself charges through
+    (Game._sell_price), so the number shown is the number `B` pays — half the
+    item's worth, three quarters with the Market card — and it says "sells" so it
+    can never be mistaken for the price the item costs.
+
+    None when there is nothing to show: an item with no tier (the bar's Cash and
+    Energy readouts are not items), one worth nothing to sell (a marble option, a
+    graft, a free door, a block assembled out of nothing), and one the game
+    refuses to sell at all — a Start or Finish block, a prop, and the level's own
+    enemies (see _unsellable).
+    """
+    if rarity_tag(game, item) is None:
+        return None
+    if game._unsellable(item):
+        return None
+    price = game._sell_price(item)
+    if price <= 0:
+        return None
+    return f"sells ${price}"
+
+
+def sell_tag_width(game, text):
+    """How wide a sell tag is (0 when there is none)."""
+    if text is None:
+        return 0
+    return game.tiny_font.size(text)[0] + 2 * RARITY_TAG_PAD
+
+
+def sell_tag_rect(game, item, rect):
+    """Where the sell tag is drawn: directly right of the item's tier's tag.
+
+    User request: "to the right of any item's rarity displayed in its info box".
+    It shares the tier tag's row and its height, whichever row the tier tag
+    itself is on — beside a card's face, or under a face-less item's name — so it
+    never costs the box a line of its own. Returns None when the item has no tier
+    or nothing to sell (see sell_tag).
+    """
+    text = sell_tag(game, item)
+    tag_box = rarity_tag_rect(game, item, rect)
+    if text is None or tag_box is None:
+        return None
+    return pygame.Rect(tag_box.right + SELL_TAG_GAP, tag_box.y,
+                       sell_tag_width(game, text), RARITY_TAG_HEIGHT)
 
 
 def rarity_tag(game, item):
@@ -7218,10 +7484,16 @@ def info_layout(game, item, source):
         width = min(width, max_text_width)
         height += group_badge_height(badge)
     # The tier's tag: beside the card face, or under the name when there is
-    # none (see rarity_tag_rect), so the box has to be wide enough either way.
+    # none (see rarity_tag_rect), so the box has to be wide enough either way —
+    # and wide enough for the SELL tag that sits to its right (user request: "to
+    # the right of any item's rarity displayed in its info box, show its sell
+    # value").
     tag = rarity_tag(game, item)
     if tag is not None:
         tag_width = rarity_tag_width(game, tag)
+        sell = sell_tag_width(game, sell_tag(game, item))
+        if sell:
+            tag_width += SELL_TAG_GAP + sell
         width = max(width, tag_width)
         if info_face_height(item):
             width = max(width, 40 + RARITY_TAG_GAP + tag_width)
@@ -7350,8 +7622,11 @@ def draw_item_info(game, item, source, mouse_pos, rect=None):
     # nothing drawn later can cover them (they are in the top-right, so nothing
     # does — but the order says so).
     _draw_info_badges(game, item, rect)
-    # ...and the tier's tag, to the right of the face or under the name.
+    # ...and the tier's tag, to the right of the face or under the name, with
+    # what the item sells for to the right of that (user request: "to the right
+    # of any item's rarity displayed in its info box, show its sell value").
     _draw_rarity_tag(game, item, rect)
+    _draw_sell_tag(game, item, rect)
 
     # Every card in the Cards family gets a mini face at the top of the box: a
     # whole card, an action and a tool alike (user request: "make all cards
@@ -7548,6 +7823,27 @@ def _draw_rarity_tag(game, item, rect):
     return box
 
 
+def _draw_sell_tag(game, item, rect):
+    """Draw what a sale of the item refunds, right of its tier's tag.
+
+    User request: "to the right of any item's rarity displayed in its info box,
+    show its sell value." It wears the same pill as the tier beside it, in the
+    colour the bar gives money coming in (GREEN, the last-run readout's), so the
+    row reads as "this is what it is, and this is what it is worth".
+
+    Returns the tag's rect (None when the item has nothing to sell, see sell_tag).
+    """
+    box = sell_tag_rect(game, item, rect)
+    text = sell_tag(game, item)
+    if box is None or text is None:
+        return None
+    pygame.draw.rect(game.screen, shade(GREEN, -0.78), box, border_radius=3)
+    pygame.draw.rect(game.screen, GREEN, box, 1, border_radius=3)
+    label = game.tiny_font.render(text, True, GREEN)
+    game.screen.blit(label, label.get_rect(center=box.center))
+    return box
+
+
 def _draw_info_hover(game, item, group_anchor):
     """Draw the meaning of the item's group while its box is hovered.
 
@@ -7569,8 +7865,8 @@ def _draw_info_badges(game, item, rect):
     User request: "put an item's energy cost in the top-right corner of the info
     pop-up, and its number of targets directly to the left of its energy cost
     box." Each box is its icon and the number, in the colour the top bar uses
-    for that currency, so the energy box reads like the energy bar it is spent
-    from (see draw_energy_bar).
+    for that currency, so the energy box reads like the energy stat box it is
+    spent from (see draw_stat_boxes).
     """
     for kind, text, badge in info_badge_rects(game, item, rect):
         color = ENERGY_COLOR if kind == "energy" else INFO_TARGETS_COLOR
@@ -7832,8 +8128,8 @@ def _draw_marble_ladder(game):
             Rarity.color(marble_rarity(marble_type)))
         game.screen.blit(tier, (rect.x + 62, rect.y + 32))
         copies = game.tiny_font.render(
-            f"{marble_pack_copies(marble_rarity(marble_type))} per pick", True,
-            (190, 190, 200))
+            f"{game.marble_pack_grant(marble_pack_copies(marble_rarity(marble_type)))}"
+            f" per pick", True, (190, 190, 200))
         game.screen.blit(copies, (rect.x + 62, rect.y + 48))
 
 

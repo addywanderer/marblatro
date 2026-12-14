@@ -83,7 +83,7 @@ from items import (
     resource_point_label,
 )
 from marble import Marble, _configure_marble_type
-from physics import PhysicsEngine
+from physics import UNBOUNDED, PhysicsEngine
 from shop import Shop
 from toolbox import Toolbox
 
@@ -91,15 +91,6 @@ from toolbox import Toolbox
 class FrameMixin:
     """The frame itself: update, autosave, achievements and pop-ups."""
 
-
-    def _show_marble_box_title(self):
-        """Whether the BOARD title should be drawn.
-
-        It hides while the mouse is over the board panel, so the label never
-        sits under the cursor (the panel's bottom-left corner is where the
-        player clicks to place blocks).
-        """
-        return not pygame.Rect(MARBLE_BOX_COORDS).collidepoint(pygame.mouse.get_pos())
 
     def _tick_autosave(self, dt):
         """Autosave to the current slot every AUTOSAVE_INTERVAL seconds.
@@ -186,11 +177,18 @@ class FrameMixin:
             sim_blocks = self._simulation_blocks()
             # The board is infinite, so what confines a marble is the region of
             # UNLOCKED squares it is walled into (see Game.board_pixel_bounds):
-            # the hard clamp sits two squares outside it, so phasing into the
-            # walls around the region is still possible.
+            # the hard clamp sits two squares outside it, so a marble that
+            # squeezed or phased a little way into a wall is kept near the
+            # board. Once it is out in the VOID there is no clamp at all (see
+            # _marble_adrift).
             bounds = self.board_pixel_bounds(pad=2)
             for marble in self.marbles:
-                marble.bounds = bounds
+                # A marble that has left the board for the void is not clamped
+                # at all: nothing out there can stop it, so it falls until the
+                # player presses R (see _marble_adrift and
+                # PhysicsEngine.keep_in_bounds).
+                marble.bounds = (UNBOUNDED if self._marble_adrift(marble)
+                                 else bounds)
                 marble.physics.update(marble, DT, sim_blocks)
                 # The Singularity trial makes the marble gain mass, slowly and
                 # linearly, so it falls ever faster as the run drags on.
@@ -215,10 +213,10 @@ class FrameMixin:
                 # inside a locked board unit WITHOUT the phase effect, so that
                 # time is accumulated apart from the lock time above.
                 self._count_locked_no_phase_time(marble)
-                # Record the board units the marble's body is in: the Explorer
-                # card's xMult is the fraction of the board those units cover,
+                # Record the board units the marble's body is in: each unit the
+                # ROLL reaches for the first time pays the Explorer card's mult,
                 # and they are painted the title screen's colour while it is
-                # owned (see ui.draw_board).
+                # owned (see Game._note_visited_cell / ui.draw_board).
                 self._note_visited_cell(marble)
                 # Leave a shrinking trail dot wherever the marble has moved. A
                 # dot laid while the marble-box fire is burning carries that
@@ -276,9 +274,11 @@ class FrameMixin:
             for marble in self.marbles:
                 marble.history.append(marble.motion_state())
         # The marble-box fire animates every frame (growing while the score
-        # passes the run, dying down once it is over).
+        # passes the run, dying down once it is over), and a bang's own screen
+        # shake dies away alongside it.
         if not self.paused:
             self._update_fire(DT)
+            self._update_shake(DT)
 
     def _has_all_effects(self, item):
         """True when the item is a block holding every real effect in the game."""
@@ -335,15 +335,15 @@ class FrameMixin:
         # Game.score_chips).
         marble.chips = self._base_chips
         marble.mult = self._base_mult
-        # The dead-zone trial triples gravity in the box's bottom third; the
-        # all-finishes trial makes the marble-box borders act as a finish.
-        # Restarts keep the same trial, so these are read from the current
-        # (already chosen/applied) trial each run — and every one of them comes
-        # from active_trial, so a game with the trial system switched off plays
-        # no trial at all, however its id happens to read.
+        # The dead-zone trial doubles gravity below the START block's row (user
+        # request: "double gravity's strength for the rows of the board below
+        # the start block"), so the boundary is the block's own bottom edge.
+        # Every one of these comes from active_trial, so a game with the trial
+        # system switched off plays no trial at all, however its id happens to
+        # read.
         trial = self.active_trial
         marble.dead_zone = trial == Trial.DEAD_ZONE
-        marble.finish_on_border = trial == Trial.ALL_FINISHES
+        marble.dead_zone_row = start_block.rect.bottom
         # The bouncy-castle trial makes every solid block reflect the
         # marble like a bouncy block (physics.resolve_collision reads it).
         # The marble-weight trial scales how hard the DRIVING effects push the
@@ -354,9 +354,10 @@ class FrameMixin:
         marble.effect_mass_mult = (self.trial_marble_weight
                                    if trial == Trial.MARBLE_WEIGHT else 1.0)
         # The phantom trial starts the marble INSIDE the phase window a phase
-        # block grants, so it passes through every block for the first second;
-        # the elephant trial starts it at twice its size, which is what the
-        # one-cell gaps (and the Colossus scorer) care about.
+        # block grants, so it passes through every block for the first 0.2
+        # seconds (see PHANTOM_PHASE_SECONDS); the elephant trial starts it at
+        # twice its size, which is what the one-cell gaps (and the Colossus
+        # scorer) care about.
         marble.phase_timer = (PHANTOM_PHASE_SECONDS if trial == Trial.PHANTOM
                               else 0.0)
         marble.radius = MARBLE_RADIUS * 2 if trial == Trial.ELEPHANT else MARBLE_RADIUS

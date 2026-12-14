@@ -122,6 +122,14 @@ class MimeInfoBoxTests(GameTestCase):
         rows = dict(self.game._describe_item(block))
         self.assertEqual(rows["Ability - Draw"],
                          f"{main.Ability.usage(main.Ability.DRAW_TOOL)}.")
+        # User request: "When a block with the 'mime' effect is used to draw a
+        # tool, discard that block" — so the row and the effect text both say it.
+        self.assertIn("discards the block", rows["Ability - Draw"])
+        self.assertIn("discarded",
+                      main.effect_description(main.Effect.MIME))
+        self.assertIn("discarded",
+                      next(text for label, text in self.game._describe_item(block)
+                           if label.startswith("Effect")))
 
     def test_the_hint_says_what_s_does_and_what_it_costs(self):
         block = self._mime_block()
@@ -130,6 +138,10 @@ class MimeInfoBoxTests(GameTestCase):
         self.assertIn("tool", hint)
         self.assertIn(f"({main.Ability.energy(main.Ability.DRAW_TOOL)} energy)",
                       hint)
+        # The use spends the block, and the hint says so (user request: "When a
+        # block with the 'mime' effect is used to draw a tool, discard that
+        # block").
+        self.assertIn("discard this block", hint)
         # It is still a block: the pick-up and disassemble hints stay.
         self.assertIn("pick the block up", hint)
 
@@ -257,11 +269,14 @@ class MimeUseTests(GameTestCase):
         self.game._refresh_actor()
         return self.game._use_ability()
 
-    def test_using_it_draws_a_tool_and_spends_one_energy(self):
+    def test_using_it_draws_a_tool_spends_one_energy_and_discards_the_block(self):
+        # User request: "When a block with the 'mime' effect is used to draw a
+        # tool, discard that block."
         mime = self._mime_block()
         tool = self._tool_in_deck()
         energy = self.game.energy
         owned = len(self.game.owned_items())
+        discards = self.game.discarded_items_run
 
         self.assertTrue(self._use(mime))
 
@@ -269,24 +284,33 @@ class MimeUseTests(GameTestCase):
                          energy - main.Ability.energy(main.Ability.DRAW_TOOL))
         self.assertIsNotNone(self.game.item_cell(tool))
         self.assertIn("Mime drew", self.game.shop_message)
-        # The tool was already the player's and the block is not used up: the
-        # energy is the whole price of the use.
-        self.assertEqual(len(self.game.owned_items()), owned)
-        self.assertTrue(self.game.owns_item(mime))
+        self.assertIn("discarded", self.game.shop_message)
+        # The block is used UP: it leaves the player's items and the run counts
+        # the discard (the Trash Can card pays for those).
+        self.assertFalse(self.game.owns_item(mime))
+        self.assertIsNone(self.game.item_cell(mime))
+        self.assertEqual(len(self.game.owned_items()), owned - 1)
+        self.assertEqual(self.game.discarded_items_run, discards + 1)
 
-    def test_it_can_be_used_again(self):
+    def test_it_cannot_be_used_twice(self):
         mime = self._mime_block()
         first = self._tool_in_deck(main.Tool.SHOVEL)
         second = self._tool_in_deck(main.Tool.BRICK)
+        energy = self.game.energy
 
         self.assertTrue(self._use(mime))
-        self.assertTrue(self._use(mime))
+        # The block is gone, so a second S has nothing to fire: the discard takes
+        # it out of the selection and the handler refuses it (see _use_mime).
+        self.assertFalse(self.game.owns_item(mime))
+        self.game._use_ability()
 
-        self.assertIsNotNone(self.game.item_cell(first))
-        self.assertIsNotNone(self.game.item_cell(second))
+        # One tool came out of the deck and the other is still waiting in it, and
+        # only the one use was paid for.
+        drawn = [tool for tool in (first, second)
+                 if self.game.item_cell(tool) is not None]
+        self.assertEqual(len(drawn), 1, self.game.shop_message)
         self.assertEqual(self.game.energy,
-                         main.MAX_ENERGY - 2 * main.Ability.energy(
-                             main.Ability.DRAW_TOOL))
+                         energy - main.Ability.energy(main.Ability.DRAW_TOOL))
 
     def test_it_needs_energy(self):
         mime = self._mime_block()
@@ -298,6 +322,7 @@ class MimeUseTests(GameTestCase):
         self.assertIn("Out of energy", self.game.shop_message)
         self.assertIsNone(self.game.item_cell(tool))
         self.assertEqual(self.game.energy, 0)
+        self.assertTrue(self.game.owns_item(mime))   # refused, so not spent
 
     def test_it_needs_a_tool_in_the_deck(self):
         mime = self._mime_block()
@@ -313,20 +338,22 @@ class MimeUseTests(GameTestCase):
         self.assertIn("needs a tool in the deck", self.game.shop_message)
         self.assertEqual(self.game.energy, energy)      # nothing was spent
         self.assertIsNone(self.game.item_cell(block))
+        self.assertTrue(self.game.owns_item(mime))      # kept
 
-    def test_a_placed_block_is_used_where_it_stands(self):
+    def test_a_placed_block_draws_onto_its_own_square_and_goes(self):
         mime = self._mime_block()
-        self._tool_in_deck()
+        tool = self._tool_in_deck()
         self.game._equip_block(mime)
         self.game._place_block_at(3, 3)
         placed = self.game.grid[(3, 3)]
 
         self.assertTrue(self._use(placed))
 
-        # The block stays on its square: it is a reusable ability paid for with
-        # energy, not an item that is thrown away.
-        self.assertIn((3, 3), self.game.grid)
-        self.assertIs(self.game.grid[(3, 3)], placed)
+        # The block is discarded, and the tool it drew takes the square it gave
+        # up (the Wasteful rule), so the board does not shuffle.
+        self.assertNotIn((3, 3), self.game.grid)
+        self.assertEqual(self.game.item_cell(tool), (3, 3))
+        self.assertFalse(self.game.owns_item(placed))
         self.assertEqual(self.game.energy,
                          main.MAX_ENERGY - main.Ability.energy(
                              main.Ability.DRAW_TOOL))
@@ -339,4 +366,4 @@ class MimeUseTests(GameTestCase):
         self._press(main.pygame.K_s)
 
         self.assertIsNotNone(self.game.item_cell(tool))
-        self.assertTrue(self.game.owns_item(mime))
+        self.assertFalse(self.game.owns_item(mime))

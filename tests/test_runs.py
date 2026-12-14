@@ -817,15 +817,15 @@ class RunsTests(GameTestCase):
 
 
     def test_the_run_records_the_board_units_a_marble_has_been_in(self):
-        # Every frame a marble plays, the board unit its centre sits in is
-        # recorded once (Explorer's measure, and the salmon trail it paints —
-        # see ui.draw_board). It is a set, so time spent in a unit counts once.
+        # Every frame a marble plays, the board unit its body is in is recorded
+        # once (the Explorer card's ledger, and the salmon trail it paints — see
+        # ui.draw_board). It is a set, so time spent in a unit counts once.
         self.game.visited_cells = set()
         marble = self._add_marble(
             position=(main.MARBLE_BOX_COORDS[0] + 20, main.MARBLE_BOX_COORDS[1] + 20))
         self.game.run_active = True
         self.game.update()
-        self.assertEqual(self.game.visited_cells, {(0, 0)})
+        self.assertIn((0, 0), self.game.visited_cells)
         # It fell clear of that unit in half a second, so more units were
         # recorded — and every one of them is a real board unit.
         for _ in range(29):
@@ -860,8 +860,8 @@ class RunsTests(GameTestCase):
         self.assertIn((-3, 0), self.game.visited_cells)
 
     def test_visited_units_are_every_unit_the_marble_reaches_into(self):
-        # The measure is the user's "any point of the marble inside any point of
-        # the unit" (see Game._marble_overlaps_cell), not the unit the marble's
+        # The rule is the user's "any point of the marble inside any point of the
+        # unit" (see Game._marble_overlaps_cell), not the unit the marble's
         # CENTRE sits in: a marble rolled onto the boundary between two columns
         # has been in both of them.
         self.game.visited_cells = set()
@@ -876,28 +876,122 @@ class RunsTests(GameTestCase):
         self.game.visited_cells = set()
         self.game._note_visited_cell(marble)
         self.assertEqual(self.game.visited_cells, {(1, 0)})
-        # The card measures THIS run, so a new run starts with a clean map.
+        # The map is the ROLL's, so a new roll starts with a clean one (user
+        # request: "a board unit that no marble has been in for that roll").
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
         self.assertEqual(self.game.visited_cells, set())
 
+    def test_the_visited_map_starts_over_every_roll(self):
+        # User request: "Make the 'explorer' card give +0.2 mult when any marble
+        # visits a board unit that no marble has been in for that roll, where 0.2
+        # is a magnitude." The roll is the boundary, so the map is forgotten when
+        # the next marble is launched — not only when a new level starts.
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        self.assertTrue(self.game.start_roll())
+        self.game.visited_cells = {(0, 0), (1, 1)}
+        for marble in self.game.marbles:
+            marble.finished = True
+        self.game._handle_block_contacts([])
 
-    @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
-    def test_explorer_applies_when_run_completes(self):
-        self.game.cards.append(main.CardItem(main.Card.EXPLORER, 25))
-        block = main.Block(0, 0, shape=main.Shape.SLOPE, scorer=main.Scorer.FINISH)
-        marble = self._add_marble()
-        # Half the board visited: 2 units, i.e. x1.5.
-        self.game.visited_cells = {(gx, gy) for gx in range(main.GRID_WIDTH // 2)
-                                   for gy in range(main.GRID_HEIGHT)}
-        marble.collisions_this_tick = [block]
-        marble.finished = True
-        self.game.run_active = True
-        self.game.run_complete = False
+        self.assertTrue(self.game.start_roll())
+
+        self.assertEqual(self.game.visited_cells, set())
+
+        # ...and an R restart of the roll is the same roll beginning again.
+        self.game.visited_cells = {(2, 2)}
+        self.assertTrue(self.game.reset_roll())
+        self.assertEqual(self.game.visited_cells, set())
+
+
+class ExplorerCardTests(GameTestCase):
+    """The Explorer card: +0.2 mult per board unit the ROLL reaches first.
+
+    User request: "Make the 'explorer' card give +0.2 mult when any marble
+    visits a board unit that no marble has been in for that roll, where 0.2 is a
+    magnitude."
+    """
+
+    def _own_explorer(self):
+        card = main.CardItem(main.Card.EXPLORER,
+                             main.Card.PRICES[main.Card.EXPLORER])
+        self.game.cards.append(card)
+        return card
+
+    def _marble_at(self, gx, gy):
+        """A marble whose body is inside one board unit only."""
+        marble = main.Marble(main.MARBLE_BOX_COORDS[0] + gx * main.GRID_SIZE + 20,
+                             main.MARBLE_BOX_COORDS[1] + gy * main.GRID_SIZE + 20)
+        return marble
+
+    def test_it_pays_point_two_mult_a_new_unit(self):
+        self._own_explorer()
         self.game.score_mult = 1
-        self.game._handle_block_contacts([block])
-        self.assertAlmostEqual(self.game.score_mult, 1.5)
-        self.assertTrue(self.game.run_complete)
+        marble = self._marble_at(0, 0)
+
+        self.game._note_visited_cell(marble)
+
+        self.assertAlmostEqual(self.game.score_mult,
+                               1 + main.MAGNITUDES.EXPLORER_MULT)
+        self.assertEqual(self.game.visited_cells, {(0, 0)})
+        # The payoff pops at the unit it was earned in, so the player sees it.
+        self.assertEqual(len(self.game.score_particles), 1)
+
+    def test_a_unit_already_visited_pays_nothing_more(self):
+        self._own_explorer()
+        self.game.score_mult = 1
+        marble = self._marble_at(0, 0)
+        self.game._note_visited_cell(marble)
+
+        # Sitting there for many frames, and coming back to it, is all the same
+        # unit: one payment.
+        for _ in range(10):
+            self.game._note_visited_cell(marble)
+
+        self.assertAlmostEqual(self.game.score_mult,
+                               1 + main.MAGNITUDES.EXPLORER_MULT)
+
+    def test_any_marble_counts_and_only_new_units_pay(self):
+        # "any marble": the map is shared by the roll, so a second marble
+        # entering a unit the first one already covered pays nothing, while a
+        # unit neither had reached pays once.
+        self._own_explorer()
+        self.game.score_mult = 1
+        first = self._marble_at(0, 0)
+        second = self._marble_at(3, 2)
+
+        self.game._note_visited_cell(first)
+        self.game._note_visited_cell(second)
+
+        self.assertAlmostEqual(self.game.score_mult,
+                               1 + 2 * main.MAGNITUDES.EXPLORER_MULT)
+        # The second marble stepping into the first one's unit is not new.
+        second.position = first.position.copy()
+        self.game._note_visited_cell(second)
+        self.assertAlmostEqual(self.game.score_mult,
+                               1 + 2 * main.MAGNITUDES.EXPLORER_MULT)
+
+    def test_without_the_card_the_units_are_still_mapped_but_pay_nothing(self):
+        self.game.score_mult = 1
+
+        self.game._note_visited_cell(self._marble_at(0, 0))
+
+        self.assertEqual(self.game.visited_cells, {(0, 0)})
+        self.assertAlmostEqual(self.game.score_mult, 1.0)
+        self.assertEqual(self.game.score_particles, [])
+
+    def test_a_cut_card_pays_nothing(self):
+        # The Card cutter disables a card, and a disabled card does nothing —
+        # the same rule ui.draw_board follows when it decides whether to paint
+        # the trail (see _has_card).
+        card = self._own_explorer()
+        self.game.disabled_card = card
+        self.game.score_mult = 1
+
+        self.game._note_visited_cell(self._marble_at(0, 0))
+
+        self.assertAlmostEqual(self.game.score_mult, 1.0)
 
 
     def test_marble_leaves_trail_while_moving(self):

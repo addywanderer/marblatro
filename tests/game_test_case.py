@@ -267,9 +267,21 @@ class GameTestCase(unittest.TestCase):
 
 
     def _grid_pos(self, gx, gy):
-        """A screen point inside the given marble-box grid cell."""
-        return (main.MARBLE_BOX_COORDS[0] + gx * main.GRID_SIZE + 5,
-                main.MARBLE_BOX_COORDS[1] + gy * main.GRID_SIZE + 5)
+        """A screen point inside the given grid cell, clear of the HUD's panels.
+
+        The bar's furniture floats OVER the board now (user request: "Make each
+        part of the top bar an overlay over the board instead of a separate
+        section"), so a press under a panel belongs to the panel and never reaches
+        the board (see Game.hud_panel_at). The cell itself is still the cell the
+        caller asked for: this only picks the corner of it that no panel covers.
+        """
+        x0 = main.MARBLE_BOX_COORDS[0] + gx * main.GRID_SIZE
+        y0 = main.MARBLE_BOX_COORDS[1] + gy * main.GRID_SIZE
+        for dx, dy in ((5, 5), (5, 35), (35, 5), (35, 35)):
+            pos = (x0 + dx, y0 + dy)
+            if self.game.hud_panel_at(pos) is None:
+                return pos
+        return (x0 + 5, y0 + 5)
 
 
     def _item_pos(self, item):
@@ -819,18 +831,6 @@ class GameTestCase(unittest.TestCase):
         # the tray simply rolls again (see Game._end_roll).
         self._out_of_marbles()
         self.game._handle_block_contacts([])
-
-
-    def _run_dot_pixel(self, run_index):
-        """The screen center of the run dot for the given run index.
-
-        The 8x3 grid lays rounds across (columns) and runs down (rows), so a
-        run index maps to col = round, row = run-within-round.
-        """
-        x0, y0 = main.RUN_DOT_GRID
-        col = run_index // main.RUNS_PER_ROUND
-        row = run_index % main.RUNS_PER_ROUND
-        return (x0 + col * main.RUN_DOT_DX, y0 + row * main.RUN_DOT_DY)
 
 
     # --- A placed block's price is the price it was placed with ------------

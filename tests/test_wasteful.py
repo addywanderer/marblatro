@@ -58,6 +58,11 @@ class WastefulUseTests(GameTestCase):
         self.game.ensure_board_cells()
         return spare
 
+    def _packs(self):
+        """Every pack the player owns right now."""
+        return [item for item in self.game.toolbox.every_item()
+                if getattr(item, "kind", None) == "pack"]
+
     def _fill_deck(self, count=3):
         """Put ``count`` shapes in the deck (owned, but not drawn)."""
         shapes = [main.Component.shape_component(main.Shape.SLOPE)
@@ -77,17 +82,24 @@ class WastefulUseTests(GameTestCase):
         spare = self._spare()
         deck = self._fill_deck(3)
         owned_before = len(self.game.owned_items())
+        packs_before = self._packs()
 
         self._use(block, spare)
 
         self.assertIn("drew", self.game.shop_message)
         self.assertFalse(self.game.owns_item(block))
         self.assertFalse(self.game.owns_item(spare))
-        # Two items are destroyed, and the deck pays for the draw: the item drawn
-        # was already owned (it was waiting in the deck), so ownership simply
-        # loses the two thrown away.
-        self.assertEqual(len(self.game.owned_items()), owned_before - 2)
+        # Two items are destroyed, the deck pays for the draw, and what it
+        # destroyed leaves a pack behind (user request: "If an item is destroyed
+        # (which is different from being sold) then create a pack, centered
+        # around the start block like drawn items and structures"): the item
+        # drawn was already owned (it was waiting in the deck), so ownership
+        # loses the two thrown away and gains the pack.
+        self.assertEqual(len(self.game.owned_items()), owned_before - 2 + 1)
         self.assertEqual(len(self.game.deck_items()), len(deck) - 1)
+        made = [item for item in self._packs() if item not in packs_before]
+        self.assertEqual(len(made), 1)
+        self.assertIsNotNone(self._item_cell(made[0]))
 
     def test_the_drawn_item_takes_the_blocks_square(self):
         block = self._wasteful()

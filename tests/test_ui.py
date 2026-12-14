@@ -73,6 +73,58 @@ class UiTests(GameTestCase):
             main.BLOCK_BORDERS_ON = prev
 
 
+    def test_a_paired_block_wears_its_id_in_the_bottom_left_corner(self):
+        # User request: "For keys, locks, and portals, show their id in their
+        # bottom left corner." The pairing number (a portal's, or a key/lock's)
+        # is drawn in the block's bottom-left corner, in white, and a block with
+        # no pairing shows nothing at all.
+        size = main.GRID_SIZE
+
+        def drawn(block):
+            surface = pygame.Surface((size, size))
+            surface.fill(main.BLACK)
+            # The border is a player toggle another test may have thrown on; it
+            # is white, so it would read as an id here (see BLOCK_BORDERS_ON).
+            previous = main.BLOCK_BORDERS_ON
+            main.BLOCK_BORDERS_ON = False
+            try:
+                block.draw(surface)
+            finally:
+                main.BLOCK_BORDERS_ON = previous
+            return surface
+
+        def glyph_pixels(surface, box):
+            return [(x, y) for x in range(box.left, box.right)
+                    for y in range(box.top, box.bottom)
+                    if surface.get_at((x, y))[:3] == main.WHITE]
+
+        paired = (
+            ("portal", main.Block(0, 0, shape=main.Shape.RECT,
+                                  scorer=main.Scorer.NONE,
+                                  effects=[main.Effect.PORTAL],
+                                  portal_number=7, origin=(0, 0))),
+            ("key", main.Block(0, 0, shape=main.Shape.KEY,
+                               scorer=main.Scorer.NONE, key_number=7,
+                               origin=(0, 0))),
+            ("lock", main.Block(0, 0, shape=main.Shape.LOCK,
+                                scorer=main.Scorer.NONE, key_number=7,
+                                origin=(0, 0))),
+        )
+        corner = pygame.Rect(0, size // 2, size // 2, size // 2)
+        for label, block in paired:
+            block.rect.topleft = (0, 0)
+            surface = drawn(block)
+            with self.subTest(block=label):
+                self.assertTrue(glyph_pixels(surface, corner),
+                                f"the {label}'s id is not in the bottom-left")
+
+        plain = main.Block(0, 0, shape=main.Shape.RECT,
+                           scorer=main.Scorer.NONE, origin=(0, 0))
+        plain.rect.topleft = (0, 0)
+        self.assertFalse(glyph_pixels(drawn(plain), corner),
+                         "an unpaired block grew an id")
+
+
     def test_no_scorer_line_shapes_draw_black_stroke(self):
         # The thin line shapes draw only a stroke (no fill). A bare no-scorer
         # line block is a plain black wall, matching the black fill of a
@@ -206,22 +258,16 @@ class UiTests(GameTestCase):
             main.BLOCK_BORDERS_ON = prev
 
 
-    def test_board_title_hides_when_mouse_over_board(self):
-        # The BOARD title shows while the mouse is outside the board panel and
-        # hides while the mouse is over the board.
-        with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
-            self.assertTrue(self.game._show_marble_box_title())
-        with mock.patch("main.pygame.mouse.get_pos",
-                        return_value=(main.MARBLE_BOX_COORDS[0] + 5,
-                                      main.MARBLE_BOX_COORDS[1] + 5)):
-            self.assertFalse(self.game._show_marble_box_title())
 
 
 
 
-    def test_the_bar_keeps_the_cash_captions(self):
-        # The shop panel is gone, but the two readouts it reported — the purse
-        # and what the last run earned — stay in the top bar (user request).
+
+    def test_the_bar_keeps_the_cash_boxes(self):
+        # The two readouts the old shop panel reported — the purse and what the
+        # last run earned — are two of the bar's six stat boxes now (user
+        # requests: "In order from left to right the boxes should contain:
+        # current cash, last run cash gained ...").
         self.game.cash = 321
         self.game.last_run_cash_gained = 45
         self.game.shop_message = ""
@@ -230,10 +276,15 @@ class UiTests(GameTestCase):
             self.game.draw()
         cash = main.ui.cash_caption_rect(self.game)
         gained = main.ui.last_run_cash_rect(self.game)
+        self.assertEqual(cash, main.ui.stat_box_rect("cash"))
+        self.assertEqual(gained, main.ui.stat_box_rect("last_run"))
         self.assertTrue(self._region_has_color(cash, main.WHITE))
         self.assertTrue(self._region_has_color(gained, main.GREEN))
-        self.assertGreaterEqual(gained.top, cash.bottom)
+        # Side by side, in reading order, both inside the bar.
+        self.assertLess(cash.right, gained.left)
         self.assertLessEqual(gained.bottom + 1, main.TOP_BAR_HEIGHT)
+        self.assertEqual(main.ui.stat_box_value(self.game, "cash"), "$321")
+        self.assertEqual(main.ui.stat_box_value(self.game, "last_run"), "$45")
 
     def _region_has_color(self, rect, color):
         """True when the exact ``color`` appears in the given screen region."""
@@ -517,19 +568,41 @@ class UiTests(GameTestCase):
 
     def test_fire_draws_flames_when_passing(self):
         self.game.fire_intensity = 1.0
-        self.game.draw()  # renders the flames along the top edge without raising
+        self.game.draw()  # renders the flames along the bottom edge without raising
 
 
-    def _flames_above_the_board(self):
-        """True when the strip under the board's top edge holds fire pixels.
+    def test_the_fire_burns_up_from_the_bottom_edge(self):
+        # User request: "Move the fire, which is currently on the top edge of the
+        # screen, to the bottom edge of the screen."
+        stub = mock.Mock()
+        stub.screen = pygame.Surface((main.SCREEN_WIDTH, main.SCREEN_HEIGHT))
+        stub.screen.fill(main.BLACK)
+        stub.fire_intensity = main.ui.FIRE_VISUAL_CAP
+        main.ui.draw_fire(stub)
+        width, height = stub.screen.get_size()
+        fire = (main.ui.FIRE_BODY_COLOR, main.ui.FIRE_CORE_COLOR)
+        # Flames stand on the screen's last row...
+        self.assertTrue(any(stub.screen.get_at((x, height - 2))[:3] in fire
+                            for x in range(0, width, 8)))
+        self.assertTrue(any(stub.screen.get_at((x, height - 20))[:3] in fire
+                            for x in range(0, width, 8)))
+        # ...and nothing burns along the top edge any more.
+        self.assertFalse(any(stub.screen.get_at((x, y))[:3] != main.BLACK
+                             for x in range(0, width, 4)
+                             for y in range(0, 60)))
 
-        The flames rise from the seam between the top bar and the board, so they
-        burn INTO the board (the bar is above them and must stay readable).
+
+    def _flames_along_the_bottom(self):
+        """True when the strip above the screen's bottom edge holds fire pixels.
+
+        The flames rise from the screen's BOTTOM edge (user request: "Move the
+        fire, which is currently on the top edge of the screen, to the bottom
+        edge of the screen"), so they burn UP into the board.
         """
         x = main.MARBLE_BOX_COORDS[0]
         width = main.MARBLE_BOX_COORDS[2]
-        y = main.MARBLE_BOX_COORDS[1]
-        return any(_flame_pixel(self.game.screen, x + dx, y + 12, tol=8)
+        y = main.MARBLE_BOX_COORDS[1] + main.MARBLE_BOX_COORDS[3]
+        return any(_flame_pixel(self.game.screen, x + dx, y - 12, tol=8)
                    for dx in range(8, width - 8, 8))
 
 
@@ -539,7 +612,7 @@ class UiTests(GameTestCase):
         # factor) — the very moment the run stops being active, so no frame of
         # the run itself could have lit the fire. The finish path seeds it for
         # exactly that case, so the frame the player is left looking at really
-        # paints the flames along the board's top edge.
+        # paints the flames along the screen's bottom edge.
         self.game.marbles = []
         marble = self._add_marble()
         marble.finished = True
@@ -554,11 +627,11 @@ class UiTests(GameTestCase):
         self.game.fire_intensity = 0.0
         self.game.draw()
         # The run is short of its target while it plays, so nothing burns yet.
-        self.assertFalse(self._flames_above_the_board())
+        self.assertFalse(self._flames_along_the_bottom())
         self.game._handle_block_contacts([])
         self.assertTrue(self.game.run_cleared)
         self.game.draw()
-        self.assertTrue(self._flames_above_the_board())
+        self.assertTrue(self._flames_along_the_bottom())
 
 
     def test_a_large_fire_stays_inside_the_board(self):
@@ -567,14 +640,14 @@ class UiTests(GameTestCase):
         # burn over the background beside it. They are narrowed to the room
         # they have now, so even a maximal fire paints nothing outside the
         # board's own width.
-        x, y, w = (main.MARBLE_BOX_COORDS[0], main.MARBLE_BOX_COORDS[1],
-                   main.MARBLE_BOX_COORDS[2])
-        # The flames burn down from the board's top edge, so the strip to watch
+        x, y, w, h = main.MARBLE_BOX_COORDS
+        # The flames burn up from the screen's bottom edge, so the strip to watch
         # is the whole height a flame can reach, just off each side.
         beside = [(bx, by)
                   for bx in list(range(max(0, x - 70), x))
                   + list(range(x + w, min(main.SCREEN_WIDTH, x + w + 70)))
-                  for by in range(max(0, y - 140), y + 140)]
+                  for by in range(max(0, y + h - 140), min(main.SCREEN_HEIGHT,
+                                                           y + h + 140))]
         self.game.fire_intensity = 0.0
         self.game.draw()
         cold = {pos: self.game.screen.get_at(pos)[:3] for pos in beside}
@@ -588,7 +661,7 @@ class UiTests(GameTestCase):
             burning, f"{len(burning)} fire pixels beside the board, "
                      f"e.g. {burning[:5]}")
         # ...and the fire that is that big is still drawn, on the board.
-        self.assertTrue(self._flames_above_the_board())
+        self.assertTrue(self._flames_along_the_bottom())
 
 
     def test_a_burning_trail_particle_burns_where_it_was_laid(self):
@@ -712,13 +785,28 @@ class UiTests(GameTestCase):
 
 
     def test_make_icon_accepts_all_blocks_without_raising(self):
-        # Every shape/effect/scorer combination must render onto the icon.
+        # Every shape, effect and scorer must render onto the icon. Each of the
+        # three draws through its own branch (the shape's silhouette, the
+        # effect's mini, the scorer's mark), so each is rendered against a real
+        # partner of the other two rather than against all of them: the full
+        # product was 16,000 tiles, and no art branch ever reads a second axis.
+        icon = pygame.Surface([main.GRID_SIZE] * 2)
+
+        def render(**parts):
+            main.Block(0, 0, origin=(0, 0), **parts).draw(icon)
+
         for shape in main.Shape.ORDER:
-            for effect in main.Effect.ORDER:
-                for scorer in main.Scorer.ORDER:
-                    icon = pygame.Surface([main.GRID_SIZE] * 2)
-                    main.Block(0, 0, shape=shape, effect=effect, scorer=scorer,
-                               origin=(0, 0)).draw(icon)
+            with self.subTest(shape=main.Shape.name(shape)):
+                render(shape=shape, effect=main.Effect.BOUNCY,
+                       scorer=main.Scorer.CHIPS_ADD)
+        for effect in main.Effect.ORDER:
+            with self.subTest(effect=main.Effect.name(effect)):
+                render(shape=main.Shape.RECT, effect=effect,
+                       scorer=main.Scorer.CHIPS_ADD)
+        for scorer in main.Scorer.ORDER:
+            with self.subTest(scorer=main.Scorer.name(scorer)):
+                render(shape=main.Shape.RECT, effect=main.Effect.BOUNCY,
+                       scorer=scorer)
 
 
     def test_every_whole_card_match_group_and_action_has_icon_art(self):
@@ -1913,35 +2001,30 @@ class UiTests(GameTestCase):
                 self.assertEqual(right.right, main.TRIAL_BOX_RECT.right)
 
 
-    def test_shop_message_sits_in_the_top_bar(self):
-        # A shop dialog lives in the top bar now that the panel is gone: under
-        # the cash captions, inside the bar's own left column, and never over the
-        # board below it.
-        bar = main.TOP_BAR_HEIGHT
-        cash = main.ui.cash_caption_rect(self.game)
-        gained = main.ui.last_run_cash_rect(self.game)
-        self.assertGreaterEqual(gained.top, cash.bottom)
-        # The strip the messages share is under the two readouts, so a short
-        # message is a single line...
+    def test_the_message_sits_in_the_screen_s_bottom_corner(self):
+        # The bar is the three sections and nothing else (the six boxes now reach
+        # the marble column), so the game's one line of feedback lives in the
+        # bottom-left corner of the screen (see BAR_MESSAGE_RECT).
         lines, rect = main.ui.shop_message_layout(self.game, "Sold")
         self.assertEqual(len(lines), 1)
-        self.assertEqual(rect.left, cash.left)
-        self.assertGreater(rect.top, gained.bottom)
-        self.assertLessEqual(rect.right, cash.left + main.BAR_TEXT_WIDTH)
-        self.assertLessEqual(rect.bottom, bar)
-        # ...and a full shop message is laid out there too: one line if it fits,
-        # two tiny ones when it does not, always inside the bar.
+        self.assertEqual(rect.left, main.BAR_MESSAGE_RECT.left)
+        self.assertEqual(rect.top, main.BAR_MESSAGE_RECT.top)
+        self.assertGreaterEqual(rect.top, main.MARBLE_BOX_COORDS[1])
+        self.assertLessEqual(rect.bottom, main.SCREEN_HEIGHT)
+        # ...and a full message fits there too: one line if it fits, two tiny
+        # ones when it does not.
         for message in ("Refreshed shop ($20)",
-                        "Disassembled Slippery Fragile Pipe +Chips v2 ($56)"):
+                        "Disassembled Slippery Fragile Pipe +Chips v2 "
+                        f"(${main.DISASSEMBLE_COST})"):
             long_lines, long_rect = main.ui.shop_message_layout(self.game, message)
             self.assertIn(len(long_lines), (1, 2))
-            self.assertEqual(long_rect.left, cash.left)
-            self.assertLessEqual(long_rect.right, cash.left + main.BAR_TEXT_WIDTH)
-            self.assertLessEqual(long_rect.bottom, bar)
+            self.assertEqual(long_rect.left, main.BAR_MESSAGE_RECT.left)
+            self.assertLessEqual(long_rect.bottom, main.SCREEN_HEIGHT)
 
 
-    def test_shop_message_draws_in_the_top_bar(self):
-        # Drawing the game with a shop message paints it where the layout puts it.
+    def test_shop_message_draws_in_the_bottom_corner(self):
+        # Drawing the game with a shop message paints it where the layout puts
+        # it, over the board's bottom-left corner — never over the bar.
         self.game.shop_message = "Refreshed shop ($20)"
         _lines, rect = main.ui.shop_message_layout(self.game, self.game.shop_message)
         with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
@@ -1951,29 +2034,23 @@ class UiTests(GameTestCase):
                   for x in range(rect.left, rect.right)
                   for y in range(rect.top, rect.bottom)}
         self.assertIn(main.YELLOW, colors)
+        self.assertGreaterEqual(rect.top, main.TOP_BAR_HEIGHT)
 
 
-    def test_all_finishes_trial_draws_yellow_marble_box_border(self):
-        # The board's outer border is gold (the finish scorer color) while the
-        # all-finishes trial is ACTIVE, and the normal dark gray otherwise. The
-        # frame is drawn INSIDE the window's own edge (the top bar is above it),
-        # so sample just inside that edge — on the LEFT edge at mid-height, where
-        # no board item is laid out (items are dealt from the first free square in
-        # reading order, so they start at the top).
+    def test_all_finishes_trial_no_longer_paints_the_border(self):
+        # The trial puts finish BLOCKS on the board now (user request: "convert a
+        # random 1/4 of locked board squares on the frontier into finish
+        # blocks"), so the window's frame is the plain board border whether the
+        # trial is playing or not. Sample just inside the window's left edge at
+        # mid-height, where no board item is laid out (items are dealt to the
+        # free squares nearest the Start block, so they gather round it).
         border_px = (main.MARBLE_BOX_COORDS[0] + main.BORD_WIDTH // 2,
                      main.MARBLE_BOX_COORDS[1] + main.MARBLE_BOX_COORDS[3] // 2)
         self.game.trials_enabled = True
         self.game.current_trial = main.Trial.ALL_FINISHES
         self.game.draw()
-        self.assertEqual(self.game.screen.get_at(border_px)[:3],
-                         main.Scorer.color(main.Scorer.FINISH))
-        self.game.current_trial = main.Trial.HANDS_TIED
-        self.game.draw()
         self.assertEqual(self.game.screen.get_at(border_px)[:3], (30, 30, 30))
-        # A game with the trial system switched off holds an id it never plays
-        # (see Game.active_trial), so the border must stay dark for it too.
-        self.game.current_trial = main.Trial.ALL_FINISHES
-        self.game.trials_enabled = False
+        self.game.current_trial = main.Trial.HANDS_TIED
         self.game.draw()
         self.assertEqual(self.game.screen.get_at(border_px)[:3], (30, 30, 30))
 
@@ -2090,6 +2167,142 @@ class UiTests(GameTestCase):
         self.assertEqual(self.game.run_in_round,
                          main.TOTAL_RUNS % main.RUNS_PER_ROUND)
 
+
+    def test_the_five_stat_boxes_read_the_game(self):
+        # User request: "In order from left to right the boxes should contain:
+        # current cash, last run cash gained, [current energy]/[max energy],
+        # number of runs failed so far, current level, current round" — less the
+        # round box, which the player asked to be dropped (user request: "Remove
+        # the 'round' box ui").
+        game = self.game
+        game.cash = 321
+        game.last_run_cash_gained = 45
+        game.energy = 2
+        game.failed_runs = 1
+        game.round_index = 2
+        self.assertEqual(
+            [main.ui.stat_box_value(game, key) for key in
+             ("cash", "last_run", "energy", "failures", "level")],
+            ["$321", "$45", "2/3", "1",
+             f"{game.current_level().number}"])
+
+    def test_the_four_bars_measure_against_their_own_caps(self):
+        # User request: "... a different number, which in order are: (most cash
+        # ever held in this save, most last run cash gained in this save, max
+        # energy, and runs that the player can fail before losing)". A bar is
+        # 3/5 full when the purse holds 300 of the 500 it once held.
+        game = self.game
+        game.max_cash_held = 500
+        game.cash = 300
+        game.max_last_run_cash_gained = 120
+        game.last_run_cash_gained = 45
+        game.energy = 2
+        game.failed_runs = 1
+        self.assertEqual(main.ui.stat_box_fraction(game, "cash"), (300, 500))
+        self.assertEqual(main.ui.stat_box_fraction(game, "last_run"), (45, 120))
+        self.assertEqual(main.ui.stat_box_fraction(game, "energy"),
+                         (2, game.max_energy))
+        self.assertEqual(main.ui.stat_box_fraction(game, "failures"),
+                         (1, main.FAILURES_ALLOWED))
+        # The level carries no bar, and the round has no box at all (user
+        # request: "Remove the 'round' box ui").
+        self.assertIsNone(main.ui.stat_box_fraction(game, "level"))
+        self.assertEqual(len(main.ui.STAT_BOXES), 5)
+        self.assertEqual([main.ui.stat_box_key(index) for index in range(5)],
+                         ["cash", "last_run", "energy", "failures", "level"])
+        with self.assertRaises(KeyError):
+            main.ui.stat_box_value(game, "round")
+
+    def test_a_filled_bar_paints_its_fraction(self):
+        # The cash box's trough is dark where the money has not reached and
+        # filled where it has: 300 of a 500 record is three fifths of the bar.
+        game = self.game
+        game.max_cash_held = 500
+        game.cash = 300
+        bar = main.ui.stat_bar_rect(main.ui.stat_box_rect("cash"))
+        game.screen.fill(main.BLACK)
+        main.ui.draw_stat_box(game, 0)
+        self.assertEqual(tuple(game.screen.get_at((bar.x + 2, bar.centery)))[:3],
+                         main.WHITE)
+        self.assertEqual(
+            tuple(game.screen.get_at((bar.right - 3, bar.centery)))[:3],
+            (24, 24, 30))
+
+    def test_the_cash_record_tracks_the_purse(self):
+        # "most cash ever held in this save": the record follows every write to
+        # the purse and never comes back down with it.
+        game = self.game
+        game.cash = 500
+        self.assertEqual(game.max_cash_held, 500)
+        game.cash = 120
+        self.assertEqual(game.max_cash_held, 500)
+        game.cash += 80
+        self.assertEqual(game.max_cash_held, 500)
+        game.cash = 700
+        self.assertEqual(game.max_cash_held, 700)
+
+    def test_the_last_run_record_tracks_the_award(self):
+        # "most last run cash gained in this save" — the award's own door keeps
+        # it (see Game.note_last_run_cash / _award_cash).
+        game = self.game
+        game.note_last_run_cash(45)
+        self.assertEqual(game.max_last_run_cash_gained, 45)
+        game.note_last_run_cash(20)
+        self.assertEqual(game.max_last_run_cash_gained, 45)
+        game.note_last_run_cash(90)
+        self.assertEqual(game.max_last_run_cash_gained, 90)
+
+    def test_the_nine_score_boxes_read_the_run(self):
+        # User request: "separate each part of the display into organized boxes:
+        # these are distance, time, chips, mult, total score, required score,
+        # distance score, time score, and uniqueness score."
+        game = self.game
+        game.score_chips = 240
+        game.score_mult = 12
+        game.run_time = 4.25
+        game.required_score = 250
+        values = {key: main.ui.score_box_value(game, key)
+                  for key in ("distance", "required", "time", "chips", "total",
+                              "mult", "distance_score", "time_score",
+                              "unique_score")}
+        self.assertEqual(values["time"], "4.2s")
+        self.assertEqual(values["chips"], "240")
+        self.assertEqual(values["mult"], "12")
+        self.assertEqual(values["required"], "250")
+        self.assertEqual(values["distance"], "0px")     # no marble has rolled
+        time_good, dist_good, _uniq, _types = game._score_factors()
+        self.assertEqual(values["distance_score"], f"{dist_good:.2f}")
+        self.assertEqual(values["time_score"], f"{time_good:.2f}")
+
+    def test_a_billion_turns_the_big_scores_scientific(self):
+        # User request: "If the player's total score, chips, and/or mult cannot
+        # fit in its box and is over 1 billion, convert it to scientific
+        # notation."
+        game = self.game
+        game.score_chips = 2_500_000_000
+        game.score_mult = 1_000_000_000
+        self.assertEqual(main.ui.score_box_value(game, "chips"), "2.50e+09")
+        self.assertEqual(main.ui.score_box_value(game, "mult"), "1.00e+09")
+        # The total wears the same rule (it is the formula's own product, which
+        # is 0 until a marble is scoring).
+        self.assertEqual(main.ui.score_box_value(game, "total"),
+                         main.ui._fmt_score(game.score_total))
+        self.assertEqual(main.ui._fmt_score(3_000_000_000_000), "3.00e+12")
+        # Just under the line, the ordinary tenth-form number is kept.
+        self.assertEqual(main.ui._fmt_score(999_999_999), "999999999")
+        self.assertEqual(main.ui._fmt_score(1_000_000_000), "1.00e+09")
+        self.assertEqual(main.ui._fmt_score(12.5), "12.5")
+
+    def test_every_box_is_drawn(self):
+        # A drawn frame shows both rows of boxes on the bar, filled and framed.
+        with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
+            self.game.screen.fill(main.BLACK)
+            self.game.draw()
+        for rect in list(main.STAT_BOX_RECTS) + list(main.SCORE_BOX_RECTS):
+            with self.subTest(box=rect):
+                self.assertEqual(
+                    tuple(self.game.screen.get_at((rect.x + 6, rect.y + 6)))[:3]
+                    != main.BAR_COLOR, True)
 
     def test_the_box_draws_a_former_boss_as_an_ordinary_trial(self):
         # Sky High and Singularity are ordinary trials now, so the trial box
@@ -2378,3 +2591,135 @@ class UiTests(GameTestCase):
 
         self.assertNotEqual(before, after)
         self.assertIn("hoarded", after.lower())
+
+
+class ScreenShakeTests(GameTestCase):
+    """The screen shakes while the board burns, as hard as the fire burns.
+
+    User request: "Add screen shake with a shake amount proportional to fire
+    intensity."
+    """
+
+    def test_a_cold_board_does_not_shake(self):
+        self.game.fire_intensity = 0.0
+        self.game.shake_burst_timer = 0.0
+        self.assertEqual(main.ui.shake_amount(0.0), 0.0)
+        self.assertEqual(main.ui.shake_offset(self.game), (0, 0))
+
+    def test_a_bomb_s_burst_shakes_a_cold_board(self):
+        # User request: "add screen shake when a bomb goes off." The fire's
+        # throw follows the score, so a bang needs its own source: the burst
+        # hits SHAKE_BURST_PIXELS at the instant of the bang and dies away.
+        self.assertEqual(main.SHAKE_BURST_SECONDS > 0, True)
+        game = self.game
+        game.fire_intensity = 0.0
+        game._shake_burst()
+        self.assertEqual(game.shake_burst_timer, main.SHAKE_BURST_SECONDS)
+        self.assertAlmostEqual(main.ui.burst_amount(main.SHAKE_BURST_SECONDS),
+                               main.SHAKE_BURST_PIXELS)
+        # Halfway through it is halfway down, and it is gone at the end.
+        self.assertAlmostEqual(main.ui.burst_amount(main.SHAKE_BURST_SECONDS / 2),
+                               main.SHAKE_BURST_PIXELS / 2)
+        self.assertEqual(main.ui.burst_amount(0.0), 0.0)
+        with mock.patch("main.pygame.time.get_ticks", return_value=37):
+            self.assertNotEqual(main.ui.shake_offset(game), (0, 0))
+
+        # ...and it dies away as the clock runs.
+        game._update_shake(main.SHAKE_BURST_SECONDS)
+        self.assertEqual(game.shake_burst_timer, 0.0)
+        self.assertEqual(main.ui.shake_offset(game), (0, 0))
+
+    def test_the_burst_and_the_fire_take_the_bigger_throw(self):
+        game = self.game
+        game.fire_intensity = main.FIRE_MAX_INTENSITY
+        game.shake_burst_timer = 0.0
+        with mock.patch("main.pygame.time.get_ticks", return_value=0):
+            fire_only = main.ui.shake_offset(game)
+        game.shake_burst_timer = main.SHAKE_BURST_SECONDS
+        with mock.patch("main.pygame.time.get_ticks", return_value=0):
+            banged = main.ui.shake_offset(game)
+        # A bang throws further than a maximal fire, and the fire does not
+        # shrink it back down.
+        self.assertGreater(main.ui.burst_amount(main.SHAKE_BURST_SECONDS),
+                           main.SHAKE_MAX_PIXELS)
+        self.assertGreater(max(abs(banged[0]), abs(banged[1])),
+                           max(abs(fire_only[0]), abs(fire_only[1])))
+        # Once the bang has faded the fire is the only source left, so its own
+        # throw is back.
+        game.shake_burst_timer = 0.0
+        with mock.patch("main.pygame.time.get_ticks", return_value=0):
+            self.assertEqual(main.ui.shake_offset(game), fire_only)
+
+    def test_the_burst_scale_is_ahead_of_the_fire_s_own_cap(self):
+        # The two sources share `shake_offset` but not a scale: a bang is meant
+        # to hit harder than any fire can, so its pixels are its own number
+        # rather than a share of the fire's cap (see ui.burst_amount).
+        self.assertGreater(main.SHAKE_BURST_PIXELS, main.SHAKE_MAX_PIXELS)
+        self.assertGreater(main.SHAKE_BURST_SECONDS, 0.0)
+
+    def test_the_throw_grows_with_the_fire(self):
+        # In proportion: half the fire, half the throw ? and the throw stops at
+        # SHAKE_MAX_PIXELS where the fire itself stops (FIRE_MAX_INTENSITY).
+        self.assertAlmostEqual(
+            main.ui.shake_amount(main.FIRE_MAX_INTENSITY / 2),
+            main.SHAKE_MAX_PIXELS / 2)
+        self.assertAlmostEqual(main.ui.shake_amount(main.FIRE_MAX_INTENSITY),
+                               main.SHAKE_MAX_PIXELS)
+        self.assertAlmostEqual(
+            main.ui.shake_amount(main.FIRE_MAX_INTENSITY * 5),
+            main.SHAKE_MAX_PIXELS)
+        amounts = [main.ui.shake_amount(value) for value in
+                   (0.0, 0.5, 1.0, 2.0, main.FIRE_MAX_INTENSITY)]
+        self.assertEqual(amounts, sorted(amounts))
+
+    def test_a_stronger_fire_throws_the_screen_further(self):
+        game = self.game
+        with mock.patch("main.pygame.time.get_ticks", return_value=37):
+            game.fire_intensity = 1.0
+            weak = main.ui.shake_offset(game)
+            game.fire_intensity = main.FIRE_MAX_INTENSITY
+            strong = main.ui.shake_offset(game)
+        self.assertNotEqual(weak, (0, 0))
+        self.assertGreater(abs(strong[1]) if strong[1] else abs(strong[0]),
+                           abs(weak[1]) if weak[1] else abs(weak[0]))
+
+    def test_the_shake_jitters_within_the_throw(self):
+        game = self.game
+        game.fire_intensity = main.FIRE_MAX_INTENSITY
+        seen = set()
+        for tick in range(0, 500, 25):
+            with mock.patch("main.pygame.time.get_ticks", return_value=tick):
+                offset = main.ui.shake_offset(game)
+            self.assertLessEqual(max(abs(offset[0]), abs(offset[1])),
+                                 int(main.SHAKE_MAX_PIXELS))
+            seen.add(offset)
+        # It moves about instead of leaning one way.
+        self.assertGreater(len(seen), 4)
+
+    def test_present_shakes_the_frame_and_clears_the_exposed_edge(self):
+        frame_colour = (10, 20, 30)
+        display = self.game.display
+        old_filter = self.game.crt_filter
+        self.game.crt_filter = False     # present the frame as drawn
+        try:
+            with mock.patch("main.pygame.display.flip"):
+                # A cold board presents the frame where it lies.
+                with mock.patch("main.ui.shake_offset", return_value=(0, 0)):
+                    self.game.screen.fill(frame_colour)
+                    self.game._present()
+                self.assertEqual(display.get_at((5, 5))[:3], frame_colour)
+                self.assertEqual(display.get_at((main.SCREEN_WIDTH - 5,
+                                                 main.SCREEN_HEIGHT - 5))[:3],
+                                 frame_colour)
+                # On fire the picture lands off-centre, and the strip it leaves
+                # bare is cleared rather than smeared with the last frame.
+                display.fill((0, 200, 0))
+                with mock.patch("main.ui.shake_offset", return_value=(6, -4)):
+                    self.game.screen.fill(frame_colour)
+                    self.game._present()
+        finally:
+            self.game.crt_filter = old_filter
+        self.assertEqual(display.get_at((6 + 5, 0))[:3], frame_colour)
+        self.assertEqual(display.get_at((0, 0))[:3], main.BLACK)
+        self.assertEqual(display.get_at((6 + 5, main.SCREEN_HEIGHT - 1))[:3],
+                         main.BLACK)

@@ -670,6 +670,70 @@ class SaveSystemTests(unittest.TestCase):
                               for cell in ((1, 1), (2, 1), (3, 1))}, {1},
                              extra_shape)
 
+    def test_portals_saved_without_a_number_are_paired_again_on_load(self):
+        # User report: "I duplicated a portal twice. When the marble passes
+        # through one of them, the marble is not teleported, and the other two
+        # duplicates are triggered even though the marble didn't touch them." A
+        # save that reads its portals back with NO pairing number leaves them
+        # inert (the marble falls through each cell). They were copies of one
+        # another, so the load gives the whole set ONE fresh number and the group
+        # is a set of doorways again (see Game._pair_unnumbered_portals).
+        self.game.grid.clear()
+        cells = ((1, 1), (1, 2), (1, 3))
+        for cell in cells:
+            self.game.grid[cell] = main.Block(*cell, shape=main.Shape.NONE,
+                                              effects=[main.Effect.PORTAL],
+                                              portal_number=0)
+        fresh = main.Game()
+        fresh.title_screen = False
+        fresh.trials_enabled = False
+
+        save_system._load_save_data(fresh, save_system._save_data(self.game), 6)
+
+        numbers = {fresh.grid[cell].portal_number for cell in cells}
+        self.assertEqual(len(numbers), 1, numbers)
+        self.assertNotIn(0, numbers)
+        # ...and the repaired group really teleports: a marble inside the first
+        # portal comes out of the nearest one instead of falling through.
+        entry = fresh.grid[cells[0]]
+        marble = main.Marble(entry.rect.centerx, entry.rect.centery)
+        marble.velocity = marble.velocity * 0
+        marble.physics.update(marble, main.DT, list(fresh.grid.values()))
+        self.assertFalse(entry.rect.collidepoint(marble.position))
+
+    def test_the_bar_s_records_ride_through_a_save(self):
+        # The bar's two records (user request: "... most cash ever held in this
+        # save, most last run cash gained in this save") are saved with the game,
+        # so a reload keeps the bars where they were rather than reading the
+        # purse as the record.
+        self.game.max_cash_held = 900
+        self.game.cash = 120
+        self.game.max_last_run_cash_gained = 210
+        self.game.last_run_cash_gained = 30
+        data = save_system._save_data(self.game)
+        self.assertEqual(data["max_cash_held"], 900)
+        self.assertEqual(data["max_last_run_cash_gained"], 210)
+
+        fresh = main.Game()
+        save_system._load_save_data(fresh, data, 1)
+        self.assertEqual(fresh.cash, 120)
+        self.assertEqual(fresh.max_cash_held, 900)
+        self.assertEqual(fresh.last_run_cash_gained, 30)
+        self.assertEqual(fresh.max_last_run_cash_gained, 210)
+
+    def test_a_save_from_before_the_records_reads_them_as_the_purse(self):
+        # Nothing tells a legacy save it ever held more than it holds now, so
+        # the record starts at what it has (the honest answer).
+        data = save_system._save_data(self.game)
+        data.pop("max_cash_held")
+        data.pop("max_last_run_cash_gained")
+        data["cash"] = 240
+        fresh = main.Game()
+        save_system._load_save_data(fresh, data, 1)
+        self.assertEqual(fresh.max_cash_held, 240)
+        self.assertEqual(fresh.max_last_run_cash_gained,
+                         fresh.last_run_cash_gained)
+
     def test_actions_save_and_load(self):
         # Owned actions (with their v1/v2 version) persist with the save.
         self.game.save_slot = 3
@@ -1155,8 +1219,12 @@ class SaveSystemTests(unittest.TestCase):
 
         starts = [block for block in game.board_blocks()
                   if block.scorer == main.Scorer.START]
+        # The trial's own finish blocks (an All finishes run stands a quarter of
+        # the locked frontier in as goals) are the LEVEL's, not the save's role:
+        # only the player's own Finish block is counted here.
         finishes = [block for block in game.board_blocks()
-                    if block.scorer == main.Scorer.FINISH]
+                    if block.scorer == main.Scorer.FINISH
+                    and not getattr(block, "trial_finish", False)]
         self.assertEqual(len(starts), 1, "a new save has no Start block")
         self.assertEqual(len(finishes), 1, "a new save has no Finish block")
         # Two ends of one course, not two blocks side by side.
@@ -1315,14 +1383,17 @@ class SaveSystemTests(unittest.TestCase):
         self.assertFalse(self.game.game_over)
 
     def test_return_to_menu_button_rect_is_in_the_top_bar(self):
-        # The play-screen MAIN MENU button lives in the top bar, clear of the
-        # board (which fills everything under the bar).
+        # The play-screen MAIN MENU button is the top row of the bar's right
+        # plate, which floats PANEL_GAP in from the screen's top-right corner.
         btn = main.RETURN_TO_MENU_BUTTON_RECT
-        self.assertTrue(btn.colliderect(
-            main.pygame.Rect(0, 0, main.SCREEN_WIDTH, main.SCREEN_HEIGHT)))
+        self.assertTrue(main.TOP_BAR_RIGHT_RECT.contains(btn), btn)
         self.assertLessEqual(btn.bottom, main.TOP_BAR_HEIGHT)
-        self.assertLess(main.TOP_BAR_HEIGHT, main.MARBLE_BOX_COORDS[1] + 1)
-        self.assertGreaterEqual(btn.top, 0)
+        # The bar is an overlay now, so the board runs to the screen's own edges
+        # (user request: "Make each part of the top bar an overlay over the board
+        # instead of a separate section").
+        self.assertEqual(main.MARBLE_BOX_COORDS, (0, 0, main.SCREEN_WIDTH,
+                                                  main.SCREEN_HEIGHT))
+        self.assertGreaterEqual(btn.top, main.PANEL_GAP)
 
     def test_clicking_return_to_menu_button_goes_to_title(self):
         # Clicking the bottom-left MAIN MENU button leaves the play screen,
@@ -2207,8 +2278,9 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(fresh.max_energy,
                          main.MAX_ENERGY + 2 * main.MAGNITUDES.INACTION_ENERGY)
         self.assertEqual(fresh.hand_size, main.HAND_SIZE + 2)
-        # The card area is unlimited either way.
-        self.assertEqual(fresh.max_cards, main.CARD_SLOTS_UNLIMITED)
+        # Neither area is capped either way.
+        self.assertEqual(fresh.max_cards, main.SLOTS_UNLIMITED)
+        self.assertEqual(fresh.max_actions, main.SLOTS_UNLIMITED)
         # An old save with none of the keys reads as an untouched game.
         self.assertEqual(main.Game().inaction_used, 0)
         self.assertEqual(main.Game().foresight_draws, 0)
@@ -2270,17 +2342,28 @@ class ProfileTests(unittest.TestCase):
         save_system._load_save_data(old, data, 3)
         self.assertFalse(old.card_sold)
 
-    def test_the_action_area_is_a_fixed_size(self):
-        # Foresight used to widen the action area; it hands over an extra drawn
-        # item instead (see Game._action_foresight), so MAX_ACTIONS is the answer
-        # every path gets and nothing an action does can raise it.
-        self.assertEqual(self.game.max_actions, main.MAX_ACTIONS)
+    def test_the_action_area_holds_any_number_of_actions(self):
+        # User request: "make the player able to have infinitely many actions".
+        # Foresight used to widen the area; it hands over an extra drawn item
+        # instead (see Game._action_foresight), and nothing caps the actions any
+        # more, so every path that hands one over always has room.
+        self.assertEqual(self.game.max_actions, main.SLOTS_UNLIMITED)
         self.game.actions = [main.ActionItem(main.Action.DEATH, 24)
-                             for _ in range(main.MAX_ACTIONS)]
+                             for _ in range(4)]
         for action in self.game.actions:
             self.game._on_item_gained(action)
-        self.assertFalse(self.game._grant_random_action())
-        self.assertIn("only hold", self.game.shop_message)
+        self.assertTrue(self.game._grant_random_action())
+        self.assertEqual(len(self.game.actions), 5)
+        self.assertNotIn("only hold", self.game.shop_message)
+
+        # ...and a save carries the whole crowd.
+        self.game.save_slot = 4
+        save_system.save_game(self.game)
+        fresh = main.Game()
+        fresh.title_screen = False
+        fresh.trials_enabled = False
+        save_system.load_slot(fresh, 4)
+        self.assertEqual(len(fresh.actions), 5)
 
     def test_a_banked_odyssey_item_survives_a_save_and_load(self):
         # The item is out of the inventory while the run it waits out is being

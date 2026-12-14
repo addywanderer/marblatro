@@ -476,3 +476,118 @@ class DeckTests(GameTestCase):
                          len(self.game.owned_items()))
         rects = [main.ui.deck_item_rect(i) for i in range(len(items) + 2)]
         self.assertEqual(len(rects), len(set(map(tuple, rects))))
+
+
+class CentredSeatingTests(GameTestCase):
+    """Everything the player gains is seated AROUND the start block.
+
+    User request: "Make anything, including items, packs, and structures, the
+    player gets or draws, be centered around the start block (instead of the top
+    row from left to right)."
+    """
+
+    def _region(self, start=(15, 8)):
+        """A known playable rectangle with the START block in its middle."""
+        g = self.game
+        g.grid.clear()
+        g.unlocked_cells = {(x, y) for x in range(10, 21) for y in range(4, 13)}
+        block = main.Block(start[0], start[1], scorer=main.Scorer.START)
+        g.grid[start] = block
+        return g, block
+
+    @staticmethod
+    def _ring(cell, start):
+        """How many squares out from the Start a square sits."""
+        return max(abs(cell[0] - start[0]), abs(cell[1] - start[1]))
+
+    def test_the_seat_is_the_nearest_square_to_the_start_block(self):
+        g, start = self._region()
+
+        cell = g._free_board_cell(set(g.grid))
+
+        # One ring out — touching the Start block — and NOT the reading order's
+        # own answer, which is the region's top-left corner.
+        self.assertEqual(self._ring(cell, (start.x, start.y)), 1)
+        self.assertNotEqual(cell, (10, 4))
+
+    def test_a_gained_item_lands_around_the_start_block(self):
+        g, start = self._region()
+        card = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
+        g.cards.append(card)
+
+        g._on_item_gained(card)
+
+        self.assertEqual(self._ring(g.item_cell(card), (start.x, start.y)), 1)
+
+    def test_the_seating_fills_rings_before_it_wanders(self):
+        g, start = self._region()
+
+        cells = [g._free_board_cell(set(g.grid) | set(rings))
+                 for rings in (set(), {(14, 7)}, {(14, 7), (15, 7)})]
+
+        rings = [self._ring(cell, (start.x, start.y)) for cell in cells]
+        self.assertEqual(rings[0], 1)
+        # With ring 1 taken, ring 1 again; the third free square is still ring 1.
+        self.assertTrue(all(ring <= 2 for ring in rings), rings)
+
+    def test_the_whole_hand_gathers_around_the_start_block(self):
+        # A brand-new game: the level is laid out and its hand dealt, and every
+        # item of it stands within a few squares of the Start block rather than
+        # along the top row of the level.
+        save_system.start_new_game_in_slot(self.game, 1)
+        g = self.game
+        g.title_screen = False
+        g.trials_enabled = False
+        start = next(block for block in g.board_blocks()
+                     if block.scorer == main.Scorer.START)
+        cells = [g.item_cell(item) for item in g.hand_items()
+                 if g.item_cell(item) is not None
+                 and getattr(item, "scorer", None) not in (main.Scorer.START,
+                                                           main.Scorer.FINISH)
+                 # A LEVEL structure keeps the square its level planned for it,
+                 # and those squares are the rings NEAREST the Start as well (see
+                 # components.Level._structure_spawns), so the hand begins where
+                 # they leave off.
+                 and not getattr(item, "is_level_structure", False)]
+        self.assertTrue(cells)
+        rings = [self._ring(cell, (start.x, start.y)) for cell in cells]
+        self.assertLessEqual(max(rings), 3, cells)
+        # ...and the nearest free square really was used, not just "somewhere
+        # close": ring 1 is the level's structures' now, so the hand starts in
+        # ring 2 at the latest.
+        self.assertLessEqual(min(rings), 2, cells)
+
+    def test_the_levels_structures_take_the_rings_by_the_start(self):
+        # User request: "Make structures that spawn in also centered around the
+        # start block." A new game's level structures stand in the rings around
+        # the Start block, not spread across the level.
+        save_system.start_new_game_in_slot(self.game, 1)
+        g = self.game
+        g.title_screen = False
+        g.trials_enabled = False
+        start = next(block for block in g.board_blocks()
+                     if block.scorer == main.Scorer.START)
+        structures = [item for item in g.level_structures()]
+        self.assertTrue(structures)
+        rings = [self._ring(g.item_cell(item), (start.x, start.y))
+                 for item in structures]
+        self.assertLessEqual(max(rings), 2, rings)
+
+    def test_the_levels_own_furniture_keeps_its_squares(self):
+        # An item is SCENERY: it is seated off the squares the level planned for
+        # its props, its cast and its structures, and one that ends up on such a
+        # square anyway steps aside rather than pushing the level about (see
+        # Game._level_planned_cells / _claim_level_square).
+        save_system.start_new_game_in_slot(self.game, 1)
+        g = self.game
+        g.title_screen = False
+        g.trials_enabled = False
+        level = g.current_level()
+        planned = {(g._level_cell(dx, dy))
+                   for _type, dx, dy in level.enemy_spawns}
+        self.assertTrue(planned)
+        # The full cast is dealt, and no item stands on a foe's square.
+        self.assertEqual(len(g.live_enemies()), len(planned))
+        self.assertFalse(planned & {g.item_cell(item)
+                                    for item in g.owned_items()
+                                    if g.item_cell(item) is not None})

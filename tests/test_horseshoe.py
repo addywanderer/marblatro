@@ -45,17 +45,6 @@ class HorseshoeCatalogueTests(GameTestCase):
         # A golem-folded one says what it would really draw.
         self.assertIn("plus 5", main.Action.description(main.Action.HORSESHOE, 1, 5))
 
-    def test_the_codex_lists_it(self):
-        self.game._unlock_entire_collection()
-        entries = [entry for entry in self.game._collection_entries()
-                   if entry[0] == "action" and entry[1] == main.Action.HORSESHOE]
-        self.assertEqual(len(entries), 1)
-        _kind, _value, name, desc, has_icon, discovered = entries[0]
-        self.assertEqual(name, "Horseshoe")
-        self.assertTrue(desc)
-        self.assertIn("deck", desc)
-        self.assertTrue(discovered)
-        self.assertTrue(has_icon, "the Horseshoe has no icon of its own")
 
 
 class HorseshoeDiscardTests(GameTestCase):

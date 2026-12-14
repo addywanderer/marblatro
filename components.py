@@ -154,7 +154,7 @@ class Effect:
     REPULSOR = 13  # the black hole's opposite: pushes marbles away, harder up close
     CONVEYOR = 14  # a belt that pushes marbles along its surface
     ZIPPER = 15  # a one-way gate: pass through in the arrow's direction, solid against it
-    PHASE = 16  # touching it makes the marble pass through everything for 1 second
+    PHASE = 16  # touching it makes the marble pass through everything for 0.3 seconds
     SPLITTER = 17  # splits the marble in two; the copy leaves the opposite way
     GONDOLA = 18  # slides up/down or left/right along its arrow, turning back at walls
     WASTEFUL = 19  # usable in the build phase: throw this block and one other item away, draw one
@@ -187,14 +187,16 @@ class Effect:
     # 10% of the average — so a piston is usually 1500 px/s of launch, often
     # 1350 or 1650, and once in a while a wild 900 or 2100.
     #
-    # On/off effects have no magnitude: Fragile, Portal, Slippery, Zipper,
+    # On/off effects have no magnitude: Fragile, Slippery, Zipper,
     # Growing, Shrinking and Splitter either do their thing or don't, and
-    # Gravity's strength is the world's gravity, not its own.
+    # Gravity's strength is the world's gravity, not its own. (A Portal's
+    # magnitude is the rows apart its pair still reaches — see below.)
     # The unit each magnitude is spoken in (used by the descriptions).
     MAGNITUDE_UNIT: ClassVar[dict[int, str]] = {
         PISTON: "px/s", ACCELERATOR: "px/s^2", BLACK_HOLE: "px/s^2",
         REPULSOR: "px/s^2", CONVEYOR: "px/s", ROTATE: "deg/s",
         BOUNCY: "%", STICKY: "s", PHASE: "s", GONDOLA: "px/s",
+        PORTAL: "rows",
     }
 
     @classmethod
@@ -246,8 +248,8 @@ class Scorer:
     ECHO = 26  # re-fires the scorer of the block touched right before it, at scorer_amount times its magnitude
     POWERLINE = 27  # +25 chips (scorer_amount) per block in its row (incl itself)
     FRONTIER = 28  # +3 mult per locked unit / board border orthogonally adjacent
-    GILDED = 29  # +1/6 of current chips as mult
-    BOMB = 30  # touched: unlock units within 1 cell after the run, then destroyed
+    GILDED = 29  # +0.2 (scorer_amount) of current chips as mult
+    BOMB = 30  # touched: immediately unlocks units within 1 cell, then destroyed
     CLUSTER = 31  # +3 mult per block orthogonally adjacent to it (no diagonals)
     COLOSSUS = 32  # +0.04 xMult per px of marble radius above the base size
     UNDERTAKER = 33  # +30 mult per block destroyed this run
@@ -416,13 +418,16 @@ class Scorer:
     # Game._effect_resonance and Game._resonant_amount, which every payoff branch
     # for these reads). A scorer that pays a COUNT instead (Parts, Fresh, Drill,
     # PACKED's energy for the next roll, Whistle) or a fixed reward of its own
-    # (Quick, Random, Lucky, Gilded, Bomb, Echo) is not here: there is no
-    # magnitude for an effect to scale. The same list is what the info box reads to say a block's payoff is
+    # (Quick, Random, Lucky, Bomb, Echo) is not here: there is no
+    # magnitude for an effect to scale. GILDED is here: its magnitude is the rate
+    # it converts chips at (user request: "make 0.2 its magnitude"), so an effect
+    # rolled strong above average makes a Gilded block gild a little harder. The
+    # same list is what the info box reads to say a block's payoff is
     # resonating (see Game._resonance_row).
     RESONANT: ClassVar[tuple] = (
         CHIPS_ADD, MULT_ADD, MULT_MUL, SHARP, SATANIC, EFFECTIVE, CASH,
         SHREDS, RUBBLE, IDEAS, PICKY, VOYAGER, SEED, ROOMY, RALLY, POWERLINE,
-        FRONTIER, CLUSTER, COLOSSUS, UNDERTAKER, DEBT, SUMMIT, AIRBALL,
+        FRONTIER, CLUSTER, COLOSSUS, UNDERTAKER, DEBT, SUMMIT, AIRBALL, GILDED,
     )
 
     # The scorers that bank RESOURCE POINTS instead of a payoff. One whole
@@ -645,27 +650,26 @@ class Trial(TileArt):
         HANDS_TIED: "A random 1/4 of your blocks can score 1 fewer time per "
                     "run.",
         CARD_CUTTER: "Disables a random card.",
-        DEAD_ZONE: "Gravity is tripled in the board's bottom third.",
-        ALL_FINISHES: "The board borders count as finish blocks.",
-        SLIM_PICKINGS: "Removes two random shop options.",
-        LONG_RUN: "Time exponent is penalized after double the normal time.",
+        DEAD_ZONE: "Gravity is doubled in the rows below the start block.",
+        ALL_FINISHES: "A random 1/4 of the locked rim become finish blocks.",
+        SLIM_PICKINGS: "The level offers one fewer structure.",
+        LONG_RUN: "Time is penalized past double the normal length.",
         SHUFFLED: "Flips and shuffles your cards.",
         BOUNCY_CASTLE: "Every solid block bounces like a bouncy block.",
         CRUMBLING: "A random 1/4 of your blocks are fragile: they shatter "
                    "when touched.",
-        MARBLE_WEIGHT: "Randomly heavier or lighter: effect pushes are weaker "
-                       "or stronger, but it falls at the same speed.",
+        MARBLE_WEIGHT: "Randomly heavier or lighter: its pushes change, not "
+                       "its fall.",
         SPEEDRUN: "Time exponent is penalized after half the normal time.",
-        REPEATS_ONLY: "Only block types touched twice count toward the "
-                      "uniqueness score.",
-        INFLATION: "Everything costs 50% more: upgrades and disassembly.",
-        EMPTY_POCKETS: "The end-of-run cash award skips its score-based bonus "
-                       "(the flat $20, interest, and Cash-card payouts stay).",
+        REPEATS_ONLY: "Only block types touched twice count toward uniqueness.",
+        INFLATION: "Every price is 50% higher: offers, upgrades, openings.",
+        EMPTY_POCKETS: "The end-of-run award skips its score bonus; the rest "
+                       "stays.",
         DEAL_BREAKER: "Blocks never score until you sell a card — one sale is "
                       "enough.",
         X_RAY: "You can't see the marble or its trail.",
-        PHANTOM: "The marble starts phasing: it passes through every block for "
-                 "the first second of the run.",
+        PHANTOM: "The marble starts phasing for the first 0.3 seconds of the "
+                 "run.",
         VERTIGO: "Gravity pulls in a random direction.",
         ELEPHANT: "The marble starts at double its size.",
         SKY_HIGH: "The required score is doubled.",
@@ -856,8 +860,12 @@ class Mode:
     cast, so the board is rebuilt for each run. Endless has no level at all: the
     squares the player has unlocked are the board, unchanged from run to run,
     and each run's wave — its STRUCTURES and its ENEMIES — is rolled at random
-    (see components.EndlessLevel). Everything else plays the same: runs advance,
-    trials are drawn, the same three losses end the game and the same runs win it.
+    (see components.EndlessLevel). Runs advance, trials are drawn, the same three
+    losses end the game and the same runs win it. One rule is its own: a marble
+    pack hands over HALF as many marbles here, rounded up (user request: "In
+    endless mode, make marble packs give half as many marbles, rounded up"; see
+    Game.marble_pack_grant), because an endless run is fed by the marbles it
+    already holds rather than by a level's worth of them.
     """
 
     ADVENTURE = 0
@@ -873,7 +881,8 @@ class Mode:
         ADVENTURE: ("Every run is a LEVEL: its own shape of board, its own "
                     "furniture, its own structures and its own enemies."),
         ENDLESS: ("No levels: your unlocked squares stay exactly as they are, "
-                  "and every run deals random structures and random enemies."),
+                  "and every run deals random structures and random enemies. "
+                  "Marble packs give half as many marbles (rounded up)."),
     }
 
     @classmethod
@@ -954,7 +963,7 @@ class MarbleType:
         FEATHER_BALL: ("Very light and floaty: hangs in the air, bounces a little, "
                        "and effect pushes blow it about."),
         GLASS_BALL: "Pays triple on its first blow on an enemy, then shatters.",
-        BLUNT_BALL: "Its blows never halve its own chips and mult.",
+        BLUNT_BALL: "Its blows multiply its own chips and mult by 0.9 instead of halving them.",
         LOADED_BALL: "Every third block it scores off pays twice.",
         SUPER_BALL: "Gains speed on every bounce instead of losing it.",
         BOULDER: ("Big and heavy: half again a marble's size, so it covers more "
@@ -978,7 +987,7 @@ class MarbleType:
         STEEL_BALL: "heavy, lands dead",
         FEATHER_BALL: "very light and floaty",
         GLASS_BALL: "triple pay, then it shatters",
-        BLUNT_BALL: "its blows never halve",
+        BLUNT_BALL: "its blows barely dent its chips and mult",
         LOADED_BALL: "every third block pays twice",
         SUPER_BALL: "gains speed on every bounce",
         BOULDER: "big and heavy",
@@ -1025,7 +1034,12 @@ class MarbleType:
 #   period      A free second score every N scoring contacts (the Loaded Ball).
 #   phase       Seconds of passing through every block when the roll starts.
 #   splits      True: half of itself comes off the first block it hits.
-#   keeps       True: an enemy blow never halves its chips and mult.
+#   keeps       The share of its chips and mult the marble still has after an
+#               enemy blow: the Blunt Ball's 0.9 (its blows shave a tenth off
+#               each — user request: "Make the 'blunt' marble multiply the chips
+#               and mult by 0.9 instead of 1"). False, the default, is the
+#               ordinary rule: every other marble keeps HALF (see
+#               Game._damage_enemy).
 #   shatters    True: it breaks on its one big blow (the Glass Ball).
 #   gravity     False: nothing pulls it while its float timer runs (the
 #               Antigravity Ball).
@@ -1046,7 +1060,7 @@ MARBLE_STATS: dict[int, dict] = {
     MarbleType.STEEL_BALL: {"mass": 2.4, "push": 1.8},
     MarbleType.FEATHER_BALL: {"mass": 0.5, "restitution": 0.15, "push": 0.5},
     MarbleType.GLASS_BALL: {"shatters": True, "mass": 0.7},
-    MarbleType.BLUNT_BALL: {"keeps": True, "mass": 1.2},
+    MarbleType.BLUNT_BALL: {"keeps": 0.9, "mass": 1.2},
     MarbleType.LOADED_BALL: {"period": 3},
     MarbleType.SUPER_BALL: {"restitution": 1.15, "mass": 0.9},
     MarbleType.BOULDER: {"mass": 1.8, "scale": 1.5, "push": 1.6},
@@ -1453,7 +1467,7 @@ class Card:
     # ERR 404's id — so it takes the first free id in the 11..77 band. What each
     # one does, and how it is measured, is in Card.NAMED below.
     JOKER = 0          # +4 mult at the start of the run
-    EXPLORER = 1       # up to x2 mult at the end, by the distance travelled
+    EXPLORER = 1       # +0.2 mult per board unit a marble enters first this roll
     ASTRONAUT = 2      # +4 mult per second pulled by a black hole, at the end
     PLANE = 3          # +15 chips per second in the air, at the end
     PILLAR = 4         # +1 mult per block in the fullest column, at the start
@@ -1476,8 +1490,11 @@ class Card:
     # The second measured card that never was a named condition: it pays mult
     # for the TIME a marble spends inside things (see Card.NAMED).
     INTANGIBLE = 13    # +0.5 mult a second inside a block, +15 inside a locked unit
-    # Owning the Showman card lets the player own more than one copy of any
-    # other card (duplicates are otherwise blocked when one is granted).
+    # The Showman card deals the player their own goods: 1 in 10 shop and pack
+    # options is not rolled at all but replaced with a COPY of a random item the
+    # player owns (user request: "Make the 'showman' card do the following: 1 in
+    # 10 shop or pack options are replaced with a random item you own" — see
+    # Shop._showman_option and Game._showman_copy).
     SHOWMAN = 78
     # Garden doubles the per-seed payoff of Seed-scorer blocks (+3 -> +6 mult).
     # New whole-card ids stay in the free 12..77 band, or in the 79..99 one the
@@ -1502,7 +1519,7 @@ class Card:
     FACTORY = 88  # resource conversions need half as many points
     MINESHAFT = 89  # board units cost $5 (instead of BOARD_UNIT_PRICE)
     MARKET = 90  # selling refunds 75% of the price instead of 50%
-    WATCH = 91  # the run's time score factor is always at its maximum
+    WATCH = 91  # the time score decays 80% less than it otherwise would
     # The newest whole cards. Their ids continue the shared band upward;
     # Painting (92), Synthesizer (93) and Island (99) belong to the named cards,
     # so the free ids left in the band are 12..77.
@@ -1763,7 +1780,8 @@ class Card:
     # is fixed — see Card.NAMED for the arithmetic).
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         JOKER: "Adds 4 mult at the start of the run",
-        EXPLORER: "Multiplies the multiplier by up to x2 at the end of the run, by the board units the marble has been in",
+        EXPLORER: ("Adds 0.2 mult each time any marble enters a board unit no "
+                   "marble has been in yet this roll"),
         ASTRONAUT: "Adds 4 mult at the end of the run for each second the marble was pulled by a black hole",
         PLANE: "Adds 15 chips at the end of the run for each second the marble was in the air",
         PILLAR: "Adds 1 mult at the start of the run for each block in the fullest column of the board",
@@ -1780,7 +1798,7 @@ class Card:
         INTANGIBLE: "Adds, at the end of the run, 0.5 mult a second inside a block and 15 a second inside a locked board unit",
         ERR_404: r"\marblatro\main.py, line 2339: 'self._return_card()' CardNotFoundError: Card was not found [FATAL]",
         BLUEPRINT: "Copies the function of the card to its immediate left in the card area",
-        SHOWMAN: "Cards you already own can turn up as pack options again, so you can own more than one of the same card",
+        SHOWMAN: "1 in 10 shop or pack options is not rolled at all: it is replaced with a copy of a random item you own",
         GARDEN: "Seed blocks give +6 mult per seed on the board instead of +3",
         RIGGED_CASINO: "Random blocks give +xMult 3x more often and +chips 3x less often",
         CONQUISTADOR: "After each run, gives 4 Board Units — each one opens a locked board square you pick",
@@ -1792,7 +1810,7 @@ class Card:
         FACTORY: "Resource conversions need half as many points (rounded up)",
         MINESHAFT: "Board units cost $5 instead of $16",
         MARKET: "Selling a card, block, or action refunds 75% of its price instead of 50%",
-        WATCH: "The run's time score factor is always at its maximum, however long the run takes",
+        WATCH: "The run's time score goes down 80% more slowly: a long run pays a fifth of the time penalty it would",
         TESSERACT: "Every Reroll card you use permanently adds +0.1 xMult, applied at the start of each run",
         THOUSAND_HANDED: "Creates a random action after every run",
         PROCRASTINATION: "Rewinds the run 1 second each time it finishes, refilling every trigger — one rewind per copy",
@@ -2268,8 +2286,9 @@ class MAGNITUDES:
     # --- Effect magnitudes ---------------------------------------------------
     # The average each block rolls its own strength around (see
     # main.roll_effect_magnitude). On/off effects have no entry: Fragile,
-    # Portal, Slippery, Zipper, Growing, Shrinking and Splitter either do their
-    # thing or don't, and Gravity's strength is the world's gravity, not its own.
+    # Slippery, Zipper, Growing, Shrinking and Splitter either do their
+    # thing or don't, and Gravity's strength is the world's gravity, not its
+    # own. PORTAL's entry is the distance its pair still reaches, in rows.
     EFFECTS: ClassVar[dict[int, float]] = {
         Effect.PISTON: 1500,        # px/s launch speed
         Effect.ACCELERATOR: 20000,  # px/s^2 of push along its arrow
@@ -2279,15 +2298,24 @@ class MAGNITUDES:
         Effect.ROTATE: 900,         # deg/s the shape spins at
         Effect.BOUNCY: 100,         # % of the impact speed kept when bouncing
         Effect.STICKY: 0.4,         # seconds the marble is held against it
-        Effect.PHASE: 1.0,          # seconds of phasing a touch grants
+        # Rows apart a portal pair still reaches (user request: "add a
+        # restriction to portals: they don't work if they are more than 10 rows
+        # apart, where 10 is a magnitude"): a pair further apart than this is
+        # inert, and the marble just passes through. It is a magnitude like any
+        # other, so a pair rolls its own reach and a Strength widens it.
+        Effect.PORTAL: 10,
+        Effect.PHASE: 0.3,          # seconds of phasing a touch grants
         Effect.GONDOLA: 100,         # px/s the cable car slides along its lane
     }
 
     # --- Scorer magnitudes ---------------------------------------------------
     # The average each item rolls its own amount around (see
     # main.roll_scorer_amount). A scorer that pays a FIXED reward rather than a
-    # rolled amount (Quick, Random, Lucky, Gilded, Glitch) has 0 here; its
-    # magnitude is the matching constant further down this class.
+    # rolled amount (Quick, Random, Lucky, Glitch) has 0 here; its
+    # magnitude is the matching constant further down this class. GILDED is a
+    # rolled RATE rather than a fixed fraction (user request: "make 'gilded''s
+    # proportion of converting 1/6 of chips into mult 0.2 instead, and make 0.2
+    # its magnitude"), so its 0.2 is the average a Gilded block rolls around.
     SCORERS: ClassVar[dict[int, float]] = {
         Scorer.NONE: 0,
         Scorer.CHIPS_ADD: 30,
@@ -2321,8 +2349,8 @@ class MAGNITUDES:
         Scorer.ECHO: 1.0,  # the FACTOR the copied scorer's magnitude is paid at
         Scorer.POWERLINE: 25,  # +25 chips per block in its row
         Scorer.FRONTIER: 3,  # +3 mult per locked unit / border orthogonally adjacent
-        Scorer.GILDED: 0,  # 1/GILDED_DIVISOR of current chips as mult
-        Scorer.BOMB: 0,  # detonates after the run (unlock radius, then destroyed)
+        Scorer.GILDED: 0.2,  # 0.2 of the current chips as mult (a rolled rate)
+        Scorer.BOMB: 0,  # detonates on touch (unlock radius, then destroyed)
         Scorer.CLUSTER: 3,  # +3 mult per block orthogonally adjacent to it
         Scorer.COLOSSUS: 0.04,  # +0.04 xMult per px of radius above the base
         Scorer.UNDERTAKER: 30,  # +30 mult per block destroyed this run
@@ -2394,6 +2422,25 @@ class MAGNITUDES:
     FACTORY_FACTOR = 0.5            # Factory: the resource points a conversion needs
     BRAIN_LOOP_CHANCE = 1 / 3       # Brain Loop: the chance of a random action
     EARTHQUAKE_BONUS = 0.10         # Earthquake: how much higher every pack rolls
+    # Explorer: the mult one board unit is worth the FIRST time any marble
+    # enters it during a roll (user request: "Make the 'explorer' card give +0.2
+    # mult when any marble visits a board unit that no marble has been in for
+    # that roll, where 0.2 is a magnitude"). Paid on the spot as the unit is
+    # entered (see Game._note_visited_cell / _pay_explorer_visits), not at the
+    # end of the run.
+    EXPLORER_MULT = 0.2
+    # Showman: the share of a shop counter's offers, and of a pack's options,
+    # that are not rolled but replaced with a copy of a random item the player
+    # owns (user request: "Make the 'showman' card do the following: 1 in 10
+    # shop or pack options are replaced with a random item you own" — see
+    # Shop._showman_option).
+    SHOWMAN_CHANCE = 0.1
+    # Watch: how much of the run's TIME penalty it takes away (user request:
+    # "make the 'watch' card decrease the amount that the time score goes down
+    # by 80%"). The card scales the quadratic penalty a long run pays by
+    # (1 - this), so a run past the ideal time keeps 80% of the time score it
+    # would have lost (see Game._score_factors).
+    WATCH_TIME_PENALTY_CUT = 0.8
 
     # The measured whole cards' per-unit ratio. Each card fires once per run (or
     # once per fragile break) and pays a fixed amount, built by
@@ -2410,7 +2457,6 @@ class MAGNITUDES:
     # scorer's rolled magnitude instead.
     CARD_RATIOS: ClassVar[dict[int, float]] = {
         Card.JOKER: 1.0,
-        Card.EXPLORER: 1.0,
         Card.ASTRONAUT: 1.0,
         Card.PLANE: 0.5,
         Card.PILLAR: 0.25,
@@ -2459,8 +2505,9 @@ class MAGNITUDES:
     EYEBALL_DRAWS = 1
     DEEP_POCKETS_PACKS = 1
     # The Nasty Cocktail's energy an use, for each modifier on the card (see
-    # Game._action_nasty_cocktail).
-    COCKTAIL_ENERGY_PER_MODIFIER = 1
+    # Game._action_nasty_cocktail). User request: "make the 'nasty cocktail' card
+    # give 2 energy per modifier instead of 1."
+    COCKTAIL_ENERGY_PER_MODIFIER = 2
     # The Reroll's: the cards it draws out of the deck after it has turned the
     # selected structure into another one (see Game._action_reroll), so a golem
     # doubles the draw with the rest of the card.
@@ -2546,7 +2593,6 @@ class MAGNITUDES:
     RANDOM_XMULT = 0.3
     LUCKY_CHIPS = 130  # Lucky: a 1/3 chance of this many chips ...
     LUCKY_CASH = 40  # ... and a 1/9 chance of this much cash
-    GILDED_DIVISOR = 6  # Gilded: 1/6 of the current chips as mult
     GLITCH_MAX_UNITS = 6.0  # Glitch: a random 0..this many units
 
     # --- Fixed whole-card payoffs --------------------------------------------
@@ -2584,8 +2630,21 @@ class MAGNITUDES:
     CHEST_CASH_MAX = 30
     # What the Wishing Well asks for before it pays (see Structure.COSTS).
     WISHING_WELL_COST = 25
-    # How many marble strikes a Bellows takes in all (see Structure.MARBLE_OPENS).
+    # How many marble strikes ONE ROLL must land on a Bellows (see
+    # Structure.MARBLE_OPENS and Game._refill_marble_strikes).
     BELLOWS_STRIKES = 3
+    # What one BOARD UNIT is worth, in cash: the price the top bar's button
+    # charges for one (config.BOARD_UNIT_PRICE — repeated here because this
+    # module prices things without importing the game's own tunables, and a test
+    # keeps the two in step). What a SURVEY STONE's squares are worth (see
+    # Structure.worth) is this many Board Units.
+    BOARD_UNIT_WORTH = 16
+    # What a MARBLE PACK is worth, in cash. Marbles are dealt by a ball pack the
+    # run hands over for free (see Game._place_ball_pack) and carry no price of
+    # their own, so this is the one number that prices them — used by the Spring
+    # (a marble pack is its whole reward) and so by what a SPRING is worth when
+    # the player sells one (see Structure.worth).
+    MARBLE_PACK_WORTH = 22
 
 
 # Bind the two average tables back onto the classes they describe, so every
@@ -2604,8 +2663,10 @@ Scorer.DEFAULT_AMOUNT = MAGNITUDES.SCORERS
 Card.NAMED = {
     Card.JOKER: ("start", Scorer.MULT_ADD,
                  MAGNITUDES.CARD_RATIOS[Card.JOKER], "start"),
-    Card.EXPLORER: ("end", Scorer.MULT_MUL,
-                    MAGNITUDES.CARD_RATIOS[Card.EXPLORER], "visited_units"),
+    # EXPLORER is not measured here: its rule fires DURING a roll, the moment a
+    # marble enters a unit the roll has not seen yet (see
+    # MAGNITUDES.EXPLORER_MULT and Game._note_visited_cell), rather than paying
+    # a run-scoped total at the start or the end.
     Card.ASTRONAUT: ("end", Scorer.MULT_ADD,
                      MAGNITUDES.CARD_RATIOS[Card.ASTRONAUT], "black_hole"),
     Card.PLANE: ("end", Scorer.CHIPS_ADD,
@@ -2675,6 +2736,32 @@ Card.NAMED = {
                        MAGNITUDES.CARD_RATIOS[Card.CONNOISSEUR],
                        "marble_rarities"),
 }
+
+# Explorer states its number from the one place it lives too: the description is
+# a magnitude read back, so the card's face and the code that pays it can never
+# drift apart (user request: "Make the 'explorer' card give +0.2 mult when any
+# marble visits a board unit that no marble has been in for that roll, where 0.2
+# is a magnitude").
+Card.DESCRIPTIONS[Card.EXPLORER] = (
+    f"Adds {MAGNITUDES.EXPLORER_MULT:g} mult each time any marble enters a board "
+    f"unit no marble has been in yet this roll")
+
+# Showman's line states its odds from the one place they live, exactly as
+# Explorer's states its mult: the chance is MAGNITUDES.SHOWMAN_CHANCE and the
+# card reads it back as "1 in 10" (user request: "Make the 'showman' card do the
+# following: 1 in 10 shop or pack options are replaced with a random item you
+# own").
+Card.DESCRIPTIONS[Card.SHOWMAN] = (
+    f"1 in {round(1 / MAGNITUDES.SHOWMAN_CHANCE)} shop or pack options is not "
+    f"rolled at all: it is replaced with a copy of a random item you own")
+
+# Watch's line states its cut from the one place it lives, as Explorer's and
+# Showman's state theirs (user request: "make the 'watch' card decrease the
+# amount that the time score goes down by 80%").
+Card.DESCRIPTIONS[Card.WATCH] = (
+    f"The run's time score goes down "
+    f"{MAGNITUDES.WATCH_TIME_PENALTY_CUT:.0%} more slowly: a long run pays "
+    f"{1 - MAGNITUDES.WATCH_TIME_PENALTY_CUT:.0%} of the time penalty it would")
 
 # Trash Can's catalogue line is generated from its magnitude, exactly as the
 # Lantern's is from its own: the per-item chip count is typed once, in
@@ -2964,10 +3051,13 @@ class Action:
     """A one-use power-up bought from the shop that modifies a block or a card.
 
     Each class constant is an action's ID number (e.g. ``Action.DEATH == 0``).
-    Actions come in two versions: v1 (as bought) and v2 (upgraded for
-    ACTION_UPGRADE_COST), with v2 being much stronger. v2 cannot be upgraded
-    further. The player can hold up to MAX_ACTIONS at once, and uses an action
-    by selecting it, picking a block/card subject, and pressing S. A newly
+    Actions come in two versions: v1 (as bought) and v2 (upgraded for its own
+    price — ACTION_UPGRADE_COST times UPGRADE_COST_MULTIPLIER below, so $200
+    for every action but the Expansion's $4,000), with v2 being much stronger.
+    v2 cannot be upgraded further. The player may hold any number of them (user
+    request: "make the player able to have infinitely many actions"), and uses
+    an action by
+    selecting it, picking a block/card subject, and pressing S. A newly
     created action is usually v1, but a rare one (ACTION_V2_CHANCE, see
     ``random_action_version`` in main) is handed over already upgraded for
     free — so v2 is both a purchase and an occasional windfall.
@@ -3468,6 +3558,12 @@ class Action:
                                             DEEP_POCKETS, NASTY_COCKTAIL,
                                             HORSESHOE, FLOOR_PLANS,
                                             JUG_OF_INFINITE_LIQUIDS)
+    # How much MORE a particular action's v2 costs than the ordinary
+    # ACTION_UPGRADE_COST, as a multiplier. The Expansion's v2 opens the WHOLE
+    # board rather than four squares, so its upgrade is twenty times the price
+    # (user request: "make upgrading to the v2 version of the 'expansion' action
+    # cost 20x more"). Every action not named here upgrades at the base price.
+    UPGRADE_COST_MULTIPLIER: ClassVar[dict[int, int]] = {EXPANSION: 20}
     # The actions aimed at a STRUCTURE instead of at a block or a card (see
     # Game.is_action_target): a reroll is pointed at the level's own furniture,
     # and Dynamite into a structure to dig or reveal it. Every other action
@@ -3850,6 +3946,20 @@ class Action:
         UPGRADE tile and the purchase both ask.
         """
         return action in cls.V2_DESCRIPTIONS or bool(cls.MAGNITUDE.get(action))
+
+    @classmethod
+    def upgrade_cost_multiplier(cls, action):
+        """How many times the base upgrade price taking this action to v2 costs.
+
+        One for every action but the ones written down in
+        UPGRADE_COST_MULTIPLIER (the Expansion's whole-board v2 is twenty times
+        the ordinary price — user request: "make upgrading to the v2 version of
+        the 'expansion' action cost 20x more"). The mirror of that is an action
+        the shop rolls already upgraded: the saving it hands over is its own
+        upgrade's price (see Game._v2_shelf_note), so this is the one number
+        every reader of the price asks.
+        """
+        return cls.UPGRADE_COST_MULTIPLIER.get(action, 1)
 
     @classmethod
     def cycle(cls, action):
@@ -4629,8 +4739,9 @@ def effect_description(effect, magnitude=None):
         Effect.GRAVITY: "Redirects gravity to the direction of its arrow.",
         Effect.BLACK_HOLE: f"Pulls marbles toward it with {magnitude:g} px/s^2 of gravity"
                            f"{dev}, stronger up close",
-        Effect.PORTAL: "Teleports marbles to its matching numbered portal, up to "
-                       "100 times per run.",
+        Effect.PORTAL: f"Teleports marbles to its matching numbered portal within "
+                       f"{magnitude:g} rows{dev}, 100 times a roll; further apart it "
+                       f"is inert",
         Effect.ROTATE: f"Rotates at {magnitude:g} deg/s and flings marbles along its spin{dev}",
         Effect.SLIPPERY: "Marbles slide over it and keep all their speed.",
         Effect.FRAGILE: "Shatters into a no-hitbox field after a marble touches it and leaves.",
@@ -4655,10 +4766,13 @@ def effect_description(effect, magnitude=None):
         Effect.WASTEFUL: "Select it and one other item, then press S to throw both "
                          "away and draw a new item from the deck",
         # Mime copies a block on the collision and a tool on the use: the marble
-        # hitting it deals a block, and S deals a tool for one energy (see
-        # Game._mime_draw_block / _use_mime).
+        # hitting it deals a block, and S deals a tool for one energy and is
+        # DISCARDED (user request: "When a block with the 'mime' effect is used to
+        # draw a tool, discard that block"; see Game._mime_draw_block /
+        # _use_mime).
         Effect.MIME: "When the marble hits it, draw a block from the deck; press "
-                     "S to draw a tool from the deck",
+                     "S to draw a tool from the deck, then this block is "
+                     "discarded",
     }.get(effect, "Unknown effect.")
     return f"{text}." if text[-1] != "." else text
 
@@ -4729,8 +4843,8 @@ def scorer_description(scorer, amount=None):
         Scorer.ECHO: f"Re-fires the previous block's scorer, multiplied by {amount:g}{dev}",
         Scorer.POWERLINE: f"Gives +{amount:g} chips{dev} for each block in its row (including itself)",
         Scorer.FRONTIER: f"Gives +{amount:g} mult{dev} for each locked unit or board border adjacent to it (not diagonal)",
-        Scorer.GILDED: f"Gives 1/{MAGNITUDES.GILDED_DIVISOR:g} of your current chips as mult when touched.",
-        Scorer.BOMB: "When touched, unlocks every board unit within 1 cell (including diagonally) after a run, then destroys itself.",
+        Scorer.GILDED: f"Gives {amount:g} of your current chips as mult{dev} when touched.",
+        Scorer.BOMB: "When touched, immediately unlocks every board unit within 1 cell, diagonals included, then destroys itself.",
         Scorer.CLUSTER: f"Gives +{amount:g} mult{dev} for each block adjacent to it (up/down/left/right, not diagonally)",
         Scorer.COLOSSUS: f"Gives +{amount:g} xMult{dev} for each pixel the marble's radius is above its "
                          "base size (8 px) when touched",
@@ -5563,7 +5677,8 @@ class Ability:
         OPEN_PACK: "Open it with S",
         DISCARD: "Throw it away along with another item, with S",
         MODIFY: "Pour it onto a card with S",
-        DRAW_TOOL: "Use it to draw a tool out of the deck with S",
+        DRAW_TOOL: "Use it to draw a tool out of the deck with S, which discards "
+                   "the block",
         ENCHANT: "Pour it onto one of your own items with S",
     }
     # The one Game method that carries each ability out, kept beside the row so
@@ -5761,10 +5876,11 @@ class Structure:
     # its magnitudes exactly as a golem fold does — the second way up the golden
     # and diamond ladder, and the first one that does not need a matching pair.
     ANVIL = 22
-    # A BELLOWS is opened by the MARBLE, not by a tool: three blows in it in all
-    # (Structure.MARBLE_OPENS) and a random pack comes out. It is the one piece
-    # of level furniture that belongs to the physics loop rather than the build
-    # phase, which is why it answers no verb at all.
+    # A BELLOWS is opened by the MARBLE, not by a tool: three blows in one roll
+    # (Structure.MARBLE_OPENS, which a new roll starts over) and a random pack
+    # comes out. It is the one piece of level furniture that belongs to the
+    # physics loop rather than the build phase, which is why it answers no verb
+    # at all.
     BELLOWS = 23
     # The door of the MODIFIER pack (user request: "add a structure that gives a
     # modifier pack"). A reliquary is where a graft is kept: reveal it and the
@@ -5910,14 +6026,15 @@ class Structure:
                 "item, then a diamond."),
         WISHING_WELL: (f"Dig it for a Giga Random pack — it asks for "
                        f"${MAGNITUDES.WISHING_WELL_COST} first."),
-        SINKHOLE: ("Dig it with 1 of your own items selected: the item is "
-                   "discarded and a Random pack comes out."),
+        SINKHOLE: ("Dig it with 1 of your own items selected: it is discarded "
+                   "and a Random pack comes out. The item must be worth "
+                   "selling."),
         ORACLE: ("Reveal it: a Card pack. Break it: 2 Scorer packs and one of "
                  "your blocks shatters."),
         ANVIL: ("Fix it with 1 of your own items selected: it rises a quality "
                 "tier, doubling its magnitudes."),
-        BELLOWS: (f"Strike it with a marble {MAGNITUDES.BELLOWS_STRIKES} times: a "
-                  f"Random pack comes out."),
+        BELLOWS: (f"Strike it with a marble {MAGNITUDES.BELLOWS_STRIKES} times on "
+                  f"one roll: a Random pack comes out."),
     }
     # How rare each structure is (see Rarity). A structure is FREE, so its tier
     # cannot be its price the way an action's or a part's is: it follows what the
@@ -6041,7 +6158,8 @@ class Structure:
         (ORACLE, Verb.BREAK): 1,
     }
     # The doors the MARBLE opens instead of a tool: how many strikes they take
-    # (in all, not per run) and what comes out when the last one lands. A
+    # ON ONE ROLL (a new roll starts the count over — see Game.
+    # _refill_marble_strikes) and what comes out when the last one lands. A
     # marble-opened door answers no VERB, so a tool is always refused — this is
     # the one piece of furniture the physics loop owns (see Game.
     # _update_marble_structures).
@@ -6082,6 +6200,71 @@ class Structure:
         """The cash one opening asks for (0 for every door that is free)."""
         return cls.COSTS.get(structure, 0)
 
+    # --- what a door is WORTH ----------------------------------------------
+    # User request: "treat structures as if the player owns them, with no
+    # exceptions. The player should be able to discard structures, destroy
+    # structures, and sell structures." A structure is FREE (PRICES), so it has
+    # no purchase price to sell half of: what it is worth is what its OPENING
+    # hands over, priced the way the shop prices that thing. The best opening a
+    # door answers with is its worth (a mirror is worth its Strength half, not
+    # its cheaper Recognition one), and the doors that only rearrange what the
+    # player already has — a golem's merge, an anvil's gild, the shop counter —
+    # are worth what they hand over: nothing, or the tier the anvil grants.
+    @classmethod
+    def worth(cls, structure):
+        """What one opening of a door is worth in cash (see SELL_WORTH)."""
+        best = 0
+        for verb in cls.verbs(structure):
+            kind, value = cls.result(structure, verb)
+            best = max(best, cls.result_worth(kind, value, structure, verb))
+        opened = cls.marble_result(structure)
+        if opened is not None:
+            kind, value = opened
+            best = max(best, cls.result_worth(kind, value, structure, None))
+        return int(best)
+
+    @classmethod
+    def result_worth(cls, kind, value, structure=None, verb=None):
+        """What one kind of REWARD is worth, in cash.
+
+        Every number here is one the game already uses to price that thing: a
+        pack is `pack_price` at the size the door deals (or the plainest size
+        when it rolls one, which is what an opening is worth on average), an
+        action is its catalogue price, a fistful of Rerolls is that many Reroll
+        cards, a chest's cash is its own draw, and a survey stone's squares are
+        Board Units. ``kind`` values with nothing to price come back 0: a merge
+        only combines what the player already has, and the shop's counter hands
+        over nothing at all.
+        """
+        if kind == "pack":
+            size = (cls.pack_size(structure, verb)
+                    if structure is not None and verb is not None
+                    else None)
+            if size is None:
+                size = Pack.SIZE_ORDER[0]
+            count = (cls.pack_count(structure, verb)
+                     if structure is not None and verb is not None else 1)
+            return pack_price(value, size) * max(1, count)
+        if kind == "action":
+            return Action.PRICES.get(value, 24)
+        if kind == "marble":
+            return MAGNITUDES.MARBLE_PACK_WORTH
+        if kind == "rerolls":
+            count = (MAGNITUDES.DICE_TOWER_REROLLS_MIN
+                     + MAGNITUDES.DICE_TOWER_REROLLS_MAX) / 2
+            return int(count * Action.PRICES.get(Action.REROLL, 26))
+        if kind == "cash":
+            return (MAGNITUDES.CHEST_CASH_MIN + MAGNITUDES.CHEST_CASH_MAX) // 2
+        if kind == "squares":
+            count = (MAGNITUDES.SURVEY_STONE_SQUARES_MIN
+                     + MAGNITUDES.SURVEY_STONE_SQUARES_MAX) / 2
+            return int(count * MAGNITUDES.BOARD_UNIT_WORTH)
+        if kind == "trade":
+            return pack_price(value, Pack.SIZE_ORDER[0])
+        if kind == "gild":
+            return Modifier.PRICES.get(Modifier.GOLDEN, 44)
+        return 0
+
     @classmethod
     def pack_size(cls, structure, verb):
         """The fixed size of the pack a door deals, or None to roll one."""
@@ -6099,7 +6282,11 @@ class Structure:
 
     @classmethod
     def marble_strikes(cls, structure):
-        """How many marble strikes open this door (0 when no marble can)."""
+        """How many marble strikes on ONE ROLL open this door (0 when none can).
+
+        The count is the roll's, not the level's: a new roll starts it over (see
+        Game._refill_marble_strikes), so the blows have to land inside one roll.
+        """
         entered = cls.MARBLE_OPENS.get(structure)
         return entered[0] if entered else 0
 
@@ -6141,7 +6328,7 @@ class Structure:
         if kind == "squares":
             return "board squares"
         if kind == "trade":
-            return f"a {Pack.name(value)} for one of your items"
+            return f"a {Pack.name(value)} for one of your items (worth selling)"
         if kind == "gild":
             return "a quality tier"
         if kind == "shop":
@@ -6175,8 +6362,8 @@ class Structure:
         if strikes:
             kind, value = cls.marble_result(structure)
             made = cls.reward_name(kind, value)
-            return (f"Strike it with a marble {strikes} times (in all, not per "
-                    f"run): {made} comes out.")
+            return (f"Strike it with a marble {strikes} times on one roll: "
+                    f"{made} comes out.")
         if cls.merges(structure):
             count = cls.merge_count(structure)
             golden = Quality.name(Quality.GOLDEN).lower()
@@ -7140,6 +7327,11 @@ class Keyword:
         "Give the start block both keywords"), because a run is released from the
         square the level chose (see Level.start_offset) and the height rule
         measures every other block against that row (see Game.height_factor).
+
+        The ALL FINISHES trial's finish blocks are the level's furniture too, even
+        though they are not props (user request: "convert a random 1/4 of locked
+        board squares on the frontier into finish blocks that have the 'immobile'
+        keyword"), so they are named here rather than left to their flag.
         """
         if getattr(item, "is_level_prop", False):
             return True
@@ -7155,7 +7347,13 @@ class Keyword:
         the finish block the 'unique' keyword"), and so is a START/FINISH SCORER
         component: it is the same role taken apart, and it could be assembled
         into a second block (see Game._role_blocks_owned, which counts both).
+
+        A finish block the ALL FINISHES trial stands on the wall is not the
+        player's at all, so it is not a copy of their Finish block and says
+        nothing about how many they may own.
         """
+        if getattr(item, "trial_finish", False):
+            return False
         if getattr(item, "scorer", None) in (Scorer.START, Scorer.FINISH):
             return True
         return (getattr(item, "kind", None) == Component.SCORER
@@ -7541,7 +7739,11 @@ COMPONENT_PRICES = {
     (Component.EFFECT, Effect.PISTON): 36,
     (Component.EFFECT, Effect.GRAVITY): 20,
     (Component.EFFECT, Effect.BLACK_HOLE): 23,
-    (Component.EFFECT, Effect.PORTAL): 31,
+    # A portal is a PAIRED effect: one purchase hands over two blocks that
+    # teleport marbles to each other, so it is priced into the Rare band (see
+    # Rarity.BANDS) and comes up less often than the single-block effects (user
+    # request: "Make portals have the 'rare' rarity").
+    (Component.EFFECT, Effect.PORTAL): 42,
     (Component.EFFECT, Effect.ROTATE): 16,
     (Component.EFFECT, Effect.SLIPPERY): 12,
     (Component.EFFECT, Effect.FRAGILE): 20,
@@ -8237,7 +8439,7 @@ def _generic_effect_phrase(scorer, amount=None, dev="", block_phrase=None):
     ``block_phrase`` in its text — a match-group card passes
     COLLISION_REFERENCE, because it fires on the block the marble collided with
     — and falls back to "its block" when the caller names none. The
-    fixed-payoff scorers (Quick, Random, Echo, Gilded, Lucky) have no amount and
+    fixed-payoff scorers (Quick, Random, Echo, Lucky) have no amount and
     keep their catalog phrase.
     """
     if not amount:
@@ -8271,6 +8473,11 @@ def _generic_effect_phrase(scorer, amount=None, dev="", block_phrase=None):
         return f"{amount:g} Reroll card{_plural(amount)}{dev}"
     if scorer == Scorer.SATANIC:
         return f"x{amount:g} mult{dev}"
+    if scorer == Scorer.GILDED:
+        # Gilded's magnitude is the rate it converts chips at (user request:
+        # "make 'gilded''s proportion of converting 1/6 of chips into mult 0.2
+        # instead, and make 0.2 its magnitude").
+        return f"{amount:g} of your current chips as mult{dev}"
     if scorer == Scorer.SUMMIT:
         return f"{amount:g} mult{dev} for each row above the lowest Start block"
     if scorer == Scorer.AIRBALL:
@@ -8406,7 +8613,7 @@ for _cond in CONDITION_ORDER:
 # _GENERIC_CARD_CARDS = {}   # (condition, scorer) -> card id
 # _GENERIC_CARD_META = {}    # card id -> (condition, scorer)
 # A short phrase for each flat scorer's payoff, used in card descriptions for
-# the scorers whose payoff is fixed (no magnitude): Quick, Random, Gilded, Bomb,
+# the scorers whose payoff is fixed (no magnitude): Quick, Random, Bomb,
 # Lucky. Everything with an amount builds its phrase in
 # _generic_effect_phrase instead.
 _GENERIC_SCORER_EFFECT = {
@@ -8414,7 +8621,6 @@ _GENERIC_SCORER_EFFECT = {
     Scorer.RANDOM: f"+{MAGNITUDES.RANDOM_CHIPS} chips, "
                    f"+{MAGNITUDES.RANDOM_MULT:g} mult, or "
                    f"+{MAGNITUDES.RANDOM_XMULT:g} xMult at random",
-    Scorer.GILDED: f"1/{MAGNITUDES.GILDED_DIVISOR:g} of your current chips as mult",
     Scorer.BOMB: "a bomb on that block, unlocking the units around it after a run",
     Scorer.LUCKY: f"a 1/3 chance of {MAGNITUDES.LUCKY_CHIPS} chips and a 1/9 "
                   f"chance of ${MAGNITUDES.LUCKY_CASH}",
@@ -9238,32 +9444,78 @@ class Level:
         return split_enemy_health(scorers, budget)
 
     def _structure_spawns(self):
-        """Where this level's structures stand: spread through its own squares.
+        """Where this level's structures stand: the squares nearest its START.
 
-        The level's free squares (see below) are cut into one slice per
-        structure and each structure takes the middle of its slice, so four of
-        them land near each end of the level and at even intervals between --
-        four structures down one diagonal would leave the rest of the board with
-        nothing to open. A square the level already uses for a prop or an enemy
-        is passed over: a structure must neither stand on the level's own
-        furniture nor take an enemy's square (it is the LEVEL's thing, and the
-        level's shape is what decides where its cast and its scenery go).
+        User request: "Make structures that spawn in also centered around the
+        start block." The level's free squares are read in RINGS around the
+        square its Start block stands on (``_start_cell``) — nearest first,
+        reading order only inside one ring — and each structure takes the next
+        one, so four of them gather around the Start where the marble is
+        released. (The plan used to SLICE the level's squares, which put one
+        structure at the far end and spread the rest between, the way "spread
+        through the level" asked before this.) The Start's own square is never a
+        structure's: the block stands there. A square the level already uses for
+        a prop or an enemy is passed over too: a structure must neither stand on
+        the level's own furniture nor take an enemy's square (it is the LEVEL's
+        thing, and the level's shape is what decides where its cast and its
+        scenery go).
         """
-        cells = sorted(self.cells, key=lambda cell: (cell[1], cell[0]))
         values = getattr(self, "structures", ())
-        if not cells or not values:
+        start_cell = self._start_cell()
+        if start_cell is None or not values:
             return ()
+        ax, ay = start_cell
+        # A ring is the CHEBYSHEV distance, exactly as the seating the game does
+        # at run time counts it (see Game._free_board_cell), so the squares fill
+        # out as a solid block around the Start rather than a diamond.
+        order = sorted(((cell for cell in self._free_plan_cells()
+                        if cell != start_cell)),
+                       key=lambda cell: (max(abs(cell[0] - ax),
+                                             abs(cell[1] - ay)),
+                                         cell[1], cell[0]))
+        if not order:
+            return ()
+        return tuple((value, *order[index % len(order)])
+                     for index, value in enumerate(values))
+
+    def _free_plan_cells(self):
+        """The level's own squares that are not its props' or its cast's."""
+        cells = sorted(self.cells, key=lambda cell: (cell[1], cell[0]))
         busy = {(dx, dy) for _, dx, dy in self.enemy_spawns}
         busy |= {(dx, dy) for _, dx, dy in self.props}
-        free = [cell for cell in cells if cell not in busy] or cells
-        count = len(values)
-        spawns = []
-        for index, value in enumerate(values):
-            start = index * len(free) // count
-            stop = max(start + 1, (index + 1) * len(free) // count)
-            dx, dy = free[(start + stop - 1) // 2]
-            spawns.append((value, dx, dy))
-        return tuple(spawns)
+        return [cell for cell in cells if cell not in busy] or cells
+
+    def _start_cell(self):
+        """The square of the level's own map its START block stands on.
+
+        The nearest free square to ``_start_anchor`` by the MANHATTAN measure
+        Game._level_start_cell uses (a square the level uses for a prop or an
+        enemy is passed over). The plan keeps it clear so the block the marble is
+        released from never has to move for a structure, and so the structures
+        can gather in the rings around it (see _structure_spawns).
+        """
+        cells = self._free_plan_cells()
+        if not cells:
+            return None
+        ax, ay = self._start_anchor()
+        return min(cells, key=lambda cell: (abs(cell[0] - ax) + abs(cell[1] - ay),
+                                            cell[1], cell[0]))
+
+    def _start_anchor(self):
+        """The point of the level's own footprint its Start block stands nearest.
+
+        A level names an ANCHOR as a fraction of its footprint (see
+        ``start_offset`` and START_ANCHORS); Game._level_start_cell puts the
+        Start block on the nearest square of the level's map to it. The plan
+        measures its structures from the same point, so they gather around the
+        block the marble is released from — and this is one formula, read by
+        both, rather than two that could drift apart.
+        """
+        xs = [x for x, _ in self.cells]
+        ys = [y for _, y in self.cells]
+        ux, uy = self.start_offset
+        return (min(xs) + (max(xs) - min(xs)) * (ux + 1) / 2,
+                min(ys) + (max(ys) - min(ys)) * (uy + 1) / 2)
 
     def is_buried(self, dx, dy):
         """True when the square is one the level does NOT open (an enemy in a wall)."""
@@ -9831,7 +10083,7 @@ def _structure_effect(value):
     if strikes:
         kind, result_value = Structure.marble_result(value)
         return (f"{Structure.reward_name(kind, result_value)} in "
-                f"{strikes} marble strikes")
+                f"{strikes} marble strikes on one roll")
     handed = []
     for verb in Structure.verbs(value):
         result = Structure.result(value, verb)
@@ -9926,6 +10178,50 @@ def can_be_used(item):
     of step with what the sidebar says.
     """
     return Keyword.UNPLAYABLE not in Keyword.of(item)
+
+
+# The items whose own use destroys ANOTHER item for good: Toad juice swallows
+# whatever it is aimed at, a Stormcloud tears random structures down (its v2
+# tears nothing), and a block wearing WASTEFUL throws the item selected beside
+# it away. DESTROYING is neither SELLING (see Game._sell_selected_item, which
+# pays cash) nor being spent (a tool goes back to the deck), which is why it is
+# the one fate the game used to pay nothing for — now what is destroyed leaves a
+# random pack behind, centred on the Start block (see
+# Game._pack_from_destruction), and every one of these says so in its info box
+# (user request: "If an item is destroyed (which is different from being sold)
+# then create a pack, centered around the start block like drawn items and
+# structures" and "for all items that can destroy other items, add this to their
+# info pop-ups").
+DESTROYING_ACTIONS: frozenset = frozenset({Action.TOAD_JUICE, Action.STORMCLOUD})
+DESTROYING_EFFECTS: frozenset = frozenset({Effect.WASTEFUL})
+
+
+def destroys_other_items(item):
+    """True when USING ``item`` destroys another item of the player's for good.
+
+    Read by the one door that pays for a destruction (see
+    Game._pack_from_destruction) and by the info box that promises it (see
+    Game._destroy_rows), so a tile can never say it destroys something and then
+    quietly pay nothing. ``item`` is one of the player's own: the two actions
+    that name a victim (DESTROYING_ACTIONS) or a block wearing one of the
+    DESTROYING_EFFECTS. A loose effect COMPONENT is neither — it is a part
+    waiting to be assembled, and it destroys nothing on its own.
+    """
+    kind = getattr(item, "kind", None)
+    if kind == "action":
+        value = getattr(item, "value", None)
+        if value not in DESTROYING_ACTIONS:
+            return False
+        # The Stormcloud's v2 is the one version that destroys nothing (user
+        # request: "for the v2 upgrade of the action 'stormcloud', make it
+        # instead not destroy a structure when used"), so its box must not
+        # promise a pack for a structure it leaves standing either.
+        if (value == Action.STORMCLOUD
+                and int(getattr(item, "version", 1) or 1) >= 2):
+            return False
+        return True
+    return any(effect in DESTROYING_EFFECTS
+               for effect in (getattr(item, "effects", None) or ()))
 
 
 def item_energy_cost(item):

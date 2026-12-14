@@ -256,7 +256,13 @@ class BuffedPlacedBlockTests(BuffCase):
         card = self._buff(main.Action.PLUS_MULT)
         block = self._placed_block(self._block_item())
         self.assertTrue(self._use(card, block))
-        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        # A Start block three rows BELOW the placed block, so the block stands
+        # above it — wherever the hand was seated (the seating is centred on the
+        # Start block, so the block's row is not a fixed one — see
+        # Game._free_board_cell).
+        start_cell = (block.x, block.y + 3)
+        self.game.grid[start_cell] = main.Block(*start_cell,
+                                                scorer=main.Scorer.START)
         self.game.marbles_owned = [main.MarbleType.VANILLA]
         self.game.hole_marble = None
         self.game.sync_marble_column()
@@ -453,11 +459,15 @@ class BuffTargetTests(BuffCase):
         self.assertTrue(self.game.owns_item(break_card))
         self.assertEqual(main.Verb.of(joker), [])
 
-    def test_a_level_structure_is_not_a_target(self):
+    def test_a_structure_is_a_target_like_any_other_item(self):
+        # User request: "treat structures as if the player owns them, with no
+        # exceptions. The player should be able to discard structures, destroy
+        # structures, and sell structures." A +buff card takes ANY of the
+        # player's items, and a door is one of them now.
         card = self._buff(main.Action.PLUS_CHIPS)
         pit = self._structure(main.Structure.PIT)
 
-        self.assertFalse(self.game.is_action_target(pit, card))
+        self.assertTrue(self.game.is_action_target(pit, card))
 
     def test_a_part_is_refused(self):
         card = self._buff(main.Action.PLUS_CHIPS)
