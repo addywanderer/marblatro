@@ -578,6 +578,9 @@ class UiTests(GameTestCase):
         stub.screen = pygame.Surface((main.SCREEN_WIDTH, main.SCREEN_HEIGHT))
         stub.screen.fill(main.BLACK)
         stub.fire_intensity = main.ui.FIRE_VISUAL_CAP
+        # The flames burn along the bottom of the surface the board is drawn
+        # into (see Game.render_rect) — the screen itself at rest.
+        stub.render_rect = lambda: pygame.Rect(main.MARBLE_BOX_COORDS)
         main.ui.draw_fire(stub)
         width, height = stub.screen.get_size()
         fire = (main.ui.FIRE_BODY_COLOR, main.ui.FIRE_CORE_COLOR)
@@ -1053,6 +1056,7 @@ class UiTests(GameTestCase):
         title_bg = tuple(self.game.screen.get_at((4, 4)))[:3]
         self.game.title_screen = False
         self.game.cards.append(main.CardItem(main.Card.EXPLORER, 25))
+        self._seat_cards()
         self.game.screen.fill(main.BG_COLOR)
         main.ui.draw_board(self.game)
         self.assertEqual(tuple(self.game.screen.get_at(visited))[:3], title_bg)
@@ -1205,6 +1209,7 @@ class UiTests(GameTestCase):
         value = _group_card(main.match_group_for_shape(main.Shape.SLOPE),
                             main.Scorer.MULT_MUL)
         self.game.cards = [main.CardItem(value, 40)]
+        self._seat_cards()
         self.game.score_mult = 1
 
         self._card_fire(main.Block(0, 5, shape=main.Shape.SLOPE, scorer=main.Scorer.NONE))
@@ -1548,6 +1553,7 @@ class UiTests(GameTestCase):
         self.game.grid[(3, 1)] = main.Block(3, 1)
         self.game.grid[(3, 2)] = main.Block(3, 2)  # column 3 is fullest
         self.game.cards.append(main.CardItem(main.Card.PILLAR, 25))
+        self._seat_cards()
         self.game.score_mult = 1
         self.game._apply_cards()
         self.assertEqual(len(self.game.score_particles), 1)
@@ -1561,11 +1567,14 @@ class UiTests(GameTestCase):
         # Each card emits exactly one particle per score-affecting event, so
         # three cards affecting the score yield exactly three particles.
         self.game.cards.append(main.CardItem(main.Card.JOKER, 20))
+        self._seat_cards()
         self.game.cards.append(main.CardItem(main.Card.BANKER, 25))
+        self._seat_cards()
         self.game.grid[(0, 0)] = main.Block(0, 0)
         self.game.grid[(3, 0)] = main.Block(3, 0)
         self.game.grid[(3, 1)] = main.Block(3, 1)  # fullest column
         self.game.cards.append(main.CardItem(main.Card.PILLAR, 25))
+        self._seat_cards()
         self.game.cash = 100
         self.game.score_chips = 1
         self.game.score_mult = 1
@@ -2581,6 +2590,7 @@ class UiTests(GameTestCase):
         # unbought offer is padlocked, so the HOARDED state is what the hover
         # hint adds (see Game._action_hint).
         self.game.cards.append(main.CardItem(main.Card.HOARD, 36))
+        self._seat_cards()
         held = self.game.shop.items[0]
         before = self.game._action_hint(held, "shop")
 

@@ -280,8 +280,12 @@ class ShopTests(GameTestCase):
             self.assertEqual(item.kind, "structure")
             counts[item.value] = counts.get(item.value, 0) + 1
         self.assertEqual(sorted(counts), sorted(main.Structure.ORDER))
+        # The rarity weights, times each structure's own frequency (the Library
+        # is dealt three times as often and the Shop twice as often as their tier
+        # alone would - see Structure.FREQUENCY).
         weights = main.rolling.rarity_weights(main.Structure.ORDER,
-                                              main.Structure.rarity)
+                                              main.Structure.rarity,
+                                              main.Structure.frequency)
         total = sum(weights)
         for value, weight in zip(main.Structure.ORDER, weights):
             with self.subTest(structure=main.Structure.name(value)):
@@ -686,6 +690,7 @@ class ShopTests(GameTestCase):
 
     def test_compound_interest_doubles_the_interest(self):
         self.game.cards.append(main.CardItem(main.Card.COMPOUND_INTEREST, 36))
+        self._seat_cards()
         self.game.cash = 500  # $1 per $10 would pay $50
 
         self._complete_run(10000)
@@ -718,6 +723,7 @@ class ShopTests(GameTestCase):
         self.assertEqual(self.game._buy_price(component), component.price)
 
         self.game.cards.append(main.CardItem(main.Card.COUPON, 46))
+        self._seat_cards()
 
         self.assertEqual(self.game._buy_price(block), 30)     # 40 x 0.75
         self.assertEqual(self.game._buy_price(card), 30)
@@ -734,6 +740,7 @@ class ShopTests(GameTestCase):
         self.assertEqual(self.game._board_unit_price(), main.BOARD_UNIT_PRICE)
 
         self.game.cards.append(main.CardItem(main.Card.MINESHAFT, 28))
+        self._seat_cards()
 
         self.assertEqual(self.game._board_unit_price(),
                          main.MINESHAFT_BOARD_UNIT_PRICE)
@@ -759,6 +766,7 @@ class ShopTests(GameTestCase):
         self.assertEqual(self.game.cash, 20)  # half by default
 
         self.game.cards.append(main.CardItem(main.Card.MARKET, 26))
+        self._seat_cards()
         marker = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                 main.Scorer.NONE, 0, 40, "M")
         self.game.toolbox.add(marker)
@@ -769,6 +777,7 @@ class ShopTests(GameTestCase):
         # Cards refund the same fraction.
         card = main.CardItem(main.Card.GARDEN, 40)
         self.game.cards.append(card)
+        self._seat_cards()
         self.game.selected_toolbox_item = card
         self.game._sell_selected_item()
         self.assertEqual(self.game.cash, 50 + 30)
@@ -853,6 +862,7 @@ class ShopTests(GameTestCase):
         self.assertEqual(block.triggers_left, 1)
 
         self.game.cards = [main.CardItem(main.Card.CONCERT, 44)]
+        self._seat_cards()
 
         self.assertEqual(self.game._trigger_limit(block), 2)   # the limit moved
         self.assertEqual(block.triggers_left, 1)               # the dealt one did not
@@ -863,6 +873,7 @@ class ShopTests(GameTestCase):
     def test_selling_or_cutting_concert_takes_the_extra_trigger_away(self):
         block = self._concert_block()
         self.game.cards = [main.CardItem(main.Card.CONCERT, 44)]
+        self._seat_cards()
         self.game.grid[(1, 5)] = main.Block(1, 5, scorer=main.Scorer.START)
         self.game.grid[(1, 9)] = main.Block(1, 9, scorer=main.Scorer.FINISH)
         self.game.reset_run()
@@ -1101,6 +1112,7 @@ class ShopTests(GameTestCase):
         # With the Rigged Casino card, Random blocks roll chips:mult:xMult at
         # 1:3:9 odds instead of the even thirds.
         self.game.cards.append(main.CardItem(main.Card.RIGGED_CASINO, 48))
+        self._seat_cards()
 
         def trigger(roll):
             block = main.Block(0, 0, scorer=main.Scorer.RANDOM)
@@ -1927,6 +1939,7 @@ class ShopTests(GameTestCase):
         value = _group_card(main.match_group_for_shape(main.Shape.PIPE),
                             main.Scorer.FRESH)
         self.game.cards.append(main.CardItem(value, 40))
+        self._seat_cards()
         pipe = main.Block(0, 0, shape=main.Shape.PIPE, scorer=main.Scorer.NONE)
         self._card_fire(pipe)
         self.assertEqual(len(self._reroll_cards()), 1)
@@ -3018,6 +3031,7 @@ class ShopTests(GameTestCase):
         base = self.game._trigger_upgrade_cost(block)
 
         self.game.cards.append(main.CardItem(main.Card.COUPON, 46))
+        self._seat_cards()
         with_coupon = self.game._trigger_upgrade_cost(block)
         self.assertLess(with_coupon, base)  # Coupon discounts it like any buy
 
@@ -3033,6 +3047,7 @@ class ShopTests(GameTestCase):
     def test_tesseract_gains_xmult_for_every_reroll_while_owned(self):
         self.game.cash = 1000
         self.game.cards.append(main.CardItem(main.Card.TESSERACT, 44))
+        self._seat_cards()
         self.assertEqual(self.game.tesseract_bonus, 1.0)
 
         self.game._refresh_shop()
@@ -3516,6 +3531,7 @@ class EarthquakeTests(GameTestCase):
 
     def _own_earthquake(self):
         self.game.cards.append(main.CardItem(main.Card.EARTHQUAKE, 38))
+        self._seat_cards()
 
     def _rolled_components(self):
         """Some pack components, all rolled from one seed.

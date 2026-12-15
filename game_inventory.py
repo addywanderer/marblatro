@@ -330,10 +330,17 @@ class InventoryMixin:
 
         * FORGOTTEN loses one stack per run -- "remove 1 stack of forgotten each
           run" -- and an item carrying it cannot be drawn until they are gone
-          (see drawable_deck_items).
+          (see drawable_deck_items). The stacks are also what the player is PAID
+          for: for the total amount of forgotten stacks in the deck the player is
+          dealt that many random items (user request: "for the total amount of
+          stacks of the 'forgotten' modifier in the deck, give the player a
+          random item (a random selection of a Random Pack)" -- see
+          _grant_forgotten_items, given once per run here).
         * TEMPORARY is destroyed here: "the keyword 'temporary' means it will be
           destroyed next round", which is the run it was made for having ended.
         """
+        forgotten = sum(Modifier.stacks(item, Modifier.FORGOTTEN)
+                        for item in self.owned_items())
         for item in list(self.owned_items()):
             if Modifier.stacks(item, Modifier.TEMPORARY):
                 self._discard_item(item)
@@ -345,6 +352,38 @@ class InventoryMixin:
             block = getattr(token, "block", None)
             if block is not None and Modifier.stacks(block, Modifier.TEMPORARY):
                 self.tokens.remove(token)
+        self._grant_forgotten_items(forgotten)
+
+    def _grant_forgotten_items(self, count):
+        """Deal one random item per stack of forgotten (see _age_modifiers).
+
+        User request: "for the total amount of stacks of the 'forgotten'
+        modifier in the deck, give the player a random item (a random selection
+        of a Random Pack)." Each one is drawn the way a RANDOM pack's option is
+        rolled (see Shop._roll_pack_option) and received the way a pack's pick
+        is (see _receive_pack_item), so a forgotten stack pays exactly what
+        opening a Random Pack would have handed over of that option. An option
+        the player cannot take (a UNIQUE item they already own) is skipped rather
+        than dealt again. Returns the items that were handed over.
+        """
+        granted = []
+        used = set()
+        for _ in range(max(0, int(count))):
+            option = self.shop._roll_pack_option(Pack.RANDOM, used)
+            if option is None:
+                break
+            key = offer_key(option)
+            if key is not None:
+                used.add(key)
+            taken, _message = self._receive_pack_item(option)
+            if taken:
+                granted.append(option)
+        if granted:
+            names = ", ".join(self._item_name(item) for item in granted)
+            self._set_shop_message(
+                f"Forgotten paid {len(granted)} random item"
+                f"{'s' if len(granted) != 1 else ''}: {names}")
+        return granted
 
     def can_buy_action_upgrade(self, action):
         """True when the UPGRADE tile would actually buy something.

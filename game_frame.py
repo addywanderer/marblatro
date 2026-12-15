@@ -192,7 +192,7 @@ class FrameMixin:
                 marble.physics.update(marble, DT, sim_blocks)
                 # The Singularity trial makes the marble gain mass, slowly and
                 # linearly, so it falls ever faster as the run drags on.
-                if self.active_trial == Trial.SINGULARITY:
+                if self._has_trial(Trial.SINGULARITY):
                     marble.mass += SINGULARITY_MASS_GROWTH * DT
                 # The astronaut card grants mult for every second a marble is
                 # pulled by a black hole, so accumulate that pull time per run.
@@ -338,11 +338,11 @@ class FrameMixin:
         # The dead-zone trial doubles gravity below the START block's row (user
         # request: "double gravity's strength for the rows of the board below
         # the start block"), so the boundary is the block's own bottom edge.
-        # Every one of these comes from active_trial, so a game with the trial
+        # Every one of these comes from _has_trial, so a game with the trial
         # system switched off plays no trial at all, however its id happens to
-        # read.
-        trial = self.active_trial
-        marble.dead_zone = trial == Trial.DEAD_ZONE
+        # read — and a run playing TWO trials (difficulty 5) wears each one's
+        # flags at once (see Game.active_trials).
+        marble.dead_zone = self._has_trial(Trial.DEAD_ZONE)
         marble.dead_zone_row = start_block.rect.bottom
         # The bouncy-castle trial makes every solid block reflect the
         # marble like a bouncy block (physics.resolve_collision reads it).
@@ -350,24 +350,26 @@ class FrameMixin:
         # marble (accelerators, pistons, rotating shapes, conveyors, black
         # holes, repulsors) by 1/effect_mass_mult (rolled in _apply_trial);
         # gravity, the marble's own bounce and every other move stay normal.
-        marble.bouncy_castle = trial == Trial.BOUNCY_CASTLE
+        marble.bouncy_castle = self._has_trial(Trial.BOUNCY_CASTLE)
         marble.effect_mass_mult = (self.trial_marble_weight
-                                   if trial == Trial.MARBLE_WEIGHT else 1.0)
+                                   if self._has_trial(Trial.MARBLE_WEIGHT)
+                                   else 1.0)
         # The phantom trial starts the marble INSIDE the phase window a phase
         # block grants, so it passes through every block for the first 0.2
         # seconds (see PHANTOM_PHASE_SECONDS); the elephant trial starts it at
         # twice its size, which is what the one-cell gaps (and the Colossus
         # scorer) care about.
-        marble.phase_timer = (PHANTOM_PHASE_SECONDS if trial == Trial.PHANTOM
-                              else 0.0)
-        marble.radius = MARBLE_RADIUS * 2 if trial == Trial.ELEPHANT else MARBLE_RADIUS
+        marble.phase_timer = (PHANTOM_PHASE_SECONDS
+                              if self._has_trial(Trial.PHANTOM) else 0.0)
+        marble.radius = (MARBLE_RADIUS * 2 if self._has_trial(Trial.ELEPHANT)
+                         else MARBLE_RADIUS)
         # Growing starts over each run (see physics.update / GROW_MAX_TRIGGERS).
         marble.grow_triggers = 0
         # The vertigo trial pulls in the direction the run rolled (see
         # _apply_trial); every other trial — and no trial at all — leaves the
         # marble's gravity pointing straight down.
         marble.base_gravity_dir = (self.trial_gravity_dir
-                                   if trial == Trial.VERTIGO else None)
+                                   if self._has_trial(Trial.VERTIGO) else None)
         # The marble the ROLL is using drives the marble's behavior and look:
         # the 8 ball retriggers block scorers, the rubber ball bounces (and
         # wears two random half-colors), the ping-pong ball is very light. It is

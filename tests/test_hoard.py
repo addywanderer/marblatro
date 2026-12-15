@@ -32,6 +32,7 @@ class HoardCardTests(GameTestCase):
     def _own_hoard(self, copies=1):
         for _ in range(copies):
             self.game.cards.append(main.CardItem(main.Card.HOARD, 36))
+            self._seat_cards()
 
     def _structures(self):
         """The level's structures, standing on their board squares."""
@@ -149,6 +150,7 @@ class HoardCardTests(GameTestCase):
         # The cut card applies no effect, so its pin is released with it.
         hoard = main.CardItem(main.Card.HOARD, 36)
         self.game.cards = [hoard]
+        self._seat_cards()
         structure = self._structures()[0]
         self._hoard(structure)
         self.assertTrue(self.game.is_hoarded(structure))

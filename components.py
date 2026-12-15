@@ -534,6 +534,26 @@ class TileArt:
     PANEL_LIGHT_LIMIT = 200
 
     @classmethod
+    def base_color(cls, value):
+        """The tile's base colour: one modifier's own, or the AVERAGE of several.
+
+        A run playing two trials (difficulty 5) wears one MERGED tile whose
+        background colour is the average of the two trials' own colours (user
+        request: "the tile's background color is the average of the two
+        trials") — ``value`` is then the tuple of trial ids and this averages
+        their COLORS rows. Anything unknown, or no value at all, is the neutral
+        grey a tile has always fallen back on.
+        """
+        if isinstance(value, tuple):
+            colors = [cls.COLORS.get(one, (60, 60, 70)) for one in value]
+            if not colors:
+                return (60, 60, 70)
+            count = len(colors)
+            return tuple(sum(color[channel] for color in colors) // count
+                         for channel in range(3))
+        return cls.COLORS.get(value, (60, 60, 70))
+
+    @classmethod
     def palette(cls, value):
         """The few colours one tile is built from.
 
@@ -542,8 +562,11 @@ class TileArt:
         while its shapes still tell each other apart. The mesh lines drawn
         between the shapes use the dark shade, so the same palette covers the
         whole pattern.
+
+        ``value`` may be a tuple of ids for a MERGED tile (see base_color): the
+        shades then come from the average of the two colours.
         """
-        base = cls.COLORS.get(value, (60, 60, 70))
+        base = cls.base_color(value)
         return {
             "light": shade(base, cls.TILE_LIGHT),
             "base": base,
@@ -561,10 +584,13 @@ class TileArt:
         its panels are darkened instead of lightened, because they carry white
         text and near-white panels would swallow it. No modifier at all (or an
         unknown id) keeps the game's own panel colour.
+
+        A MERGED tile (a tuple of ids, see base_color) answers with the panel
+        of its averaged colour, so the panels follow the two trials together.
         """
         if value is None:
             return None
-        base = cls.COLORS.get(value, (60, 60, 70))
+        base = cls.base_color(value)
         if sum(base) / 3 > cls.PANEL_LIGHT_LIMIT:
             return shade(base, -cls.TILE_DARK)
         return shade(base, cls.PANEL_LIGHT)
@@ -780,14 +806,16 @@ class Difficulty:
     LEVEL_2 = 2
     LEVEL_3 = 3
     LEVEL_4 = 4
+    LEVEL_5 = 5
 
-    ORDER: ClassVar[list[int]] = [LEVEL_1, LEVEL_2, LEVEL_3, LEVEL_4]
+    ORDER: ClassVar[list[int]] = [LEVEL_1, LEVEL_2, LEVEL_3, LEVEL_4, LEVEL_5]
 
     NAMES: ClassVar[dict[int, str]] = {
         LEVEL_1: "Difficulty 1",
         LEVEL_2: "Difficulty 2",
         LEVEL_3: "Difficulty 3",
         LEVEL_4: "Difficulty 4",
+        LEVEL_5: "Difficulty 5",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         LEVEL_1: ("A trial on the last run of every round, and gentler "
@@ -798,6 +826,9 @@ class Difficulty:
                   "the required score doubling every run."),
         LEVEL_4: ("Every run of every round plays a trial, with the required "
                   "score doubling every run."),
+        LEVEL_5: ("Every run of every round plays TWO trials at once — their "
+                  "rules both apply and their tiles are merged into one — "
+                  "with the required score doubling every run."),
     }
     # The factor a run's required score grows by each run (see
     # main.get_next_required_score).
@@ -806,6 +837,7 @@ class Difficulty:
         LEVEL_2: 2.0,
         LEVEL_3: 2.0,
         LEVEL_4: 2.0,
+        LEVEL_5: 2.0,
     }
     # How many of a round's LAST runs play a trial: 1 means only its final run
     # has one, 3 means every run of the round does (see
@@ -815,6 +847,14 @@ class Difficulty:
         LEVEL_2: 1,
         LEVEL_3: 2,
         LEVEL_4: 3,
+        LEVEL_5: 3,
+    }
+    # How many trials a run plays AT ONCE (user request: "add a difficulty,
+    # difficulty 5, which has 2 trials per level"): one for every level below
+    # the top, two for difficulty 5, where a run is played under both of its
+    # trials at the same time (see Game._choose_trial / Game._apply_trial).
+    TRIALS_PER_RUN: ClassVar[dict[int, int]] = {
+        LEVEL_5: 2,
     }
 
     @classmethod
@@ -839,6 +879,16 @@ class Difficulty:
         broken.
         """
         return cls.TRIALS_PER_ROUND.get(level, 1)
+
+    @classmethod
+    def trials_per_run(cls, level):
+        """How many trials a run plays AT ONCE (see TRIALS_PER_RUN).
+
+        One for every difficulty but 5: difficulty 5 plays two trials at once
+        in every level (user request: "add a difficulty, difficulty 5, which
+        has 2 trials per level").
+        """
+        return cls.TRIALS_PER_RUN.get(level, 1)
 
 
 # The level a save starts on when it has no difficulty of its own — the game's
@@ -2580,7 +2630,9 @@ class MAGNITUDES:
     # like the two above.
     BUFF_XMULT = 0.25     # +xMult: the multiplier, times 1.25 a stack
     BUFF_REROLL = 1       # +Reroll: one Reroll card a stack, every run
-    BUFF_CASH = 2         # +Cash: dollars at the end of every run, a stack
+    # +Cash: dollars at the end of every run, a stack (user request: "make the
+    # +cash action and modifier give the chosen item 20 cash instead of 2").
+    BUFF_CASH = 20
 
 
     # --- Fixed scorer rewards ------------------------------------------------
@@ -2638,7 +2690,7 @@ class MAGNITUDES:
     # module prices things without importing the game's own tunables, and a test
     # keeps the two in step). What a SURVEY STONE's squares are worth (see
     # Structure.worth) is this many Board Units.
-    BOARD_UNIT_WORTH = 16
+    BOARD_UNIT_WORTH = 7
     # What a MARBLE PACK is worth, in cash. Marbles are dealt by a ball pack the
     # run hands over for free (see Game._place_ball_pack) and carry no price of
     # their own, so this is the one number that prices them — used by the Spring
@@ -5027,8 +5079,9 @@ class Modifier:
         BUFF_CASH: "cash buff",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
-        FORGOTTEN: "Cannot be drawn. It loses 1 stack every run, and can be "
-                   "drawn again once they are gone.",
+        FORGOTTEN: "Cannot be drawn. It loses 1 stack a run, and each "
+                   "forgotten stack in your deck pays a random item. Drawn "
+                   "again once gone.",
         TEMPORARY: "Destroyed at the end of the run it was made for.",
         TOKEN: "It fires every run, for as many runs as it has stacks left.",
         RETRIGGERABLE: "It can be triggered once more per stack, every run.",
@@ -6057,7 +6110,7 @@ class Structure:
         SHOP: Rarity.COMMON,
         MIRROR: Rarity.UNUSUAL, SHRINE: Rarity.UNUSUAL, VAULT: Rarity.UNUSUAL,
         DEPOT: Rarity.UNUSUAL,
-        LIBRARY: Rarity.RARE, CABINET: Rarity.RARE, SHED: Rarity.RARE,
+        LIBRARY: Rarity.COMMON, CABINET: Rarity.RARE, SHED: Rarity.RARE,
         GOLEM: Rarity.RARE,
         RIFT: Rarity.EPIC,
         # The new doors follow what they HAND OVER: cash and Board Units are
@@ -6074,6 +6127,18 @@ class Structure:
         RELIQUARY: Rarity.RARE,
         SINKHOLE: Rarity.RARE, WISHING_WELL: Rarity.RARE,
         ANVIL: Rarity.EPIC,
+    }
+    # How many times as often a structure comes up as its tier alone says (user
+    # requests: "make the 'library' structure 3x more common" and "make the
+    # 'shop' structure 2x more common"). Every draw over Structure.ORDER weighs
+    # by the tier TIMES this factor (see rolling.rarity_weighted_choice, which
+    # takes Structure.frequency as its frequency_of), so the Library is dealt
+    # three times as often as another Rare door and the Shop twice as often as
+    # another Common one. A structure with no row is dealt at its tier's plain
+    # odds (1x).
+    FREQUENCY: ClassVar[dict[int, float]] = {
+        LIBRARY: 3.0,
+        SHOP: 2.0,
     }
     # Structures are FREE (user request: "make all structures free (no need to
     # buy them for them to be used)"): a shelf slot hands one over as scenery the
@@ -6418,6 +6483,17 @@ class Structure:
         """
         return cls.RARITIES.get(structure, Rarity.COMMON)
 
+    @classmethod
+    def frequency(cls, structure):
+        """How many times as often this structure comes up as its tier says.
+
+        See FREQUENCY: the Library is dealt 3x as often as another Rare door and
+        the Shop 2x as often as another Common one; every other structure is
+        dealt at its tier's plain odds (1.0). Every draw over Structure.ORDER
+        passes this as ``frequency_of`` (see rolling.rarity_weighted_choice).
+        """
+        return cls.FREQUENCY.get(structure, 1.0)
+
 
 class Tool:
     """A verb, carried by an item: what a structure is opened WITH (see Structure).
@@ -6607,7 +6683,8 @@ class Tool:
         DRILL: "Opens any structure for no energy, but packs a lump of Dirt into your deck.",
         PICKAXE: "Digs a structure open and strikes a Spark onto your board.",
         SPARK: "Reveals a structure for no energy, then it goes back in the deck. It is Temporary: gone after this run.",
-        VODKA: "Pours 3 stacks of forgotten into a card. It costs 1 energy, then the bottle goes back in the deck.",
+        VODKA: "Pours 3 stacks of forgotten into a card. It costs 1 energy. "
+               "Each forgotten stack pays a random item a run.",
         SHEER_LUCK: "Breaks or fixes a structure for no energy, then it goes back in the deck.",
     }
     COMMENTS: ClassVar[dict[int, str]] = {
@@ -7580,12 +7657,18 @@ class Group:
     # A MODIFIER item: the graft a Modifier Pack deals, waiting to be poured onto
     # one of the player's own items (user request: "add 'modifier packs'").
     MODIFIER = 11
+    # A MARBLE: a ball a run is rolled with (user request: "In the collection,
+    # marbles are labelled as packs, so fix this"). It was folded into PACK —
+    # a marble IS what a marble pack hands over — but a marble is a thing of its
+    # own, so the codex names its family Marble.
+    MARBLE = 12
 
     NAMES: ClassVar[dict[int, str]] = {
         BLOCK: "Block", PART: "Part", CARDS: "Cards",
         STRUCTURE: "Structure", PACK: "Pack",
         PASSIVE: "Passive", TOKEN: "Token", RESOURCE: "Resource",
         FOE: "Foe", PROP: "Prop", TRIAL: "Trial", MODIFIER: "Modifier",
+        MARBLE: "Marble",
     }
     # What each family is, in the one line its items' descriptions print.
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
@@ -7599,8 +7682,7 @@ class Group:
         STRUCTURE: ("Scenery a tool opens into a card or a pack. It costs "
                     "nothing and is spent when it opens."),
         PACK: ("A bundle of offers: press S to deal its options and keep the "
-               "ones you choose. A marble is what a marble pack hands over, and "
-               "it waits in the top bar's tray until it is rolled."),
+               "ones you choose."),
         PASSIVE: ("Unplayable: it pays at the start of a run simply by being "
                   "owned."),
         TOKEN: ("A kept block: its scorer fires every run on its own, without a "
@@ -7615,6 +7697,8 @@ class Group:
                 "play under it, and is beaten by finishing one."),
         MODIFIER: ("A graft: keep it, then pour it onto one of your own items "
                    "and the change is permanent."),
+        MARBLE: ("A ball a run is rolled with: it waits in the column until "
+                 "it is rolled, and plays by its own rule."),
     }
     # Which item KIND makes up each group (see Component.SHAPE / _item_name). A
     # board block has no `kind` of its own; Group.of reads it as a "block".
@@ -7623,7 +7707,8 @@ class Group:
         PART: (Component.SHAPE, Component.EFFECT, Component.SCORER),
         CARDS: ("card", "action", "tool"),
         STRUCTURE: ("structure",),
-        PACK: ("pack", "marble"),
+        PACK: ("pack",),
+        MARBLE: ("marble",),
         PASSIVE: ("passive",),
         TOKEN: ("token",),
         RESOURCE: ("resource",),
@@ -7647,9 +7732,11 @@ class Group:
         PROP: (146, 134, 122),       # the level's furniture
         TRIAL: (238, 168, 96),       # a way to play a run
         MODIFIER: (168, 138, 196),   # a graft
+        MARBLE: (150, 205, 255),     # the marble column's own blue
     }
-    ORDER: ClassVar[list[int]] = [BLOCK, PART, CARDS, STRUCTURE, PACK, PASSIVE,
-                                  TOKEN, RESOURCE, MODIFIER, FOE, PROP, TRIAL]
+    ORDER: ClassVar[list[int]] = [BLOCK, PART, CARDS, STRUCTURE, PACK, MARBLE,
+                                  PASSIVE, TOKEN, RESOURCE, MODIFIER, FOE,
+                                  PROP, TRIAL]
 
     @classmethod
     def name(cls, group):

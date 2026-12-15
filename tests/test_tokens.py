@@ -130,6 +130,7 @@ class TokensTests(GameTestCase):
         # off a Pipe card, exactly as a Pipe on the board would.
         pipe = main.match_group_for_shape(main.Shape.PIPE)
         self.game.cards = [_card_item(pipe, main.Scorer.MULT_ADD)]
+        self._seat_cards()
         seed = main.Block(3, 4, shape=main.Shape.PIPE, scorer=main.Scorer.MULT_ADD,
                           scorer_amount=4, effects=[])
         self.game.grid[(3, 4)] = seed

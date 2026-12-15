@@ -626,6 +626,7 @@ class TopBarTests(GameTestCase):
         plates = dict(self._plates())
         plates["marbles"] = main.MARBLE_COLUMN_RECT
         plates["action upgrade"] = main.ACTION_UPGRADE_RECT
+        plates["home"] = main.HOME_BUTTON_RECT
         for name, rect in plates.items():
             for other, rect2 in plates.items():
                 if other == name:

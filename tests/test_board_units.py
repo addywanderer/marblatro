@@ -214,6 +214,8 @@ class BoardTests(unittest.TestCase):
     def test_buy_board_unit_costs_its_price_and_stacks_in_hand(self):
         g = self._start_locked_game()
         price = main.BOARD_UNIT_PRICE
+        # User request: "make board squares cost $7."
+        self.assertEqual(price, 7)
         g.cash = price * 3
         g._buy_board_unit()
         self.assertEqual(g.cash, price * 2)
@@ -606,6 +608,8 @@ class BoardTests(unittest.TestCase):
         before_units = g.board_units
         g.drill_run_units = 2
         g.cards.append(main.CardItem(main.Card.CONQUISTADOR, 56))
+        # The card only acts while it is ON THE BOARD (see Game._card_live).
+        g._on_item_gained(g.cards[-1])
         g.run_complete = True
         g.awaiting_after_run = True
         # The next LEVEL also opens its own squares when CONTINUE makes it
@@ -715,6 +719,8 @@ class BoardTests(unittest.TestCase):
 
         g = self._start_locked_game()
         g.cards.append(main.CardItem(main.Card.CONQUISTADOR, 56))
+        # The card only acts while it is ON THE BOARD (see Game._card_live).
+        g._on_item_gained(g.cards[-1])
         run_end(g)
         self.assertEqual(g.shop_message,
                          "Board expanded by 4 Board Units (4 from Conquistador)")

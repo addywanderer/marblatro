@@ -57,6 +57,7 @@ class CardsTests(GameTestCase):
 
     def test_garden_card_doubles_the_per_seed_mult(self):
         self.game.cards.append(main.CardItem(main.Card.GARDEN, 46))
+        self._seat_cards()
         self.game.grid[(0, 0)] = touched = main.Block(0, 0, scorer=main.Scorer.SEED)
         self.game.grid[(0, 1)] = main.Block(0, 1, scorer=main.Scorer.SEED)
         marble = self._add_marble()
@@ -100,6 +101,7 @@ class CardsTests(GameTestCase):
 
     def test_pedestal_retriggers_the_first_three_blocks(self):
         self.game.cards.append(main.CardItem(main.Card.PEDESTAL, 44))
+        self._seat_cards()
         self.game.score_mult = 1
         for i in range(3):
             block = main.Block(i, 5, scorer=main.Scorer.MULT_ADD, scorer_amount=4)
@@ -132,6 +134,7 @@ class CardsTests(GameTestCase):
         self.game.run_time = main.TIME_IDEAL
         plain = self.game._compute_total_score()
         self.game.cards.append(main.CardItem(main.Card.INFERNO, 50))
+        self._seat_cards()
         boosted = self.game._compute_total_score()
         # total = (chips * mult) ** exponent, so Inferno multiplies the score
         # by the base raised to 0.07.
@@ -146,6 +149,7 @@ class CardsTests(GameTestCase):
         self.assertEqual(float(self.game.marbles[0].velocity[0]), 0.0)
 
         self.game.cards.append(main.CardItem(main.Card.DOPPELGANGER, 46))
+        self._seat_cards()
         self.game.reset_run()
 
         self.assertEqual(len(self.game.marbles), 2)
@@ -164,6 +168,7 @@ class CardsTests(GameTestCase):
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.grid[(1, 0)] = main.Block(1, 0, scorer=main.Scorer.START)
         self.game.cards.append(main.CardItem(main.Card.DOPPELGANGER, 46))
+        self._seat_cards()
 
         self.game.reset_run()
 
@@ -175,6 +180,7 @@ class CardsTests(GameTestCase):
         self.assertEqual(self.game._resource_cost(), 1)
 
         self.game.cards.append(main.CardItem(main.Card.FACTORY, 44))
+        self._seat_cards()
 
         # Factory needs half a point instead. That is a real half now that
         # points are fractional, so a single 1/2-point Rubble trigger converts
@@ -184,6 +190,7 @@ class CardsTests(GameTestCase):
 
     def test_factory_converts_resources_at_the_halved_cost(self):
         self.game.cards.append(main.CardItem(main.Card.FACTORY, 44))
+        self._seat_cards()
         self.game.toolbox.items.clear()
         self.game.rubble_points = 1
         self.game.rubble_run_gain = 0
@@ -207,6 +214,7 @@ class CardsTests(GameTestCase):
         self.assertAlmostEqual(plain, main.TIME_GOOD_MAX - penalty)
 
         self.game.cards.append(main.CardItem(main.Card.WATCH, 40))
+        self._seat_cards()
         watched = self.game._score_factors()[0]
 
         # The amount it goes DOWN by is cut by 80%, so a fifth of the penalty
@@ -230,6 +238,7 @@ class CardsTests(GameTestCase):
         # every other passive whole card (see Game._has_card).
         watch = main.CardItem(main.Card.WATCH, 40)
         self.game.cards = [watch]
+        self._seat_cards()
         self.game.run_time = 20.0
         watched = self.game._score_factors()[0]
         self.game.disabled_card = watch
@@ -253,6 +262,7 @@ class CardsTests(GameTestCase):
         # pays nothing though its trigger is still spent.
         self.assertEqual(main.WATCH_BLOCK_LIMIT, 8)
         self.game.cards.append(main.CardItem(main.Card.WATCH, 40))
+        self._seat_cards()
         self.game.score_mult = 1
         blocks = [main.Block(i, 5, scorer=main.Scorer.MULT_ADD, scorer_amount=4)
                   for i in range(9)]
@@ -276,6 +286,7 @@ class CardsTests(GameTestCase):
         self.assertEqual(self.game.score_mult, 1 + 4 * 9)
         self.assertFalse(self.game._watch_blocks_out_of_play(blocks[8]))
         self.game.cards.append(main.CardItem(main.Card.WATCH, 40))
+        self._seat_cards()
         self.assertTrue(self.game._watch_blocks_out_of_play(blocks[8]))
 
 
@@ -339,6 +350,7 @@ class CardsTests(GameTestCase):
         curve_distance, curve_unique = (self.game._score_factors()[1],
                                         self.game._score_factors()[2])
         self.game.cards = [main.CardItem(main.Card.INFINITY, 52)]
+        self._seat_cards()
         linear = self.game._score_factors()
         self.assertEqual(linear[1],
                          main.infinity_factor(marble.distance, main.DISTANCE_SCALE))
@@ -362,6 +374,7 @@ class CardsTests(GameTestCase):
         marble.distance = main.DISTANCE_SCALE * 5
         infinity = main.CardItem(main.Card.INFINITY, 52)
         self.game.cards = [infinity]
+        self._seat_cards()
         self.game.score_chips = 100
         self.game.score_mult = 3
         uncapped = self.game._compute_total_score()
@@ -408,6 +421,7 @@ class CardsTests(GameTestCase):
         # same rule with a cap of one activation per copy.
         def run_mult(values):
             self.game.cards = [main.CardItem(v, main.Card.PRICES[v]) for v in values]
+            self._seat_cards()
             self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
             self.game.upgrades_enabled = False
             return self._start_run_base()[1]
@@ -618,6 +632,7 @@ class CardsTests(GameTestCase):
         self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
         self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
         self.game.cards = [main.CardItem(main.Card.ESSENCE, 48)]
+        self._seat_cards()
         self.game.cash = 100
         self.game.reset_run()
         # The run's last roll (see Game._end_roll).
@@ -695,6 +710,7 @@ class CardsTests(GameTestCase):
         self.assertFalse(self.game._concert_boosts(qualifies))
 
         self.game.cards = [main.CardItem(main.Card.CONCERT, 44)]
+        self._seat_cards()
 
         self.assertEqual(self.game._trigger_limit(qualifies), 2)
         self.assertEqual(self.game._trigger_limit(rect), 1)       # a plain rect
@@ -720,6 +736,7 @@ class CardsTests(GameTestCase):
         # run with one more trigger than its own limit.
         block = self._concert_block()
         self.game.cards = [main.CardItem(main.Card.CONCERT, 44)]
+        self._seat_cards()
         self.game.grid[(1, 5)] = main.Block(1, 5, scorer=main.Scorer.START)
         self.game.grid[(1, 9)] = main.Block(1, 9, scorer=main.Scorer.FINISH)
         block.triggers_left = 0  # spent in an earlier run
@@ -730,6 +747,7 @@ class CardsTests(GameTestCase):
         self.assertEqual(block.triggers_left, 2)      # the card's extra one is dealt
         # A Procrastination rewind hands them out again the same way.
         self.game.cards.append(main.CardItem(main.Card.PROCRASTINATION, 46))
+        self._seat_cards()
         block.triggers_left = 0
         self.assertTrue(self.game._procrastination_rewind())
         self.assertEqual(block.triggers_left, 2)
@@ -739,6 +757,7 @@ class CardsTests(GameTestCase):
         # Placing is where a block's triggers are dealt, so a qualifying block
         # placed while Concert is owned arrives with the extra one already.
         self.game.cards = [main.CardItem(main.Card.CONCERT, 44)]
+        self._seat_cards()
         self.game.toolbox.items.clear()
         item = main.BlockItem(0, 0, main.Shape.PIPE, main.Effect.NONE,
                               main.Scorer.CHIPS_ADD, 30, 20, "Pipe +Chips",
@@ -761,6 +780,7 @@ class CardsTests(GameTestCase):
         self.game.grid[(1, 5)] = main.Block(1, 5, scorer=main.Scorer.START)
         self.game.grid[(1, 9)] = main.Block(1, 9, scorer=main.Scorer.FINISH)
         self.game.cards = [main.CardItem(main.Card.CONCERT, 44)]
+        self._seat_cards()
         self.assertTrue(self.game.reset_run())
         marble = self.game.marbles[0]
         self.assertEqual(block.triggers_left, 2)
@@ -784,6 +804,7 @@ class CardsTests(GameTestCase):
     def test_concert_stacks_with_a_paid_upgrade_and_deja_vu(self):
         block = self._concert_block()
         self.game.cards = [main.CardItem(main.Card.CONCERT, 44)]
+        self._seat_cards()
         self.game.cash = 1000
         # A paid upgrade raises the block's OWN limit by one...
         self.game.selected_toolbox_item = block
@@ -805,6 +826,7 @@ class CardsTests(GameTestCase):
         # Hands tied picked is still silenced under both.
         block = self._concert_block()
         self.game.cards = [main.CardItem(main.Card.CONCERT, 44)]
+        self._seat_cards()
         self.game.grid[(1, 5)] = main.Block(1, 5, scorer=main.Scorer.START)
         self.game.grid[(1, 9)] = main.Block(1, 9, scorer=main.Scorer.FINISH)
         self.game.trial_debuffed_blocks = {block}
@@ -2453,6 +2475,7 @@ class CardsTests(GameTestCase):
         # A "Pipe card" grants +4 mult when the marble collides with a pipe.
         self.game.cards.append(main.CardItem(
             _shape_card_value(main.Shape.PIPE, components.Card.SCORE_MULT), 18))
+        self._seat_cards()
         block = main.Block(1, 1, shape=main.Shape.PIPE, scorer=main.Scorer.NONE)
         marble = main.Marble(300, 300)
         marble.collisions_this_tick = [block]
@@ -2468,6 +2491,7 @@ class CardsTests(GameTestCase):
         # bouncy block (the effect can be one of several on the block).
         self.game.cards.append(main.CardItem(
             _effect_card_value(main.Effect.BOUNCY, components.Card.SCORE_MULT), 30))
+        self._seat_cards()
         block = main.Block(1, 1, shape=main.Shape.RECT, effects=[main.Effect.BOUNCY],
                            scorer=main.Scorer.NONE)
         marble = main.Marble(300, 300)
@@ -2483,6 +2507,7 @@ class CardsTests(GameTestCase):
         # The +chips version of the Pipe card grants +30 chips per collision.
         self.game.cards.append(main.CardItem(
             _shape_card_value(main.Shape.PIPE, components.Card.SCORE_CHIPS), 12))
+        self._seat_cards()
         block = main.Block(1, 1, shape=main.Shape.PIPE, scorer=main.Scorer.NONE)
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
@@ -2498,6 +2523,7 @@ class CardsTests(GameTestCase):
         # collision (xMult settles at the end of the run).
         self.game.cards.append(main.CardItem(
             _effect_card_value(main.Effect.BOUNCY, components.Card.SCORE_XMULT), 40))
+        self._seat_cards()
         block = main.Block(1, 1, shape=main.Shape.RECT, effects=[main.Effect.BOUNCY],
                            scorer=main.Scorer.NONE)
         marble = main.Marble(300, 300)
@@ -2563,8 +2589,10 @@ class CardsTests(GameTestCase):
         # A bouncy pipe block triggers both the Pipe card and the Bouncy card.
         self.game.cards.append(main.CardItem(
             _shape_card_value(main.Shape.PIPE, components.Card.SCORE_MULT), 18))
+        self._seat_cards()
         self.game.cards.append(main.CardItem(
             _effect_card_value(main.Effect.BOUNCY, components.Card.SCORE_MULT), 30))
+        self._seat_cards()
         block = main.Block(1, 1, shape=main.Shape.PIPE, effects=[main.Effect.BOUNCY],
                            scorer=main.Scorer.NONE)
         marble = main.Marble(300, 300)
@@ -2581,7 +2609,9 @@ class CardsTests(GameTestCase):
         # pipe block triggers both the card and its Blueprint.
         self.game.cards.append(main.CardItem(
             _shape_card_value(main.Shape.PIPE, components.Card.SCORE_MULT), 18))
+        self._seat_cards()
         self.game.cards.append(main.CardItem(main.Card.BLUEPRINT, 70))
+        self._seat_cards()
         block = main.Block(1, 1, shape=main.Shape.PIPE, scorer=main.Scorer.NONE)
         marble = main.Marble(300, 300)
         marble.collisions_this_tick = [block]
@@ -2632,6 +2662,7 @@ class CardsTests(GameTestCase):
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_joker_gives_plus_four_mult_at_run_start(self):
         self.game.cards.append(main.CardItem(main.Card.JOKER, 20))
+        self._seat_cards()
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
         self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4)  # +4
@@ -2641,6 +2672,7 @@ class CardsTests(GameTestCase):
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_joker_mult_applies_every_run(self):
         self.game.cards.append(main.CardItem(main.Card.JOKER, 20))
+        self._seat_cards()
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run()
         self.game.reset_run()
@@ -2650,6 +2682,7 @@ class CardsTests(GameTestCase):
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_banker_card_gives_chip_per_ten_dollars(self):
         self.game.cards.append(main.CardItem(main.Card.BANKER, 25))
+        self._seat_cards()
         self.game.score_chips = 1
         self.game.cash = 555
         self.game._apply_cards()
@@ -2667,6 +2700,7 @@ class CardsTests(GameTestCase):
         self.game.grid[(3, 1)] = main.Block(3, 1)
         self.game.grid[(3, 2)] = main.Block(3, 2)
         self.game.cards.append(main.CardItem(main.Card.PILLAR, 25))
+        self._seat_cards()
         self.game.score_mult = 1
         self.game._apply_cards()
         self.assertEqual(self.game.score_mult, 1 + 3)
@@ -2685,6 +2719,7 @@ class CardsTests(GameTestCase):
         # The wrecking ball's +mult is permanent: whatever bonus has built up
         # from fragile breaks applies at the start of every run.
         self.game.cards.append(main.CardItem(main.Card.WRECKING_BALL, 30))
+        self._seat_cards()
         self.game.wrecking_bonus[main.Scorer.MULT_ADD] = 6
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run()
@@ -2698,6 +2733,7 @@ class CardsTests(GameTestCase):
         # Glitch pays a random 0..6 units, so the +4 mult base gives at most
         # +24 mult (6x base).
         self.game.cards.append(main.CardItem(main.Card.GLITCH, 20))
+        self._seat_cards()
         self.game.score_mult = 1
         self.game._apply_cards()
         gained = self.game.score_mult - 1
@@ -2709,6 +2745,7 @@ class CardsTests(GameTestCase):
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_ripped_card_gives_120_chips_when_fewer_than_five_blocks(self):
         self.game.cards.append(main.CardItem(main.Card.RIPPED_CARD, 20))
+        self._seat_cards()
         self.game.grid[(0, 0)] = main.Block(0, 0)
         self.game.grid[(0, 1)] = main.Block(0, 1)
         self.game.score_chips = 1
@@ -2736,6 +2773,7 @@ class CardsTests(GameTestCase):
         # 2.5s of air time pays a fractional 37.5 chips, kept as-is (only the
         # UI rounds to a tenth).
         self.game.cards.append(main.CardItem(main.Card.PLANE, 25))
+        self._seat_cards()
         self.game.air_time = 2.5
         self.game.score_chips = 1
         self.game._apply_cards_on_finish()
@@ -2759,7 +2797,9 @@ class CardsTests(GameTestCase):
     def test_blueprint_copies_left_card_at_run_start(self):
         # A Blueprint next to a Joker behaves like a second Joker.
         self.game.cards.append(main.CardItem(main.Card.JOKER, 20))      # left
+        self._seat_cards()
         self.game.cards.append(main.CardItem(main.Card.BLUEPRINT, 35))  # copies it
+        self._seat_cards()
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.game.reset_run()
         self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4 + 4)
@@ -2777,7 +2817,9 @@ class CardsTests(GameTestCase):
     def test_blueprint_copies_finish_card(self):
         # A Blueprint next to a Skater copies its end-of-run xMult.
         self.game.cards.append(main.CardItem(main.Card.SKATER, 30))
+        self._seat_cards()
         self.game.cards.append(main.CardItem(main.Card.BLUEPRINT, 35))
+        self._seat_cards()
         self.game.toolbox.items.clear()
         self.game.grid = {}
         self.game.toolbox.add(main.BlockItem(
@@ -2808,6 +2850,7 @@ class CardsTests(GameTestCase):
         # Skater gives (1 + 0.2 * slippery blocks owned) xMult at the END of
         # the run: xMult cards apply late, +mult cards apply at the start.
         self.game.cards.append(main.CardItem(main.Card.SKATER, 30))
+        self._seat_cards()
         self.game.toolbox.items.clear()
         self.game.toolbox.add(main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                              main.Scorer.CHIPS_ADD, 10, 20, "S1",
@@ -2838,6 +2881,7 @@ class CardsTests(GameTestCase):
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_astronaut_card_gives_mult_for_black_hole_time(self):
         self.game.cards.append(main.CardItem(main.Card.ASTRONAUT, 30))
+        self._seat_cards()
         self.game.score_mult = 1
         self.game.black_hole_time = 2.5
         self.game._apply_cards_on_finish()
@@ -2876,6 +2920,7 @@ class CardsTests(GameTestCase):
         for value, read, with_card, without_card in cases:
             with self.subTest(card=main.Card.name(value)):
                 self.game.cards = [main.CardItem(value, 30)]
+                self._seat_cards()
                 self.assertEqual(read(), with_card)
                 # With a single owned card, Card cutter always cuts that one.
                 self.game.current_trial = main.Trial.CARD_CUTTER
@@ -2920,6 +2965,7 @@ class CardsTests(GameTestCase):
         # growing its reroll bonus in the shop too.
         self.game.cash = 1000
         self.game.cards = [main.CardItem(main.Card.TESSERACT, 44)]
+        self._seat_cards()
         self.game._refresh_shop()
         self.assertAlmostEqual(self.game.tesseract_bonus,
                                1.0 + main.TESSERACT_REROLL_XMULT)
@@ -2982,6 +3028,7 @@ class CardsTests(GameTestCase):
 
     def test_tesseract_bonus_applies_at_the_start_of_a_run(self):
         self.game.cards.append(main.CardItem(main.Card.TESSERACT, 44))
+        self._seat_cards()
         self.game.tesseract_bonus = 1.5
         self.game.score_mult = 2.0
 
@@ -3040,6 +3087,7 @@ class CardsTests(GameTestCase):
 
     def test_thousand_handed_grants_a_random_action_after_every_run(self):
         self.game.cards.append(main.CardItem(main.Card.THOUSAND_HANDED, 42))
+        self._seat_cards()
         self.game.actions.clear()
         self.game.run_complete = True
         self.game.awaiting_after_run = True
@@ -3056,6 +3104,7 @@ class CardsTests(GameTestCase):
         # player able to have infinitely many actions"), so the card's gift is
         # never withheld.
         self.game.cards.append(main.CardItem(main.Card.THOUSAND_HANDED, 42))
+        self._seat_cards()
         self.game.actions = [main.ActionItem(main.Action.DEATH, 48),
                              main.ActionItem(main.Action.RECOGNITION, 48)]
         self.game.run_complete = True

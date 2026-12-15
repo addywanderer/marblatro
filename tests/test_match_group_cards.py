@@ -257,6 +257,7 @@ class MatchGroupFiringTests(GameTestCase):
     def test_a_shape_group_fires_on_every_shape_in_it(self):
         pipe = main.match_group_for_shape(main.Shape.PIPE)
         self.game.cards = [_card_item(pipe, main.Scorer.CHIPS_ADD)]
+        self._seat_cards()
         for shape in pipe[1]:
             self.game.score_chips = 0
             self._card_fire(main.Block(0, 0, shape=shape,
@@ -278,6 +279,7 @@ class MatchGroupFiringTests(GameTestCase):
         # fires on it: the block carries the effect.
         bouncy = main.match_group_for_effect(main.Effect.BOUNCY)
         self.game.cards = [_card_item(bouncy, main.Scorer.MULT_ADD)]
+        self._seat_cards()
         self.game.score_mult = 1
         self._card_fire(main.Block(0, 0, shape=main.Shape.RECT,
                                    effects=[main.Effect.BOUNCY],
@@ -299,6 +301,7 @@ class MatchGroupFiringTests(GameTestCase):
         bouncy = main.match_group_for_effect(main.Effect.BOUNCY)
         self.game.cards = [_card_item(pipe, main.Scorer.MULT_ADD),
                            _card_item(bouncy, main.Scorer.MULT_ADD)]
+        self._seat_cards()
         block = main.Block(0, 0, shape=main.Shape.PIPE,
                            effects=[main.Effect.BOUNCY], scorer=main.Scorer.NONE)
         self.game.score_mult = 1
@@ -312,6 +315,7 @@ class MatchGroupFiringTests(GameTestCase):
         pipe = main.match_group_for_shape(main.Shape.PIPE)
         self.game.cards = [_card_item(pipe, main.Scorer.CHIPS_ADD),
                            _card_item(pipe, main.Scorer.CHIPS_ADD)]
+        self._seat_cards()
         self.game.score_chips = 0
         self._card_fire(main.Block(0, 0, shape=main.Shape.PIPE,
                                    scorer=main.Scorer.NONE))
@@ -320,6 +324,7 @@ class MatchGroupFiringTests(GameTestCase):
     def test_a_card_fires_once_per_fresh_collision(self):
         pipe = main.match_group_for_shape(main.Shape.PIPE)
         self.game.cards = [_card_item(pipe, main.Scorer.MULT_ADD)]
+        self._seat_cards()
         block = main.Block(0, 0, shape=main.Shape.PIPE, scorer=main.Scorer.NONE)
         self.game.score_mult = 1
         marble = self._card_fire(block)
@@ -353,6 +358,7 @@ class MatchGroupFiringTests(GameTestCase):
             _card_item(main.match_group_for_effect(main.Effect.SLIPPERY),
                        main.Scorer.MULT_MUL),
         ]
+        self._seat_cards()
         block = main.Block(0, 0, shape=main.Shape.PIPE,
                            effects=[main.Effect.BOUNCY, main.Effect.SLIPPERY],
                            scorer=main.Scorer.NONE)
@@ -367,6 +373,7 @@ class MatchGroupFiringTests(GameTestCase):
         pipe = main.match_group_for_shape(main.Shape.PIPE)
         card = _card_item(pipe, main.Scorer.CHIPS_ADD, amount=45)
         self.game.cards = [card]
+        self._seat_cards()
         self.game.score_chips = 0
         self._card_fire(main.Block(0, 0, shape=main.Shape.PIPE,
                                    scorer=main.Scorer.NONE))
@@ -384,6 +391,7 @@ class MatchGroupFiringTests(GameTestCase):
         block = main.Block(0, 0, shape=main.Shape.NONE, scorer=main.Scorer.NONE)
         self.assertTrue(components.match_group_matches_block(group, block))
         self.game.cards = [_card_item(group, main.Scorer.CHIPS_ADD)]
+        self._seat_cards()
         self.game.score_chips = 0
         # A field contact is delivered as a collision, exactly as the physics
         # step delivers one for a marble inside the field's cell.
@@ -401,6 +409,7 @@ class MatchGroupTrialTests(GameTestCase):
         pipe = main.match_group_for_shape(main.Shape.PIPE)
         card = _card_item(pipe, main.Scorer.CHIPS_ADD)
         self.game.cards = [card]
+        self._seat_cards()
         self.game.trials_enabled = True
         self.game.current_trial = main.Trial.DEAL_BREAKER
         self.game._apply_trial()

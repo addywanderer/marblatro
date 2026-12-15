@@ -405,6 +405,17 @@ class InputMixin:
                     self._settle_finished_run()
                     save_system.save_game(self)
 
+            elif event.type == pygame.MOUSEWHEEL:
+                # The wheel zooms the board in and out about the cursor (user
+                # request: "allow the player to zoom in and out of the board"): a
+                # notch up is one step in, a notch down one step out, and the
+                # square under the pointer stays under it (see Game.zoom_by). A
+                # modal overlay (a pack, the shop counter, the game-over screen)
+                # owns the screen while it is up, so the board under it stays put.
+                if (not self.game_over and self.open_pack is None
+                        and not self.shop_open):
+                    self.zoom_by(event.y, anchor=mouse_pos)
+
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 if event.button == 1:
                     # A fresh press starts a fresh click: whatever the previous
@@ -453,6 +464,14 @@ class InputMixin:
                             # a locked square opens it for a unit in hand (see
                             # _spend_board_unit_on).
                             self.toggle_board_unlock()
+                            continue
+                        if HOME_BUTTON_RECT.collidepoint(mouse_pos):
+                            # The HOME button puts the board's view back where the
+                            # save began — the camera and the zoom both (user
+                            # request: "add a home button below the board square
+                            # button that sets the position and zoom to what it
+                            # was when the save was created").
+                            self.go_home()
                             continue
                         if self.open_pack is not None:
                             # An OPEN PACK owns the click: its overlay is what

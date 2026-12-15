@@ -1436,7 +1436,8 @@ class RunsMixin:
         structures = []
         for cell in free[:min(wanted_structures, len(free))]:
             structures.append([rarity_weighted_choice(Structure.ORDER,
-                                                      Structure.rarity),
+                                                      Structure.rarity,
+                                                      Structure.frequency),
                                cell[0] - cx, cell[1] - cy])
         return {"run": self.run_number, "structures": structures,
                 "enemies": enemies}
@@ -1745,7 +1746,7 @@ class RunsMixin:
         active_trial), read wherever a level's or a wave's structures are
         planned so the offer the player sees is the offer they get.
         """
-        return 1 if self.active_trial == Trial.SLIM_PICKINGS else 0
+        return 1 if self._has_trial(Trial.SLIM_PICKINGS) else 0
 
     def _trim_structures_for_trial(self):
         """Slim pickings: take a structure off the level already laid out.
@@ -1822,13 +1823,14 @@ class RunsMixin:
         is the surface the marble meets (see Game._board_wall_blocks).
         """
         self._clear_trial_finishes()
-        if self.active_trial != Trial.ALL_FINISHES:
+        if not self._has_trial(Trial.ALL_FINISHES):
             return 0
-        decision = self.trial_decision
-        if decision is None or decision.get("trial") != self.current_trial:
-            decision = self.trial_decision = self._roll_trial_decision()
+        picks = self._trial_picks(Trial.ALL_FINISHES)
+        if picks is None:
+            self.trial_decision = self._roll_trial_decision()
+            picks = self._trial_picks(Trial.ALL_FINISHES) or {}
         placed = 0
-        for cell in sorted(decision.get("finish_cells", ())):
+        for cell in sorted(picks.get("finish_cells", ())):
             if not self.is_cell_locked(*cell):
                 # The player bought that square with a Board Unit: it is their
                 # floor now, and a finish block standing on it would be a free
@@ -2030,7 +2032,8 @@ class RunsMixin:
         """
         count = max(0, int(getattr(self, "bonus_structures", 0)))
         self.bonus_structure_values = [
-            rarity_weighted_choice(Structure.ORDER, Structure.rarity)
+            rarity_weighted_choice(Structure.ORDER, Structure.rarity,
+                                   Structure.frequency)
             for _ in range(count)]
 
     def _refresh_bonus_structures(self):
@@ -2045,7 +2048,8 @@ class RunsMixin:
         while len(getattr(self, "bonus_structure_values", [])) < int(
                 getattr(self, "bonus_structures", 0)):
             self.bonus_structure_values.append(
-                rarity_weighted_choice(Structure.ORDER, Structure.rarity))
+                rarity_weighted_choice(Structure.ORDER, Structure.rarity,
+                                       Structure.frequency))
         taken = set(self._player_block_cells())
         for item in self.shop.items:
             cell = self.item_cell(item)
@@ -2077,7 +2081,8 @@ class RunsMixin:
         # and an old count may have left extras behind.
         while len(values) < count:
             values.append(rarity_weighted_choice(Structure.ORDER,
-                                                 Structure.rarity))
+                                                 Structure.rarity,
+                                                 Structure.frequency))
         del values[count:]
         self.bonus_structure_values = list(values)
         spent = getattr(self, "spent_bonus_structures", set())
@@ -2661,11 +2666,19 @@ class RunsMixin:
             next_run = self.run_number + 1
         if next_run % RUNS_PER_ROUND < self.trials_without_trial_runs:
             self.current_trial = None
+            self.second_trial = None
         else:
             self.current_trial = self._roll_trial()
+            # Difficulty 5 plays TWO trials at once in every level (user
+            # request: "add a difficulty, difficulty 5, which has 2 trials per
+            # level"): a second, different trial is drawn beside the first (see
+            # trials_per_run / _roll_second_trial).
+            self.second_trial = (self._roll_second_trial()
+                                 if self.trials_per_run > 1 else None)
         self.run_seed = random.randrange(1 << 31)
         self.run_rng = random.Random(self.run_seed)
-        # The trial's own random picks belong to the trial that was just chosen.
+        # The trials' own random picks belong to the trials that were just
+        # chosen.
         self.trial_decision = None
 
     @property
@@ -2681,6 +2694,17 @@ class RunsMixin:
     def trials_per_round(self):
         """How many of a round's last runs play a trial (Difficulty)."""
         return Difficulty.trials_per_round(self.difficulty)
+
+    @property
+    def trials_per_run(self):
+        """How many trials a run plays AT ONCE (Difficulty; 2 at difficulty 5).
+
+        User request: "add a difficulty, difficulty 5, which has 2 trials per
+        level." Every other difficulty plays one trial a run (or none, on a
+        clean run); difficulty 5 plays two different ones together — see
+        Game.active_trials and _apply_trial.
+        """
+        return Difficulty.trials_per_run(self.difficulty)
 
     @property
     def score_growth(self):
@@ -2721,6 +2745,16 @@ class RunsMixin:
         rolling.rarity_weighted_choice).
         """
         return rarity_weighted_choice(Trial.ORDER, Trial.rarity)
+
+    def _roll_second_trial(self):
+        """The run's SECOND trial: what a difficulty-5 run plays beside its first.
+
+        User request: "add a difficulty, difficulty 5, which has 2 trials per
+        level." Drawn by rarity exactly as the first one is (see _roll_trial),
+        and never the same trial twice — a run cannot be dealt one rule twice.
+        """
+        choices = [t for t in Trial.ORDER if t != self.current_trial]
+        return rarity_weighted_choice(choices or list(Trial.ORDER), Trial.rarity)
 
     def _random_other_trial(self):
         """A random trial that is different from the one running now, by rarity.
@@ -2778,17 +2812,21 @@ class RunsMixin:
                 return False
             self.cash -= change_cost
             self.current_trial = self._random_other_trial()
+            if self.trials_per_run > 1:
+                # Difficulty 5 buys a whole new PAIR of trials (see
+                # active_trials): the second is drawn beside the new first.
+                self.second_trial = self._roll_second_trial()
             self._apply_trial()
             # A bought Slim pickings bites the shop and the board already on
             # screen, exactly as a rerolled one would (see _trim_shop_for_trial
             # and _trim_structures_for_trial).
             self._trim_shop_for_trial()
             self._trim_structures_for_trial()
-            self._set_shop_message(f"Trial changed: {Trial.name(self.current_trial)}"
-                                   f" (${change_cost})")
+            self._set_shop_message(
+                f"Trial changed: {self._trial_names()} (${change_cost})")
             sounds.play_coin()
             return True
-        if self.current_trial is None:
+        if not self.active_trials:
             self._set_shop_message("This run already has no trial")
             return False
         if self.cash < disable_cost:
@@ -2797,16 +2835,54 @@ class RunsMixin:
             return False
         self.cash -= disable_cost
         self.current_trial = None
+        self.second_trial = None
         self._apply_trial()
         self._set_shop_message(f"Trial disabled (${disable_cost})")
         sounds.play_coin()
         return True
 
     def _roll_trial_decision(self):
-        """Decide every random pick this trial makes, ONCE for the run.
+        """Decide every random pick this run's trials make, ONCE for the run.
 
-        One dict per run, stored in ``trial_decision`` and re-applied by
-        _apply_trial. The picks are recorded as POSITIONS rather than objects
+        One decision per trial the run plays — the trial's own row in
+        ``trial_decision``, which _apply_trial re-applies, and for a run
+        playing TWO trials (difficulty 5 — see active_trials) the second one
+        under the decision's ``second`` key. Each trial is decided by
+        _roll_one_trial_decision: its picks are recorded as POSITIONS (board
+        cells, card slots) so a replay, a restart or a load re-applies the
+        same choices, and only a new run (or a bought trial) re-rolls them.
+        """
+        decision = self._roll_one_trial_decision(self.current_trial)
+        if self.second_trial is not None:
+            decision["second"] = self._roll_one_trial_decision(
+                self.second_trial)
+        return decision
+
+    def _trial_picks(self, trial):
+        """The decided picks for ``trial`` in this run, or None.
+
+        The decision holds the run's FIRST trial at the top and — on a
+        difficulty-5 run — the second under ``second`` (see
+        _roll_trial_decision), so every reader asks for the trial it cares
+        about through here.
+        """
+        decision = self.trial_decision
+        if not isinstance(decision, dict):
+            return None
+        if decision.get("trial") == trial:
+            return decision
+        second = decision.get("second")
+        if isinstance(second, dict) and second.get("trial") == trial:
+            return second
+        return None
+
+    def _roll_one_trial_decision(self, trial):
+        """Decide every random pick ONE trial makes, ONCE for the run.
+
+        One dict per trial, stored in ``trial_decision`` and re-applied by
+        _apply_trial (a run playing two trials keeps the second one under the
+        decision's ``second`` key — see _roll_trial_decision). The picks are
+        recorded as POSITIONS rather than objects
         wherever the board or card area can change under them — the chosen
         blocks are board CELLS and the cut card is an index into the card area —
         so re-applying the decision to a board the player has edited since still
@@ -2823,8 +2899,8 @@ class RunsMixin:
         turns into finish blocks. A trial that makes no random pick (the rest of
         them) returns just its own id.
         """
-        decision = {"trial": self.current_trial}
-        if self.current_trial == Trial.HANDS_TIED:
+        decision = {"trial": trial}
+        if trial == Trial.HANDS_TIED:
             # Only BLOCK squares are picked: a component laid out on the board is
             # not physical, so debuffing it would mean nothing (see
             # Game.ensure_board_cells).
@@ -2832,10 +2908,10 @@ class RunsMixin:
             if block_cells:
                 count = max(1, len(block_cells) // 4)
                 decision["cells"] = set(random.sample(block_cells, count))
-        elif self.current_trial == Trial.CARD_CUTTER:
+        elif trial == Trial.CARD_CUTTER:
             if self.cards:
                 decision["card_index"] = random.randrange(len(self.cards))
-        elif self.current_trial == Trial.SHUFFLED:
+        elif trial == Trial.SHUFFLED:
             # Flips and shuffles the player's cards (order matters for
             # Blueprint), so the decided order is a shuffle of the reversed
             # card area.
@@ -2844,7 +2920,7 @@ class RunsMixin:
                 order.reverse()
                 random.shuffle(order)
                 decision["order"] = order
-        elif self.current_trial == Trial.CRUMBLING:
+        elif trial == Trial.CRUMBLING:
             # Only real solid blocks can be picked, and the Start/Finish roles
             # are spared so the run can still be completed.
             cells = sorted(
@@ -2854,17 +2930,17 @@ class RunsMixin:
             if cells:
                 count = max(1, len(cells) // 4)
                 decision["cells"] = set(random.sample(cells, count))
-        elif self.current_trial == Trial.MARBLE_WEIGHT:
+        elif trial == Trial.MARBLE_WEIGHT:
             # Heavier (2x effect mass -> weaker pushes) or lighter (0.9x ->
             # stronger pushes) for the whole run. Only effect pushes change;
             # fall speed is untouched.
             decision["weight"] = random.choice((2.0, 0.9))
-        elif self.current_trial == Trial.VERTIGO:
+        elif trial == Trial.VERTIGO:
             # Which way gravity pulls for the whole run: an INDEX into
             # VERTIGO_DIRECTIONS (every direction but straight down), so the
             # pick rides through a save as a plain number.
             decision["gravity"] = random.randrange(len(VERTIGO_DIRECTIONS))
-        elif self.current_trial == Trial.ALL_FINISHES:
+        elif trial == Trial.ALL_FINISHES:
             # A QUARTER of the board's locked frontier becomes finish blocks
             # (user request: "convert a random 1/4 of locked board squares on the
             # frontier into finish blocks"). The frontier is where a marble can
@@ -2933,9 +3009,12 @@ class RunsMixin:
         _continue_run), so the NEXT run decides its own picks.
         """
         decision = self.trial_decision
-        if decision is None or decision.get("trial") != self.current_trial:
-            # First application of this trial to this run (or the player bought
-            # a different trial): decide its picks now, once.
+        if (decision is None
+                or decision.get("trial") != self.current_trial
+                or (decision.get("second") or {}).get("trial")
+                != self.second_trial):
+            # First application of these trials to this run (or the player
+            # bought a different trial): decide their picks now, once.
             decision = self.trial_decision = self._roll_trial_decision()
         self.trial_debuffed_blocks = set()
         self.disabled_card = None
@@ -2954,41 +3033,13 @@ class RunsMixin:
         for block in self.board_blocks():
             block.trial_fragile = False
         self.trial_fragile_blocks = set()
-        if self.current_trial == Trial.HANDS_TIED:
-            # The decided CELLS, not the block objects: a block the player has
-            # since put in one of them is debuffed too, and a cell left empty
-            # simply has nothing to debuff. Moving a chosen block moves the cell
-            # with it (see _carry_trial_mark), so the debuff stays on the block
-            # the trial picked.
-            self.trial_debuffed_blocks = {
-                self.grid[cell] for cell in decision.get("cells", ())
-                if isinstance(self.grid.get(cell), Block)}
-        elif self.current_trial == Trial.CARD_CUTTER:
-            # The decided card SLOT (clamped, so the trial keeps cutting one
-            # card even if the area has shrunk since).
-            if self.cards:
-                index = min(decision.get("card_index", 0), len(self.cards) - 1)
-                self.disabled_card = self.cards[index]
-        elif self.current_trial == Trial.SHUFFLED:
-            self._apply_shuffled_order(decision.get("order"))
-            # "Flips and shuffles your cards": the shuffle is the decided order
-            # above, and the FLIP is a real one — every owned card is drawn face
-            # over (upside down) for the run. It is a handicap, not a change to
-            # what a card does: a flipped card still pays exactly what it paid.
-            for card in self.cards:
-                card.flipped = True
-        elif self.current_trial == Trial.CRUMBLING:
-            for cell in decision.get("cells", ()):
-                block = self.grid.get(cell)
-                if isinstance(block, Block):
-                    block.trial_fragile = True
-                    self.trial_fragile_blocks.add(block)
-        elif self.current_trial == Trial.MARBLE_WEIGHT:
-            self.trial_marble_weight = decision.get("weight", 1.0)
-        elif self.current_trial == Trial.VERTIGO:
-            index = min(int(decision.get("gravity", 0)),
-                        len(VERTIGO_DIRECTIONS) - 1)
-            self.trial_gravity_dir = VERTIGO_DIRECTIONS[index]
+        # A difficulty-5 run plays TWO trials at once (user request: "add a
+        # difficulty, difficulty 5, which has 2 trials per level"), so each of
+        # them applies its own decided picks here, one after the other.
+        self._apply_one_trial(self.current_trial, decision)
+        second = decision.get("second")
+        if self.second_trial is not None and second is not None:
+            self._apply_one_trial(self.second_trial, second)
         # Sky High (and the trial changing at all) decides the run's target: a
         # bought trial change lands here too (see _click_trial_display), so the
         # target follows whatever trial the run ends up playing.
@@ -2998,6 +3049,53 @@ class RunsMixin:
         # the board always shows the goals this run really plays (see
         # _place_trial_finishes).
         self._place_trial_finishes()
+
+    def _apply_one_trial(self, trial, decision):
+        """Apply ONE trial's decided picks to this run (see _apply_trial).
+
+        Hands tied debuffs the decided cells' blocks, Card cutter disables the
+        decided card, Shuffled puts the cards in the decided order and flips
+        them, Crumbling marks the decided cells' blocks fragile, Marble weight
+        reads the decided drive-push factor and Vertigo the decided gravity
+        direction. Everything an earlier trial set is cleared by _apply_trial
+        before any trial is applied, so two trials (difficulty 5) simply each
+        write their own flags into the same run.
+        """
+        if trial == Trial.HANDS_TIED:
+            # The decided CELLS, not the block objects: a block the player has
+            # since put in one of them is debuffed too, and a cell left empty
+            # simply has nothing to debuff. Moving a chosen block moves the cell
+            # with it (see _carry_trial_mark), so the debuff stays on the block
+            # the trial picked.
+            self.trial_debuffed_blocks = {
+                self.grid[cell] for cell in decision.get("cells", ())
+                if isinstance(self.grid.get(cell), Block)}
+        elif trial == Trial.CARD_CUTTER:
+            # The decided card SLOT (clamped, so the trial keeps cutting one
+            # card even if the area has shrunk since).
+            if self.cards:
+                index = min(decision.get("card_index", 0), len(self.cards) - 1)
+                self.disabled_card = self.cards[index]
+        elif trial == Trial.SHUFFLED:
+            self._apply_shuffled_order(decision.get("order"))
+            # "Flips and shuffles your cards": the shuffle is the decided order
+            # above, and the FLIP is a real one — every owned card is drawn face
+            # over (upside down) for the run. It is a handicap, not a change to
+            # what a card does: a flipped card still pays exactly what it paid.
+            for card in self.cards:
+                card.flipped = True
+        elif trial == Trial.CRUMBLING:
+            for cell in decision.get("cells", ()):
+                block = self.grid.get(cell)
+                if isinstance(block, Block):
+                    block.trial_fragile = True
+                    self.trial_fragile_blocks.add(block)
+        elif trial == Trial.MARBLE_WEIGHT:
+            self.trial_marble_weight = decision.get("weight", 1.0)
+        elif trial == Trial.VERTIGO:
+            index = min(int(decision.get("gravity", 0)),
+                        len(VERTIGO_DIRECTIONS) - 1)
+            self.trial_gravity_dir = VERTIGO_DIRECTIONS[index]
 
     def _apply_cards(self):
         """Apply the start-of-run card effects.
@@ -3164,7 +3262,7 @@ class RunsMixin:
         # the repeats-only trial, where a shape/effect/scorer type only counts
         # once it has been freshly touched at least twice this run (each
         # qualifying type counts once toward UNIQUE_SCALE).
-        if self.trials_enabled and self.current_trial == Trial.REPEATS_ONLY:
+        if self._has_trial(Trial.REPEATS_ONLY):
             unique_types = (sum(1 for c in self.touch_shape_counts.values() if c >= 2)
                             + sum(1 for c in self.touch_effect_counts.values() if c >= 2)
                             + sum(1 for c in self.touch_scorer_counts.values() if c >= 2))
@@ -3173,13 +3271,13 @@ class RunsMixin:
                             + len(self.touched_scorers))
         # The Long run trial doubles the ideal time, so longer runs still earn
         # the full time contribution; the Speedrun trial halves it, so only a
-        # very fast run keeps full time contribution.
-        if self.trials_enabled and self.current_trial == Trial.LONG_RUN:
-            ideal_time = TIME_IDEAL * 2
-        elif self.trials_enabled and self.current_trial == Trial.SPEEDRUN:
-            ideal_time = TIME_IDEAL / 2
-        else:
-            ideal_time = TIME_IDEAL
+        # very fast run keeps full time contribution. A run playing BOTH (see
+        # active_trials) gets both edits — they cancel out.
+        ideal_time = TIME_IDEAL
+        if self._has_trial(Trial.LONG_RUN):
+            ideal_time *= 2
+        if self._has_trial(Trial.SPEEDRUN):
+            ideal_time /= 2
         # Time is the only factor the run itself can push NEGATIVE: anything at
         # or under the ideal time earns the whole contribution, and past it the
         # run pays a quadratic penalty (which a hopelessly slow run drives under

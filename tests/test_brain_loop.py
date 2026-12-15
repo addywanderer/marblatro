@@ -21,6 +21,7 @@ class BrainLoopTests(GameTestCase):
 
     def _own(self):
         self.game.cards = [main.CardItem(main.Card.BRAIN_LOOP, 40)]
+        self._seat_cards()
 
     def _touch(self, block, roll):
         """Fire a fresh collision with ``block``, with the run RNG forced."""

@@ -1306,8 +1306,10 @@ class ActionsMixin:
         if not options:
             return None
         # Drawn by rarity like every other pool: a reroll is most likely to hand
-        # back one of the plain doors (see Structure.RARITIES).
-        return rarity_weighted_choice(options, Structure.rarity)
+        # back one of the plain doors (see Structure.RARITIES), and the Library
+        # and the Shop more often than their tiers alone say (Structure.frequency).
+        return rarity_weighted_choice(options, Structure.rarity,
+                                      Structure.frequency)
 
     def _action_dynamite(self, action, subject):
         """Dynamite: a bang that opens the board — or a structure — wide open.

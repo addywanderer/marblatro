@@ -152,6 +152,7 @@ class RunsTests(GameTestCase):
         marble.history.append(marble.motion_state())
         self.game.marbles = [marble]
         self.game.cards = [main.CardItem(main.Card.PROCRASTINATION, 46)]
+        self._seat_cards()
 
         self.assertTrue(self.game._procrastination_rewind())
 
@@ -190,6 +191,7 @@ class RunsTests(GameTestCase):
         marble.velocity = np.array([7.0, 8.0])
         self.game.marbles = [marble]
         self.game.cards = [main.CardItem(main.Card.PROCRASTINATION, 46)]
+        self._seat_cards()
 
         self.assertTrue(self.game._procrastination_rewind())
 
@@ -767,6 +769,7 @@ class RunsTests(GameTestCase):
     def test_wrecking_ball_run_gain_commits_when_continuing(self):
         # The gains earned during a run become permanent only after that run.
         self.game.cards.append(main.CardItem(main.Card.WRECKING_BALL, 30))
+        self._seat_cards()
         block = main.Block(0, 0, effect=main.Effect.FRAGILE)
         self.game.run_active = True
         self.game._on_fragile_broken(block)
@@ -917,6 +920,7 @@ class ExplorerCardTests(GameTestCase):
         card = main.CardItem(main.Card.EXPLORER,
                              main.Card.PRICES[main.Card.EXPLORER])
         self.game.cards.append(card)
+        self._seat_cards()
         return card
 
     def _marble_at(self, gx, gy):
@@ -1018,10 +1022,11 @@ class ExplorerCardTests(GameTestCase):
     # --- Difficulty (chosen when a new save begins) -------------------------
 
     def test_difficulty_levels_are_defined(self):
-        # Four levels, each naming itself and spelling its rules out, plus the
-        # two knobs the game reads: how many of a round's runs play a trial and
-        # the factor the required score grows by each run.
-        self.assertEqual(main.Difficulty.ORDER, [1, 2, 3, 4])
+        # Five levels, each naming itself and spelling its rules out, plus the
+        # three knobs the game reads: how many of a round's runs play a trial,
+        # how many trials a run plays at once, and the factor the required score
+        # grows by each run.
+        self.assertEqual(main.Difficulty.ORDER, [1, 2, 3, 4, 5])
         for level in main.Difficulty.ORDER:
             with self.subTest(difficulty=level):
                 self.assertTrue(main.Difficulty.name(level))
@@ -1032,12 +1037,16 @@ class ExplorerCardTests(GameTestCase):
                 self.assertGreater(main.Difficulty.score_growth(level), 1.0)
         # The ladder the levels describe: 1.6x targets only on level 1, and a
         # trial on the round's last run for 1-2, its last two for 3, and every
-        # run for 4.
+        # run for 4 and 5. Difficulty 5 is the one that plays TWO trials at once
+        # (user request: "add a difficulty, difficulty 5, which has 2 trials per
+        # level"), every other level one (or none, on a clean run).
         self.assertAlmostEqual(main.Difficulty.score_growth(1), 1.6)
-        self.assertEqual([main.Difficulty.score_growth(level) for level in (2, 3, 4)],
-                         [2.0, 2.0, 2.0])
+        self.assertEqual([main.Difficulty.score_growth(level) for level in (2, 3, 4, 5)],
+                         [2.0, 2.0, 2.0, 2.0])
         self.assertEqual([main.Difficulty.trials_per_round(level)
-                          for level in (1, 2, 3, 4)], [1, 1, 2, 3])
+                          for level in (1, 2, 3, 4, 5)], [1, 1, 2, 3, 3])
+        self.assertEqual([main.Difficulty.trials_per_run(level)
+                          for level in (1, 2, 3, 4, 5)], [1, 1, 1, 1, 2])
         # A save with no difficulty of its own (an old save, a fresh game) is
         # the game's original balance: a trial for every run, doubling targets.
         self.assertEqual(main.DEFAULT_DIFFICULTY, main.Difficulty.LEVEL_4)

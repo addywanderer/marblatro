@@ -64,9 +64,10 @@ class DeckMixin:
 
         These are the cards a draw can deal: an item off the board has no square
         (see Game.item_cell), so it waits in the deck until it is drawn. The
-        player still owns it — a card in the deck still pays its whole-card
-        effect (see _has_card), because the deck is the player's collection, and
-        the hand is only the part of it they can physically lay out.
+        player still OWNS it, but it does not act: an unplayable card only
+        applies its effect while it is on the board (user request: "make the
+        effects of unplayable cards only apply when they are on the board" —
+        see Game._card_live), so the deck is waiting room, not a second hand.
         """
         return [item for item in self.owned_items()
                 if self.item_cell(item) is None
@@ -140,7 +141,7 @@ class DeckMixin:
             self.toolbox.items.remove(item)
             self.toolbox.stash.append(item)
 
-    def draw_deck_hand(self):
+    def draw_deck_hand(self, size=None):
         """Draw this run's hand of random items from the deck onto the board.
 
         The hand is what the player can lay out this run, so it is drawn fresh
@@ -152,10 +153,19 @@ class DeckMixin:
         player's hand size, which starts at 6" — see Game.hand_size) — and what
         it dealt is remembered in ``deck_drawn`` so the DECK button can report it
         (see ui.deck_button_label). Returns the items drawn.
+
+        ``size`` is how many to draw, for a door that has to read the hand size
+        BEFORE it sweeps the hand into the deck: a whole card only acts while it
+        is on the board (user request: "make the effects of unplayable cards
+        only apply when they are on the board"), so the Dealer a hand is holding
+        is off the board by the time the draw is dealt (see _cycle_deck /
+        _cycle_hand_between_rolls). No size: the hand size right now.
         """
         self.ensure_board_cells()
         deck = self.drawable_deck_items()
-        drawn = random.sample(deck, min(self.hand_size, len(deck)))
+        if size is None:
+            size = self.hand_size
+        drawn = random.sample(deck, min(size, len(deck)))
         dealt = []
         for item in drawn:
             claimed = self.ensure_board_cells()
@@ -228,8 +238,9 @@ class DeckMixin:
 
         User request: the modifier "forgotten" means "cannot be drawn, remove 1
         stack of forgotten each run" -- so an item carrying it sits in the deck,
-        still owned (its whole-card effects still pay, see _has_card), but no
-        draw can deal it until the stacks wear off (see _age_modifiers).
+        still owned but out of play (an unplayable card only acts on the board:
+        see Game._card_live), and no draw can deal it until the stacks wear off
+        (see _age_modifiers).
         """
         return [item for item in self.deck_items()
                 if not Modifier.stacks(item, Modifier.FORGOTTEN)]
@@ -630,10 +641,15 @@ class DeckMixin:
         blocks' ITEMS stay too, so the hand does not shrink by the size of the
         build (see _return_hand_cards_to_deck).
         """
+        # The HAND SIZE is read while the hand being replaced is still ON THE
+        # BOARD: a whole card acts only there (see Game._card_live), so a Dealer
+        # held in this hand has left the board by the time the new hand is dealt
+        # — read after the sweep it would widen nothing at all.
+        size = self.hand_size
         self._clear_toolbox_selection()
         self._return_hand_cards_to_deck()
         self.ensure_board_cells()
-        self.draw_deck_hand()
+        self.draw_deck_hand(size)
 
     def _cycle_deck(self):
         """End of a LEVEL: the board is cleared and a fresh hand drawn.
@@ -663,10 +679,14 @@ class DeckMixin:
         # The finished run's marbles belong to the board that is coming apart;
         # the next run releases its own from the Start block it is built with.
         self.marbles = []
+        # The HAND SIZE is read while the hand being replaced is still ON THE
+        # BOARD (see Game._card_live): a Dealer the level held widens the hand
+        # that replaces it, and is swept into the deck right after.
+        size = self.hand_size
         self._sweep_board_into_deck()
         self._end_structures()
         self.ensure_board_cells()
-        self.draw_deck_hand()
+        self.draw_deck_hand(size)
 
     def _end_structures(self):
         """The LEVEL boundary's other half: the player's structures are TEMPORARY.

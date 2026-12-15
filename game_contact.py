@@ -50,7 +50,7 @@ class ContactMixin:
         types the run's uniqueness ``touched_*`` sets record. The repeats-only
         trial turns a type's uniqueness on only after it has been touched twice.
         """
-        if not (self.trials_enabled and self.current_trial == Trial.REPEATS_ONLY):
+        if not self._has_trial(Trial.REPEATS_ONLY):
             return
         if block.shape != Shape.RECT:
             self.touch_shape_counts[block.shape] = self.touch_shape_counts.get(block.shape, 0) + 1
@@ -289,7 +289,10 @@ class ContactMixin:
             return
         if not self._has_card(Card.GATE):
             return
-        card = next((c for c in self.cards if c.value == Card.GATE), None)
+        # The copy that PAYS is the one on the board (see Game._card_live): a
+        # second copy waiting in the deck is not the one the particle stands for.
+        card = next((c for c in self.cards
+                     if c.value == Card.GATE and self._card_live(c)), None)
         chips = self.card_magnitude(Card.GATE, "chips")
         self.score_chips += chips
         self._spawn_card_particle(card,
@@ -811,9 +814,10 @@ class ContactMixin:
             self._award_cash()
             if cleared:
                 self.runs_cleared += 1
-                # Beating a run with a trial reveals it in the collection.
-                if self.current_trial is not None:
-                    self._discover_trial(self.current_trial)
+                # Beating a run with a trial reveals it in the collection (both
+                # of them, on a difficulty-5 run — see active_trials).
+                for trial in self.active_trials:
+                    self._discover_trial(trial)
             else:
                 self.failed_runs += 1
             # The run is done but progression is deferred: the player presses Y

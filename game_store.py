@@ -133,7 +133,7 @@ class StoreMixin:
         game with the trial system switched off never pays a surcharge for an id
         it is not playing (see Game.active_trial).
         """
-        if self.active_trial == Trial.INFLATION:
+        if self._has_trial(Trial.INFLATION):
             return 1.5
         return 1.0
 

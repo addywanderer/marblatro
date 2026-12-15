@@ -390,7 +390,8 @@ class Shop:
         pool = [value for value in pool if used is None or value not in used]
         if not pool:
             pool = list(Structure.ORDER)
-        value = rarity_weighted_choice(pool, Structure.rarity)
+        value = rarity_weighted_choice(pool, Structure.rarity,
+                                       Structure.frequency)
         if used is not None:
             used.add(value)
         return StructureItem(value, Structure.PRICES[value], col=col, row=row)

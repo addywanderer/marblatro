@@ -737,12 +737,21 @@ class BuildMixin:
         if not (debuffed or fragile):
             return
         decision = self.trial_decision
-        cells = decision.get("cells") if decision else None
+        decisions = []
+        if isinstance(decision, dict):
+            decisions.append(decision)
+            # A difficulty-5 run decides TWO trials, each with its own picks
+            # (see _roll_trial_decision), so both are carried.
+            second = decision.get("second")
+            if isinstance(second, dict):
+                decisions.append(second)
         source = ((item.x, item.y) if isinstance(item, Block)
                   else getattr(item, "trial_cell", None))
-        if cells is not None and source is not None and source in cells:
-            cells.discard(source)
-            cells.add((gx, gy))
+        for picks in decisions:
+            cells = picks.get("cells")
+            if cells is not None and source is not None and source in cells:
+                cells.discard(source)
+                cells.add((gx, gy))
         if debuffed:
             self.trial_debuffed_blocks.discard(item)
             self.trial_debuffed_blocks.add(placed)

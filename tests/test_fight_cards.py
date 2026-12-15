@@ -72,6 +72,7 @@ class BountyTests(GameTestCase):
         for _ in range(copies):
             self.game.cards.append(
                 main.CardItem(main.Card.BOUNTY, main.Card.PRICES[main.Card.BOUNTY]))
+            self._seat_cards()
 
     def _kill(self, enemy, chips=10 ** 6):
         class Blow:
@@ -148,6 +149,7 @@ class BluntInstrumentTests(GameTestCase):
         self.game.cards.append(
             main.CardItem(main.Card.BLUNT_INSTRUMENT,
                           main.Card.PRICES[main.Card.BLUNT_INSTRUMENT]))
+        self._seat_cards()
         enemy = main.Enemy(0, 0, main.EnemyType.SLIME)
         self.game.grid[(0, 0)] = enemy
 
@@ -173,6 +175,7 @@ class BatteryTests(GameTestCase):
         for _ in range(copies):
             self.game.cards.append(
                 main.CardItem(main.Card.BATTERY, main.Card.PRICES[main.Card.BATTERY]))
+            self._seat_cards()
 
     def test_the_budget_rises_one_point_a_copy(self):
         self.assertEqual(self.game.max_energy, main.MAX_ENERGY)
@@ -228,6 +231,7 @@ class BulkOrderTests(GameTestCase):
             self.game.cards.append(
                 main.CardItem(main.Card.BULK_ORDER,
                               main.Card.PRICES[main.Card.BULK_ORDER]))
+            self._seat_cards()
 
     def test_the_pack_keeps_one_more(self):
         pack = self._pack()

@@ -244,14 +244,25 @@ def component_weight(kind, value):
     return Rarity.weight(Rarity.of_kind(kind, value))
 
 
-def rarity_weights(entries, rarity_of):
+def rarity_weights(entries, rarity_of, frequency_of=None):
     """The weights ``rarity_weighted_choice`` would draw ``entries`` with.
 
     For the callers that need the numbers themselves — a KIND pool drawn by
     ``random.choices``, a weighted sample without replacement — so one rule
     (an entry's own tier, see Rarity.WEIGHTS) is spelled out in one place.
+
+    ``frequency_of`` (optional) scales one entry's tier weight: a STRUCTURE
+    carries its own multiplier — the Library comes up 3x as often and the Shop
+    2x as often as their tier alone says (see Structure.FREQUENCY) — so the one
+    rule "a structure is drawn by its tier x its frequency" is spelled here.
     """
-    return [Rarity.weight(rarity_of(entry)) for entry in entries]
+    weights = []
+    for entry in entries:
+        weight = Rarity.weight(rarity_of(entry))
+        if frequency_of is not None:
+            weight *= frequency_of(entry)
+        weights.append(weight)
+    return weights
 
 
 def component_choice(kind, pool):
@@ -293,7 +304,7 @@ def effect_sample(count):
         count)
 
 
-def rarity_weighted_choice(entries, rarity_of):
+def rarity_weighted_choice(entries, rarity_of, frequency_of=None):
     """Pick one entry, weighted by its RARITY: the rarer it is, the rarer it comes up.
 
     Every random pool in the game is drawn this way (user requests: "make the
@@ -308,10 +319,15 @@ def rarity_weighted_choice(entries, rarity_of):
     component value, `Card.rarity` for a pool entry, `Rarity.of` for a whole
     item); anything it cannot tier is weighted as Common, the tier
     `Rarity.weight` falls back to as well.
+
+    ``frequency_of`` (optional) multiplies that weight per entry — a structure
+    comes up as often as its tier says TIMES its own frequency (see
+    Structure.FREQUENCY: the Library 3x, the Shop 2x).
     """
     entries = list(entries)
-    return random.choices(entries, weights=rarity_weights(entries, rarity_of),
-                          k=1)[0]
+    return random.choices(
+        entries, weights=rarity_weights(entries, rarity_of, frequency_of),
+        k=1)[0]
 
 
 def weighted_sample_without_replacement(options, weights, k):

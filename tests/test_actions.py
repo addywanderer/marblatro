@@ -1131,6 +1131,7 @@ class InactionTests(GameTestCase):
 
     def test_inaction_and_a_battery_both_count_toward_the_budget(self):
         self.game.cards.append(main.CardItem(main.Card.BATTERY, 60))
+        self._seat_cards()
         base = main.MAX_ENERGY + main.MAGNITUDES.BATTERY_ENERGY
         self.assertEqual(self.game.max_energy, base)
         for _ in range(main.INACTION_USES_PER_ENERGY):

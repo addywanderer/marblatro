@@ -498,11 +498,14 @@ class TrialsTests(GameTestCase):
         source = inspect.getsource(main.ui)
         self.assertEqual(source.count("draw_tile("), 3)   # def + 2 uses
         self.assertEqual(source.count("def _build_tile("), 1)
-        # ...and the two uses are the screen background and the collection.
+        # ...and the two uses are the screen background and the collection. The
+        # board itself is drawn in the world pass (see ui._draw_world, which the
+        # frame calls), so that is where the background is painted from now.
         background = inspect.getsource(main.ui._tile_background)
         self.assertIn("draw_tile(background, source, value,", background)
         self.assertIn("draw_background(game)",
-                      inspect.getsource(main.ui.draw))
+                      inspect.getsource(main.ui._draw_world_contents))
+        self.assertIn("_draw_world(game)", inspect.getsource(main.ui.draw))
         self.assertIn("draw_tile(game.screen, _TILE_SOURCES[kind], value, rect)",
                       inspect.getsource(main.ui.draw_collection_icon))
         # The trial display itself never carries a tile.
@@ -1571,8 +1574,11 @@ class TrialRarityTests(GameTestCase):
     def test_the_trial_display_states_its_tier(self):
         # The tier is written along the bottom of the trial box in the tier's own
         # colour (see ui.draw_trial_box), so the player learns how rare the run's
-        # rule is right where the rule is read.
+        # rule is right where the rule is read. The display follows the trials
+        # the run is really playing (see Game.active_trials), so the system has
+        # to be on for the box to draw at all.
         self.game.title_screen = False
+        self.game.trials_enabled = True
         box = main.TRIAL_BOX_RECT
         for value, tier in ((main.Trial.SKY_HIGH, main.Rarity.LEGENDARY),
                             (main.Trial.HANDS_TIED, main.Rarity.COMMON)):
@@ -1601,6 +1607,7 @@ class ChallengerTests(GameTestCase):
 
     def _own_challenger(self):
         self.game.cards.append(main.CardItem(main.Card.CHALLENGER, 28))
+        self._seat_cards()
 
     def _trial_half(self, side):
         """A point inside the trial display's left/right half.

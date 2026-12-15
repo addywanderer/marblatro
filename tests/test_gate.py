@@ -16,6 +16,7 @@ class GateTests(GameTestCase):
 
     def _own(self, value=None):
         self.game.cards = [main.CardItem(value or main.Card.GATE, 24)]
+        self._seat_cards()
 
     def _pair(self, number=7, key_cell=(2, 2), lock_cell=(2, 4)):
         """A Key/Lock pair sharing a pairing number, placed and registered."""

@@ -114,7 +114,7 @@ class EndingMixin:
         # The Empty pockets trial skips ONLY the score-based part of the award
         # (the log-ratio gain): the flat $20, the interest on cash held, and
         # any Cash-card payouts still land.
-        if self.trials_enabled and self.current_trial == Trial.EMPTY_POCKETS:
+        if self._has_trial(Trial.EMPTY_POCKETS):
             score_gain = 0
         else:
             score_gain = max(0, int(CASH_SCALE * (np.log(score) - np.log(required))))
@@ -242,8 +242,8 @@ class EndingMixin:
             # _handle_block_contacts). A give-up that did NOT clear the level
             # pays nothing, as it always has.
             self._award_cash()
-            if self.current_trial is not None:
-                self._discover_trial(self.current_trial)
+            for trial in self.active_trials:
+                self._discover_trial(trial)
             self._set_shop_message(
                 "The level's score clears it — moving on")
         else:
@@ -554,10 +554,11 @@ class EndingMixin:
     def _trial_score_factor(self):
         """The factor this run's trial puts on its required score (Sky High: 2).
 
-        Read through active_trial, so a run with trials switched off (or one
-        whose trial was bought away) is 1x whatever id the game is holding.
+        Read through _has_trial, so a run with trials switched off (or one
+        whose trial was bought away) is 1x whatever id the game is holding, and
+        a difficulty-5 run plays whichever of its two trials asks for it.
         """
-        if self.active_trial == Trial.SKY_HIGH:
+        if self._has_trial(Trial.SKY_HIGH):
             return SKY_HIGH_SCORE_FACTOR
         return 1.0
 
@@ -639,7 +640,7 @@ class EndingMixin:
 
         The picker is a column down the LEFT margin of the screen: the marble
         cards are centred and 520 wide, so they leave that margin free for the
-        four levels and the chosen level's description underneath.
+        five levels and the chosen level's description underneath.
         """
         button_w, button_h, gap = 280, 60, 10
         return pygame.Rect(30, 280 + index * (button_h + gap), button_w, button_h)

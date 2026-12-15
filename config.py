@@ -159,6 +159,18 @@ SCORE_PANEL_RECT = pygame.Rect(TOP_BAR_MIDDLE_RECT)
 # board scrolls it, and (0, 0) is simply the square at the window's top-left
 # corner when the camera is at rest.
 MARBLE_BOX_COORDS = (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
+# The board's zoom (user request: "allow the player to zoom in and out of the
+# board"): how many SCREEN pixels one world pixel takes up. 1.0 is the board as
+# it has always been drawn, 0.5 shows twice as much of it at half size and 2.0
+# twice as little at double. It is CONTINUOUS — the mouse wheel multiplies it by
+# ZOOM_STEP a notch, and anything between ZOOM_MIN and ZOOM_MAX is a zoom the
+# board can stand at (user request: "make zoom continuous instead of discrete").
+ZOOM_DEFAULT = 1.0
+ZOOM_MIN = 0.5
+ZOOM_MAX = 2.0
+# How much one mouse-wheel notch zooms: multiplying rather than adding keeps a
+# notch the same SIZE of change wherever the zoom happens to be.
+ZOOM_STEP = 1.1
 # The right-hand column: the trial box at the top, then the shop. The inventory
 # panel, the card tray and the action row used to live between them; the board
 # IS the inventory now (user request), so those areas are gone and every owned
@@ -192,6 +204,13 @@ BOARD_UNIT_BUTTON_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 156,
                                      PANEL_GAP + 72, 70, 30)
 UNLOCK_BUTTON_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 230,
                                  PANEL_GAP + 72, 70, 30)
+# The HOME button: the board's view put back where the save began (user request:
+# "add a home button below the board square button that sets the position and
+# zoom to what it was when the save was created"). It hangs under the
+# board-square row, outside the bar's right panel, which has room for its three
+# rows and no more.
+HOME_BUTTON_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 156,
+                               TOP_BAR_RIGHT_RECT.bottom + 4, 144, 30)
 SHOP_GRID_COLS = SHOP_COORDS[2] // GRID_SIZE
 SHOP_GRID_ROWS = SHOP_COORDS[3] // GRID_SIZE
 
@@ -583,8 +602,10 @@ MARBLE_MODE_ADVENTURE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 185, 722, 180, 38)
 MARBLE_MODE_ENDLESS_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 5, 722, 180, 38)
 # Action-upgrade button: a tile drawn over the board just under the bar's right
 # panel while an action is selected, upgrading it from v1 to v2 for
-# ACTION_UPGRADE_COST.
-ACTION_UPGRADE_RECT = pygame.Rect(996, TOP_BAR_RIGHT_RECT.bottom + 4, 200, 36)
+# ACTION_UPGRADE_COST. It sits left of the HOME button, which took the column
+# under the board-square row (see HOME_BUTTON_RECT).
+ACTION_UPGRADE_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 4,
+                                  TOP_BAR_RIGHT_RECT.bottom + 4, 144, 36)
 # --- What the two former "slot" actions give instead (Inaction, Foresight) -----
 # User requests: "after using 2 of the 'inaction' card, make the player gain 1 max
 # energy. after using the card 'foresight', make the player draw 1 extra item
@@ -648,9 +669,9 @@ HEIGHT_MAGNITUDE_MULTIPLIER = 0.04
 # A block far BELOW the start block would fall through zero, so the factor is
 # floored here: a low block is weak, never silent or actively harmful.
 MIN_HEIGHT_FACTOR = 0.05
-# Unlocking one locked board square costs this much (user request: "double the
-# price of board units" — it used to be 8).
-BOARD_UNIT_PRICE = 16
+# Unlocking one locked board square costs this much (user request: "make board
+# squares cost $7").
+BOARD_UNIT_PRICE = 7
 # The Mineshaft whole card makes Board Units cost this instead.
 MINESHAFT_BOARD_UNIT_PRICE = 5
 # The Coupon whole card discounts the price of raising a block's trigger limit

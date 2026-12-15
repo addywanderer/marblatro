@@ -107,8 +107,48 @@ class SlotsMixin:
         that APPLIES a trial — its rolled picks, the marble flags, the panels
         and the tiled background — reads this instead: with trials disabled no
         trial is in effect, whatever id the game happens to be holding.
+
+        This is the run's FIRST trial (difficulty 5 plays two at once — see
+        active_trials); every rule that asks "is trial X in play?" asks
+        _has_trial, which sees both.
         """
         return self.current_trial if self.trials_enabled else None
+
+    @property
+    def active_trials(self):
+        """Every trial this run is really playing, in order (no trial: ().)
+
+        Difficulty 5 plays TWO trials at once (user request: "add a difficulty,
+        difficulty 5, which has 2 trials per level"), so a run has one trial for
+        every level below it and two for that one. A trial bought away (the
+        display's DISABLE half) empties the list, and with trials switched off
+        nothing is in effect at all — exactly as active_trial answers.
+        """
+        if not self.trials_enabled:
+            return ()
+        trials = []
+        for trial in (self.current_trial, getattr(self, "second_trial", None)):
+            if trial is not None and trial not in trials:
+                trials.append(trial)
+        return tuple(trials)
+
+    def _has_trial(self, value):
+        """True when ``value`` is one of the trials this run is playing.
+
+        The one question every trial rule asks: "is the Hand-tied trial in
+        play?" — of a run playing two trials (difficulty 5) or of a run playing
+        one, the answer is the same call (see active_trials).
+        """
+        return value in self.active_trials
+
+    def _trial_names(self):
+        """The names of this run's trials, joined for the screen and messages.
+
+        "Card cutter" for an ordinary run; "Card cutter + Vertigo" for a run
+        playing two trials at once (difficulty 5, see active_trials), so a
+        message about "the trial" names both of them.
+        """
+        return " + ".join(Trial.name(trial) for trial in self.active_trials)
 
     @property
     def tile_source(self):
@@ -117,10 +157,18 @@ class SlotsMixin:
         The run's trial, or (None, None) when the run has none — a trial-free
         run, or one whose trial was bought away. The screen, the panels and the
         trial's collection entry all wear the same tile (see ui).
+
+        A run playing TWO trials (difficulty 5) wears their MERGED tile: the id
+        is the pair of trial ids, which ui draws as one tile whose base colour
+        is the average of the two and whose pattern carries both trials' shapes
+        (see ui._build_combined_tile).
         """
-        if self.active_trial is not None:
-            return (Trial, self.active_trial)
-        return (None, None)
+        trials = self.active_trials
+        if not trials:
+            return (None, None)
+        if len(trials) == 1:
+            return (Trial, trials[0])
+        return (Trial, tuple(trials))
 
     def _concert_boosts(self, item):
         """True when the Concert whole card's extra trigger applies to a block.
@@ -300,6 +348,23 @@ class SlotsMixin:
             return False
         return Modifier.has(card, Modifier.DISABLED)
 
+    def _card_live(self, card):
+        """True when a card's whole-card effect applies right now.
+
+        User request: "make the effects of unplayable cards only apply when they
+        are on the board." A whole card is never played: it acts on its own, so
+        what makes it act is that it is one of the hand's items — lying on a
+        board square (see item_cell) — rather than waiting in the deck. A card
+        still IN the deck is the player's and is still owned (_owns_card, the
+        duplicate rules and the deck overlay all read it), it is just not in
+        play: what a hand does not hold, this run does not count.
+
+        The one other thing that silences a card is the Card-cutter trial (see
+        _card_disabled), so a live card is one that is on the board AND uncut.
+        """
+        return (card is not None and not self._card_disabled(card)
+                and self.item_cell(card) is not None)
+
     @property
     def disabled_card(self):
         """The card the Card-cutter trial has silenced for this run.
@@ -336,8 +401,13 @@ class SlotsMixin:
         owned, so every passive whole-card effect it drives — Coupon's discount,
         Market's resale, Inferno's exponent, Watch's time factor, ... — stops
         with it. Use _owns_card when the question is ownership, not effect.
+
+        So does a card that is not on the board (user request: "make the effects
+        of unplayable cards only apply when they are on the board"): the effect
+        of an unplayable card is live exactly while the hand holds it (see
+        _card_live).
         """
-        return any(c.value == value and not self._card_disabled(c)
+        return any(c.value == value and self._card_live(c)
                    for c in self.cards)
 
     def _card_count(self, value):
@@ -346,10 +416,11 @@ class SlotsMixin:
         _has_card answers "is this card's effect on at all?"; the Hoard whole
         card needs the COUNT instead, because each copy of it holds one more
         shop offer in place. A copy the run's trial has cut (Card cutter) is not
-        counted, exactly as it is not counted as having the effect at all.
+        counted, exactly as it is not counted as having the effect at all — and
+        neither is one that is not on the board (see _card_live).
         """
         return sum(1 for c in self.cards
-                   if c.value == value and not self._card_disabled(c))
+                   if c.value == value and self._card_live(c))
 
     def card_magnitude(self, value, key):
         """What the player's LIVE copies of a card carry for one magnitude slot.
@@ -364,14 +435,17 @@ class SlotsMixin:
         * each copy carries its OWN value (see components.item_magnitude), so a
           Strength aimed at one card never touches the other;
         * a card the trial silenced contributes nothing, exactly as _has_card
-          says (see _card_disabled).
+          says (see _card_disabled);
+        * a card that is not on the board contributes nothing either (user
+          request: "make the effects of unplayable cards only apply when they
+          are on the board" — see _card_live).
 
         A card the player does not own answers 0, which is what a payoff site
         wants when it asks "how much does this pay me?" rather than "is it on?"
         (for that, ask _has_card).
         """
         return sum(item_magnitude(card, key) for card in self.cards
-                   if card.value == value and not self._card_disabled(card))
+                   if card.value == value and self._card_live(card))
 
     def _card_activations(self, value):
         """The card-area indexes at which a card of ``value`` ACTIVATES, in order.
@@ -390,7 +464,7 @@ class SlotsMixin:
         the activation (see Game._procrastination_rewind).
         """
         return [i for i, card in enumerate(self.cards)
-                if not self._card_disabled(card)
+                if self._card_live(card)
                 and cards.effective_card_value(self, i) == value]
 
     def shop_lock_cap(self):
@@ -537,7 +611,7 @@ class SlotsMixin:
         """
         lifted = not self.card_sold
         self.card_sold = True
-        if lifted and self.active_trial == Trial.DEAL_BREAKER:
+        if lifted and self._has_trial(Trial.DEAL_BREAKER):
             message += " — Deal breaker paid off: your blocks score again"
         if card.value != Card.ESSENCE:
             return message

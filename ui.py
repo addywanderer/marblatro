@@ -44,6 +44,7 @@ BLUE = _ui_source.BLUE
 BORD_WIDTH = _ui_source.BORD_WIDTH
 BOARD_UNIT_BUTTON_RECT = _ui_source.BOARD_UNIT_BUTTON_RECT
 UNLOCK_BUTTON_RECT = _ui_source.UNLOCK_BUTTON_RECT
+HOME_BUTTON_RECT = _ui_source.HOME_BUTTON_RECT
 BOARD_UNIT_PRICE = _ui_source.BOARD_UNIT_PRICE
 ACTION_UPGRADE_COST = _ui_source.ACTION_UPGRADE_COST
 ACTION_UPGRADE_RECT = _ui_source.ACTION_UPGRADE_RECT
@@ -394,7 +395,7 @@ def draw_board(game, border_color=(30, 30, 30)):
     the locked squares gets a thick border of its own (see
     _draw_locked_boundary).
     """
-    view = game.board_viewport()
+    view = game.render_rect()
     # The locked region first: it covers the window, and the unlocked squares
     # are painted over it, so the two meet exactly on the grid lines.
     _draw_locked_backdrop(game, view)
@@ -727,7 +728,7 @@ def draw_item_shadows(game, items=None):
     costs a handful of blits a frame however big the visible board is. Drawn
     straight after draw_board, so the blocks, cards and tokens all sit on top.
     """
-    view = game.board_viewport()
+    view = game.render_rect()
     if items is None:
         items = game.board_items()
     # What stands where: the blocks in the grid and every other item laid out on
@@ -855,7 +856,7 @@ def _draw_locked_backdrop(game, view):
     # behind the board and the pattern on the locked squares are the same
     # pattern, in phase — and both of them scroll with the board.
     offset = background_scroll(game)
-    game.screen.blit(_tile_background(source, value),
+    game.screen.blit(_tile_background(source, value, game.render_size()),
                      (view.left + offset[0] - TILE_SIZE,
                       view.top + offset[1] - TILE_SIZE),
                      view)
@@ -1489,6 +1490,44 @@ def draw_unlock_button(game):
                      border_radius=4)
     _draw_bar_button_text(game, unlock_button_label(game), rect,
                           YELLOW if on else WHITE)
+
+
+def home_button_label(game):
+    """The text on the HOME button: HOME, and the zoom it would put back.
+
+    The button also reports the zoom it returns to, so a player who has zoomed
+    the board can see what HOME is about to do (see Game.go_home).
+    """
+    return f"HOME {_fmt_zoom(getattr(game, 'home_zoom', 1.0))}x"
+
+
+def _fmt_zoom(zoom):
+    """A zoom level as the button prints it: "1x", "1.25x", "0.8x"."""
+    text = f"{float(zoom):.2f}".rstrip("0").rstrip(".")
+    return text or "1"
+
+
+def draw_home_button(game):
+    """Draw the HOME button: the board's view back where the save began.
+
+    User request: "add a home button below the board square button that sets the
+    position and zoom to what it was when the save was created." It hangs under
+    the board-square row (see HOME_BUTTON_RECT), gold while the board is away
+    from home and grey once it is already there — the same reading as the
+    UNLOCK switch beside it: lit means the click does something.
+    """
+    rect = HOME_BUTTON_RECT
+    away = not getattr(game, "at_home", lambda: True)()
+    hovered = rect.collidepoint(pygame.mouse.get_pos())
+    if away:
+        fill = (150, 125, 40) if hovered else (120, 98, 30)
+    else:
+        fill = (70, 70, 80) if hovered else (52, 52, 62)
+    pygame.draw.rect(game.screen, fill, rect, border_radius=4)
+    pygame.draw.rect(game.screen, YELLOW if away else WHITE, rect,
+                     2 if away else 1, border_radius=4)
+    _draw_bar_button_text(game, home_button_label(game), rect,
+                          YELLOW if away else WHITE)
 
 
 def draw_resource_option(screen, option, rect):
@@ -3049,12 +3088,54 @@ def _build_tile(source, value):
     its few colours from the source's palette, so a modifier is recognisable by
     its shapes and its hue at once, at 40px (the collection icon) and at 80px
     (the background) alike.
+
+    ``value`` may be a TUPLE of trial ids: a run playing two trials at once
+    (difficulty 5) wears their merged tile instead (see _build_combined_tile).
     """
+    if isinstance(value, tuple):
+        return _build_combined_tile(source, value)
     palette = source.palette(value)
     art = pygame.Surface((TILE_SIZE, TILE_SIZE))
     art.fill(palette["base"])
     style = source.TILE_STYLES.get(value, "triangles")
     _TILE_TESSELLATIONS[style](art, TILE_SIZE, palette)
+    return art
+
+
+def _pattern_art(source, value, palette):
+    """One trial's tessellation drawn edge to edge, in ``palette``."""
+    art = pygame.Surface((TILE_SIZE, TILE_SIZE))
+    art.fill(palette["base"])
+    style = source.TILE_STYLES.get(value, "triangles")
+    _TILE_TESSELLATIONS[style](art, TILE_SIZE, palette)
+    return art
+
+
+def _build_combined_tile(source, values):
+    """Two trials' tiles MERGED into one — the tile a difficulty-5 run wears.
+
+    User request: "For their backgrounds, combine the background of each one
+    such that the tile's background color is the average of the two trials, and
+    each trial's shapes are included in the new background so that the player
+    can see each of the individual shapes and be able to tell which trials the
+    new background tile originated from."
+
+    The tile is a 2x2 checkerboard of cells: the trial whose id comes first
+    keeps the diagonal pair (top-left, bottom-right) and the second keeps the
+    other pair, each drawn from its own tessellation in the SAME palette — the
+    shades of the two colours' AVERAGE (see TileArt.base_color) — so the field
+    behind the board reads as one average colour and both trials' shapes are on
+    every tile, each in a cell the player can see whole.
+    """
+    palette = source.palette(values)
+    art = pygame.Surface((TILE_SIZE, TILE_SIZE))
+    art.fill(palette["base"])
+    patterns = [_pattern_art(source, value, palette) for value in values]
+    half = TILE_SIZE // 2
+    for row in range(2):
+        for col in range(2):
+            cell = pygame.Rect(col * half, row * half, half, half)
+            art.blit(patterns[(row + col) % len(patterns)], cell.topleft, cell)
     return art
 
 
@@ -3085,29 +3166,32 @@ def draw_tile(surface, source, value, rect):
 _TILE_BACKGROUND_CACHE = {}
 
 
-def _tile_background(source, value):
+def _tile_background(source, value, size=None):
     """The cached tiled background for a modifier: its tile edge to edge.
 
-    Built once per modifier (the screen never changes size) instead of every
-    frame, because it is 15x10 tile blits. The tile size divides the screen, so
+    Built once per modifier and SIZE (the window never changes size, but the
+    board's zoomed render surface does — see Game.render_size) instead of every
+    frame, because it is 15x10 tile blits. The tile size divides the surface, so
     no partial tile is left at the edges and no shading pass is needed on top:
     the tessellation IS the background (the panels drawn over it echo it in a
     lighter shade — see panel_fill).
 
-    It is built one tile WIDER and TALLER than the screen, so the whole screen can
-    still be covered by one blit when the pattern is scrolled by up to a tile (see
-    background_scroll).
+    It is built one tile WIDER and TALLER than the surface, so the whole surface
+    can still be covered by one blit when the pattern is scrolled by up to a tile
+    (see background_scroll).
     """
-    background = _TILE_BACKGROUND_CACHE.get((source, value))
+    if size is None:
+        size = (SCREEN_WIDTH, SCREEN_HEIGHT)
+    background = _TILE_BACKGROUND_CACHE.get((source, value, size))
     if background is None:
-        width = SCREEN_WIDTH + TILE_SIZE
-        height = SCREEN_HEIGHT + TILE_SIZE
+        width = size[0] + TILE_SIZE
+        height = size[1] + TILE_SIZE
         background = pygame.Surface((width, height))
         for y in range(0, height, TILE_SIZE):
             for x in range(0, width, TILE_SIZE):
                 draw_tile(background, source, value,
                           pygame.Rect(x, y, TILE_SIZE, TILE_SIZE))
-        _TILE_BACKGROUND_CACHE[(source, value)] = background
+        _TILE_BACKGROUND_CACHE[(source, value, size)] = background
     return background
 
 
@@ -3137,14 +3221,16 @@ def draw_background(game):
 
     The tessellation scrolls with the board (see background_scroll), so dragging
     the board carries the pattern along with it instead of sliding the world
-    under a fixed backdrop.
+    under a fixed backdrop. It covers the surface the board is being drawn into
+    (see Game.render_size), so a zoomed-out board's larger view is painted edge
+    to edge too.
     """
     source, value = game.tile_source
     if source is None:
         game.screen.fill(BG_COLOR)
         return
     offset = background_scroll(game)
-    game.screen.blit(_tile_background(source, value),
+    game.screen.blit(_tile_background(source, value, game.render_size()),
                      (offset[0] - TILE_SIZE, offset[1] - TILE_SIZE))
 
 
@@ -5802,6 +5888,85 @@ def draw(game):
     if game.collection_open:
         draw_collection(game)
         return
+    # The board and everything on it first, through the camera and at the run's
+    # zoom (see _draw_world); the HUD then draws over it at its own size.
+    _draw_world(game)
+    _draw_hud(game)
+
+
+_WORLD_SURFACES = {}
+# How many zoom surfaces are kept: the zoom is continuous (see Game.zoom), so
+# the wheel would otherwise keep a surface for every size it passed through.
+WORLD_SURFACE_CACHE = 4
+
+
+def _world_surface(size):
+    """A reusable surface of ``size`` for the board's zoomed render pass.
+
+    The board is drawn off-screen only while it is zoomed (see _draw_world), so
+    the surface a zoom needs is kept and drawn over every frame — a few of them,
+    since a continuous zoom can stop at any size (see WORLD_SURFACE_CACHE).
+    """
+    surface = _WORLD_SURFACES.get(size)
+    if surface is None:
+        while len(_WORLD_SURFACES) >= WORLD_SURFACE_CACHE:
+            _WORLD_SURFACES.pop(next(iter(_WORLD_SURFACES)))
+        surface = pygame.Surface(size)
+        _WORLD_SURFACES[size] = surface
+    return surface
+
+
+def _draw_world(game):
+    """Draw the board and everything the board holds, at the run's zoom.
+
+    User request: "allow the player to zoom in and out of the board." The board
+    is drawn exactly as it always was — one render pixel per world pixel, through
+    the camera (see Game.world_pass) — into a surface of Game.render_size(); the
+    surface is then scaled to the window. Every block, marble, shadow, particle
+    and the fire therefore zoom TOGETHER, while the HUD drawn after them (the
+    bar, the marble column, the info box) keeps its own size.
+
+    The scale is a SMOOTH one (pygame.transform.smoothscale): the render is
+    drawn at one pixel per world pixel and enlarged to the window, so a hard
+    nearest-neighbour enlargement printed every world pixel as a block of screen
+    pixels — the board came out grainy as soon as it was zoomed in (user report:
+    "When you zoom in, pixels become very grainy, so fix this"). A smooth scale
+    interpolates between them instead, so the board's edges and its shading
+    stay smooth at any zoom on the continuous range.
+
+    With no zoom the board is drawn straight onto the screen, so an unzoomed
+    frame is pixel for pixel what it was before there was a zoom at all.
+    """
+    zoom = game.zoom
+    mouse = pygame.mouse.get_pos()
+    # The idle-board work only needs to know when the pointer is over the board,
+    # which is a SCREEN question (the panels float over it — see hud_panel_at);
+    # the board's own drawing asks where it is in the board's pixels.
+    inside_grid = (game.board_viewport().collidepoint(mouse)
+                   and game.hud_panel_at(mouse) is None)
+    if zoom == 1.0:
+        _draw_world_contents(game, mouse, inside_grid)
+        return
+    render_mouse = ((mouse[0] - MARBLE_BOX_COORDS[0]) / zoom
+                    + MARBLE_BOX_COORDS[0],
+                    (mouse[1] - MARBLE_BOX_COORDS[1]) / zoom
+                    + MARBLE_BOX_COORDS[1])
+    surface = _world_surface(game.render_size())
+    with game.world_pass(surface):
+        _draw_world_contents(game, render_mouse, inside_grid)
+    # Straight into the window: smoothscale into a destination surface skips a
+    # full-screen allocation (and the blit that would follow it) every frame.
+    pygame.transform.smoothscale(surface, game.screen.get_size(), game.screen)
+
+
+def _draw_world_contents(game, mouse_pos, inside_grid):
+    """Everything the board holds, drawn through the camera at 1:1.
+
+    ``mouse_pos`` is the pointer in the board's own pixels and ``inside_grid``
+    says whether it is over the board at all (see _draw_world); the render pass
+    hands both in so the ghost of the block in hand stands on the square the
+    player is pointing at however the board is zoomed.
+    """
     draw_background(game)
     draw_board(game)
 
@@ -5828,9 +5993,6 @@ def draw(game):
     # it would build, so the block it would rebuild is left out while the cursor
     # is over its own square: a turned block then shows one angle, not two (see
     # Game._rotation_pending).
-    mouse_pos = pygame.mouse.get_pos()
-    inside_grid = (game.board_viewport().collidepoint(mouse_pos)
-                   and not game.hud_panel_at(mouse_pos))
     if inside_grid:
         grid_x, grid_y = game.screen_to_cell(mouse_pos)
     else:
@@ -5849,7 +6011,7 @@ def draw(game):
         else:
             cell = game.item_cell(item)
             rect = game._board_item_rect(*cell)
-            if not game.board_viewport().colliderect(rect):
+            if not game.render_rect().colliderect(rect):
                 continue
             draw_shop_item(game.screen, item, rect)
             if game.is_shop_offer(item) and not game.is_free_structure(item):
@@ -5922,7 +6084,7 @@ def draw(game):
     # The X-ray trial: the marble and its trail are still SIMULATED (they score
     # and leave their dots) but nothing of them is drawn, so the player has to
     # reason about where the marble is instead of watching it.
-    hidden = game.active_trial == Trial.X_RAY
+    hidden = game._has_trial(Trial.X_RAY)
     if not hidden:
         for particle in game.trail_particles:
             particle.draw(game.screen, cam)
@@ -5931,6 +6093,15 @@ def draw(game):
     for particle in game.score_particles:
         particle.draw(game.screen, cam)
     draw_tokens(game)
+
+
+def _draw_hud(game):
+    """Draw the HUD over the board: the bar, the message line, the overlays.
+
+    None of this is part of the board, so none of it is zoomed with it (see
+    _draw_world): the plates, the marble column and the info box keep the size
+    they have always had, however far the board behind them is zoomed.
+    """
     # The bar is three PANELS floating over the board (user request: "Make each
     # part of the top bar an overlay over the board instead of a separate
     # section, so each part of the top bar should have a gap between it and the
@@ -5939,6 +6110,10 @@ def draw(game):
     # draw_score_panel), the run's trial and the buttons on the right, and the
     # marble column down in the bottom-right corner.
     draw_top_bar(game)
+    # The HOME button hangs under the bar's board-square row, outside the panel
+    # (see HOME_BUTTON_RECT), so it draws with the HUD rather than inside the
+    # panel's clip.
+    draw_home_button(game)
     # The bar is the three sections and nothing else, so the game's message line
     # draws in the bottom-left corner of the screen (see draw_shop_message).
     draw_shop_message(game)
@@ -5983,10 +6158,12 @@ def draw_fire(game):
     if game.fire_intensity <= 0.01:
         return
     intensity = game.fire_intensity
-    # The flames rise from the board's BOTTOM edge — the screen's last row — and
-    # burn upward into the board, so nothing is painted outside the window.
-    x0, y0 = MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1] + MARBLE_BOX_COORDS[3] - 1
-    width = MARBLE_BOX_COORDS[2]
+    # The flames rise from the board's BOTTOM edge — the last row of the surface
+    # the board is drawn into — and burn upward into the board, so nothing is
+    # painted outside the window.
+    view = game.render_rect()
+    x0, y0 = view.left, view.bottom - 1
+    width = view.width
     now = pygame.time.get_ticks() / 1000.0
     scale = min(intensity, FIRE_VISUAL_CAP)
     base = 8 + 10 * scale  # half a flame's base at this strength
@@ -6133,6 +6310,33 @@ def draw_bar_buttons(game):
 TRIAL_DESC_LINES = 3
 
 
+def _draw_trial_pair(game, box, trials):
+    """Draw the TWO trials a difficulty-5 run plays at once, stacked.
+
+    User request: "add a difficulty, difficulty 5, which has 2 trials per
+    level." The display is one trial wide and one trial tall, so each trial
+    takes half of it: its name in its own tier's colour (the rarity still
+    shows) over its rule, wrapped to the two lines that half has room for.
+    """
+    mini = font("mini")
+    band = (box.height - 6) // len(trials)
+    for index, trial in enumerate(trials):
+        top = box.top + 4 + index * band
+        tier = Rarity.of_kind("trial", trial)
+        colour = Rarity.color(tier) if tier is not None else (255, 215, 0)
+        name = Trial.name(trial)
+        name_surf = _fit_font(game, name, box.width - 12).render(
+            name, True, colour)
+        game.screen.blit(name_surf, name_surf.get_rect(midtop=(box.centerx, top)))
+        y = top + name_surf.get_height() + 1
+        lines = game._wrap_text(Trial.description(trial), mini, box.width - 12)
+        for line in lines[:2]:
+            line_surf = mini.render(line, True, (220, 220, 220))
+            game.screen.blit(line_surf,
+                             line_surf.get_rect(midtop=(box.centerx, y)))
+            y += line_surf.get_height() + 1
+
+
 def draw_trial_box(game):
     """Draw the current run's trial in the bar's right section, left half.
 
@@ -6142,39 +6346,48 @@ def draw_trial_box(game):
     (see Game._roll_trial), so the display is where the player learns that a
     doubled target is the rarest kind of run modifier and a longer run the
     commonest.
+
+    A difficulty-5 run plays TWO trials at once (see Game.active_trials), so the
+    display splits in half and names both (see _draw_trial_pair).
     """
-    tier = (Rarity.of_kind("trial", game.current_trial)
-            if game.current_trial is not None else None)
-    if game.current_trial is None:
-        # No trial: only worth a display when the player could buy one back.
-        if not game.trials_enabled:
-            return
-        title = "NO TRIAL"
-        desc = "This run is played without a trial."
-    else:
-        title = Trial.name(game.current_trial)
-        desc = Trial.description(game.current_trial)
+    trials = game.active_trials
+    if not trials and not game.trials_enabled:
+        # No trial, and no way to buy one back: nothing worth a display.
+        return
     box = TRIAL_BOX_RECT
     # The display is a panel like the inventory and the shop (see panel_fill),
     # so it takes the run's palette with them: the trial's tile is the SCREEN's
     # background (see draw_background), not the box's own fill.
     pygame.draw.rect(game.screen, panel_fill(game), box, border_radius=8)
     pygame.draw.rect(game.screen, (255, 215, 0), box, 2, border_radius=8)
-    title_surf = _fit_font(game, title, box.width - 12).render(
-        title, True, (255, 215, 0))
-    game.screen.blit(title_surf, title_surf.get_rect(center=(box.centerx, box.top + 13)))
-    lines = game._wrap_text(desc, game.tiny_font, box.width - 16)
-    y = box.top + 31
-    for line in lines[:TRIAL_DESC_LINES]:
-        line_surf = game.tiny_font.render(line, True, (220, 220, 220))
-        game.screen.blit(line_surf, line_surf.get_rect(midtop=(box.centerx, y)))
-        y += line_surf.get_height() + 2
-    if tier is not None:
-        # ...and the trial's tier along the bottom of the display, in its own
-        # colour, so the box says how rare this run's rule is.
-        label = game.tiny_font.render(Rarity.name(tier), True, Rarity.color(tier))
-        game.screen.blit(label, label.get_rect(midbottom=(box.centerx,
-                                                          box.bottom - 4)))
+    if len(trials) > 1:
+        _draw_trial_pair(game, box, trials)
+    else:
+        tier = (Rarity.of_kind("trial", trials[0]) if trials else None)
+        if not trials:
+            title = "NO TRIAL"
+            desc = "This run is played without a trial."
+        else:
+            title = Trial.name(trials[0])
+            desc = Trial.description(trials[0])
+        title_surf = _fit_font(game, title, box.width - 12).render(
+            title, True, (255, 215, 0))
+        game.screen.blit(title_surf, title_surf.get_rect(
+            center=(box.centerx, box.top + 13)))
+        lines = game._wrap_text(desc, game.tiny_font, box.width - 16)
+        y = box.top + 31
+        for line in lines[:TRIAL_DESC_LINES]:
+            line_surf = game.tiny_font.render(line, True, (220, 220, 220))
+            game.screen.blit(line_surf,
+                             line_surf.get_rect(midtop=(box.centerx, y)))
+            y += line_surf.get_height() + 2
+        if tier is not None:
+            # ...and the trial's tier along the bottom of the display, in its own
+            # colour, so the box says how rare this run's rule is.
+            label = game.tiny_font.render(Rarity.name(tier), True,
+                                          Rarity.color(tier))
+            game.screen.blit(label, label.get_rect(midbottom=(box.centerx,
+                                                              box.bottom - 4)))
     # While the trial can still be bought, hovering the display reveals its two
     # options: the left half swaps the trial, the right half turns it off.
     if game.trial_options_available() and box.collidepoint(pygame.mouse.get_pos()):
@@ -6197,7 +6410,7 @@ def draw_trial_options(game, box):
              pygame.Rect(box.x + half, box.y, box.width - half, box.height))
     options = ((rects[0], "CHANGE", game.trial_change_cost(), True),
                (rects[1], "DISABLE", game.trial_disable_cost(),
-                game.current_trial is not None))
+                bool(game.active_trials)))
     for rect, label, cost, meaningful in options:
         usable = meaningful and game.cash >= cost
         # Nearly opaque: the option replaces what the display showed, so the
@@ -7074,6 +7287,11 @@ def info_description_rows(game, item, rect, source):
                                                                   source)
     y = rect.y + INFO_BOX_INSET
     y += info_face_height(item)
+    # An item with no card face has the corner boxes (targets, energy) on a row
+    # of their own above the name, and the drawing makes room for them (see
+    # draw_info_box) — so the rows must count that row too, or every description
+    # line lands a row too high and the group's box overlaps the first of them.
+    y += info_badge_reserved_height(game, item)
     y += len(name_lines) * 26
     # The comment sits directly under the name (see info_comment_lines), so the
     # rows it pushes down start below it.
@@ -7996,7 +8214,7 @@ def _is_magnitude_word(word, magnitudes):
 
 
 def _draw_difficulty_picker(game):
-    """Draw the new-save screen's difficulty picker (a column of four levels).
+    """Draw the new-save screen's difficulty picker (a column of five levels).
 
     The chosen level is outlined in gold and its own rules are spelled out
     underneath, so the player can see what each level changes: how many trials

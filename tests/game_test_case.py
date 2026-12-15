@@ -520,6 +520,23 @@ class GameTestCase(unittest.TestCase):
         return marble
 
 
+    # --- Unplayable cards: they only act while they are ON THE BOARD ---------
+
+    def _seat_cards(self, *cards):
+        """Deal board squares to whole cards so their effects APPLY.
+
+        User request: "make the effects of unplayable cards only apply when they
+        are on the board." A card waiting in the deck pays nothing now, so a test
+        that hands `game.cards` a card and then reads its effect has to put it in
+        the hand — which is what the run's draw does in the game (see
+        Game._on_item_gained). No card: every card the player owns.
+        """
+        for card in (cards or self.game.cards):
+            if self.game.item_cell(card) is None:
+                self.game._on_item_gained(card)
+        return cards
+
+
     # --- Procrastination: the run's second chance ---------------------------
 
     def _start_procrastination_run(self, own_card=True, cards=None):
@@ -545,10 +562,8 @@ class GameTestCase(unittest.TestCase):
         elif own_card:
             self.game.cards = [main.CardItem(main.Card.PROCRASTINATION, 46)]
         # A card is only on the BOARD while it is drawn from the deck, so the
-        # cards a test is about are dealt squares here (see
-        # Game._on_item_gained).
-        for card in self.game.cards:
-            self.game._on_item_gained(card)
+        # cards a test is about are dealt squares here (see Game._card_live).
+        self._seat_cards()
         self.game.reset_run()
         # The run's LAST roll: a run is rolled once per marble now, so a test
         # that wants the run to END when this marble comes home has to leave the

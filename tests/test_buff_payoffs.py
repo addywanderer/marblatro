@@ -105,12 +105,12 @@ class PayoffCatalogueTests(PayoffBuffCase):
     def test_the_figures_are_the_ones_asked_for(self):
         self.assertEqual(main.MAGNITUDES.BUFF_XMULT, 0.25)
         self.assertEqual(main.MAGNITUDES.BUFF_REROLL, 1)
-        self.assertEqual(main.MAGNITUDES.BUFF_CASH, 2)
+        self.assertEqual(main.MAGNITUDES.BUFF_CASH, 20)
         self.assertIn("+0.25 xMult",
                       main.Action.description(main.Action.PLUS_XMULT, 1))
         self.assertIn("Reroll card",
                       main.Action.description(main.Action.PLUS_REROLL, 1))
-        self.assertIn("+$2", main.Action.description(main.Action.PLUS_CASH, 1))
+        self.assertIn("+$20", main.Action.description(main.Action.PLUS_CASH, 1))
 
     def test_they_are_priced_into_the_tier_they_belong_in(self):
         # The one rarity rule is the price band (see Rarity.from_price): a reroll
@@ -160,9 +160,9 @@ class PayoffCatalogueTests(PayoffBuffCase):
         self.assertEqual(_gift(main.Modifier.BUFF_REROLL, 2),
                          "2 Reroll cards at the start of every run")
         self.assertEqual(_gift(main.Modifier.BUFF_CASH),
-                         "+$2 at the end of every run")
+                         "+$20 at the end of every run")
         self.assertEqual(_gift(main.Modifier.BUFF_CASH, 3),
-                         "+$6 at the end of every run")
+                         "+$60 at the end of every run")
         # A verb is not a number, so it has no sentence of its own.
         self.assertEqual(_gift(main.Modifier.VERB_BREAK), "")
 
@@ -283,7 +283,7 @@ class CashPayoffTests(PayoffBuffCase):
         self.game.run_cash_gained = 0
         self.game._award_cash()
 
-    def test_it_pays_two_dollars_a_stack(self):
+    def test_it_pays_twenty_dollars_a_stack(self):
         block = self._block_item()
         self.assertTrue(self._use(self._buff(main.Action.PLUS_CASH, amount=3),
                                   block))
@@ -291,9 +291,9 @@ class CashPayoffTests(PayoffBuffCase):
 
         self._award()
 
-        self.assertEqual(self.game.last_run_cash_breakdown["buff"], 6)
-        self.assertGreaterEqual(self.game.cash, 6)
-        self.assertGreaterEqual(self.game.last_run_cash_gained, 6)
+        self.assertEqual(self.game.last_run_cash_breakdown["buff"], 60)
+        self.assertGreaterEqual(self.game.cash, 60)
+        self.assertGreaterEqual(self.game.last_run_cash_gained, 60)
 
     def test_without_the_buff_the_row_is_empty(self):
         self.game.cash = 0
@@ -311,7 +311,7 @@ class CashPayoffTests(PayoffBuffCase):
 
         # The buff's share is inside the run's award, so the breakdown and the
         # run's own cash record both account for it.
-        self.assertEqual(self.game.last_run_cash_breakdown["buff"], 2)
+        self.assertEqual(self.game.last_run_cash_breakdown["buff"], 20)
         self.assertEqual(self.game.last_run_cash_gained, self.game.cash)
         self.assertEqual(self.game.last_run_cash_gained,
                          self.game.cash)

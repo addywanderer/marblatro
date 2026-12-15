@@ -27,6 +27,7 @@ class ShowmanCase(GameTestCase):
         card = main.CardItem(main.Card.SHOWMAN,
                              main.Card.PRICES[main.Card.SHOWMAN])
         self.game.cards.append(card)
+        self._seat_cards()
         return card
 
     def _force_swap(self):

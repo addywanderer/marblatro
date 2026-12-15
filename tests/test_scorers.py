@@ -1220,6 +1220,7 @@ class ScorersTests(GameTestCase):
         value = main.match_group_card(
             main.match_group_for_shape(main.Shape.PIPE), main.Scorer.EFFECTIVE)
         self.game.cards.append(main.CardItem(value, 40))
+        self._seat_cards()
         pipe = main.Block(0, 0, shape=main.Shape.PIPE, scorer=main.Scorer.NONE,
                           effects=[main.Effect.BOUNCY, main.Effect.SLIPPERY])
         self.game.score_mult = 2
@@ -1533,6 +1534,7 @@ class ScorersTests(GameTestCase):
         value = main.match_group_card(
             main.match_group_for_shape(main.Shape.PIPE), main.Scorer.SUMMIT)
         self.game.cards.append(main.CardItem(value, 40))
+        self._seat_cards()
         self.game.score_mult = 1
         pipe = main.Block(0, 4, shape=main.Shape.PIPE, scorer=main.Scorer.NONE)
 
@@ -1752,6 +1754,7 @@ class ScorersTests(GameTestCase):
             "Gives +8 mult (4 x 2 Seed blocks)")
         # The Garden card doubles what each Seed pays (see the scorer branch).
         self.game.cards.append(main.CardItem(main.Card.GARDEN, 40))
+        self._seat_cards()
         self.assertEqual(
             self.game._scorer_payoff_row(main.Scorer.SEED, 4),
             "Gives +16 mult (8 x 2 Seed blocks)")
@@ -2221,6 +2224,7 @@ class PackedScorerTests(GameTestCase):
         # when the marble hits a block the card's group matches.
         pipe = main.match_group_for_shape(main.Shape.PIPE)
         self.game.cards = [_card_item(pipe, main.Scorer.PACKED)]
+        self._seat_cards()
         self.assertEqual(self.game.next_roll_energy, 0)
 
         self._card_fire(main.Block(0, 0, shape=main.Shape.PIPE,
@@ -2381,6 +2385,7 @@ class WhistleScorerTests(GameTestCase):
         # the block the marble collided with.
         pipe = main.match_group_for_shape(main.Shape.PIPE)
         self.game.cards = [_card_item(pipe, main.Scorer.WHISTLE)]
+        self._seat_cards()
         pipe_block = main.Block(5, 5, shape=main.Shape.PIPE,
                                 scorer=main.Scorer.NONE)
         self.game.grid[(5, 5)] = pipe_block

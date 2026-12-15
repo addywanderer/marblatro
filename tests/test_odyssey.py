@@ -18,6 +18,7 @@ class OdysseyCardTests(GameTestCase):
     def _own_odyssey(self, copies=1):
         for _ in range(copies):
             self.game.cards.append(main.CardItem(main.Card.ODYSSEY, 40))
+            self._seat_cards()
 
     def _wall(self, price=40, name="Wall"):
         """A plain Rect block item in the inventory, selected for banking."""
@@ -73,6 +74,7 @@ class OdysseyCardTests(GameTestCase):
         # A card is not a block or a component: it is sold, not banked.
         card = main.CardItem(main.Card.MARKET, 26)
         self.game.cards.append(card)
+        self._seat_cards()
         self._select(card)
         self.assertFalse(self.game.can_bank_selected())
         self.assertFalse(self.game._bank_selected_item())
@@ -149,6 +151,7 @@ class OdysseyCardTests(GameTestCase):
         # it exactly as it raises the sale it is a fraction of.
         self._own_odyssey()
         self.game.cards.append(main.CardItem(main.Card.MARKET, 26))
+        self._seat_cards()
         wall = self._wall(price=40)
         self._select(wall)
         self.assertTrue(self.game._bank_selected_item())
@@ -205,6 +208,7 @@ class OdysseyCardTests(GameTestCase):
         # already away still comes back on the next continue.
         card = main.CardItem(main.Card.ODYSSEY, 40)
         self.game.cards.append(card)
+        self._seat_cards()
         wall = self._wall(price=40)
         self._select(wall)
         self.assertTrue(self.game._bank_selected_item())
@@ -222,6 +226,7 @@ class OdysseyWiringTests(GameTestCase):
 
     def _own_odyssey(self):
         self.game.cards.append(main.CardItem(main.Card.ODYSSEY, 40))
+        self._seat_cards()
 
     def _select_wall(self):
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,

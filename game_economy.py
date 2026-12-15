@@ -492,7 +492,7 @@ class EconomyMixin:
         other trial (and trials switched off) leaves the shop alone, so all of
         those places can simply call this.
         """
-        if self.active_trial != Trial.SLIM_PICKINGS:
+        if not self._has_trial(Trial.SLIM_PICKINGS):
             return
         # A hoarded offer is left alone, and so is a structure the LEVEL put out:
         # trimming that one took the run's own structures off the board.

@@ -466,6 +466,7 @@ class SellTagTests(InfoBoxCase):
         # the same door the sale charges through.
         self.game.cards.append(main.CardItem(main.Card.MARKET,
                                              main.Card.PRICES[main.Card.MARKET]))
+        self._seat_cards()
         self.assertGreater(self.game._sell_price(card), before)
         self.assertEqual(main.ui.sell_tag(self.game, card),
                          f"sells ${self.game._sell_price(card)}")
@@ -581,6 +582,24 @@ class GroupBadgeTests(InfoBoxCase):
                  for y in range(tooltip.top + 1, tooltip.bottom - 1)
                  for x in range(tooltip.left + 1, tooltip.right - 1)]
         self.assertNotIn(border, found)
+
+    def test_a_structures_group_box_never_covers_its_first_row(self):
+        # A structure has no card face, so its badges sit on a row of their own
+        # above the name (see info_badge_reserved_height) — and the description
+        # rows have to count that row, or the group box is drawn over the first
+        # line of the rule (user report: "In a structure's info pop-up, its
+        # group label overlaps with some text.").
+        for value in (main.Structure.SHOP, main.Structure.LIBRARY):
+            with self.subTest(structure=main.Structure.name(value)):
+                item = self._seat(main.StructureItem(
+                    value, main.Structure.PRICES[value]))
+                rect = main.ui.info_box_rect(self.game, item, "board")
+                box = self._group_box(item, rect)
+                rows = main.ui.info_description_rows(self.game, item, rect,
+                                                     "board")
+
+                self.assertTrue(rows, "the structure said nothing")
+                self.assertGreaterEqual(rows[0][2], box.bottom)
 
     def test_the_box_names_the_family_it_drew(self):
         tool = self._tool()

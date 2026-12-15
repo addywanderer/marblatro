@@ -68,14 +68,26 @@ def _card_disabled(game, card):
     return game._card_disabled(card)
 
 
+def _card_live(game, card):
+    """True when a card's whole-card effect applies right now.
+
+    User request: "make the effects of unplayable cards only apply when they
+    are on the board." A card that is not on the board — one waiting in the deck
+    — is skipped here exactly as a card the trial cut is: the predicate lives on
+    Game (see Game._card_live) so a card's score effect, a Blueprint's copy and
+    every passive whole-card effect share the one rule.
+    """
+    return game._card_live(card)
+
+
 def apply_cards(game):
     """Apply the start-of-run card effects.
 
     A Fragile Breaks (Wrecking Ball) card first applies its permanent, saved
     bonus (the +3 mult a break has banked across the game), then Tesseract's
-    reroll bonus, then every owned card whose effect fires at the START of a run
-    (Joker's +4 mult, Pillar's fullest column, Banker's cash, Glitch's random
-    mult, Ripped Card, Cozy, Painting, Synthesizer, Smelly Socks' two
+    reroll bonus, then every card ON THE BOARD whose effect fires at the START
+    of a run (Joker's +4 mult, Pillar's fullest column, Banker's cash, Glitch's
+    random mult, Ripped Card, Cozy, Painting, Synthesizer, Smelly Socks' two
     currencies) in card-area order,
     so a card's particle pops on the card that paid. End-of-run and
     fragile-break cards fire elsewhere (see apply_cards_on_finish /
@@ -87,7 +99,7 @@ def apply_cards(game):
         _apply_wrecking_bonus(game)
     _apply_tesseract_bonus(game)
     for i, card in enumerate(game.cards):
-        if _card_disabled(game, card):
+        if not _card_live(game, card):
             continue
         value = effective_card_value(game, i)
         if value is None:
@@ -149,7 +161,7 @@ def _owns_wrecking_ball_card(game):
     follows.
     """
     for i, card in enumerate(game.cards):
-        if _card_disabled(game, card):
+        if not _card_live(game, card):
             continue
         if effective_card_value(game, i) == Card.WRECKING_BALL:
             return True
@@ -392,7 +404,7 @@ def _card_effect_source(game, index):
     if index == 0:
         return None
     left = game.cards[index - 1]
-    if _card_disabled(game, left) or left.value == Card.BLUEPRINT:
+    if not _card_live(game, left) or left.value == Card.BLUEPRINT:
         return None
     return left
 
@@ -1053,15 +1065,16 @@ def apply_card_on_collision(game, block, marble=None):
     board/run/block-relative scorer, with the collided block as its reference
     block). A card only fires while the collided block can still spend a trigger
     (see _block_feeds_collision_cards), so a block feeds cards once per trigger
-    it has. A Blueprint copies the card to its immediate left; a card disabled
-    by the Card cutter or Deal breaker trial is skipped. Called once per fresh
+    it has. A Blueprint copies the card to its immediate left; a card that is
+    not ON THE BOARD (in the deck) or is cut by the Card cutter trial is skipped
+    (see Game._card_live). Called once per fresh
     collision (the marble newly entering contact with the block). ``marble`` is
     the touching marble (an Airball card rewards its airborne streak).
     """
     if not _block_feeds_collision_cards(block):
         return
     for i, card in enumerate(game.cards):
-        if _card_disabled(game, card):
+        if not _card_live(game, card):
             continue
         value = effective_card_value(game, i)
         if value is None:
@@ -1115,14 +1128,15 @@ def apply_cards_on_finish(game):
     ones, because a CARD's xMult is a run-end calculation: the finish path
     flushes the whole banked product right after this, see
     Game._flush_run_xmult). A Blueprint copies the card to its immediate left;
-    a card disabled by the Card cutter or Deal breaker trial is skipped (and
-    can't be copied either). Their popups appear where the run ended (on the
+    a card that is not ON THE BOARD (in the deck) or is cut by the Card cutter
+    trial is skipped, and cannot be copied either (see Game._card_live). Their
+    popups appear where the run ended (on the
     finished marble), so they are visible instead of lost at the top-of-screen
     card area.
     """
     fx, fy = run_finish_pos(game)
     for i, card in enumerate(game.cards):
-        if _card_disabled(game, card):
+        if not _card_live(game, card):
             continue
         value = effective_card_value(game, i)
         if value is not None:
@@ -1190,7 +1204,7 @@ def on_fragile_broken(game, block):
     Blueprint copy plays the card it sits next to, so it banks a second +3.
     """
     for i, card in enumerate(game.cards):
-        if _card_disabled(game, card):
+        if not _card_live(game, card):
             continue
         if effective_card_value(game, i) == Card.WRECKING_BALL:
             _accumulate_wrecking_break(game, card, block)

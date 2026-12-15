@@ -440,6 +440,8 @@ class SmellySocksTests(GameTestCase):
         card = main.CardItem(main.Card.SMELLY_SOCKS,
                              main.Card.PRICES[main.Card.SMELLY_SOCKS])
         self.game.cards.append(card)
+        # The card only acts while it is ON THE BOARD (see Game._card_live).
+        self.game._on_item_gained(card)
         return card
 
     def _deck_card(self, value):

@@ -341,6 +341,50 @@ class NewModifierToolTests(GameTestCase):
         self.assertEqual(main.Modifier.stacks(card, main.Modifier.FORGOTTEN), 0)
         self.assertIn(card, self.game.drawable_deck_items())
 
+    def test_every_forgotten_stack_in_the_deck_pays_a_random_item_a_run(self):
+        # User request: "for the total amount of stacks of the 'forgotten'
+        # modifier in the deck, give the player a random item (a random
+        # selection of a Random Pack)". The count is the deck's TOTAL stacks,
+        # taken before this run's stacks wear off (see Game._age_modifiers).
+        first = main.CardItem(main.Card.JOKER, 24)
+        second = main.CardItem(main.Card.MARKET, 24)
+        for card in (first, second):
+            self.game.cards.append(card)
+            self.game._to_deck(card)
+        main.Modifier.add(first, main.Modifier.FORGOTTEN, 2)
+        main.Modifier.add(second, main.Modifier.FORGOTTEN, 1)
+
+        with mock.patch.object(main.Game, "_grant_forgotten_items") as grant:
+            self.game._age_modifiers()
+
+        grant.assert_called_once_with(3)
+        self.assertEqual(main.Modifier.stacks(first, main.Modifier.FORGOTTEN), 1)
+        self.assertEqual(main.Modifier.stacks(second, main.Modifier.FORGOTTEN), 0)
+
+    def test_the_payment_deals_one_random_pack_item_a_stack(self):
+        # Each stack is dealt the way a Random Pack's option is rolled (see
+        # Shop._roll_pack_option) and received the way a pack's pick is (see
+        # Game._receive_pack_item).
+        with mock.patch.object(main.Game, "_receive_pack_item",
+                               return_value=(True, "taken")) as receive:
+            granted = self.game._grant_forgotten_items(3)
+
+        self.assertEqual(receive.call_count, 3)
+        self.assertEqual(len(granted), 3)
+        self.assertIn("Forgotten paid 3 random items", self.game.shop_message)
+
+    def test_no_forgotten_stacks_pays_nothing(self):
+        with mock.patch.object(main.Game, "_receive_pack_item") as receive:
+            self.assertEqual(self.game._grant_forgotten_items(0), [])
+        receive.assert_not_called()
+
+    def test_the_vodka_description_names_the_payment(self):
+        # A player reads the bottle's own line, so it says what the forgotten
+        # stacks it pours are worth (see Tool.DESCRIPTIONS[VODKA]).
+        description = main.Tool.DESCRIPTIONS[main.Tool.VODKA]
+        self.assertIn("random item", description)
+        self.assertIn("forgotten", description)
+
     def test_the_vodka_needs_exactly_one_card(self):
         vodka = self._tool(main.Tool.VODKA)
         first = main.CardItem(main.Card.JOKER, 24)

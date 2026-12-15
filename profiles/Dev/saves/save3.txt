@@ -1,6 +1,8 @@
 {
   "version": 1,
   "cash": 60,
+  "max_cash_held": 60,
+  "max_last_run_cash_gained": 0,
   "run_number": 0,
   "round_index": 0,
   "run_in_round": 0,
@@ -12,8 +14,10 @@
   "run_results": [],
   "runs_cleared": 0,
   "failed_runs": 0,
-  "current_trial": 16,
-  "trial_decision": null,
+  "current_trial": 4,
+  "trial_decision": {
+    "trial": 4
+  },
   "difficulty": 4,
   "cards": [],
   "actions": [],
@@ -24,11 +28,13 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        11,
-        4
+        13,
+        7
       ],
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
@@ -42,9 +48,12 @@
       "angle": null,
       "triggers_left": null,
       "random_rolls": null,
-      "placed_cell": null,
+      "placed_cell": [
+        13,
+        7
+      ],
       "modifiers": [],
-      "uid": 1
+      "uid": 35
     },
     {
       "kind": "block",
@@ -52,11 +61,13 @@
       "col": 0,
       "row": 1,
       "board_cell": [
-        12,
-        4
+        16,
+        9
       ],
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 5,
       "scorer_amount": 0.0,
@@ -70,9 +81,12 @@
       "angle": null,
       "triggers_left": null,
       "random_rolls": null,
-      "placed_cell": null,
+      "placed_cell": [
+        16,
+        9
+      ],
       "modifiers": [],
-      "uid": 2
+      "uid": 36
     },
     {
       "kind": "tool",
@@ -81,15 +95,15 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        14,
-        4
+        16,
+        7
       ],
       "name": "Shovel",
       "verbs": [
         0
       ],
       "modifiers": [],
-      "uid": 3
+      "uid": 37
     },
     {
       "kind": "tool",
@@ -98,15 +112,15 @@
       "col": 1,
       "row": 0,
       "board_cell": [
-        17,
-        4
+        14,
+        8
       ],
       "name": "Flashlight",
       "verbs": [
         1
       ],
       "modifiers": [],
-      "uid": 4
+      "uid": 38
     },
     {
       "kind": "tool",
@@ -116,14 +130,14 @@
       "row": 0,
       "board_cell": [
         16,
-        4
+        6
       ],
       "name": "Screwdriver",
       "verbs": [
         2
       ],
       "modifiers": [],
-      "uid": 5
+      "uid": 39
     },
     {
       "kind": "tool",
@@ -132,15 +146,15 @@
       "col": 3,
       "row": 0,
       "board_cell": [
-        15,
-        4
+        14,
+        6
       ],
       "name": "Hammer",
       "verbs": [
         3
       ],
       "modifiers": [],
-      "uid": 6
+      "uid": 40
     },
     {
       "kind": "pack",
@@ -153,8 +167,8 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        13,
-        4
+        15,
+        7
       ],
       "name": "Ball pack",
       "options": [
@@ -173,11 +187,19 @@
           "options": [
             {
               "kind": "marble",
+              "value": 0,
+              "amount": 5,
+              "name": "Vanilla",
+              "modifiers": [],
+              "uid": 41
+            },
+            {
+              "kind": "marble",
               "value": 13,
               "amount": 5,
               "name": "Boulder",
               "modifiers": [],
-              "uid": 7
+              "uid": 42
             },
             {
               "kind": "marble",
@@ -185,19 +207,11 @@
               "amount": 5,
               "name": "Steel Ball",
               "modifiers": [],
-              "uid": 8
-            },
-            {
-              "kind": "marble",
-              "value": 0,
-              "amount": 5,
-              "name": "Vanilla",
-              "modifiers": [],
-              "uid": 9
+              "uid": 43
             }
           ],
           "modifiers": [],
-          "uid": 10
+          "uid": 44
         },
         {
           "kind": "pack",
@@ -214,31 +228,31 @@
           "options": [
             {
               "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 11
-            },
-            {
-              "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 12
-            },
-            {
-              "kind": "marble",
               "value": 6,
               "amount": 4,
               "name": "Ghost Ball",
               "modifiers": [],
-              "uid": 13
+              "uid": 45
+            },
+            {
+              "kind": "marble",
+              "value": 1,
+              "amount": 4,
+              "name": "8 Ball",
+              "modifiers": [],
+              "uid": 46
+            },
+            {
+              "kind": "marble",
+              "value": 1,
+              "amount": 4,
+              "name": "8 Ball",
+              "modifiers": [],
+              "uid": 47
             }
           ],
           "modifiers": [],
-          "uid": 14
+          "uid": 48
         },
         {
           "kind": "pack",
@@ -259,15 +273,15 @@
               "amount": 3,
               "name": "Rubber Ball",
               "modifiers": [],
-              "uid": 15
+              "uid": 49
             },
             {
               "kind": "marble",
-              "value": 5,
+              "value": 11,
               "amount": 3,
-              "name": "Gum Ball",
+              "name": "Loaded Ball",
               "modifiers": [],
-              "uid": 16
+              "uid": 50
             },
             {
               "kind": "marble",
@@ -275,19 +289,80 @@
               "amount": 3,
               "name": "Glass Ball",
               "modifiers": [],
-              "uid": 17
+              "uid": 51
             }
           ],
           "modifiers": [],
-          "uid": 18
+          "uid": 52
         }
       ],
       "modifiers": [],
-      "uid": 19
+      "uid": 53
     }
   ],
   "toolbox_stash": [],
-  "grid": [],
+  "grid": [
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 13,
+      "y": 7,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 4,
+      "scorer_amount": 0.0,
+      "quality": 0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 109,
+      "random_rolls": null,
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": [],
+      "uid": 54
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 16,
+      "y": 9,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 5,
+      "scorer_amount": 0.0,
+      "quality": 0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 53,
+      "random_rolls": null,
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": [],
+      "uid": 55
+    }
+  ],
   "level_enemy_hp": {},
   "shop": [],
   "open_pack": null,
@@ -316,7 +391,7 @@
   "option_points": 0,
   "inaction_used": 0,
   "foresight_draws": 0,
-  "inventory_slots_won": 0,
+  "next_roll_energy": 0,
   "card_sold": false,
   "inaccessible": [],
   "resource_gain_mult": 1.0,
@@ -333,28 +408,29 @@
   "roll_marbles_spent": [],
   "upgrades_enabled": false,
   "mode": 1,
+  "height_magnitude_multiplier": 0.04,
   "endless_plan": {
     "run": 0,
     "structures": [
       [
-        12,
+        7,
+        -2,
+        0
+      ],
+      [
+        8,
+        -1,
+        -1
+      ],
+      [
+        20,
         0,
         -2
       ],
       [
         7,
-        1,
-        0
-      ],
-      [
-        11,
-        -1,
-        0
-      ],
-      [
-        17,
-        -4,
-        -3
+        -2,
+        -2
       ]
     ],
     "enemies": []
@@ -369,259 +445,67 @@
   "last_run_cash_breakdown": {},
   "unlocked_cells": [
     [
-      12,
-      4
-    ],
-    [
-      12,
-      7
-    ],
-    [
-      14,
-      4
-    ],
-    [
-      12,
-      10
-    ],
-    [
-      14,
-      7
-    ],
-    [
-      14,
-      10
-    ],
-    [
-      17,
-      9
-    ],
-    [
-      17,
-      6
-    ],
-    [
-      11,
-      5
-    ],
-    [
-      11,
-      8
-    ],
-    [
-      13,
-      5
-    ],
-    [
-      13,
-      11
-    ],
-    [
-      11,
-      11
-    ],
-    [
-      16,
-      4
-    ],
-    [
       13,
       8
     ],
     [
-      15,
-      5
-    ],
-    [
-      15,
-      11
-    ],
-    [
       16,
       7
-    ],
-    [
-      16,
-      10
-    ],
-    [
-      15,
-      8
-    ],
-    [
-      18,
-      4
-    ],
-    [
-      18,
-      7
-    ],
-    [
-      18,
-      10
-    ],
-    [
-      12,
-      9
-    ],
-    [
-      14,
-      6
-    ],
-    [
-      12,
-      6
-    ],
-    [
-      14,
-      9
-    ],
-    [
-      17,
-      5
-    ],
-    [
-      17,
-      11
-    ],
-    [
-      17,
-      8
-    ],
-    [
-      11,
-      4
-    ],
-    [
-      11,
-      7
-    ],
-    [
-      13,
-      4
-    ],
-    [
-      11,
-      10
-    ],
-    [
-      13,
-      7
-    ],
-    [
-      15,
-      4
-    ],
-    [
-      13,
-      10
-    ],
-    [
-      15,
-      7
-    ],
-    [
-      16,
-      9
-    ],
-    [
-      16,
-      6
-    ],
-    [
-      15,
-      10
-    ],
-    [
-      18,
-      9
-    ],
-    [
-      18,
-      6
-    ],
-    [
-      12,
-      5
-    ],
-    [
-      12,
-      11
-    ],
-    [
-      12,
-      8
-    ],
-    [
-      14,
-      5
-    ],
-    [
-      14,
-      11
-    ],
-    [
-      17,
-      4
     ],
     [
       14,
       8
     ],
     [
-      17,
-      7
-    ],
-    [
-      17,
-      10
-    ],
-    [
-      11,
-      9
-    ],
-    [
-      11,
-      6
-    ],
-    [
-      13,
-      9
-    ],
-    [
       15,
-      6
-    ],
-    [
-      13,
-      6
-    ],
-    [
-      16,
-      5
-    ],
-    [
-      15,
-      9
-    ],
-    [
-      16,
       8
     ],
     [
-      18,
-      5
+      13,
+      7
     ],
     [
-      18,
-      11
+      14,
+      7
     ],
     [
       16,
-      11
+      9
     ],
     [
-      18,
+      15,
+      7
+    ],
+    [
+      16,
+      6
+    ],
+    [
+      14,
+      6
+    ],
+    [
+      13,
+      9
+    ],
+    [
+      15,
+      6
+    ],
+    [
+      14,
+      9
+    ],
+    [
+      13,
+      6
+    ],
+    [
+      15,
+      9
+    ],
+    [
+      16,
       8
     ]
   ],
@@ -637,5 +521,6 @@
   "bonus_structures": 0,
   "bonus_structure_values": [],
   "spent_bonus_structures": [],
-  "structure_rerolls": []
+  "structure_rerolls": [],
+  "saved_at": 1797304439.9209046
 }

@@ -35,6 +35,7 @@ else:  # pragma: no cover - only when save_system.py is imported on its own
     import main as _save_source
 
 BG_COLOR = _save_source.BG_COLOR
+ZOOM_DEFAULT = _save_source.ZOOM_DEFAULT
 ActionItem = _save_source.ActionItem
 Block = _save_source.Block
 BlockItem = _save_source.BlockItem
@@ -749,27 +750,9 @@ def ensure_saves():
         _forget_slot(slot)
 
 
-def _serialize_trial_decision(game):
-    """The run's decided trial picks as a JSON-safe dict, or None.
-
-    A trial decides every random choice it makes ONCE for the run (which cells
-    Hands tied debuffs, which slot Card cutter cuts, the order Shuffled leaves
-    the cards in, which cells Crumbling makes fragile, Marble weight's heavier
-    or lighter factor, which way Vertigo pulls gravity — see
-    main.Game._roll_trial_decision) and then replays that decision, so it has to
-    ride through a save: without it, loading the save would hand the player a
-    free reroll of the very picks a replay is not allowed to change.
-
-    The picks are stored the way they are held: cells as [x, y] pairs, the
-    Shuffled order as card-area SLOT numbers (the card items themselves are
-    rebuilt on load, so a slot is what keeps pointing at the same card), and
-    Vertigo's direction as an index into main.VERTIGO_DIRECTIONS. All finishes'
-    finish-block squares are cells too (`finish_cells`, see
-    main.Game._place_trial_finishes), so a load puts the same goals back.
-    """
-    decision = getattr(game, "trial_decision", None)
-    if not decision:
-        return None
+def _serialize_one_trial_decision(game, decision):
+    """ONE trial's decided picks as a JSON-safe dict (see
+    _serialize_trial_decision)."""
     out = {"trial": (None if decision.get("trial") is None
                      else int(decision["trial"]))}
     if "cells" in decision:
@@ -789,15 +772,41 @@ def _serialize_trial_decision(game):
     return out
 
 
-def _restore_trial_decision(data, game):
-    """Read a save's decided trial picks back (an old save has none).
+def _serialize_trial_decision(game):
+    """The run's decided trial picks as a JSON-safe dict, or None.
 
-    Called AFTER the save's cards are rebuilt: the Shuffled order is stored as
-    card-area slots, so it is pointed back at the loaded card items here.
+    A trial decides every random choice it makes ONCE for the run (which cells
+    Hands tied debuffs, which slot Card cutter cuts, the order Shuffled leaves
+    the cards in, which cells Crumbling makes fragile, Marble weight's heavier
+    or lighter factor, which way Vertigo pulls gravity — see
+    main.Game._roll_trial_decision) and then replays that decision, so it has to
+    ride through a save: without it, loading the save would hand the player a
+    free reroll of the very picks a replay is not allowed to change.
+
+    The picks are stored the way they are held: cells as [x, y] pairs, the
+    Shuffled order as card-area SLOT numbers (the card items themselves are
+    rebuilt on load, so a slot is what keeps pointing at the same card), and
+    Vertigo's direction as an index into main.VERTIGO_DIRECTIONS. All finishes'
+    finish-block squares are cells too (`finish_cells`, see
+    main.Game._place_trial_finishes), so a load puts the same goals back.
+
+    A difficulty-5 run plays TWO trials at once (see main.Game.active_trials):
+    the second trial's picks ride under the ``second`` key, each one serialized
+    exactly as the first's are.
     """
-    saved = data.get("trial_decision")
-    if not saved:
+    decision = getattr(game, "trial_decision", None)
+    if not decision:
         return None
+    out = _serialize_one_trial_decision(game, decision)
+    second = decision.get("second")
+    if isinstance(second, dict):
+        out["second"] = _serialize_one_trial_decision(game, second)
+    return out
+
+
+def _restore_one_trial_decision(saved, game):
+    """One saved trial's picks, pointed back at the loaded cards (see
+    _restore_trial_decision)."""
     decision = {"trial": saved.get("trial")}
     if "cells" in saved:
         decision["cells"] = {(int(x), int(y)) for x, y in saved["cells"]}
@@ -816,6 +825,24 @@ def _restore_trial_decision(data, game):
     return decision
 
 
+def _restore_trial_decision(data, game):
+    """Read a save's decided trial picks back (an old save has none).
+
+    Called AFTER the save's cards are rebuilt: the Shuffled order is stored as
+    card-area slots, so it is pointed back at the loaded card items here. A
+    difficulty-5 run's SECOND trial is restored under the ``second`` key (see
+    _serialize_trial_decision).
+    """
+    saved = data.get("trial_decision")
+    if not saved:
+        return None
+    decision = _restore_one_trial_decision(saved, game)
+    second = saved.get("second")
+    if isinstance(second, dict):
+        decision["second"] = _restore_one_trial_decision(second, game)
+    return decision
+
+
 def _save_data(game):
     """Collect the game's whole persistent state into a JSON-safe dict.
 
@@ -826,6 +853,12 @@ def _save_data(game):
     return {
         "version": 1,
         "cash": game.cash,
+        # The view the save was CREATED with — HOME returns the camera and the
+        # zoom to it (see Game.go_home / remember_home_view). A save written
+        # before the zoom existed has neither, and reads as the default view.
+        "home_camera": [int(value) for value in
+                        getattr(game, "home_camera", (0, 0))],
+        "home_zoom": float(getattr(game, "home_zoom", ZOOM_DEFAULT)),
         # The bar's two records (see Game.max_cash_held /
         # max_last_run_cash_gained): what the stat boxes' bars measure against.
         "max_cash_held": getattr(game, "max_cash_held", game.cash),
@@ -843,7 +876,12 @@ def _save_data(game):
         "failed_runs": game.failed_runs,
         "current_trial": (int(game.current_trial)
                           if game.current_trial is not None else None),
-        # The trial's decided random picks for this run (see
+        # The run's SECOND trial: what a difficulty-5 run plays beside the first
+        # (see Game.active_trials). Every other difficulty saves None.
+        "second_trial": (int(game.second_trial)
+                         if getattr(game, "second_trial", None) is not None
+                         else None),
+        # The trials' decided random picks for this run (see
         # _serialize_trial_decision): loading a save must not reroll them.
         "trial_decision": _serialize_trial_decision(game),
         # The save's difficulty (chosen when it was started): how many of a
@@ -1248,6 +1286,8 @@ def _load_save_data(game, data, slot):
         game.max_last_run_cash_gained = game.last_run_cash_gained
     game.last_run_cash_breakdown = dict(data.get("last_run_cash_breakdown", {}))
     game.current_trial = data.get("current_trial")
+    # The second trial of a difficulty-5 run (an older save has none).
+    game.second_trial = data.get("second_trial")
     game.component_purchases = {}
     for k, v, c in data.get("component_purchases", []):
         game.component_purchases[(k, v)] = c
@@ -1484,6 +1524,13 @@ def _load_save_data(game, data, slot):
     # Foresight widens) of items that are not always on the board.
     game.deck_drawn = [item for item in game.hand_items()
                        if not game._stays_out_of_the_deck(item)][:game.hand_size]
+    # The board's view: the save's HOME view is what the save carries (an older
+    # save has none, which is the view a brand-new game opens on — see
+    # Game.home_camera), and a load starts the player there.
+    home = data.get("home_camera") or (0, 0)
+    game.home_camera = (int(home[0]), int(home[1]))
+    game.home_zoom = float(data.get("home_zoom", ZOOM_DEFAULT))
+    game.go_home()
 
 
 def _delete_slot_files(slot):
@@ -1526,6 +1573,10 @@ def start_new_game_in_slot(game, slot):
     # resets the board to this start — an existing game's unlocked state is
     # only restored when its slot is loaded, not when another game begins.)
     game._reset_board_to_start()
+    # The view this save is CREATED with: HOME puts the camera and the zoom
+    # back to it (user request: "add a home button below the board square button
+    # that sets the position and zoom to what it was when the save was created").
+    game.remember_home_view()
     game.save_slot = slot
     game.slot_confirm_index = None
     game.title_screen = False

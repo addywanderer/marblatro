@@ -63,6 +63,7 @@ class ItemGroupTests(GameTestCase):
             (main.Group.STRUCTURE,
              main.StructureItem(main.Structure.PIT, main.Structure.PRICES[main.Structure.PIT])),
             (main.Group.PACK, main.ItemPack(main.Pack.PART, 0, [], 10)),
+            (main.Group.MARBLE, main.MarbleItem(main.MarbleType.RUBBER_BALL, 1)),
             (main.Group.PASSIVE,
              main.PassiveItem(main.Passive.CONCRETE,
                               main.Passive.PRICES[main.Passive.CONCRETE])),

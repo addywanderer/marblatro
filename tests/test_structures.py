@@ -52,6 +52,30 @@ class StructureDataTests(GameTestCase):
                           main.Structure.ORACLE, main.Structure.ANVIL,
                           main.Structure.BELLOWS, main.Structure.RELIQUARY])
 
+    def test_the_library_is_three_times_and_the_shop_twice_as_common(self):
+        # User request: "make the 'library' structure 3x more common. make the
+        # 'shop' structure 2x more common." The frequency is a multiplier on the
+        # structure's own rarity weight, and every draw over Structure.ORDER
+        # reads it (see Structure.FREQUENCY / Structure.frequency).
+        self.assertEqual(main.Structure.frequency(main.Structure.LIBRARY), 3.0)
+        self.assertEqual(main.Structure.frequency(main.Structure.SHOP), 2.0)
+        self.assertEqual(sorted(main.Structure.FREQUENCY),
+                         sorted([main.Structure.LIBRARY, main.Structure.SHOP]))
+        for value in main.Structure.ORDER:
+            with self.subTest(structure=main.Structure.name(value)):
+                expected = 3.0 if value == main.Structure.LIBRARY else (
+                    2.0 if value == main.Structure.SHOP else 1.0)
+                self.assertEqual(main.Structure.frequency(value), expected)
+        plain = main.rolling.rarity_weights(main.Structure.ORDER,
+                                            main.Structure.rarity)
+        dealt = main.rolling.rarity_weights(main.Structure.ORDER,
+                                            main.Structure.rarity,
+                                            main.Structure.frequency)
+        for value in main.Structure.ORDER:
+            index = main.Structure.ORDER.index(value)
+            self.assertAlmostEqual(dealt[index],
+                                   plain[index] * main.Structure.frequency(value))
+
     def test_a_structure_only_answers_to_its_own_verbs(self):
         # The table is explicit: a pit can be dug and nothing else, the pool
         # pays out either way it is opened, and the mirror's two verbs give two
@@ -1636,6 +1660,7 @@ class StructureOwnershipTests(ToolCase):
     def test_the_market_card_raises_what_a_door_sells_for(self):
         door = self._level_door(main.Structure.MIRROR)
         self.game.cards.append(main.CardItem(main.Card.MARKET, 40))
+        self._seat_cards()
         cash = self.game.cash
 
         self.game.selected_toolbox_item = door

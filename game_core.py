@@ -1,6 +1,7 @@
 """Setting up and resetting the game: the window, the board's locked squares,
 the meta-game buttons and the profile menu."""
 
+import contextlib
 import math
 import random
 from collections import deque
@@ -758,9 +759,21 @@ class CoreMixin:
         self._board_walls = []
         self._board_walls_dirty = True
         # The camera: how far the window has been scrolled across the infinite
-        # board, in pixels (see cell_to_screen / pan_board). At rest it sits so
-        # that square (0, 0) is at the window's top-left corner.
+        # board, in WORLD pixels (see cell_to_screen / pan_board). At rest it
+        # sits so that square (0, 0) is at the window's top-left corner.
         self.camera = (0, 0)
+        # How big the board is drawn: SCREEN pixels per world pixel (user
+        # request: "allow the player to zoom in and out of the board"). 1.0 is
+        # the board at its own size, and the mouse wheel moves it continuously
+        # between ZOOM_MIN and ZOOM_MAX (see zoom_by).
+        self.zoom = ZOOM_DEFAULT
+        # The VIEW the save was created with — where its HOME button puts the
+        # camera and the zoom back to (user request: "add a home button below
+        # the board square button that sets the position and zoom to what it was
+        # when the save was created"). Recorded when a save begins (see
+        # save_system.start_new_game_in_slot) and saved with it.
+        self.home_camera = (0, 0)
+        self.home_zoom = ZOOM_DEFAULT
         # The player's portable items. There is no inventory panel any more: the
         # board IS the inventory (see ensure_board_cells), so the toolbox is just
         # the list of parts the player owns.
@@ -822,11 +835,12 @@ class CoreMixin:
         # the run (see _continue_run), so a run that is replayed
         # hands over nothing at all.
         self.parts_run_gain = 0
-        # The current run's trial (a run plays at most one; the difficulty
-        # decides which of a round's runs have one — see _choose_trial) and the
-        # blocks/card it affects. The trial is CHOSEN before the run starts (at
-        # game start and each time a run advances) so the info box can show it
-        # during setup; its effects are applied when the run actually begins.
+        # The current run's trials (a run plays one, or TWO at difficulty 5 —
+        # see _choose_trial; the difficulty decides which of a round's runs have
+        # one) and the blocks/card they affect. The trials are CHOSEN before the
+        # run starts (at game start and each time a run advances) so the info
+        # box can show them during setup; their effects are applied when the run
+        # actually begins.
         # The run being set up at game start is run 0 itself (the run_number a
         # fresh game holds), not the run after the last finished one.
         self._choose_trial(self.run_number)
@@ -1368,25 +1382,45 @@ class CoreMixin:
         """The screen position of the top-left corner of board square (gx, gy).
 
         The board is infinitely large and the camera decides which part of it the
-        window shows: dragging the board (see pan_board) moves the camera, and
-        every square it brings into view is drawn from here.
+        window shows: dragging the board (see pan_board) moves the camera,
+        zooming (see zoom_by) scales it, and every square it brings into view is
+        drawn from here.
+
+        Inside the board's own render pass this is the 1:1 position the board is
+        drawn at — one render pixel per world pixel (see world_pass).
         """
-        return (MARBLE_BOX_COORDS[0] + gx * GRID_SIZE - self.camera[0],
-                MARBLE_BOX_COORDS[1] + gy * GRID_SIZE - self.camera[1])
+        if self.zoom == 1.0:
+            # The unzoomed window: whole pixels, exactly as before there was a
+            # zoom at all (a pixel position the tests and the mouse read back).
+            return (MARBLE_BOX_COORDS[0] + gx * GRID_SIZE - self.camera[0],
+                    MARBLE_BOX_COORDS[1] + gy * GRID_SIZE - self.camera[1])
+        return (
+            int(round(MARBLE_BOX_COORDS[0]
+                      + (gx * GRID_SIZE - self.camera[0]) * self.zoom)),
+            int(round(MARBLE_BOX_COORDS[1]
+                      + (gy * GRID_SIZE - self.camera[1]) * self.zoom)))
 
     def screen_to_cell(self, pos):
         """The board square under a screen position — any square, near or far."""
-        gx = (pos[0] + self.camera[0] - MARBLE_BOX_COORDS[0]) // GRID_SIZE
-        gy = (pos[1] + self.camera[1] - MARBLE_BOX_COORDS[1]) // GRID_SIZE
+        gx = int(((pos[0] - MARBLE_BOX_COORDS[0]) / self.zoom
+                  + self.camera[0]) // GRID_SIZE)
+        gy = int(((pos[1] - MARBLE_BOX_COORDS[1]) / self.zoom
+                  + self.camera[1]) // GRID_SIZE)
         return (gx, gy)
 
     def visible_cells(self):
-        """Every board square the window shows right now, in reading order."""
+        """Every board square the window shows right now, in reading order.
+
+        A zoomed-OUT board shows more of it than the window holds squares (see
+        render_size), so the count comes from the view's own size rather than
+        from the window's.
+        """
+        width, height = self.render_size()
         gx0, gy0 = self.screen_to_cell((MARBLE_BOX_COORDS[0],
                                         MARBLE_BOX_COORDS[1]))
         return [(gx0 + dx, gy0 + dy)
-                for dy in range(GRID_HEIGHT + 2)
-                for dx in range(GRID_WIDTH + 2)]
+                for dy in range(height // GRID_SIZE + 2)
+                for dx in range(width // GRID_SIZE + 2)]
 
     def pan_board(self, dx, dy):
         """Drag the board by a screen delta: it moves WITH the cursor.
@@ -1398,12 +1432,127 @@ class CoreMixin:
         not scrolled: dragging right pulls the board right with the cursor, which
         means the camera moves the other way (user request: "reverse the direction
         that the board moves").
+
+        The delta is in SCREEN pixels and the camera is in world pixels, so a
+        zoomed-in board (where one screen pixel is less than one world pixel) is
+        dragged that much faster in world terms — the square under the cursor
+        stays under it at any zoom.
         """
-        self.camera = (self.camera[0] - dx, self.camera[1] - dy)
+        zoom = self.zoom
+        self.camera = (round(self.camera[0] - dx / zoom),
+                       round(self.camera[1] - dy / zoom))
 
     def reset_camera(self):
         """Put the window back where a fresh game starts: square (0, 0) at its corner."""
         self.camera = (0, 0)
+        self.zoom = ZOOM_DEFAULT
+
+    # ---- Zoom: how much of the board the window shows ------------------------
+
+    def zoom_by(self, steps, anchor=None):
+        """Zoom the board IN (positive steps) or OUT, one ZOOM_STEP each.
+
+        User request: "allow the player to zoom in and out of the board", and
+        "make zoom continuous instead of discrete": there is no ladder of zoom
+        levels to snap to — the wheel MULTIPLIES the zoom by ``ZOOM_STEP`` a
+        notch (so a notch is the same size of change at any zoom), anywhere
+        between ``ZOOM_MIN`` and ``ZOOM_MAX``, and a step past either end stops
+        there. Returns the zoom it settled on, which is unchanged when the board
+        is already at that end.
+        """
+        zoom = self.zoom * (ZOOM_STEP ** int(steps))
+        zoom = max(ZOOM_MIN, min(ZOOM_MAX, zoom))
+        self.set_zoom(zoom, anchor)
+        return self.zoom
+
+    def set_zoom(self, zoom, anchor=None):
+        """Zoom the board to ``zoom`` screen pixels per world pixel, around ANCHOR.
+
+        The world point under ``anchor`` (a screen position; the window's centre
+        by default) stays under it, so the board zooms about the cursor instead
+        of sliding away from it. The zoom is clamped to ``ZOOM_MIN..ZOOM_MAX``
+        and kept at four decimal places: the view is a number the save carries
+        (see remember_home_view), so it must not drift by the last bit of a
+        float every notch of the wheel.
+        """
+        zoom = round(max(ZOOM_MIN, min(ZOOM_MAX, float(zoom))), 4)
+        if anchor is None:
+            anchor = (MARBLE_BOX_COORDS[0] + SCREEN_WIDTH / 2,
+                      MARBLE_BOX_COORDS[1] + SCREEN_HEIGHT / 2)
+        # The world pixel under the anchor now...
+        world_x = self.camera[0] + ((anchor[0] - MARBLE_BOX_COORDS[0])
+                                    / self.zoom)
+        world_y = self.camera[1] + ((anchor[1] - MARBLE_BOX_COORDS[1])
+                                    / self.zoom)
+        self.zoom = zoom
+        # ...and where the camera has to stand for it to still be under it.
+        self.camera = (round(world_x - (anchor[0] - MARBLE_BOX_COORDS[0]) / zoom),
+                       round(world_y - (anchor[1] - MARBLE_BOX_COORDS[1]) / zoom))
+
+    def render_size(self):
+        """The pixel size of the surface the board is drawn into this frame.
+
+        One render pixel is one WORLD pixel, so a zoomed board is drawn at its
+        own size and scaled up to the window (see ui._draw_world): at 2x the
+        board is drawn into a window-sized surface halved, at 0.5x into one
+        doubled. Without zoom it is the window itself. Inside the render pass
+        the surface being drawn into IS that size (see world_pass).
+        """
+        size = getattr(self, "_render_size", None)
+        if size is not None:
+            return size
+        return (max(1, round(SCREEN_WIDTH / self.zoom)),
+                max(1, round(SCREEN_HEIGHT / self.zoom)))
+
+    def render_rect(self):
+        """The rect of the surface the board is drawn into this frame."""
+        width, height = self.render_size()
+        return pygame.Rect(MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1],
+                           width, height)
+
+    @contextlib.contextmanager
+    def world_pass(self, surface):
+        """Draw the board into ``surface`` at one render pixel per world pixel.
+
+        Everything the board holds is drawn through the camera at 1:1 (see
+        ui._draw_world, which then scales the surface up to the window); for the
+        length of the pass the game's screen IS that surface and the zoom is 1.0,
+        so every offset the drawing code works in is a world pixel.
+        """
+        display = self.screen
+        zoom = self.zoom
+        previous = getattr(self, "_render_size", None)
+        self._render_size = surface.get_size()
+        self.screen = surface
+        self.zoom = 1.0
+        try:
+            yield
+        finally:
+            self.zoom = zoom
+            self.screen = display
+            self._render_size = previous
+
+    def remember_home_view(self):
+        """Remember the view the save is being CREATED with (see go_home)."""
+        self.home_camera = tuple(self.camera)
+        self.home_zoom = float(self.zoom)
+
+    def go_home(self):
+        """Put the board's view back where the save began — HOME's click.
+
+        User request: "add a home button below the board square button that sets
+        the position and zoom to what it was when the save was created."
+        """
+        self.home_camera = tuple(getattr(self, "home_camera", (0, 0)))
+        self.home_zoom = float(getattr(self, "home_zoom", ZOOM_DEFAULT))
+        self.camera = self.home_camera
+        self.zoom = self.home_zoom
+
+    def at_home(self):
+        """True when the board's view IS the one the save was created with."""
+        home = tuple(getattr(self, "home_camera", (0, 0)))
+        return (tuple(self.camera) == home
+                and self.zoom == float(getattr(self, "home_zoom", ZOOM_DEFAULT)))
 
     def is_cell_locked(self, x, y):
         """True when the given board square is not yet unlocked."""

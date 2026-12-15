@@ -1,6 +1,11 @@
 {
   "version": 1,
   "cash": 60,
+  "home_camera": [
+    0,
+    0
+  ],
+  "home_zoom": 1.0,
   "max_cash_held": 60,
   "max_last_run_cash_gained": 0,
   "run_number": 0,
@@ -14,10 +19,9 @@
   "run_results": [],
   "runs_cleared": 0,
   "failed_runs": 0,
-  "current_trial": 15,
-  "trial_decision": {
-    "trial": 15
-  },
+  "current_trial": 10,
+  "second_trial": null,
+  "trial_decision": null,
   "difficulty": 4,
   "cards": [],
   "actions": [],
@@ -53,7 +57,7 @@
         10
       ],
       "modifiers": [],
-      "uid": 294
+      "uid": 303
     },
     {
       "kind": "block",
@@ -86,7 +90,7 @@
         12
       ],
       "modifiers": [],
-      "uid": 295
+      "uid": 304
     },
     {
       "kind": "tool",
@@ -95,7 +99,7 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        16,
+        14,
         9
       ],
       "name": "Shovel",
@@ -103,7 +107,7 @@
         0
       ],
       "modifiers": [],
-      "uid": 296
+      "uid": 305
     },
     {
       "kind": "tool",
@@ -112,7 +116,7 @@
       "col": 1,
       "row": 0,
       "board_cell": [
-        14,
+        16,
         9
       ],
       "name": "Flashlight",
@@ -120,7 +124,7 @@
         1
       ],
       "modifiers": [],
-      "uid": 297
+      "uid": 306
     },
     {
       "kind": "tool",
@@ -129,15 +133,15 @@
       "col": 2,
       "row": 0,
       "board_cell": [
-        14,
-        10
+        15,
+        9
       ],
       "name": "Screwdriver",
       "verbs": [
         2
       ],
       "modifiers": [],
-      "uid": 298
+      "uid": 307
     },
     {
       "kind": "tool",
@@ -146,7 +150,7 @@
       "col": 3,
       "row": 0,
       "board_cell": [
-        16,
+        14,
         10
       ],
       "name": "Hammer",
@@ -154,90 +158,150 @@
         3
       ],
       "modifiers": [],
-      "uid": 299
+      "uid": 308
     },
     {
       "kind": "pack",
-      "pack_type": 8,
-      "size": 2,
+      "pack_type": "ball",
+      "size": 3,
       "keep": 1,
       "kept": 0,
-      "price": 29,
+      "price": 0,
       "rarity": null,
       "col": 0,
       "row": 0,
       "board_cell": [
-        15,
-        9
+        16,
+        10
       ],
-      "name": "Jumbo Random Pack",
+      "name": "Ball pack",
       "options": [
         {
-          "kind": "modifier",
-          "value": 10,
-          "amount": 1.0,
-          "price": 30,
-          "name": "Extra Use",
-          "quality": 0,
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 0,
           "col": 0,
           "row": 0,
           "board_cell": null,
-          "modifiers": [],
-          "uid": 302
-        },
-        {
-          "kind": "action",
-          "value": 35,
-          "price": 28,
-          "version": 1,
-          "amount": 1,
-          "quality": 0,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "+Reveal",
-          "modifiers": [],
-          "uid": 303
-        },
-        {
-          "kind": "resource",
-          "scorer": 16,
-          "amount": 1.172,
-          "points": 1.172,
-          "name": "1.172 structure points",
-          "modifiers": [],
-          "uid": 304
-        },
-        {
-          "kind": "modifier",
-          "value": 11,
-          "amount": 1.0,
-          "price": 26,
-          "name": "Dig Gift",
-          "quality": 0,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "modifiers": [],
-          "uid": 305
-        },
-        {
-          "kind": "tool",
-          "value": 8,
-          "amount": 1.0,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Chisel",
-          "verbs": [
-            2
+          "name": "Common marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 13,
+              "amount": 5,
+              "name": "Boulder",
+              "modifiers": [],
+              "uid": 309
+            },
+            {
+              "kind": "marble",
+              "value": 0,
+              "amount": 5,
+              "name": "Vanilla",
+              "modifiers": [],
+              "uid": 310
+            },
+            {
+              "kind": "marble",
+              "value": 14,
+              "amount": 5,
+              "name": "Antigravity Ball",
+              "modifiers": [],
+              "uid": 311
+            }
           ],
           "modifiers": [],
-          "uid": 306
+          "uid": 312
+        },
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 1,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Unusual marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 1,
+              "amount": 4,
+              "name": "8 Ball",
+              "modifiers": [],
+              "uid": 313
+            },
+            {
+              "kind": "marble",
+              "value": 1,
+              "amount": 4,
+              "name": "8 Ball",
+              "modifiers": [],
+              "uid": 314
+            },
+            {
+              "kind": "marble",
+              "value": 6,
+              "amount": 4,
+              "name": "Ghost Ball",
+              "modifiers": [],
+              "uid": 315
+            }
+          ],
+          "modifiers": [],
+          "uid": 316
+        },
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 2,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Rare marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 9,
+              "amount": 3,
+              "name": "Glass Ball",
+              "modifiers": [],
+              "uid": 317
+            },
+            {
+              "kind": "marble",
+              "value": 5,
+              "amount": 3,
+              "name": "Gum Ball",
+              "modifiers": [],
+              "uid": 318
+            },
+            {
+              "kind": "marble",
+              "value": 2,
+              "amount": 3,
+              "name": "Rubber Ball",
+              "modifiers": [],
+              "uid": 319
+            }
+          ],
+          "modifiers": [],
+          "uid": 320
         }
       ],
       "modifiers": [],
-      "uid": 307
+      "uid": 321
     }
   ],
   "toolbox_stash": [],
@@ -270,7 +334,7 @@
       "enemy_hp": null,
       "enemy_max_hp": null,
       "modifiers": [],
-      "uid": 300
+      "uid": 322
     },
     {
       "kind": "block",
@@ -300,7 +364,7 @@
       "enemy_hp": null,
       "enemy_max_hp": null,
       "modifiers": [],
-      "uid": 301
+      "uid": 323
     }
   ],
   "level_enemy_hp": {},
@@ -341,9 +405,6 @@
   "marble_type": 0,
   "marbles_owned": [
     0,
-    0,
-    0,
-    0,
     0
   ],
   "hole_marble": 0,
@@ -356,22 +417,22 @@
     "run": 0,
     "structures": [
       [
-        7,
+        0,
         0,
         1
       ],
       [
-        23,
+        1,
         1,
         1
       ],
       [
-        1,
+        17,
         -2,
         -2
       ],
       [
-        3,
+        11,
         -1,
         -2
       ]
@@ -496,17 +557,10 @@
   "level_enemies_required": 0,
   "spent_enemies": [],
   "stripped_enemies": [],
-  "spent_structures": [
-    [
-      23,
-      1,
-      15,
-      11
-    ]
-  ],
+  "spent_structures": [],
   "bonus_structures": 0,
   "bonus_structure_values": [],
   "spent_bonus_structures": [],
   "structure_rerolls": [],
-  "saved_at": 1797208359.5923378
+  "saved_at": 1797309653.802151
 }

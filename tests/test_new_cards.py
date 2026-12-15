@@ -122,6 +122,7 @@ class ProspectorTests(GameTestCase):
     def test_the_run_s_ball_pack_is_a_size_bigger(self):
         before = main.BALL_PACK_BASE_SIZE + main.MAGNITUDES.PROSPECTOR_SIZE_BONUS
         self.game.cards = _own(main.Card.PROSPECTOR)
+        self._seat_cards()
 
         pack = self.game._place_ball_pack()
 
@@ -161,6 +162,7 @@ class DealerTests(GameTestCase):
         plain = self.game.hand_size
 
         self.game.cards = _own(main.Card.DEALER)
+        self._seat_cards()
 
         self.assertEqual(self.game.hand_size,
                          plain + main.MAGNITUDES.DEALER_DRAWS)
@@ -168,6 +170,7 @@ class DealerTests(GameTestCase):
     def test_the_draw_really_deals_the_extra_item(self):
         self._own_items(12)
         self.game.cards = _own(main.Card.DEALER)
+        self._seat_cards()
 
         self.game._cycle_deck()
 
@@ -177,6 +180,7 @@ class DealerTests(GameTestCase):
     def test_it_stacks_with_foresight(self):
         self._own_items(12)
         self.game.cards = _own(main.Card.DEALER)
+        self._seat_cards()
         self.game.foresight_draws = 1
 
         self.assertEqual(self.game.hand_size,
@@ -200,6 +204,7 @@ class ContractorTests(GameTestCase):
         plain = len(self.game.level_structures())
 
         self.game.cards = _own(main.Card.CONTRACTOR)
+        self._seat_cards()
         self.game._place_level_structures(self.game.current_level(), keep=False)
 
         self.assertEqual(len(self.game.level_structures()),
@@ -208,6 +213,7 @@ class ContractorTests(GameTestCase):
     def test_the_extra_structure_is_one_of_the_level_s_own_kinds(self):
         self._level()
         self.game.cards = _own(main.Card.CONTRACTOR)
+        self._seat_cards()
         self.game._place_level_structures(self.game.current_level(), keep=False)
 
         level = self.game.current_level()
@@ -248,6 +254,7 @@ class MarbleBagTests(GameTestCase):
 
     def test_the_bag_hands_over_the_copies_of_the_rarest_marble(self):
         self.game.cards = _own(main.Card.MARBLE_BAG)
+        self._seat_cards()
         self.game.marbles_owned = [main.MarbleType.VANILLA,
                                    main.MarbleType.GLASS_BALL]
         self.game.hole_marble = None
@@ -272,6 +279,7 @@ class MarbleBagTests(GameTestCase):
 
     def test_an_empty_tray_gets_vanilla(self):
         self.game.cards = _own(main.Card.MARBLE_BAG)
+        self._seat_cards()
         self.game.marbles_owned = []
 
         self._start_level()
@@ -315,6 +323,7 @@ class AttritionTests(GameTestCase):
 
     def _finish(self, *values):
         self.game.cards = _own(*values)
+        self._seat_cards()
         self.game._apply_cards_on_finish()
         self.game._flush_run_xmult()
 
@@ -383,6 +392,7 @@ class TinkererTests(GameTestCase):
     def test_the_first_tool_use_costs_no_energy(self):
         self._level()
         self.game.cards = _own(main.Card.TINKERER)
+        self._seat_cards()
         self.assertEqual(self.game.energy, main.MAX_ENERGY)
 
         self.assertTrue(self._use(self._shovel(),
@@ -407,6 +417,7 @@ class TinkererTests(GameTestCase):
         # free use.
         self._level()
         self.game.cards = _own(main.Card.TINKERER)
+        self._seat_cards()
         self.assertTrue(self._use(self._shovel(), self._structure((4, 5))))
         self.assertTrue(self.game.tinkerer_used)
 
@@ -420,6 +431,7 @@ class TinkererTests(GameTestCase):
         # A fresh run lays the level out from the top (reset_run).
         self._level()
         self.game.cards = _own(main.Card.TINKERER)
+        self._seat_cards()
         self.assertTrue(self._use(self._shovel(), self._structure((4, 5))))
         self.assertTrue(self.game.tinkerer_used)
 
@@ -444,6 +456,7 @@ class TinkererTests(GameTestCase):
         # flag rides with the energy bar).
         self._level()
         self.game.cards = _own(main.Card.TINKERER)
+        self._seat_cards()
         self.assertTrue(self._use(self._shovel(), self._structure((4, 5))))
         self.assertTrue(self.game.tinkerer_used)
 
@@ -465,6 +478,7 @@ class WholesalerTests(GameTestCase):
         self.assertEqual(self.game.pack_upgrade_cost(pack), plain)
 
         self.game.cards = _own(main.Card.WHOLESALER)
+        self._seat_cards()
 
         self.assertEqual(
             self.game.pack_upgrade_cost(pack),
@@ -478,6 +492,7 @@ class WholesalerTests(GameTestCase):
         plain = self.game.pack_upgrade_cost(pack)
 
         self.game.cards = _own(main.Card.WHOLESALER)
+        self._seat_cards()
 
         self.assertEqual(
             self.game.pack_upgrade_cost(pack),
@@ -501,6 +516,7 @@ class ShopkeeperTests(GameTestCase):
         self.game.close_shop()
 
         self.game.cards = _own(main.Card.SHOPKEEPER)
+        self._seat_cards()
         self.game.open_shop()
 
         self.assertEqual(len(self.game.shop_offers),
@@ -508,6 +524,7 @@ class ShopkeeperTests(GameTestCase):
 
     def test_it_hands_over_a_free_reroll(self):
         self.game.cards = _own(main.Card.SHOPKEEPER)
+        self._seat_cards()
         self.game.free_rerolls = 0
 
         self.game.open_shop()
@@ -536,6 +553,7 @@ class ShopkeeperTests(GameTestCase):
         # A twelve-offer counter needs a third row: the panel is measured from
         # what was dealt, not from the size of a fresh counter.
         self.game.cards = _own(main.Card.SHOPKEEPER)
+        self._seat_cards()
         self.game.open_shop()
         tall = main.ui.shop_panel_rect(self.game)
         tall_rects = main.ui.shop_offer_rects(self.game)
@@ -570,6 +588,7 @@ class ConnoisseurTests(GameTestCase):
         multiplier has to settle it — the same two steps Stencil's tests take.
         """
         self.game.cards = _own(*values)
+        self._seat_cards()
         self.game.score_mult = 1
         self.game._apply_cards()
         self.game._flush_run_xmult()
@@ -634,6 +653,7 @@ class AnchorTests(GameTestCase):
         drifter = main.Enemy(4, 4, main.EnemyType.DRIFTER)
         self.game.grid[(4, 4)] = drifter
         self.game.cards = _own(main.Card.ANCHOR)
+        self._seat_cards()
         before = drifter.rect.copy()
 
         for _ in range(30):
@@ -663,6 +683,7 @@ class AnchorTests(GameTestCase):
         before = coward.rect.copy()
 
         self.game.cards = _own(main.Card.ANCHOR)
+        self._seat_cards()
         for _ in range(10):
             self.game._update_enemies(0.5)
 

@@ -103,6 +103,7 @@ class ConquistadorTests(GameTestCase):
         g = self.game
         g.cards.append(main.CardItem(main.Card.CONQUISTADOR,
                                      main.Card.PRICES[main.Card.CONQUISTADOR]))
+        self._seat_cards()
         before_units = g.board_units
         before_squares = len(g.unlocked_cells)
         g.run_complete = True

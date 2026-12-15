@@ -1522,6 +1522,7 @@ class BlocksTests(GameTestCase):
         # the current run live) and pops its particle near the block. It only
         # becomes permanent after a run.
         self.game.cards.append(main.CardItem(main.Card.WRECKING_BALL, 30))
+        self._seat_cards()
         block = main.Block(0, 0, effect=main.Effect.FRAGILE)
         self.game.score_mult = 1
         self.game.run_active = True
@@ -1541,6 +1542,7 @@ class BlocksTests(GameTestCase):
         # tracks the wrecking ball's run gain and spawns its particle at the
         # block.
         self.game.cards.append(main.CardItem(main.Card.WRECKING_BALL, 30))
+        self._seat_cards()
         block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.FRAGILE,
                            scorer=main.Scorer.NONE)
         marble = main.Marble(block.rect.left - 10, block.rect.top - main.MARBLE_RADIUS)

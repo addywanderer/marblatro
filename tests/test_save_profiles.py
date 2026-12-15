@@ -1711,7 +1711,10 @@ class SaveSystemTests(unittest.TestCase):
                          + [("marble", main.MarbleType.VANILLA)])
 
     def test_trial_discovered_on_cleared_run(self):
-        # Beating a run with a trial reveals it in the collection.
+        # Beating a run with a trial reveals it in the collection. A trial is
+        # only in play while the trial system is on (see Game.active_trials),
+        # which is what the discovery reads.
+        self.game.trials_enabled = True
         self.game.current_trial = main.Trial.DEAD_ZONE
         self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
@@ -2371,6 +2374,8 @@ class ProfileTests(unittest.TestCase):
         # is finally continued).
         self.game.save_slot = 5
         self.game.cards.append(main.CardItem(main.Card.ODYSSEY, 40))
+        # The card only acts while it is ON THE BOARD (see Game._card_live).
+        self.game._on_item_gained(self.game.cards[-1])
         wall = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                               main.Scorer.NONE, 0, 40, "Wall")
         self.game.toolbox.add(wall)

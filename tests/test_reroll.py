@@ -423,6 +423,7 @@ class RerollMechanicsTests(GameTestCase):
         card = _card_for_block(block, main.Scorer.FRESH)
         self.assertIsNotNone(card, "no Fresh card covers this block")
         self.game.cards.append(card)
+        self._seat_cards()
         self.game.grid[(2, 2)] = block
         self.game.run_active = True
         marble = self._add_marble()
@@ -459,6 +460,7 @@ class RerollMechanicsTests(GameTestCase):
         tesseract = main.CardItem(main.Card.TESSERACT,
                                   main.Card.PRICES[main.Card.TESSERACT])
         self.game.cards.append(tesseract)
+        self._seat_cards()
         action = main.ActionItem(main.Action.REROLL, 26)
         self.game._adopt_action(action)
         structure = self.game.level_structures()[0]

@@ -345,6 +345,7 @@ class NewMarbleTests(GameTestCase):
         self.game.cards.append(main.CardItem(
             main.Card.BLUNT_INSTRUMENT,
             main.Card.PRICES[main.Card.BLUNT_INSTRUMENT]))
+        self._seat_cards()
         marble = self._marble(main.MarbleType.BLUNT_BALL, chips=10, mult=2)
         enemy = main.Enemy(9, 5, main.EnemyType.SLIME, hp=1000)
         self.game.grid[(9, 5)] = enemy
@@ -634,6 +635,7 @@ class EndlessMarblePackTests(GameTestCase):
         # a Common pack's 5 is 3 in endless, and 6 with the card.
         self._become_endless()
         self.game.cards.append(main.CardItem(main.Card.SATORU_GOJO, 60))
+        self._seat_cards()
         copies = main.marble_pack_copies(main.Rarity.COMMON)
         self.assertEqual(self.game.marble_pack_grant(copies), 3)
         option = main.MarbleItem(main.MarbleType.VANILLA, copies)

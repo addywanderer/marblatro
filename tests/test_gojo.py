@@ -72,6 +72,7 @@ class GojoMarbleColumnTests(GameTestCase):
         self.assertEqual(self.game.marble_column_free(), 0)
         # The card lifts the cap...
         self.game.cards = _own(main.Card.SATORU_GOJO)
+        self._seat_cards()
         self.assertEqual(self.game.marble_column_free(),
                          main.MARBLE_COLUMN_UNLIMITED)
 
@@ -90,6 +91,7 @@ class GojoMarbleColumnTests(GameTestCase):
     def test_a_pick_past_the_cap_keeps_every_copy(self):
         self._fill_column(main.MARBLE_COLUMN_CAPACITY - 1)
         self.game.cards = _own(main.Card.SATORU_GOJO)
+        self._seat_cards()
 
         taken, message = self.game._receive_pack_item(
             main.MarbleItem(main.MarbleType.GUM_BALL, 3))
@@ -122,6 +124,7 @@ class GojoMarbleColumnTests(GameTestCase):
         self.assertGreater(main.ui.marble_pick_loss(self.game, option), 0)
 
         self.game.cards = _own(main.Card.SATORU_GOJO)
+        self._seat_cards()
 
         self.assertEqual(main.ui.marble_pick_loss(self.game, option), 0)
 
@@ -142,6 +145,7 @@ class GojoDoublingTests(GameTestCase):
         self.game.marbles_owned = []
         self.game.sync_marble_column()
         self.game.cards = _own(main.Card.SATORU_GOJO)
+        self._seat_cards()
 
         taken, _message = self.game._receive_pack_item(
             main.MarbleItem(main.MarbleType.GUM_BALL, 3))
@@ -153,6 +157,7 @@ class GojoDoublingTests(GameTestCase):
 
     def test_the_marble_bag_hands_over_double(self):
         self.game.cards = _own(main.Card.MARBLE_BAG, main.Card.SATORU_GOJO)
+        self._seat_cards()
         self.game.hole_marble = None
         self.game.marbles_owned = [main.MarbleType.VANILLA,
                                    main.MarbleType.GLASS_BALL]
@@ -182,6 +187,7 @@ class GojoDoublingTests(GameTestCase):
         # and no source can be forgotten (see Game.marble_grant_count).
         self.assertEqual(self.game.marble_grant_count(1), 1)
         self.game.cards = _own(main.Card.SATORU_GOJO)
+        self._seat_cards()
         self.assertEqual(self.game.marble_grant_count(1),
                          main.MAGNITUDES.GOJO_MARBLE_MULTIPLIER)
         self.assertEqual(self.game.marble_grant_count(0), 0)

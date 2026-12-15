@@ -98,7 +98,8 @@ class PayoffsMixin:
 
 
     def _apply_passive_items(self):
-        """Pay every UNPLAYABLE item the player owns, at the start of the run.
+        """Pay every UNPLAYABLE item the player owns ON THE BOARD, at the start
+        of the run.
 
         User request: "add an item, 'concrete', that gives +30 chips at the start
         of the run, and is passive." A passive is read exactly where a card's
@@ -106,12 +107,21 @@ class PayoffsMixin:
         one magnitude (components.Passive.PAYOFFS), so chips add to the run's
         chips, mult to its mult, and an xMult factor multiplies the multiplier.
 
+        An unplayable item only acts while it IS on the board (user request:
+        "make the effects of unplayable cards only apply when they are on the
+        board"): a passive waiting in the deck is the player's, but it is not in
+        play, so it pays nothing (see Game._card_live for the same rule on whole
+        cards).
+
         The magnitude paid is the ITEM's own amount, not the table's: every item
         carries one, so a Concrete the golem folded together with another really
         adds 60 (see Game._item_magnitudes).
         """
         for item in self.owned_items():
             if getattr(item, "kind", None) != "passive":
+                continue
+            if self.item_cell(item) is None:
+                # In the deck, not on the board: not in play.
                 continue
             scorer, table_amount = Passive.payoff(item.value)
             amount = item.amount if item.amount else table_amount
@@ -133,8 +143,19 @@ class PayoffsMixin:
         Game._release_block_item). User report: "the action '+mult' doesn't work.
         I tried using it on a pipe splitter +mult block and it had no effect on
         that block" — the graft reached the block and nothing was reading it.
+
+        An UNPLAYABLE item — a whole card or a passive — carries it only while it
+        is on the board (user request: "make the effects of unplayable cards only
+        apply when they are on the board"): a graft is that item's effect, so one
+        waiting in the deck pays nothing, exactly as the card's own effect does
+        (see Game._card_live).
         """
-        carriers = list(self.owned_items())
+        carriers = []
+        for item in self.owned_items():
+            kind = getattr(item, "kind", None)
+            if kind in ("card", "passive") and self.item_cell(item) is None:
+                continue
+            carriers.append(item)
         for block in self.board_blocks():
             source = getattr(block, "source_item", None)
             if source is None or not self.owns_item(source):
@@ -415,7 +436,7 @@ class PayoffsMixin:
         so a later Deal breaker run (or a reload) starts already free rather
         than gagged again.
         """
-        return (self.active_trial == Trial.DEAL_BREAKER
+        return (self._has_trial(Trial.DEAL_BREAKER)
                 and not self.card_sold)
 
     def _watch_blocks_out_of_play(self, block):

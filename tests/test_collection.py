@@ -432,8 +432,12 @@ class MarbleCodexTests(GameTestCase):
         self.assertTrue(has_icon)
         self.assertEqual(name, main.MarbleType.name(value))
         self.assertEqual(desc, main.MarbleType.description(value))
-        # Its family is the PACK it comes out of, and its tier is the ladder's.
-        self.assertEqual(main.ui.collection_entry_group("marble"), main.Group.PACK)
+        # Its family is its own — a marble is not a pack (user request: "In the
+        # collection, marbles are labelled as packs, so fix this") — and its
+        # tier is the ladder's.
+        self.assertEqual(main.ui.collection_entry_group("marble"),
+                         main.Group.MARBLE)
+        self.assertEqual(main.Group.name(main.Group.MARBLE), "Marble")
         rarity = main.marble_rarity(value)
         self.assertEqual(main.Rarity.of_kind("marble", value), rarity)
         # ...and its info box is the marble's own: what it rolls like, the tier
