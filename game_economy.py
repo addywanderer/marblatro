@@ -169,10 +169,10 @@ class EconomyMixin:
         already upgraded — a straight saving of that action's own upgrade price
         (see Game._action_upgrade_cost), and easy to
         miss among the shop's other tiles. The shelf sells structures, so the
-        actions come inside the action packs on it: a pack's own options are
-        read too, and the tile itself is gold-framed and tagged (see
-        ui.draw_action). This appends the name to the reroll message so a player
-        who does not read the shelves is still told.
+        actions come from the counters that deal them (a pack's own options are
+        read too, in case a pack ever hands one over), and the tile itself is
+        gold-framed and tagged (see ui.draw_action). This appends the name to the
+        reroll message so a player who does not read the shelves is still told.
         """
         upgraded = []
         for item in self.shop.items:

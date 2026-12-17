@@ -4117,11 +4117,11 @@ class Pack:
     pack might, mixed.
 
     Two rules cut across the types:
-    * an ACTION kept from any pack — an Action Pack's included — joins the ACTION
-      AREA like one bought anywhere else: it is a card in hand to be used when the
-      player wants it, and it takes an action slot (user request: "make action
-      packs not need their actions to be used on the spot"). A full action area
-      refuses the pick and the option is kept;
+    * an ACTION gained from anywhere — the SHOP counter, or a structure that
+      hands one over — joins the ACTION AREA like one bought anywhere else: it is
+      a card in hand to be used when the player wants it, and it takes an action
+      slot (user request: "make action packs not need their actions to be used
+      on the spot"). A full action area refuses the pick and the option is kept;
     * a RESOURCE pack offers resource points rather than items, each worth
       RESOURCE_PACK_FACTOR times what a trigger of that scorer banks, rolled at
       that scorer's own magnitude — so a Picky option at its default magnitude
@@ -4133,7 +4133,10 @@ class Pack:
     PART = 3
     BLOCK = 4
     CARD = 5
-    ACTION = 6
+    # (6 was the ACTION pack: the drawer of actions the CABINET structure
+    # opened. Both went (user request: "remove the cabinet structure and
+    # action pack"), so the number is never handed to a pack again. An action
+    # is a KIND of loose goods, not a pack: see ACTION_KIND.)
     RESOURCE = 7
     RANDOM = 8
     # The one-shot tools and the passive items (user request: the brick, the
@@ -4148,6 +4151,11 @@ class Pack:
     # for every combination.
     MODIFIER = 10
 
+    # A loose ACTION for sale on the SHOP counter (see SHELF_KINDS) and a
+    # kind a RANDOM pack may still deal: a string, because it is not a pack
+    # type. It was the Action Pack's before the pack went.
+    ACTION_KIND: ClassVar[str] = "action"
+
     NAMES: ClassVar[dict[int, str]] = {
         SHAPE: "Shape Pack",
         EFFECT: "Effect Pack",
@@ -4155,7 +4163,6 @@ class Pack:
         PART: "Part Pack",
         BLOCK: "Block Pack",
         CARD: "Card Pack",
-        ACTION: "Action Pack",
         RESOURCE: "Resource Pack",
         RANDOM: "Random Pack",
         TOOL: "Tool Pack",
@@ -4169,7 +4176,6 @@ class Pack:
         PART: "A choice of parts: effects and scorers mixed.",
         BLOCK: "A choice of ready-made blocks.",
         CARD: "A choice of cards.",
-        ACTION: "A choice of actions: keep one and it joins the action area.",
         RESOURCE: f"A choice of resource points: each option is worth "
                   f"{RESOURCE_PACK_FACTOR:g}x what a trigger of that scorer "
                   f"banks.",
@@ -4213,7 +4219,6 @@ class Pack:
         PART: (110, 170, 120),    # assembly green
         BLOCK: (150, 110, 90),    # built-block brown
         CARD: (190, 70, 110),     # card magenta
-        ACTION: (70, 150, 160),   # action teal
         RESOURCE: (170, 170, 70),  # resource ochre
         RANDOM: (120, 120, 130),  # anything grey
         TOOL: (140, 156, 172),    # a working tool's steel
@@ -4221,11 +4226,11 @@ class Pack:
     }
     GLYPHS: ClassVar[dict[int, str]] = {
         SHAPE: "S", EFFECT: "E", SCORER: "C", PART: "P", BLOCK: "B",
-        CARD: "D", ACTION: "A", RESOURCE: "R", RANDOM: "?", TOOL: "T",
+        CARD: "D", RESOURCE: "R", RANDOM: "?", TOOL: "T",
         MODIFIER: "+",
     }
     ORDER: ClassVar[list[int]] = [SHAPE, EFFECT, SCORER, PART, BLOCK, CARD,
-                                  ACTION, RESOURCE, RANDOM, TOOL, MODIFIER]
+                                  RESOURCE, RANDOM, TOOL, MODIFIER]
     # The types a RANDOM PACK TYPE draw may yield — the counter's packs and a
     # random-pack action's pack both draw from here. The SHAPE pack is left out
     # (user request: "make shapes not obtainable through structures"): a block
@@ -4234,7 +4239,7 @@ class Pack:
     # type itself stays in ORDER so a save that already holds a Shape Pack can
     # still open it, and the collection still lists it.
     DEALABLE: ClassVar[tuple] = (EFFECT, SCORER, PART, BLOCK, CARD,
-                                 ACTION, RESOURCE, RANDOM, TOOL, MODIFIER)
+                                 RESOURCE, RANDOM, TOOL, MODIFIER)
     # How rare each pack type is (see Rarity). The tier follows what the type
     # hands over, not the price (which moves with the pack's SIZE): the packs of
     # loose PARTS and points are the ordinary goods, the ones that deal finished
@@ -4244,7 +4249,7 @@ class Pack:
         SHAPE: Rarity.COMMON, PART: Rarity.COMMON, RESOURCE: Rarity.COMMON,
         EFFECT: Rarity.UNUSUAL, SCORER: Rarity.UNUSUAL, BLOCK: Rarity.UNUSUAL,
         TOOL: Rarity.UNUSUAL,
-        CARD: Rarity.RARE, ACTION: Rarity.RARE,
+        CARD: Rarity.RARE,
         # A modifier pack hands over a PERMANENT change to an item the player
         # already has, which is worth more than a tool that is used up: it sits
         # with the packs of finished things, one tier below the random pack (see
@@ -4260,8 +4265,11 @@ class Pack:
     # shape when it is created (see rolling.roll_shape), so a shape component is
     # not something a structure can hand out. The SHAPE pack itself stays in the
     # catalogue so a save that already holds one still opens.
+    # An ACTION is in the mix too, as the loose kind the counter deals (see
+    # ACTION_KIND): a random pack may still hand one over even though no pack
+    # is made of them any more.
     RANDOM_SOURCES: ClassVar[tuple] = (EFFECT, SCORER, BLOCK, CARD,
-                                       ACTION, RESOURCE, TOOL, MODIFIER)
+                                       ACTION_KIND, RESOURCE, TOOL, MODIFIER)
     PART_SOURCES: ClassVar[tuple] = (EFFECT, SCORER)
 
     @classmethod
@@ -4320,7 +4328,25 @@ class Pack:
     # block rolls its own shape when it is made, so the counter never sells a
     # shape component (user request: "make shapes not obtainable through
     # structures" — the counter is opened through the SHOP structure).
-    SHELF_KINDS: ClassVar[tuple] = (CARD, SCORER, BLOCK, ACTION, EFFECT)
+    #
+    # A loose ACTION is the one kind here that is not a pack type: the ACTION
+    # PACK was taken out (user request: "remove the cabinet structure and action
+    # pack"), but the counter still sells an action on its own now and then, so
+    # its kind is ACTION_KIND and it carries the tier the pack used to have (see
+    # kind_rarity).
+    SHELF_KINDS: ClassVar[tuple] = (CARD, SCORER, BLOCK, ACTION_KIND, EFFECT)
+
+    @classmethod
+    def kind_rarity(cls, kind):
+        """The tier a KIND of loose goods carries (see SHELF_KINDS).
+
+        Every kind is a pack TYPE and reads Pack.RARITIES, but an ACTION is not
+        a pack any more: it keeps the tier the Action Pack had, Rare, so the
+        counter's mix and a random pack's are exactly what they were.
+        """
+        if kind == cls.ACTION_KIND:
+            return Rarity.RARE
+        return cls.rarity(kind)
 
     @classmethod
     def color(cls, pack_type):
@@ -5851,10 +5877,11 @@ class Structure:
     structures. For example, add a new 'tool pack' that gives tools. for each
     pack, create a new structure."), so each pack type has a structure of its
     own: QUARRY digs out blocks, SHRINE effects, VAULT scorers, WORKBENCH parts,
-    DEPOT ready-made blocks, LIBRARY cards, CABINET actions, MINT resource
-    points, RIFT anything at all, and SHED the one-shot tools and passive items.
-    The three first structures and the golem keep their own rewards, so there
-    are several ways to the same shelf of goods.
+    DEPOT ready-made blocks, LIBRARY cards, MINT resource points, RIFT anything
+    at all, and SHED the one-shot tools and passive items. The three first
+    structures and the golem keep their own rewards, so there are several ways
+    to the same shelf of goods. The ACTION pack and the CABINET were taken out of
+    the game (user request: "remove the cabinet structure and action pack").
 
     SHAPES ARE NOT ONE OF THEM (user request: "make shapes not obtainable
     through structures"): a block rolls its own shape when it is created (see
@@ -5882,7 +5909,9 @@ class Structure:
     WORKBENCH = 7    # Pack.PART     -- parts laid out to take
     DEPOT = 8        # Pack.BLOCK    -- ready-made blocks stacked up
     LIBRARY = 9      # Pack.CARD     -- shelves of cards
-    CABINET = 10     # Pack.ACTION   -- drawers of actions
+    # (10 was the CABINET: the drawers of actions the ACTION pack came out of.
+    # Both are gone now — user request: "remove the cabinet structure and action
+    # pack" — so the number is never handed to a structure again.)
     MINT = 11        # Pack.RESOURCE -- stamped resource points
     RIFT = 12        # Pack.RANDOM   -- anything at all
     SHED = 13        # Pack.TOOL     -- tools and passive items
@@ -5952,7 +5981,6 @@ class Structure:
         WORKBENCH: "Workbench",
         DEPOT: "Depot",
         LIBRARY: "Library",
-        CABINET: "Cabinet",
         MINT: "Mint",
         RIFT: "Rift",
         SHED: "Shed",
@@ -5999,7 +6027,6 @@ class Structure:
         WORKBENCH: {Verb.FIX: ("pack", Pack.PART)},
         DEPOT: {Verb.BREAK: ("pack", Pack.BLOCK)},
         LIBRARY: {Verb.REVEAL: ("pack", Pack.CARD)},
-        CABINET: {Verb.REVEAL: ("pack", Pack.ACTION)},
         MINT: {Verb.DIG: ("pack", Pack.RESOURCE)},
         RIFT: {verb: ("pack", Pack.RANDOM) for verb in Verb.ORDER},
         SHED: {Verb.REVEAL: ("pack", Pack.TOOL)},
@@ -6039,7 +6066,7 @@ class Structure:
         # A bellows answers NO verb (see Structure.MARBLE_OPENS): the marble
         # opens it, so a tool is always refused.
         BELLOWS: {},
-        # The door of the modifier pack: lit up like a shed or a cabinet, and out
+        # The door of the modifier pack: lit up like a shed, and out
         # comes a pack of grafts (see Pack.MODIFIER).
         RELIQUARY: {Verb.REVEAL: ("pack", Pack.MODIFIER)},
     }
@@ -6054,7 +6081,6 @@ class Structure:
         WORKBENCH: "Bits and pieces, laid out.",
         DEPOT: "Stacked and ready.",
         LIBRARY: "Every card wants a run.",
-        CABINET: "One use each.",
         MINT: "Stamped and counted.",
         RIFT: "Anything could come out.",
         SHED: "Someone left their kit behind.",
@@ -6110,7 +6136,7 @@ class Structure:
         SHOP: Rarity.COMMON,
         MIRROR: Rarity.UNUSUAL, SHRINE: Rarity.UNUSUAL, VAULT: Rarity.UNUSUAL,
         DEPOT: Rarity.UNUSUAL,
-        LIBRARY: Rarity.COMMON, CABINET: Rarity.RARE, SHED: Rarity.RARE,
+        LIBRARY: Rarity.COMMON, SHED: Rarity.RARE,
         GOLEM: Rarity.RARE,
         RIFT: Rarity.EPIC,
         # The new doors follow what they HAND OVER: cash and Board Units are
@@ -6156,7 +6182,6 @@ class Structure:
         WORKBENCH: (108, 168, 118),    # the assembly green of a part pack
         DEPOT: (150, 112, 88),         # stacked timber
         LIBRARY: (182, 84, 120),       # card magenta
-        CABINET: (70, 150, 160),       # action teal
         MINT: (176, 168, 74),          # resource ochre
         RIFT: (128, 128, 138),         # anything grey
         SHED: (140, 156, 172),         # steel
@@ -6177,7 +6202,7 @@ class Structure:
         MIRROR: "\u25a7", GOLEM: "\u25b2",
         QUARRY: "\u25ae", SHRINE: "\u2726", VAULT: "\u25a3",
         WORKBENCH: "\u2b22", DEPOT: "\u25a4", LIBRARY: "\u25a5",
-        CABINET: "\u25a6", MINT: "\u25c9", RIFT: "\u2737",
+        MINT: "\u25c9", RIFT: "\u2737",
         SHED: "\u2692", SHOP: "$",
         SPRING: "\u25cb", DICE_TOWER: "\u2685", CHEST: "\u25ad",
         SURVEY_STONE: "\u25b1", WISHING_WELL: "\u25ce", SINKHOLE: "\u25bd",
@@ -6186,7 +6211,7 @@ class Structure:
     }
     ORDER: ClassVar[list[int]] = [
         PIT, CRYSTAL_POOL, MIRROR, GOLEM,
-        QUARRY, SHRINE, VAULT, WORKBENCH, DEPOT, LIBRARY, CABINET, MINT,
+        QUARRY, SHRINE, VAULT, WORKBENCH, DEPOT, LIBRARY, MINT,
         RIFT, SHED, SHOP,
         SPRING, DICE_TOWER, CHEST, SURVEY_STONE, WISHING_WELL, SINKHOLE,
         ORACLE, ANVIL, BELLOWS, RELIQUARY,
@@ -7623,14 +7648,16 @@ class Group:
     and its description says in one line what the group is for.
 
     User request: "join together cards, tools, and actions into one group called
-    'cards'." A card, an action and a tool are one family (CARDS): they are the
-    things the player KEEPS and plays, differing only in what holding one does —
-    a card pays every run, an action fires when it is played, a tool opens a
-    structure. The family is one AREA of the codex and one LOOK wherever it is
-    shown (user request: "move the combined group into the same area of the
-    collection, and give them all the same ui style"): Game._collection_entries
-    lists the three kinds one after another, and ui._draw_card_frame is the face
-    they all wear.
+    'cards'." A card, an action and a tool were ONE family (CARDS) from then —
+    and are two now (user request: "merge actions and tools into one group,
+    called tools"): CARDS is the cards, and TOOLS is the actions and the tools,
+    which are both a one-use thing pointed at a target — an action fires on
+    what it is aimed at and a tool opens a structure. The three kinds are still
+    one AREA of the codex and one LOOK wherever they are shown (user request:
+    "move the combined group into the same area of the collection, and give them
+    all the same ui style"): Game._collection_entries lists the three kinds one
+    after another, and ui._draw_card_frame is the face they all wear — the
+    tools' row simply names their own family.
 
     The group also sorts items: Group.ORDER is the reading order the deck's
     overlay lists a collection in (see Game.deck_overlay_items), so the deck
@@ -7662,9 +7689,15 @@ class Group:
     # a marble IS what a marble pack hands over — but a marble is a thing of its
     # own, so the codex names its family Marble.
     MARBLE = 12
+    # TOOLS: the ACTIONS and the TOOLS (user request: "merge actions and tools
+    # into one group, called tools"). They were part of CARDS with the whole
+    # cards until then; a card is a thing that pays by being owned, while an
+    # action and a tool are both one-use things you point at something, so they
+    # are one family of their own.
+    TOOLS = 13
 
     NAMES: ClassVar[dict[int, str]] = {
-        BLOCK: "Block", PART: "Part", CARDS: "Cards",
+        BLOCK: "Block", PART: "Part", CARDS: "Cards", TOOLS: "Tools",
         STRUCTURE: "Structure", PACK: "Pack",
         PASSIVE: "Passive", TOKEN: "Token", RESOURCE: "Resource",
         FOE: "Foe", PROP: "Prop", TRIAL: "Trial", MODIFIER: "Modifier",
@@ -7676,9 +7709,11 @@ class Group:
                 "shape, its effects and its scorer."),
         PART: ("A piece of a block — a shape, an effect or a scorer — laid out "
                "with the others and assembled into a block with S."),
-        CARDS: ("Something you keep and play: it pays on its own, or is used "
-                "once and spent, or opens a structure it is aimed at "
-                "(the keywords say which)."),
+        CARDS: ("Something you keep and it pays on its own: a whole card "
+                "simply being owned (the keywords say what it does)."),
+        TOOLS: ("Something you use once and it is spent: an action fires on "
+                "what you aim it at, and a tool opens a structure it is "
+                "pointed at (the keywords say which)."),
         STRUCTURE: ("Scenery a tool opens into a card or a pack. It costs "
                     "nothing and is spent when it opens."),
         PACK: ("A bundle of offers: press S to deal its options and keep the "
@@ -7705,7 +7740,8 @@ class Group:
     KINDS: ClassVar[dict[int, tuple]] = {
         BLOCK: ("block",),
         PART: (Component.SHAPE, Component.EFFECT, Component.SCORER),
-        CARDS: ("card", "action", "tool"),
+        CARDS: ("card",),
+        TOOLS: ("action", "tool"),
         STRUCTURE: ("structure",),
         PACK: ("pack",),
         MARBLE: ("marble",),
@@ -7717,12 +7753,12 @@ class Group:
     }
     # The colour a group's badge wears in an item's description (see
     # ui._draw_group_badge): one hue per family, so the group is recognisable
-    # before a word of it is read. The whole CARDS family shares one hue, since
-    # it is one family now.
+    # before a word of it is read.
     COLORS: ClassVar[dict[int, tuple]] = {
         BLOCK: (124, 172, 232),      # board blue
         PART: (146, 200, 116),       # the pieces a block is built from
-        CARDS: (214, 138, 208),      # what you keep and play
+        CARDS: (214, 138, 208),      # a card you keep and it pays
+        TOOLS: (86, 190, 172),       # a thing in hand you use once
         STRUCTURE: (170, 148, 126),  # scenery and clay
         PACK: (198, 198, 118),       # a bundle
         PASSIVE: (152, 152, 152),    # it just lies there
@@ -7734,9 +7770,9 @@ class Group:
         MODIFIER: (168, 138, 196),   # a graft
         MARBLE: (150, 205, 255),     # the marble column's own blue
     }
-    ORDER: ClassVar[list[int]] = [BLOCK, PART, CARDS, STRUCTURE, PACK, MARBLE,
-                                  PASSIVE, TOKEN, RESOURCE, MODIFIER, FOE,
-                                  PROP, TRIAL]
+    ORDER: ClassVar[list[int]] = [BLOCK, PART, CARDS, TOOLS, STRUCTURE, PACK,
+                                  MARBLE, PASSIVE, TOKEN, RESOURCE, MODIFIER,
+                                  FOE, PROP, TRIAL]
 
     @classmethod
     def name(cls, group):
@@ -8087,7 +8123,6 @@ def pack_base_price(pack_type):
       part is drawn by RARITY, so each is priced at the tier-weighted average
       (see _drawn_average);
     * a CARD pack deals cards, weighted by rarity (see average_card_price);
-    * an ACTION pack deals actions weighted by rarity;
     * a TOOL pack deals tools and passives weighted by rarity;
     * a RESOURCE pack deals resource points, each worth RESOURCE_PACK_FACTOR
       times what a trigger banks: the average option is worth that many points
@@ -8112,8 +8147,6 @@ def pack_base_price(pack_type):
                        + _drawn_average(scorer_pool_prices()))
     if pack_type == Pack.CARD:
         return average_card_price()
-    if pack_type == Pack.ACTION:
-        return _drawn_average(list(Action.PRICES.values()))
     if pack_type == Pack.TOOL:
         return _drawn_average([Tool.PRICES[value] for value in Tool.PACK_ORDER]
                               + [Passive.PRICES[value]
@@ -8129,9 +8162,12 @@ def pack_base_price(pack_type):
                                  * resource_points_for(scorer,
                                                        Scorer.DEFAULT_AMOUNT.get(scorer, 0))
                                  for scorer in scorers])
+        # The three things a point buys: a card, a block, or an action (the
+        # Action Pack is gone — user request: "remove the cabinet structure
+        # and action pack" — but an action is still one of the three).
         conversion = _flat_average([pack_base_price(Pack.CARD),
                                     pack_base_price(Pack.BLOCK),
-                                    pack_base_price(Pack.ACTION)])
+                                    _drawn_average(list(Action.PRICES.values()))])
         return points * conversion
     if pack_type == Pack.RANDOM:
         return _flat_average([pack_base_price(kind)
@@ -9751,7 +9787,7 @@ LEVELS = (
            ("-", -5, 0), ("-", 5, 0)),
           ((EnemyType.COWARD, -4, 0), (EnemyType.BEETLE, 0, 0),
            (EnemyType.SLIME, 4, 2)),
-          (Structure.CRYSTAL_POOL, Structure.MIRROR, Structure.CABINET,
+          (Structure.CRYSTAL_POOL, Structure.MIRROR,
            Structure.SURVEY_STONE)),
     Level(14, "The Cold Field",
           (("rect", -5, 2, 10, 2), ("rect", -5, 0, 4, 2), ("rect", -2, -2, 4, 2),
@@ -9840,7 +9876,7 @@ LEVELS = (
           (Structure.PIT, Structure.CRYSTAL_POOL, Structure.MIRROR,
            Structure.GOLEM, Structure.QUARRY, Structure.SHRINE,
            Structure.VAULT, Structure.WORKBENCH, Structure.DEPOT,
-           Structure.LIBRARY, Structure.CABINET, Structure.MINT,
+           Structure.LIBRARY, Structure.MINT,
            Structure.RIFT, Structure.SHED, Structure.SHOP,
            Structure.SPRING, Structure.DICE_TOWER, Structure.CHEST,
            Structure.SURVEY_STONE, Structure.WISHING_WELL,

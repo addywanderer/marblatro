@@ -57,11 +57,12 @@ def _empty():
     kind with no set here could never appear in the collection, which is what
     "make sure all items are in the collection" asks for.
 
-    The three kinds of CARD -- a whole card, an action and a tool -- are ONE
-    family (see components.Group.CARDS) and the codex shows them in one area
-    (see Game._collection_entries), but they are still stored apart: their
-    VALUES are ids from three tables that overlap (card 3 and action 3 are
-    different items), so one shared set would conflate them.
+    The three kinds of CARD -- a whole card, an action and a tool -- sit in one
+    area of the codex (see Game._collection_entries): the cards in the CARDS
+    family and the actions and tools together in TOOLS (see components.Group),
+    but they are still stored apart: their VALUES are ids from three tables that
+    overlap (card 3 and action 3 are different items), so one shared set would
+    conflate them.
     """
     return {"cards": set(), "actions": set(), "components": set(),
             "match_groups": set(), "packs": set(), "trials": set(),

@@ -206,9 +206,11 @@ class ShopTests(GameTestCase):
     def test_the_counters_kinds_follow_their_tiers(self):
         # User request: "make the frequency of everything in the collection
         # change based on its rarity, including in the shop." A loose offer's
-        # KIND is a pack type, so it is drawn by Pack.RARITIES: the Common kinds
-        # come up most, the Rare cards and actions least (the mix used to be a
-        # hand-written table, SHELF_WEIGHTS). A seeded stream keeps it stable.
+        # KIND is a pack type (but for the loose action, see Pack.ACTION_KIND),
+        # so it is drawn by its own tier (see Pack.kind_rarity): the Common
+        # kinds come up most, the Rare cards and actions least (the mix used to
+        # be a hand-written table, SHELF_WEIGHTS). A seeded stream keeps it
+        # stable.
         # A SHAPE is not sold any more (user request: "make shapes not
         # obtainable through structures" — the counter is opened through the
         # SHOP structure): a block rolls its own shape when it is created.
@@ -231,11 +233,11 @@ class ShopTests(GameTestCase):
         self.assertTrue(sources)
         self.assertEqual(set(sources) - set(main.Pack.SHELF_KINDS), set())
         weights = main.rolling.rarity_weights(main.Pack.SHELF_KINDS,
-                                              main.Pack.rarity)
+                                              main.Pack.kind_rarity)
         total = sum(weights)
         for kind, weight in zip(main.Pack.SHELF_KINDS, weights):
             share = sources.count(kind) / len(sources)
-            with self.subTest(kind=main.Pack.name(kind)):
+            with self.subTest(kind=str(kind)):
                 self.assertAlmostEqual(share, weight / total, delta=0.03)
         self.assertGreater(sources.count(main.Pack.EFFECT),
                            sources.count(main.Pack.CARD))
@@ -2132,7 +2134,7 @@ class ShopTests(GameTestCase):
         for _ in range(400):
             card_values.add(self.game.shop._offer_of(main.Pack.CARD, 0, 0).value)
             action_values.add(
-                self.game.shop._offer_of(main.Pack.ACTION, 0, 0).value)
+                self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0).value)
         self.assertIn(main.Card.GARDEN, card_values)
         self.assertIn(main.Action.DEATH, action_values)
 
@@ -2202,7 +2204,7 @@ class ShopTests(GameTestCase):
         # rolled for its version (a v1 normally, a free v2 now and then).
         seen = set()
         for _ in range(120):
-            item = self.game.shop._offer_of(main.Pack.ACTION, 0,
+            item = self.game.shop._offer_of(main.Pack.ACTION_KIND, 0,
                                             main.SHOP_ITEM_ROW)
             self.assertIn(item.value, main.Action.ORDER)
             self.assertEqual(item.price, main.Action.PRICES[item.value])
@@ -2233,7 +2235,7 @@ class ShopTests(GameTestCase):
         self.assertEqual(main.Action.PRICES[main.Action.ANOINTMENT], 32)
         self.assertEqual(main.Action.PRICES[main.Action.STRENGTH], 28)
         self.assertEqual(main.Action.PRICES[main.Action.SPIRIT], 36)
-        action = self.game.shop._offer_of(main.Pack.ACTION, 0, 0)
+        action = self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0)
         self.assertEqual(action.price, main.Action.PRICES[action.value])
 
 

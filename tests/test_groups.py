@@ -58,8 +58,8 @@ class ItemGroupTests(GameTestCase):
             (main.Group.PART,
              main.Component.scorer_component(main.Scorer.CHIPS_ADD, amount=30)),
             (main.Group.CARDS, main.CardItem(main.Card.ORDER[0], 20)),
-            (main.Group.CARDS, main.ActionItem(main.Action.LANTERN, 24)),
-            (main.Group.CARDS, main.ToolItem(main.Tool.SHOVEL)),
+            (main.Group.TOOLS, main.ActionItem(main.Action.LANTERN, 24)),
+            (main.Group.TOOLS, main.ToolItem(main.Tool.SHOVEL)),
             (main.Group.STRUCTURE,
              main.StructureItem(main.Structure.PIT, main.Structure.PRICES[main.Structure.PIT])),
             (main.Group.PACK, main.ItemPack(main.Pack.PART, 0, [], 10)),
@@ -78,20 +78,21 @@ class ItemGroupTests(GameTestCase):
             with self.subTest(group=main.Group.name(expected)):
                 self.assertEqual(main.Group.of(item), expected)
 
-    def test_a_card_an_action_and_a_tool_are_one_group(self):
-        # User request: "join together cards, tools, and actions into one group
-        # called 'cards'." All three read as the one family, and it is the only
-        # group any of them can be in.
+    def test_actions_and_tools_are_one_group_of_their_own(self):
+        # User request: "merge actions and tools into one group, called
+        # tools." An action and a tool read as the one family, a CARD does
+        # not, and it is the only group either of them can be in.
         card = main.CardItem(main.Card.ORDER[0], 20)
         action = main.ActionItem(main.Action.LANTERN, 24)
         tool = main.ToolItem(main.Tool.SHOVEL)
 
-        groups = {main.Group.of(item) for item in (card, action, tool)}
-
-        self.assertEqual(groups, {main.Group.CARDS})
-        self.assertEqual(main.Group.name(main.Group.CARDS), "Cards")
-        self.assertEqual(main.Group.KINDS[main.Group.CARDS],
-                         ("card", "action", "tool"))
+        self.assertEqual({main.Group.of(item) for item in (action, tool)},
+                         {main.Group.TOOLS})
+        self.assertEqual(main.Group.of(card), main.Group.CARDS)
+        self.assertEqual(main.Group.name(main.Group.TOOLS), "Tools")
+        self.assertEqual(main.Group.KINDS[main.Group.TOOLS],
+                         ("action", "tool"))
+        self.assertEqual(main.Group.KINDS[main.Group.CARDS], ("card",))
         # ...and the table has no card/action/tool rows of their own left over.
         for old in ("CARD", "ACTION", "TOOL"):
             with self.subTest(name=old):
@@ -198,7 +199,7 @@ class GroupBadgeTests(GameTestCase):
 
         badge = main.ui.group_badge(self.game, tool)
 
-        self.assertEqual(badge, "CARDS")
+        self.assertEqual(badge, "TOOLS")
 
     def test_a_readout_has_no_badge(self):
         self.assertIsNone(main.ui.group_badge(self.game, main.CASH_BREAKDOWN))
@@ -209,13 +210,13 @@ class GroupBadgeTests(GameTestCase):
         group_row, rows = self.game._describe_item_rows(tool)
 
         self.assertEqual(group_row,
-                         ("Group - Cards", main.Group.description(main.Group.CARDS)))
+                         ("Group - Tools", main.Group.description(main.Group.TOOLS)))
         self.assertNotIn(group_row, rows)
         self.assertEqual(len(rows), len(self.game._describe_item(tool)) - 1)
 
     def test_the_box_is_drawn_under_the_name_in_the_groups_colour(self):
         tool = self._placed_tool()
-        colour = main.Group.color(main.Group.CARDS)
+        colour = main.Group.color(main.Group.TOOLS)
 
         rect, box = self._drawn_badge(tool)
 
@@ -263,9 +264,10 @@ class GroupOrderTests(GameTestCase):
                 if index == 0 or groups[index - 1] != group]
         self.assertEqual(seen, sorted(set(seen), key=main.Group.rank))
         # ...and the four this test owns all turn up, in Group.ORDER's order.
-        # The card and the action are the one CARDS family now (user request:
-        # "join together cards, tools, and actions into one group").
-        for group in (main.Group.BLOCK, main.Group.PART, main.Group.CARDS):
+        # The action is in the TOOLS family and the card in CARDS (user
+        # request: "merge actions and tools into one group, called tools").
+        for group in (main.Group.BLOCK, main.Group.PART, main.Group.CARDS,
+                      main.Group.TOOLS):
             self.assertIn(group, seen)
 
     def test_inside_a_group_the_deck_lists_items_by_name(self):

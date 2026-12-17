@@ -1,6 +1,11 @@
 {
   "version": 1,
   "cash": 60,
+  "home_camera": [
+    0,
+    0
+  ],
+  "home_zoom": 1.0,
   "max_cash_held": 60,
   "max_last_run_cash_gained": 0,
   "run_number": 0,
@@ -14,10 +19,9 @@
   "run_results": [],
   "runs_cleared": 0,
   "failed_runs": 0,
-  "current_trial": 4,
-  "trial_decision": {
-    "trial": 4
-  },
+  "current_trial": 11,
+  "second_trial": null,
+  "trial_decision": null,
   "difficulty": 4,
   "cards": [],
   "actions": [],
@@ -28,13 +32,11 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        13,
-        7
+        15,
+        10
       ],
       "shape": 0,
-      "effects": [
-        0
-      ],
+      "effects": [],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
@@ -49,11 +51,11 @@
       "triggers_left": null,
       "random_rolls": null,
       "placed_cell": [
-        13,
-        7
+        15,
+        10
       ],
       "modifiers": [],
-      "uid": 35
+      "uid": 77
     },
     {
       "kind": "block",
@@ -61,13 +63,11 @@
       "col": 0,
       "row": 1,
       "board_cell": [
-        16,
-        9
+        17,
+        12
       ],
       "shape": 0,
-      "effects": [
-        0
-      ],
+      "effects": [],
       "effect_amounts": {},
       "scorer": 5,
       "scorer_amount": 0.0,
@@ -82,11 +82,11 @@
       "triggers_left": null,
       "random_rolls": null,
       "placed_cell": [
-        16,
-        9
+        17,
+        12
       ],
       "modifiers": [],
-      "uid": 36
+      "uid": 78
     },
     {
       "kind": "tool",
@@ -96,14 +96,14 @@
       "row": 0,
       "board_cell": [
         16,
-        7
+        9
       ],
       "name": "Shovel",
       "verbs": [
         0
       ],
       "modifiers": [],
-      "uid": 37
+      "uid": 79
     },
     {
       "kind": "tool",
@@ -113,14 +113,14 @@
       "row": 0,
       "board_cell": [
         14,
-        8
+        10
       ],
       "name": "Flashlight",
       "verbs": [
         1
       ],
       "modifiers": [],
-      "uid": 38
+      "uid": 80
     },
     {
       "kind": "tool",
@@ -129,15 +129,15 @@
       "col": 2,
       "row": 0,
       "board_cell": [
-        16,
-        6
+        15,
+        9
       ],
       "name": "Screwdriver",
       "verbs": [
         2
       ],
       "modifiers": [],
-      "uid": 39
+      "uid": 81
     },
     {
       "kind": "tool",
@@ -147,14 +147,14 @@
       "row": 0,
       "board_cell": [
         14,
-        6
+        9
       ],
       "name": "Hammer",
       "verbs": [
         3
       ],
       "modifiers": [],
-      "uid": 40
+      "uid": 82
     },
     {
       "kind": "pack",
@@ -167,8 +167,8 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        15,
-        7
+        16,
+        10
       ],
       "name": "Ball pack",
       "options": [
@@ -187,19 +187,19 @@
           "options": [
             {
               "kind": "marble",
+              "value": 14,
+              "amount": 5,
+              "name": "Antigravity Ball",
+              "modifiers": [],
+              "uid": 83
+            },
+            {
+              "kind": "marble",
               "value": 0,
               "amount": 5,
               "name": "Vanilla",
               "modifiers": [],
-              "uid": 41
-            },
-            {
-              "kind": "marble",
-              "value": 13,
-              "amount": 5,
-              "name": "Boulder",
-              "modifiers": [],
-              "uid": 42
+              "uid": 84
             },
             {
               "kind": "marble",
@@ -207,11 +207,11 @@
               "amount": 5,
               "name": "Steel Ball",
               "modifiers": [],
-              "uid": 43
+              "uid": 85
             }
           ],
           "modifiers": [],
-          "uid": 44
+          "uid": 86
         },
         {
           "kind": "pack",
@@ -232,7 +232,15 @@
               "amount": 4,
               "name": "Ghost Ball",
               "modifiers": [],
-              "uid": 45
+              "uid": 87
+            },
+            {
+              "kind": "marble",
+              "value": 6,
+              "amount": 4,
+              "name": "Ghost Ball",
+              "modifiers": [],
+              "uid": 88
             },
             {
               "kind": "marble",
@@ -240,19 +248,11 @@
               "amount": 4,
               "name": "8 Ball",
               "modifiers": [],
-              "uid": 46
-            },
-            {
-              "kind": "marble",
-              "value": 1,
-              "amount": 4,
-              "name": "8 Ball",
-              "modifiers": [],
-              "uid": 47
+              "uid": 89
             }
           ],
           "modifiers": [],
-          "uid": 48
+          "uid": 90
         },
         {
           "kind": "pack",
@@ -273,15 +273,7 @@
               "amount": 3,
               "name": "Rubber Ball",
               "modifiers": [],
-              "uid": 49
-            },
-            {
-              "kind": "marble",
-              "value": 11,
-              "amount": 3,
-              "name": "Loaded Ball",
-              "modifiers": [],
-              "uid": 50
+              "uid": 91
             },
             {
               "kind": "marble",
@@ -289,15 +281,23 @@
               "amount": 3,
               "name": "Glass Ball",
               "modifiers": [],
-              "uid": 51
+              "uid": 92
+            },
+            {
+              "kind": "marble",
+              "value": 5,
+              "amount": 3,
+              "name": "Gum Ball",
+              "modifiers": [],
+              "uid": 93
             }
           ],
           "modifiers": [],
-          "uid": 52
+          "uid": 94
         }
       ],
       "modifiers": [],
-      "uid": 53
+      "uid": 95
     }
   ],
   "toolbox_stash": [],
@@ -305,12 +305,10 @@
     {
       "kind": "block",
       "placed": true,
-      "x": 13,
-      "y": 7,
+      "x": 15,
+      "y": 10,
       "shape": 0,
-      "effects": [
-        0
-      ],
+      "effects": [],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
@@ -330,17 +328,15 @@
       "enemy_hp": null,
       "enemy_max_hp": null,
       "modifiers": [],
-      "uid": 54
+      "uid": 96
     },
     {
       "kind": "block",
       "placed": true,
-      "x": 16,
-      "y": 9,
+      "x": 17,
+      "y": 12,
       "shape": 0,
-      "effects": [
-        0
-      ],
+      "effects": [],
       "effect_amounts": {},
       "scorer": 5,
       "scorer_amount": 0.0,
@@ -360,7 +356,7 @@
       "enemy_hp": null,
       "enemy_max_hp": null,
       "modifiers": [],
-      "uid": 55
+      "uid": 97
     }
   ],
   "level_enemy_hp": {},
@@ -413,23 +409,23 @@
     "run": 0,
     "structures": [
       [
-        7,
-        -2,
-        0
-      ],
-      [
-        8,
-        -1,
-        -1
-      ],
-      [
-        20,
+        11,
         0,
+        1
+      ],
+      [
+        2,
+        1,
+        1
+      ],
+      [
+        5,
+        -2,
         -2
       ],
       [
-        7,
-        -2,
+        9,
+        -1,
         -2
       ]
     ],
@@ -445,60 +441,88 @@
   "last_run_cash_breakdown": {},
   "unlocked_cells": [
     [
+      14,
+      10
+    ],
+    [
+      17,
+      9
+    ],
+    [
+      17,
+      12
+    ],
+    [
+      13,
+      11
+    ],
+    [
       13,
       8
     ],
     [
-      16,
-      7
+      15,
+      11
     ],
     [
-      14,
-      8
+      16,
+      10
     ],
     [
       15,
       8
     ],
     [
-      13,
-      7
+      14,
+      9
     ],
     [
       14,
-      7
+      12
+    ],
+    [
+      17,
+      11
+    ],
+    [
+      17,
+      8
+    ],
+    [
+      13,
+      10
     ],
     [
       16,
       9
     ],
     [
-      15,
-      7
-    ],
-    [
       16,
-      6
-    ],
-    [
-      14,
-      6
-    ],
-    [
-      13,
-      9
+      12
     ],
     [
       15,
-      6
+      10
     ],
     [
       14,
+      11
+    ],
+    [
+      14,
+      8
+    ],
+    [
+      17,
+      10
+    ],
+    [
+      13,
       9
     ],
     [
       13,
-      6
+      12
     ],
     [
       15,
@@ -507,6 +531,14 @@
     [
       16,
       8
+    ],
+    [
+      15,
+      12
+    ],
+    [
+      16,
+      11
     ]
   ],
   "board_units": 0,
@@ -522,5 +554,5 @@
   "bonus_structure_values": [],
   "spent_bonus_structures": [],
   "structure_rerolls": [],
-  "saved_at": 1797304439.9209046
+  "saved_at": 1797480586.0343273
 }

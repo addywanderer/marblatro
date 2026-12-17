@@ -333,7 +333,7 @@ class UsedCardTests(GameTestCase):
         # and counted.
         action = main.ActionItem(main.Action.GRACE, main.Action.PRICES[main.Action.GRACE])
         self.game.open_pack = main.ItemPack(
-            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [action], 10)
+            main.Pack.RANDOM, main.Pack.SIZE_ORDER[0], [action], 10)
         self.assertTrue(self.game._receive_pack_item(action)[0])
         self.game.open_pack = None
         discarded = self.game.discarded_items_run
@@ -353,7 +353,7 @@ class UsedCardTests(GameTestCase):
                                  main.Action.PRICES[main.Action.DEEP_POCKETS])
         main.Modifier.add(action, main.Modifier.REUSABLE, 1)
         self.game.open_pack = main.ItemPack(
-            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [action], 10)
+            main.Pack.RANDOM, main.Pack.SIZE_ORDER[0], [action], 10)
         self.assertTrue(self.game._receive_pack_item(action)[0])
         self.game.open_pack = None
         discarded = self.game.discarded_items_run

@@ -328,7 +328,7 @@ class CoreMixin:
         else:
             marble.mult = value
 
-    def reset_game(self):
+    def reset_game(self, difficulty=None):
         """Start a brand-new game: clear the board and reset all progress.
 
         The TRIAL SYSTEM's on/off switch is the one setting a new game does not
@@ -338,6 +338,13 @@ class CoreMixin:
         here would deal that level under a random trial (a Slim pickings level
         hands out one structure fewer, an All finishes one stands finish blocks
         on the frontier) and make the level depend on a draw.
+
+        ``difficulty`` is the level the save being started was created at (see
+        Difficulty), handed in by start_new_game_in_slot: the opening run's
+        trials are drawn below, at that difficulty, so a difficulty-5 save opens
+        on the two trials its first level plays (user request: "the first level on
+        difficulty 5 has 1 trial, not 2 so fix that"). None — every other reset —
+        deals the default level.
         """
         self.marbles = []
         self.grid = {}
@@ -493,7 +500,8 @@ class CoreMixin:
         # grows. A fresh game starts on the game's original balance until the
         # player picks a level on the selection screen; a loaded save restores
         # its own.
-        self.difficulty = DEFAULT_DIFFICULTY
+        self.difficulty = (DEFAULT_DIFFICULTY if difficulty is None
+                           else difficulty)
         # Whether the permanent metagame upgrade effects (bought with dice on
         # the UPGRADES tab) apply to this save's runs. The player can turn them
         # off for a save on the marble-selection screen; on by default.
@@ -1854,6 +1862,36 @@ class CoreMixin:
         and those stand on their square without ever touching the marble.
         """
         return self.board_blocks() + self._board_wall_blocks()
+
+    def _marble_sim_blocks(self, marble, sim_blocks=None, adrift=None):
+        """The blocks ONE marble collides with this frame.
+
+        The board walls are the one exception to _simulation_blocks: they are
+        the region's EDGE, and a marble already out in the void (a locked square
+        — see _marble_adrift) is let back in through them (user request: "When a
+        marble is in a locked board square and touches the border between a
+        locked and unlocked board square, allow it through as if there was
+        nothing there, like a one-way gate: the marble can go into an unlocked
+        board square, but cannot go from an unlocked board square to inside a
+        locked board square (unless it has the phase effect)"). The wall is
+        dropped for that marble and for that frame only, so the gate points one
+        way: the frame its centre lands in an unlocked square the walls are
+        solid again and push it back out to the board.
+
+        A marble still on the unlocked side meets the wall as it always has,
+        and a phased one passes both the wall and every other block but a
+        Finish or an enemy (see PhysicsEngine.update). ``adrift`` is the answer
+        its caller already has (_marble_adrift), so the frame does not ask a
+        second time.
+        """
+        if sim_blocks is None:
+            sim_blocks = self._simulation_blocks()
+        if adrift is None:
+            adrift = self._marble_adrift(marble)
+        if adrift:
+            return [block for block in sim_blocks
+                    if not getattr(block, "is_board_wall", False)]
+        return sim_blocks
 
     # -----------------------------------------------------------------------
     # The board as the player's inventory: every owned item stands on a square.

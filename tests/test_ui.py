@@ -1512,7 +1512,7 @@ class UiTests(GameTestCase):
             # Actions come out of action packs now (the shelf sells structures,
             # see Shop._random_offer), so an action pack's option is the
             # offer that has to carry the rolled version.
-            offers = [self.game.shop._offer_of(main.Pack.ACTION, 0, 0)
+            offers = [self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0)
                       for _ in range(20)]
             self.assertTrue(all(o.kind == "action" for o in offers))
             self.assertEqual([o.version for o in offers],
@@ -1524,7 +1524,7 @@ class UiTests(GameTestCase):
             self.assertEqual(granted.version, expected(granted))
 
         with mock.patch("rolling.random_action_version", return_value=1):
-            versions = [self.game.shop._offer_of(main.Pack.ACTION, 0, 0).version
+            versions = [self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0).version
                         for _ in range(20)]
             self.assertEqual(versions, [1] * len(versions))
 

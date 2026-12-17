@@ -96,7 +96,7 @@ _SHOP_OFFER_SOURCES = {
     main.Component.SCORER: main.Pack.SCORER,
     "block": main.Pack.BLOCK,
     "card": main.Pack.CARD,
-    "action": main.Pack.ACTION,
+    "action": main.Pack.ACTION_KIND,
 }
 
 

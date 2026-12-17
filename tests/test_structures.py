@@ -43,7 +43,7 @@ class StructureDataTests(GameTestCase):
                           main.Structure.QUARRY, main.Structure.SHRINE,
                           main.Structure.VAULT, main.Structure.WORKBENCH,
                           main.Structure.DEPOT, main.Structure.LIBRARY,
-                          main.Structure.CABINET, main.Structure.MINT,
+                          main.Structure.MINT,
                           main.Structure.RIFT, main.Structure.SHED,
                           main.Structure.SHOP,
                           main.Structure.SPRING, main.Structure.DICE_TOWER,
@@ -612,7 +612,6 @@ class PackStructureTests(ToolCase):
         main.Pack.PART: (main.Component.EFFECT, main.Component.SCORER),
         main.Pack.BLOCK: ("block",),
         main.Pack.CARD: ("card",),
-        main.Pack.ACTION: ("action",),
         main.Pack.RESOURCE: ("resource",),
         main.Pack.TOOL: ("tool", "passive"),
         main.Pack.MODIFIER: ("modifier",),
@@ -692,7 +691,11 @@ class PackStructureTests(ToolCase):
                 kinds = {getattr(option, "kind", None) for option in pack.options}
                 expected = self.WARES.get(pack_type)
                 if expected is None:       # RANDOM deals anything at all
-                    allowed = set().union(*self.WARES.values())
+                    # ...including a loose action: the Action Pack is gone (user
+                    # request: "remove the cabinet structure and action pack")
+                    # but the kind is still a loose offer, so a random pack may
+                    # deal one (see Pack.RANDOM_SOURCES).
+                    allowed = set().union(*self.WARES.values()) | {"action"}
                     self.assertTrue(kinds <= allowed,
                                     f"a Random Pack dealt {kinds}")
                     continue

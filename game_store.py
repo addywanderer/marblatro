@@ -954,10 +954,10 @@ class StoreMixin:
         they are already paid for, so this grants them WITHOUT charging (see
         _buy_shop_item, which prices and charges as it goes). A portal or
         Key/Lock block arrives as its matched PAIR, exactly as buying one does,
-        and an ACTION from any pack — an Action Pack's included — joins the
-        action area like one bought from anywhere else, a card in hand to be used
-        when the player wants it (user request: "make action packs not need their
-        actions to be used on the spot").
+        and an ACTION from any pack joins the action area like one bought from
+        anywhere else, a card in hand to be used when the player wants it (user
+        request: "make action packs not need their actions to be used on the
+        spot").
         """
         kind = getattr(option, "kind", None)
         refusal = self._unique_refusal(option)

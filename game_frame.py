@@ -173,7 +173,8 @@ class FrameMixin:
             self._update_gondolas(DT)
             # Locked board squares act as solid walls this frame (they confine
             # the marbles to the unlocked region but never score or count as
-            # block contacts).
+            # block contacts) — for a marble still ON the board: a marble out
+            # in the void meets none of them (see _marble_sim_blocks).
             sim_blocks = self._simulation_blocks()
             # The board is infinite, so what confines a marble is the region of
             # UNLOCKED squares it is walled into (see Game.board_pixel_bounds):
@@ -183,13 +184,17 @@ class FrameMixin:
             # _marble_adrift).
             bounds = self.board_pixel_bounds(pad=2)
             for marble in self.marbles:
+                adrift = self._marble_adrift(marble)
                 # A marble that has left the board for the void is not clamped
                 # at all: nothing out there can stop it, so it falls until the
                 # player presses R (see _marble_adrift and
-                # PhysicsEngine.keep_in_bounds).
-                marble.bounds = (UNBOUNDED if self._marble_adrift(marble)
-                                 else bounds)
-                marble.physics.update(marble, DT, sim_blocks)
+                # PhysicsEngine.keep_in_bounds). The frontier walls are dropped
+                # for it too, so the border it fell through is a one-way gate
+                # back onto the board (see _marble_sim_blocks).
+                marble.bounds = UNBOUNDED if adrift else bounds
+                marble.physics.update(
+                    marble, DT,
+                    self._marble_sim_blocks(marble, sim_blocks, adrift=adrift))
                 # The Singularity trial makes the marble gain mass, slowly and
                 # linearly, so it falls ever faster as the run drags on.
                 if self._has_trial(Trial.SINGULARITY):

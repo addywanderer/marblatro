@@ -298,3 +298,55 @@ class TwoTrialSaveTests(GameTestCase):
 
         self.assertIsNone(data["second_trial"])
         self.assertNotIn("second", data["trial_decision"])
+
+
+class OpeningLevelTrialTests(GameTestCase):
+    """A brand-new save's first level plays the trials its difficulty deals.
+
+    User request: "the first level on difficulty 5 has 1 trial, not 2 so fix
+    that". A new save was reset at the DEFAULT difficulty and its opening run's
+    trials drawn there, so the level-5 pick arrived after the draw and the first
+    level played one trial (and a level 3 pick played a trial where a clean
+    opening run belongs). start_new_game_in_slot puts the difficulty back before
+    drawing them again.
+    """
+
+    def test_a_difficulty_five_new_save_opens_on_two_trials(self):
+        self.game.trials_enabled = True
+        self.game.difficulty = main.Difficulty.LEVEL_5
+
+        save_system.start_new_game_in_slot(self.game, 1)
+
+        self.assertEqual(self.game.difficulty, main.Difficulty.LEVEL_5)
+        self.assertEqual(len(self.game.active_trials), 2)
+        self.assertNotEqual(self.game.current_trial, self.game.second_trial)
+
+    def test_a_difficulty_three_new_save_opens_on_a_clean_run(self):
+        # Difficulty 3 gives a round only its last two runs a trial, so run 0 is
+        # played clean: the opening run must not be dealt one at all.
+        self.game.trials_enabled = True
+        self.game.difficulty = main.Difficulty.LEVEL_3
+
+        save_system.start_new_game_in_slot(self.game, 1)
+
+        self.assertEqual(self.game.difficulty, main.Difficulty.LEVEL_3)
+        self.assertEqual(self.game.active_trials, ())
+
+    def test_the_restored_difficulty_reaches_the_opening_trial(self):
+        # The trials are drawn at the difficulty the save was created with, not
+        # the default: every draw the reset makes happens with the pick already
+        # in place.
+        self.game.trials_enabled = True
+        self.game.difficulty = main.Difficulty.LEVEL_5
+        seen = []
+        roll = self.game._roll_trial
+
+        def spy(game):
+            seen.append(game.difficulty)
+            return roll()
+
+        with mock.patch.object(main.Game, "_roll_trial", spy):
+            save_system.start_new_game_in_slot(self.game, 1)
+
+        self.assertTrue(seen)
+        self.assertEqual(set(seen), {main.Difficulty.LEVEL_5})

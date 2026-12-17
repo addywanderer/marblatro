@@ -430,7 +430,7 @@ class DynamiteTests(GameTestCase):
         action = main.ActionItem(main.Action.DYNAMITE,
                                  main.Action.PRICES[main.Action.DYNAMITE])
         self.game.open_pack = main.ItemPack(
-            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [action], 10)
+            main.Pack.RANDOM, main.Pack.SIZE_ORDER[0], [action], 10)
         before = len(self.game.unlocked_cells)
 
         taken, message = self.game._receive_pack_item(action)

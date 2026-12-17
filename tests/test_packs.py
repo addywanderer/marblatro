@@ -27,9 +27,12 @@ class PackDataTests(GameTestCase):
     """The pack and size tables, and what they say."""
 
     def test_every_pack_type_is_defined(self):
-        self.assertEqual(len(main.Pack.ORDER), 11)
+        # The Action Pack is gone (user request: "remove the cabinet structure
+        # and action pack"), so there are ten types; the number 6 it held is
+        # never handed out again.
+        self.assertEqual(len(main.Pack.ORDER), 10)
         expected = ["Shape Pack", "Effect Pack", "Scorer Pack", "Part Pack",
-                    "Block Pack", "Card Pack", "Action Pack", "Resource Pack",
+                    "Block Pack", "Card Pack", "Resource Pack",
                     "Random Pack", "Tool Pack", "Modifier Pack"]
         self.assertEqual([main.Pack.name(t) for t in main.Pack.ORDER], expected)
         for pack_type in main.Pack.ORDER:
@@ -37,14 +40,16 @@ class PackDataTests(GameTestCase):
                 self.assertTrue(main.Pack.description(pack_type))
                 self.assertIn(pack_type, main.Pack.COLORS)
                 self.assertIn(pack_type, main.Pack.GLYPHS)
-        # The eleven types are one constant each, numbered from zero.
+        # Each type is one constant, numbered from zero but for the hole the
+        # Action Pack's 6 left.
         self.assertEqual(sorted({main.Pack.SHAPE, main.Pack.EFFECT,
                                  main.Pack.SCORER, main.Pack.PART,
                                  main.Pack.BLOCK, main.Pack.CARD,
-                                 main.Pack.ACTION, main.Pack.RESOURCE,
+                                 main.Pack.RESOURCE,
                                  main.Pack.RANDOM, main.Pack.TOOL,
                                  main.Pack.MODIFIER}),
-                         list(range(11)))
+                         [0, 1, 2, 3, 4, 5, 7, 8, 9, 10])
+        self.assertFalse(hasattr(main.Pack, "ACTION"))
 
     def test_the_five_sizes_deal_and_keep_what_the_user_asked_for(self):
         # normal (choose 1 of 3), big (1 of 4), jumbo (1 of 5), mega (2 of 5),
@@ -262,13 +267,25 @@ class PackRollTests(GameTestCase):
         self.assertEqual(len({main.offer_key(o) for o in pack.options}),
                          len(pack.options))  # distinct deal
 
-    def test_an_action_pack_deals_actions(self):
-        pack = self.game.shop._roll_pack(main.Pack.ACTION, main.Pack.JUMBO)
-        for option in pack.options:
-            self.assertEqual(option.kind, "action")
-            self.assertIn(option.value, main.Action.ORDER)
-            self.assertEqual(option.price, main.Action.PRICES[option.value])
-            self.assertIn(option.version, (1, 2))
+    def test_the_action_pack_is_gone_and_the_counter_sells_actions_itself(self):
+        # User request: "remove the cabinet structure and action pack". No pack
+        # hands over actions any more, but the SHOP counter still puts a loose
+        # action up now and then: its kind is the plain ACTION_KIND string, not a
+        # pack type (see Pack.SHELF_KINDS / Shop._action_offer).
+        self.assertFalse(hasattr(main.Pack, "ACTION"))
+        self.assertNotIn(main.Pack.ACTION_KIND, main.Pack.DEALABLE)
+        self.assertIn(main.Pack.ACTION_KIND, main.Pack.SHELF_KINDS)
+        # A random pack may still deal one (it deals anything any pack might),
+        # and the kind carries the tier the pack had.
+        self.assertIn(main.Pack.ACTION_KIND, main.Pack.RANDOM_SOURCES)
+        self.assertEqual(main.Pack.kind_rarity(main.Pack.ACTION_KIND),
+                         main.Rarity.RARE)
+        for _ in range(20):
+            item = self.game.shop._action_offer(0, main.SHOP_ITEM_ROW)
+            self.assertEqual(item.kind, "action")
+            self.assertIn(item.value, main.Action.ORDER)
+            self.assertEqual(item.price, main.Action.PRICES[item.value])
+            self.assertIn(item.version, (1, 2))
 
     def test_a_resource_pack_deals_points_of_the_four_resource_scorers(self):
         pack = self.game.shop._roll_pack(main.Pack.RESOURCE, main.Pack.GIGA)
@@ -331,7 +348,8 @@ class PackRollTests(GameTestCase):
             (main.Pack.EFFECT, lambda value: main.Rarity.of_kind(
                 main.Component.EFFECT, value),
              [e for e in main.Effect.ORDER if e != main.Effect.NONE]),
-            (main.Pack.ACTION, lambda value: main.Rarity.of_kind("action", value),
+            (main.Pack.ACTION_KIND,
+             lambda value: main.Rarity.of_kind("action", value),
              list(main.Action.ORDER)),
             (main.Pack.TOOL, lambda entry: main.Rarity.of_kind(*entry),
              list(main.tool_pack_options())),
@@ -347,7 +365,9 @@ class PackRollTests(GameTestCase):
                                 else option.value)] += 1
             common = counted[main.Rarity.COMMON] / sizes[main.Rarity.COMMON]
             for tier in sizes:
-                with self.subTest(pack=main.Pack.name(pack_type),
+                label = ("Action" if pack_type == main.Pack.ACTION_KIND
+                         else main.Pack.name(pack_type))
+                with self.subTest(pack=label,
                                   tier=main.Rarity.name(tier)):
                     rate = counted[tier] / sizes[tier]
                     # A tier holding ONE entry (Rare effects, Legendary shapes)
@@ -364,7 +384,7 @@ class PackRollTests(GameTestCase):
         # The options are deduped like the shelf's slots (see OFFER_DUPLICATE_TRIES),
         # so a giga pack of six shapes never shows one shape twice.
         for pack_type in (main.Pack.SHAPE, main.Pack.EFFECT, main.Pack.PART,
-                          main.Pack.CARD, main.Pack.ACTION):
+                          main.Pack.CARD, main.Pack.ACTION_KIND):
             for _ in range(30):
                 pack = self.game.shop._roll_pack(pack_type, main.Pack.GIGA)
                 keys = [main.offer_key(o) for o in pack.options]
@@ -522,13 +542,15 @@ class PackShopTests(GameTestCase):
                 shop._roll_pack_option(main.Pack.RANDOM, set())
         self.assertTrue(sources)
         self.assertEqual(set(sources) - set(main.Pack.RANDOM_SOURCES), set())
+        # Every source carries its own tier's weight, the loose ACTION_KIND
+        # included (see Pack.kind_rarity).
         weights = main.rolling.rarity_weights(main.Pack.RANDOM_SOURCES,
-                                              main.Pack.rarity)
+                                              main.Pack.kind_rarity)
         total = sum(weights)
         for source, weight in zip(main.Pack.RANDOM_SOURCES, weights):
             share = sources.count(source) / len(sources)
             self.assertAlmostEqual(share, weight / total, delta=0.03,
-                                   msg=main.Pack.name(source))
+                                   msg=str(source))
 
     def test_buying_a_pack_reveals_its_type_in_the_collection(self):
         # A pack is revealed by BUYING one, by type: the size is not part of
@@ -1319,7 +1341,7 @@ class PackActionRuleTests(GameTestCase):
         # and nothing fires: Grace v1 adds +xMult to the run, so a fired one
         # would show up at once.
         action = main.ActionItem(main.Action.GRACE, main.Action.PRICES[main.Action.GRACE])
-        self._open([action], main.Pack.ACTION)
+        self._open([action], main.Pack.RANDOM)
         before = (self.game.score_mult, self.game.run_xmult_pending)
         self.game._keep_pack_option(0)
         self.assertIn(action, self.game.actions)
@@ -1329,7 +1351,7 @@ class PackActionRuleTests(GameTestCase):
 
     def test_a_targeted_action_waits_in_the_action_area(self):
         action = main.ActionItem(main.Action.DEJA_VU, main.Action.PRICES[main.Action.DEJA_VU])
-        self._open([action], main.Pack.ACTION)
+        self._open([action], main.Pack.RANDOM)
         self.game._keep_pack_option(0)
         self.assertIn(action, self.game.actions)
         self.assertIn("Kept action", self.game.shop_message)
@@ -1353,7 +1375,7 @@ class PackActionRuleTests(GameTestCase):
         # blocked by it (the old "packed action" rule refused to give up the
         # selection).
         action = main.ActionItem(main.Action.DEJA_VU, main.Action.PRICES[main.Action.DEJA_VU])
-        self._open([action], main.Pack.ACTION)
+        self._open([action], main.Pack.RANDOM)
         self.game._keep_pack_option(0)
         other = main.ActionItem(main.Action.DEATH, main.Action.PRICES[main.Action.DEATH])
         self.game._adopt_action(other)
@@ -1370,7 +1392,7 @@ class PackActionRuleTests(GameTestCase):
         self.game._adopt_action(first)
         self.game._adopt_action(second)
         action = main.ActionItem(main.Action.GRACE, main.Action.PRICES[main.Action.GRACE])
-        pack = self._open([action], main.Pack.ACTION)
+        pack = self._open([action], main.Pack.RANDOM)
 
         self.game._keep_pack_option(0)
 
@@ -1546,7 +1568,7 @@ class PackSaveTests(GameTestCase):
         # a save keeps it exactly where it was: the action area.
         action = main.ActionItem(main.Action.DEJA_VU, main.Action.PRICES[main.Action.DEJA_VU],
                                  version=1)
-        pack = _pack(main.Pack.ACTION, main.Pack.NORMAL, [action])
+        pack = _pack(main.Pack.RANDOM, main.Pack.NORMAL, [action])
         self.game.cash = 100000
         self.game.shop.items = [pack]
         self._buy_pack(pack)

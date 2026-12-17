@@ -1562,9 +1562,16 @@ def start_new_game_in_slot(game, slot):
     plain Game is an adventure), so the choice is put back before the board is
     laid out — the first thing an endless save must do is deal a random wave
     rather than level 1 (see Game._reset_board_to_start / Game._endless_level).
+
+    The DIFFICULTY the screen picked is handed to ``reset_game``, which deals
+    the opening run's trials AT that difficulty: a difficulty-5 save has to open
+    on the two trials its first level plays (user request: "the first level on
+    difficulty 5 has 1 trial, not 2 so fix that"), and a difficulty-3 one on the
+    clean run a round opens with (see Game._choose_trial / Game.trials_per_run).
     """
     mode = getattr(game, "mode", DEFAULT_MODE)
-    game.reset_game()
+    difficulty = getattr(game, "difficulty", DEFAULT_DIFFICULTY)
+    game.reset_game(difficulty=difficulty)
     game.mode = mode
     game.endless_plan = None
     game._endless_level_cache = None
@@ -1600,8 +1607,9 @@ def start_new_game_with_marble(game, marble_type):
     """Start the pending fresh game (in ``game.save_slot``) using the marble type.
 
     ``start_new_game_in_slot`` resets the game (which turns upgrades back on and
-    the difficulty and mode back to their defaults), so the new-save screen's
-    upgrade toggle, mode and difficulty picks are put back around it.
+    the mode back to its default, and deals the opening run's trials at the
+    difficulty it is given), so the new-save screen's upgrade toggle, mode and
+    difficulty picks are put back around it.
     """
     slot = game.save_slot if game.save_slot is not None else 1
     upgrades_enabled = game.upgrades_enabled

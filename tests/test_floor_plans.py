@@ -240,7 +240,7 @@ class FloorPlansUseTests(FloorPlansCase):
         action = main.ActionItem(main.Action.FLOOR_PLANS,
                                  main.Action.PRICES[main.Action.FLOOR_PLANS])
         self.game.open_pack = main.ItemPack(
-            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [action], 10)
+            main.Pack.RANDOM, main.Pack.SIZE_ORDER[0], [action], 10)
         self.assertTrue(self.game._receive_pack_item(action)[0])
         self.game.open_pack = None
         self.assertEqual(len(self._drawn(blocks)), 0)     # nothing fired

@@ -1694,7 +1694,7 @@ class ScorersTests(GameTestCase):
 
         with mock.patch("rolling.random_action_version", return_value=2), \
                 offered(main.Action.LANTERN):
-            action = self.game.shop._offer_of(main.Pack.ACTION, 0, 0)
+            action = self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0)
         self.game.actions.append(action)
         self.game.selected_action = action
         self.game.cash = 1000
@@ -1707,7 +1707,7 @@ class ScorersTests(GameTestCase):
         # ...while a one-version card is offered at v1 whatever the roller said.
         with mock.patch("rolling.random_action_version", return_value=2), \
                 offered(main.Action.DEEPSEEK):
-            single = self.game.shop._offer_of(main.Pack.ACTION, 1, 1)
+            single = self.game.shop._offer_of(main.Pack.ACTION_KIND, 1, 1)
         self.assertEqual(single.version, 1)
 
     def test_state_dependent_scorers_say_what_they_pay_right_now(self):

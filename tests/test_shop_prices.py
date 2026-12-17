@@ -228,7 +228,7 @@ class RerollCostTests(ShopPriceTests):
         self.game.close_shop()
 
         self.assertEqual(self.game.refresh_cost(), main.SHOP_REFRESH_COST)
-        pack = main.ItemPack(main.Pack.ACTION, main.Pack.SIZE_ORDER[0],
+        pack = main.ItemPack(main.Pack.RANDOM, main.Pack.SIZE_ORDER[0],
                              [main.ActionItem(main.Action.GRACE, 10)], 10)
         self.game.open_pack = pack
         cash = self.game.cash

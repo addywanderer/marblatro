@@ -1243,15 +1243,6 @@ def _draw_structure_icon(screen, value, rect):
             box(left, y + h - u * 2 - height, u * 1.5, height, light)
         box(x + u, y + h - u * 2, w - u * 2, u, mid)
         return True
-    if value == Structure.CABINET:
-        # A chest of drawers: three drawers with a knob each.
-        box(x + u * 2, y + u, w - u * 4, h - u * 2, mid, radius=u // 2)
-        for index in range(3):
-            top = y + u * 2 + index * u * 2
-            pygame.draw.line(screen, ink, (x + u * 2, top),
-                             (x + w - u * 2, top), 1)
-            disc(cx, top - u, max(1, u // 2), light)
-        return True
     if value == Structure.MINT:
         # A stamped coin, with the press mark on it.
         disc(cx, cy, u * 3, light)
@@ -4072,8 +4063,6 @@ def _build_pack_art(pack_type):
     elif pack_type == Pack.CARD:              # two cards, fanned
         pygame.draw.rect(art, WHITE, (5, 9, 19, 26), 3, border_radius=3)
         pygame.draw.rect(art, WHITE, (17, 5, 19, 26), 3, border_radius=3)
-    elif pack_type == Pack.ACTION:            # a lightning bolt
-        p([(24, 3), (9, 22), (18, 22), (14, 37), (31, 16), (21, 16)])
     elif pack_type == Pack.RESOURCE:          # a cut gem
         p([(20, 4), (33, 15), (20, 36), (7, 15)])
         l(7, 15, 33, 15, 2)

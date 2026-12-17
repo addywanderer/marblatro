@@ -534,6 +534,62 @@ class VoidTests(GameTestCase):
         self.assertGreater(float(marble.position[1]), falling_from + main.GRID_SIZE)
         self.assertGreater(float(marble.velocity[1]), 0.0)
 
+    def test_the_walls_are_dropped_only_for_a_marble_out_in_the_void(self):
+        # The lock is a one-way gate: a marble already out in the void meets no
+        # wall, a marble still on the board meets all of them (user request).
+        self._island()
+        on_board = self._drop((5, 5))
+        adrift = self._drop((4, 5))          # a locked square beside the island
+        self.assertFalse(self.game._marble_adrift(on_board))
+        self.assertTrue(self.game._marble_adrift(adrift))
+
+        def walls(blocks):
+            return [b for b in blocks if getattr(b, "is_board_wall", False)]
+
+        kept = self.game._marble_sim_blocks(on_board)
+        let_through = self.game._marble_sim_blocks(adrift)
+
+        self.assertTrue(walls(kept))
+        self.assertEqual(walls(let_through), [])
+        # ...and every other block is still there for it.
+        self.assertEqual(walls(kept) + walls(let_through),
+                         self.game._board_wall_blocks())
+        self.assertEqual(let_through, self.game.board_blocks())
+
+    def test_a_marble_out_in_the_void_comes_back_through_the_wall(self):
+        # User request: "the marble can go into an unlocked board square". A
+        # marble adrift two squares left of the island — out where the frontier
+        # walls do not stand — drifting back at the board is let through the
+        # wall and lands on it (without the gate the wall stopped it dead and it
+        # fell for ever).
+        self._island()
+        marble = self._drop((3, 5))
+        marble.velocity = np.array([500.0, 0.0])
+        self.assertTrue(self.game._marble_adrift(marble))
+
+        for _ in range(12):
+            self.game.update()
+
+        self.assertFalse(self.game._marble_adrift(marble))
+        # ...and it stays there: the wall is solid again now it is on the board,
+        # so it lands on the island's own floor instead of rolling back out.
+        for _ in range(120):
+            self.game.update()
+        self.assertFalse(self.game._marble_adrift(marble))
+
+    def test_a_marble_on_the_board_cannot_leave_through_the_wall(self):
+        # The other half of the gate (user request: "but cannot go from an
+        # unlocked board square to inside a locked board square (unless it has
+        # the phase effect)"): with no phase on it, the wall is solid.
+        self._island()
+        marble = self._drop((5, 5))
+        marble.velocity = np.array([-500.0, 0.0])
+
+        for _ in range(120):
+            self.game.update()
+
+        self.assertFalse(self.game._marble_adrift(marble))
+
     def test_r_is_what_brings_the_roll_back_from_the_void(self):
         self._island()
         marble = self._drop((5, 5), phase=main.PHASE_DURATION)

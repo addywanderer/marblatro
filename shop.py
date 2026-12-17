@@ -116,7 +116,7 @@ class Shop:
         exactly as it was: this is the counter's roller, not the board's.
         """
         kinds = list(Pack.SHELF_KINDS)
-        weights = rarity_weights(kinds, Pack.rarity)
+        weights = rarity_weights(kinds, Pack.kind_rarity)
         # The Showman card can deal the player their own goods instead of the
         # shelf's: 1 in SHOWMAN_CHANCE of the counter's offers is a copy of a
         # random item they own (see _showman_option).
@@ -138,7 +138,7 @@ class Shop:
         """One PACK for the counter: a drawn type at a drawn size (see _roll_pack).
 
         The TYPE is drawn by its rarity (see Pack.RARITIES): the packs that hand
-        over the ordinary things come up most, the card and action packs least.
+        over the ordinary things come up most, the card pack least.
         A SHAPE pack is never dealt (see Pack.DEALABLE: a block rolls its own
         shape now). A SIZE is not a collection entry and has no tier, so the
         four sizes are drawn flat — a size is what a pack is WORTH, not what it
@@ -430,6 +430,10 @@ class Shop:
         ``parts_only`` asks for a PART rather than whatever the source deals:
         only the scorer branch has anything whole in it (a run role, see
         _scorer_offer), so a part pack passes it to rule the roles out.
+
+        The one source that is not a pack type is Pack.ACTION_KIND, the loose
+        action the counter sells (see _action_offer): the Action Pack itself is
+        gone (user request: "remove the cabinet structure and action pack").
         """
         if source == Pack.SHAPE:
             pool = [s for s in Shape.ORDER if s != Shape.RECT]
@@ -465,9 +469,23 @@ class Shop:
             return make_card_item(value, col=col, row=row)
         if source == Pack.RESOURCE:
             return self._roll_resource_option()
-        # Every action in the catalogue is on offer, held or not: an action is
-        # one-use goods, so a second copy is a card in hand like any other (see
-        # the CARD slot above).
+        if source == Pack.ACTION_KIND:
+            return self._action_offer(col, row)
+        # Anything else is an action: a tool, modifier or random type is dealt
+        # by _roll_pack_option, which asks for the kind it hands over, so the
+        # one thing that gets here is a pack an old save still holds from before
+        # the ACTION pack was taken out (its type number is in no table now).
+        return self._action_offer(col, row)
+
+    def _action_offer(self, col, row):
+        """One loose ACTION for the counter (see Pack.ACTION_KIND).
+
+        Every action in the catalogue is on offer, held or not: an action is
+        one-use goods, so a second copy is a card in hand like any other (see
+        the CARD slot of _offer_of). The Action Pack is gone (user request:
+        "remove the cabinet structure and action pack"), but the counter still
+        sells an action on its own now and then, drawn by its own tier.
+        """
         value = rolling.rarity_weighted_choice(
             Action.ORDER, lambda a: Rarity.of_kind("action", a))
         return ActionItem(value, Action.PRICES.get(value, 60),
@@ -595,7 +613,8 @@ class Shop:
             # role (see _offer_of).
             parts_only = source == Pack.SCORER
         elif pack_type == Pack.RANDOM:
-            source = rarity_weighted_choice(Pack.RANDOM_SOURCES, Pack.rarity)
+            source = rarity_weighted_choice(Pack.RANDOM_SOURCES,
+                                            Pack.kind_rarity)
             parts_only = False
         else:
             source = pack_type

@@ -208,7 +208,7 @@ class CollectionCoverageTests(GameTestCase):
         value = main.Action.STRENGTH
         option = main.ActionItem(value, main.Action.PRICES[value])
         self.game.open_pack = main.ItemPack(
-            main.Pack.ACTION, main.Pack.SIZE_ORDER[0], [option], 10)
+            main.Pack.RANDOM, main.Pack.SIZE_ORDER[0], [option], 10)
         self.assertFalse(collection.is_action_discovered(value))
 
         taken, _message = self.game._receive_pack_item(option)
@@ -517,15 +517,20 @@ class CollectionGroupBoxTests(GameTestCase):
         # ...and something that is neither has no box at all.
         self.assertIsNone(main.ui.collection_entry_group("nonsense"))
 
-    def test_cards_actions_and_tools_share_one_box(self):
-        # User request: "join together cards, tools, and actions into one group
-        # called 'cards'" — so all four entry kinds name the one family, and a
-        # match-group entry (the cards built on that group) names it too.
+    def test_the_cards_and_the_tools_wear_a_box_each(self):
+        # User request: "merge actions and tools into one group, called
+        # tools": a card (and a match-group entry, the cards built on that
+        # group) names the CARDS family, and an action and a tool name the one
+        # TOOLS family.
         groups = {kind: main.ui.collection_entry_group(kind)
                   for kind in ("card", "match_group", "action", "tool")}
 
-        self.assertEqual(set(groups.values()), {main.Group.CARDS})
+        self.assertEqual(groups["card"], main.Group.CARDS)
+        self.assertEqual(groups["match_group"], main.Group.CARDS)
+        self.assertEqual(groups["action"], main.Group.TOOLS)
+        self.assertEqual(groups["tool"], main.Group.TOOLS)
         self.assertEqual(main.Group.name(main.Group.CARDS), "Cards")
+        self.assertEqual(main.Group.name(main.Group.TOOLS), "Tools")
 
     def test_the_box_carries_the_name_and_not_the_family_line(self):
         cell = main.ui.collection_entry_rect(0)
@@ -562,7 +567,7 @@ class CollectionGroupBoxTests(GameTestCase):
         self.game.collection_scroll = max(0, cell.top - 200)
         main.ui.draw_collection(self.game)
         cell = cell.move(0, -self.game.collection_scroll)
-        group = main.Group.CARDS
+        group = main.Group.TOOLS
         colour = main.Group.color(group)
         box = main.ui.collection_group_rect(self.game, cell, group)
 
@@ -595,8 +600,9 @@ class CardsAreaTests(GameTestCase):
 
     User request: "move the combined group into the same area of the collection,
     and give them all the same ui style" — the cards, the actions and the tools
-    are one family (components.Group.CARDS), so the codex lists them one after
-    another and a cell of any of the three wears the same card face.
+    are drawn alike (a card face, see ui._draw_card_frame) and the codex lists
+    them one after another; an action and a tool read as the TOOLS family now
+    (user request: "merge actions and tools into one group, called tools").
     """
 
     def _entries(self):
