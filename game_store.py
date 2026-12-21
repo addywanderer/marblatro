@@ -54,7 +54,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_deviation,
     magnitude_precision,
     magnitude_step,
@@ -69,7 +68,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -254,6 +252,8 @@ class StoreMixin:
             # itself; the card it pays out takes the tile's square instead.
             home = self.item_cell(item)
             granted = make_card_item(value)
+            # A purchase is the player's own doing (see _player_changed).
+            self._player_changed("something was bought")
             self._consume_shop_offer(item)
             self._adopt_card(granted)
             if home is not None and self.item_at_cell(home) is None:
@@ -304,6 +304,7 @@ class StoreMixin:
             self._unlock_purchase(BlockItem(
                 0, 0, item.shape, Effect.NONE, item.scorer,
                 item.scorer_amount, item.price, item.name, portal_number=number,
+                trigger_limit=getattr(item, "trigger_limit", 1),
                 effects=item.effects,
                 effect_amounts=getattr(item, "effect_amounts", None)))
             self._record_component_purchases(item)
@@ -326,7 +327,9 @@ class StoreMixin:
                 0, 0, pair_shape, Effect.NONE, item.scorer,
                 item.scorer_amount, item.price,
                 f"{Shape.name(pair_shape)} {Scorer.name(item.scorer)}",
-                key_number=number, effects=item.effects,
+                key_number=number,
+                trigger_limit=getattr(item, "trigger_limit", 1),
+                effects=item.effects,
                 effect_amounts=getattr(item, "effect_amounts", None)))
             self._record_component_purchases(item)
             self._discover_block(item)
@@ -367,6 +370,11 @@ class StoreMixin:
         was never on the shelf (one a test hands over directly) simply gets its
         own square instead.
         """
+        # Every purchase of the shelf's offers comes through here: what the
+        # player is buying is theirs, and the marble cannot undo it — so a roll
+        # still in flight gives way before the offer leaves the shelf (see
+        # _player_changed).
+        self._player_changed("something was bought")
         self._consume_shop_offer(item, keep_cell=True)
         kind = getattr(item, "kind", None)
         if kind == "card":
@@ -379,6 +387,15 @@ class StoreMixin:
             # It already stands on the square the player bought it on, so it only
             # has to join the inventory.
             self.toolbox.items.append(item)
+        if getattr(item, "scorer", None) == Scorer.START:
+            # A bought spare Start block stands BESIDE a Start block, not on the
+            # shelf square it was offered on (user request: "make start blocks
+            # that the player obtains be placed either to the left or right of an
+            # existing start block"): it keeps the square it was bought on only
+            # when that square already IS the seat (see _start_block_seat).
+            seat = self._start_block_seat(self.ensure_board_cells(), moving=item)
+            if seat is not None and seat != self.item_cell(item):
+                self.set_item_cell(item, seat)
         return item
 
     def _unlock_purchase(self, item):
@@ -411,6 +428,10 @@ class StoreMixin:
         if self.open_pack is not None:
             self._set_shop_message("Finish the open pack first")
             return False
+        # The pack is about to be spent as it opens, which the marble cannot
+        # undo: a roll still in flight gives way before it leaves the inventory
+        # (see _player_changed).
+        self._player_changed("a pack was opened")
         # The pack is spent as it opens: it is not scenery any more, its options
         # are. It is taken out of the inventory first so the layout cannot deal
         # it a square while the overlay is up.
@@ -434,6 +455,7 @@ class StoreMixin:
         _buy_shop_item), so this only charges and opens an offer handed in
         directly.
         """
+        self._player_changed("a pack was opened")   # see _player_changed
         self.cash -= price
         self._consume_shop_offer(pack)
         self.open_pack = pack
@@ -466,7 +488,8 @@ class StoreMixin:
         closed for a pick only once nothing is left to pick: a mega pack stays
         open for its second choice.
         """
-        if ui.pack_reroll_rect(self).collidepoint(pos):
+        reroll_rect = ui.pack_reroll_rect(self)
+        if reroll_rect is not None and reroll_rect.collidepoint(pos):
             self._reroll_open_pack()
             return
         card_rect = ui.pack_reroll_card_rect(self)
@@ -481,11 +504,20 @@ class StoreMixin:
             self._keep_pack_option(index)
 
     def _close_pack(self, message=None):
-        """Close the open pack, leaving whatever was not kept behind."""
+        """Close the open pack, leaving whatever was not kept behind.
+
+        The SHAPE pop-up is cancelled the same way and builds nothing: there is
+        no pack stock to leave behind (see _open_shape_pick).
+        """
         pack = self.open_pack
         if pack is None:
             return
         self.open_pack = None
+        if getattr(pack, "pack_type", None) == SHAPE_PICK_PACK:
+            self._set_shop_message(
+                message or f"{pack.name}: no shape picked — nothing built "
+                            f"(press S to choose a block's shape)")
+            return
         left = len(pack.options)
         if message is not None:
             self._set_shop_message(message)
@@ -588,6 +620,9 @@ class StoreMixin:
         if self.cash < cost:
             self._set_shop_message(f"Need ${cost} to upgrade {pack.name}")
             return False
+        # A purchase the marble cannot undo: a roll still in flight gives way
+        # before the cash leaves the wallet (see _player_changed).
+        self._player_changed("a pack was upgraded")
         self.cash -= cost
         if getattr(pack, "pack_type", None) == "ball":
             # Every marble pack it can deal follows the new size, and the top of
@@ -613,12 +648,18 @@ class StoreMixin:
     def pack_keep(self, pack):
         """How many options a pack lets the player keep (see Card.BULK_ORDER).
 
-        The pack's own count ? Pack.keep, set by its SIZE ? plus
+        The pack's own count — Pack.keep, set by its SIZE — plus
         MAGNITUDES.BULK_ORDER_KEEP for every Bulk Order the player owns, which is
         the one thing in the game that widens a pack. Every reader of "how many
         picks are left" asks this instead of the item's own field, so the shelf
         tile, the hover text, the pick message and the pack closing all agree.
+
+        The SHAPE pop-up (see _open_shape_pick) is the one exception: it is one
+        shape and one block, so it keeps exactly 1 whatever the player owns —
+        Bulk Order widens a pack, not the blank S builds.
         """
+        if getattr(pack, "pack_type", None) == SHAPE_PICK_PACK:
+            return 1
         return int(pack.keep) + int(
             self.card_magnitude(Card.BULK_ORDER, "keep"))
 
@@ -633,9 +674,21 @@ class StoreMixin:
         area, a card already owned) is REFUSED and stays on the table, so the
         player can pick something else or skip it: nothing is ever lost to a
         full shelf, exactly as a refused conversion keeps its points banked.
+
+        The SHAPE pop-up is a pack whose option is not kept but BUILT (see
+        _open_shape_pick): its pick assembles the plain block with the shape
+        chosen and closes the pop-up (see _pick_block_shape).
         """
         pack = self.open_pack
         option = pack.options[index]
+        if getattr(pack, "pack_type", None) == SHAPE_PICK_PACK:
+            self._pick_block_shape(option)
+            return
+        # What the player takes out of the pack is theirs, which the marble
+        # cannot undo: a roll still in flight gives way before the item is
+        # granted, so it lands on the board the reset handed back (see
+        # _player_changed).
+        self._player_changed("a pack option was kept")
         ok, message = self._receive_pack_item(option)
         if not ok:
             self._set_shop_message(message)
@@ -855,6 +908,9 @@ class StoreMixin:
         on the message (see _grow_tesseract). Returns True when it was paid.
         """
         if self.free_rerolls > 0:
+            # A reroll the player pays for is their own doing: a roll still in
+            # flight gives way before the credit is spent (see _player_changed).
+            self._player_changed("a reroll was paid for")
             self.free_rerolls -= 1
             self._set_shop_message(
                 f"Rerolled {what}{self._tesseract_reroll_note()}")
@@ -864,6 +920,7 @@ class StoreMixin:
         if self.cash < cost:
             self._set_shop_message(f"Need ${cost} to reroll {what}")
             return False
+        self._player_changed("a reroll was paid for")   # see _player_changed
         self.cash -= cost
         self._set_shop_message(
             f"Rerolled {what} (${cost}){self._tesseract_reroll_note()}")
@@ -884,6 +941,9 @@ class StoreMixin:
             self._set_shop_message("You have no Reroll card to spend")
             return False
         note = self._tesseract_reroll_note()
+        # A card spent on the reroll is the player's own doing: a roll still in
+        # flight gives way before the card is discarded (see _player_changed).
+        self._player_changed("a Reroll card was spent")
         refresh()
         spent = self._discard_used_card(card)
         used = "it is used up" if spent else "it stays in hand"
@@ -900,7 +960,13 @@ class StoreMixin:
         been dealt fresh (see _upgrade_pack_size, which re-deals the same way at
         a bigger size). The picks the player has already made stand: a reroll
         replaces what is still on the table, not what was taken from it.
+
+        The SHAPE pop-up (see _open_shape_pick) is not a deal at all — every
+        shape is always on the table — so there is nothing to reroll and its
+        options are left exactly as they are.
         """
+        if getattr(pack, "pack_type", None) == SHAPE_PICK_PACK:
+            return pack
         if getattr(pack, "pack_type", None) == "ball":
             fresh = roll_ball_pack(getattr(pack, "size", BALL_PACK_BASE_SIZE))
             pack.options = fresh.options
@@ -919,12 +985,21 @@ class StoreMixin:
             dealt = self.shop._roll_pack(pack.pack_type,
                                          getattr(pack, "size", Pack.NORMAL))
             pack.options = dealt.options
+        # The new options deal in again, exactly as the pack did when it opened
+        # (see ui.pack_option_progress): the next frame restarts the clock.
+        self._pack_anim_pack = None
         return pack
 
     def _reroll_open_pack(self):
-        """The open pack's REROLL button: fresh options for the counter's price."""
+        """The open pack's REROLL button: fresh options for the counter's price.
+
+        The SHAPE pop-up offers no reroll (see _open_shape_pick): every shape is
+        on the table already and nothing is charged.
+        """
         pack = self.open_pack
         if pack is None:
+            return False
+        if getattr(pack, "pack_type", None) == SHAPE_PICK_PACK:
             return False
         if not self._pay_for_reroll(f"the {pack.name}"):
             return False
@@ -932,9 +1007,15 @@ class StoreMixin:
         return True
 
     def _reroll_open_pack_with_card(self):
-        """REROLL with a Reroll card: the open pack refreshes for free."""
+        """REROLL with a Reroll card: the open pack refreshes for free.
+
+        The SHAPE pop-up has nothing to refresh, so no card is spent on it (see
+        _open_shape_pick).
+        """
         pack = self.open_pack
         if pack is None:
+            return False
+        if getattr(pack, "pack_type", None) == SHAPE_PICK_PACK:
             return False
         return self._reroll_with_card(f"the {pack.name}",
                                       lambda: self._reroll_pack(pack))
@@ -1002,6 +1083,7 @@ class StoreMixin:
                                   option.scorer_amount, option.price, option.name,
                                   portal_number=number if option.has_effect(Effect.PORTAL) else 0,
                                   key_number=0 if option.has_effect(Effect.PORTAL) else number,
+                                  trigger_limit=getattr(option, "trigger_limit", 1),
                                   effects=option.effects,
                                   effect_amounts=getattr(option, "effect_amounts", None)))
                 self._discover_block(option)

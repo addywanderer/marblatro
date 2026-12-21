@@ -117,6 +117,14 @@ class ItemRarityTests(GameTestCase):
                 self.assertEqual(components.Rarity.of_kind(kind, value),
                                  components.Rarity.from_price(price))
 
+    def test_the_effective_scorer_is_epic(self):
+        # User request: "make the "effective" scorer have the "epic" rarity":
+        # its price sits in the Epic band, so the one rarity rule says so too.
+        self.assertEqual(
+            components.Rarity.of_kind(main.Component.SCORER,
+                                      main.Scorer.EFFECTIVE),
+            components.Rarity.EPIC)
+
     def test_a_portal_is_rare(self):
         # User request: "Make portals have the 'rare' rarity." A portal is a
         # PAIRED effect (one purchase is two linked blocks), so it is priced into

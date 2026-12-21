@@ -244,9 +244,11 @@ class DeckTests(GameTestCase):
 
     def test_the_roll_end_discards_the_hands_non_blocks_into_the_deck(self):
         # User request: "Between each roll, discard all items except for blocks
-        # and draw new ones equal to hand size." The cards, actions, tools and
-        # parts the hand was holding are put away — back into the DECK, where the
-        # next draw can deal them again, not destroyed.
+        # and draw new ones equal to hand size." The actions, tools and parts the
+        # hand was holding are put away — back into the DECK, where the next draw
+        # can deal them again, not destroyed. A CARD is not: it is PERSISTENT now
+        # (user request: "make all cards with the unplayable keyword also have
+        # the persistent keyword"), so it stands where the hand dealt it.
         hand_card = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
         self.game._adopt_card(hand_card)
         hand_tool = main.ToolItem(main.Tool.SHOVEL, 0)
@@ -256,19 +258,56 @@ class DeckTests(GameTestCase):
         self.game._equip_block(self._start_block_item())
         self.game._place_block_at(3, 3)
 
+        card_cell = self.game.item_cell(hand_card)
         moved = self.game._return_hand_cards_to_deck()
 
-        for item in (hand_card, hand_tool) + tuple(parts):
+        for item in (hand_tool,) + tuple(parts):
             with self.subTest(item=self.game._item_name(item)):
                 self.assertTrue(self.game.owns_item(item))          # not destroyed
                 self.assertIsNone(self.game.item_cell(item))        # back in the deck
                 self.assertIn(item, self.game.deck_items())
                 self.assertIn(item, moved)
+        # The card is the build now, not the hand: the roll leaves it standing.
+        self.assertEqual(self.game.item_cell(hand_card), card_cell)
+        self.assertNotIn(hand_card, moved)
+        self.assertNotIn(hand_card, self.game.deck_items())
         # The block standing on the board is not part of the hand: it is not
         # moved, and neither is its item.
         block = self.game.grid[(3, 3)]
         self.assertNotIn(block.source_item, moved)
         self.assertEqual(self.game.item_cell(block.source_item), (3, 3))
+
+    def test_a_card_is_persistent_between_rolls(self):
+        # User request: "make all cards with the unplayable keyword also have the
+        # persistent keyword": the roll boundary leaves a card standing on the
+        # square the hand dealt it, exactly as it leaves a block, so the card is
+        # still in play for the next roll (see Game._card_live). A roll still
+        # takes the rest of the hand — a tool the hand held goes back to the deck.
+        card = main.CardItem(main.Card.COUPON, main.Card.PRICES[main.Card.COUPON])
+        self.game._adopt_card(card)
+        tool = main.ToolItem(main.Tool.SHOVEL, 0)
+        self.game.toolbox.add(tool)
+        self.game.ensure_board_cells()
+        cell = self.game.item_cell(card)
+        self.assertIsNotNone(cell)
+        self.assertIsNotNone(self.game.item_cell(tool))
+
+        # The draw is held back so the ROLL boundary's own discard is what is
+        # read: a fresh hand could deal the card's square to something else.
+        with mock.patch.object(self.game, "draw_deck_hand", return_value=[]):
+            self.game._cycle_hand_between_rolls()
+
+        self.assertEqual(self.game.item_cell(card), cell)
+        self.assertTrue(self.game._card_live(card))
+        self.assertTrue(self.game._has_card(main.Card.COUPON))
+        self.assertIsNone(self.game.item_cell(tool))
+        self.assertIn(tool, self.game.deck_items())
+        # ...and the LEVEL boundary still takes it: a card is persistent across
+        # rolls, not across levels (see _cycle_deck).
+        with mock.patch.object(self.game, "draw_deck_hand", return_value=[]):
+            self.game._cycle_deck()
+        self.assertIsNone(self.game.item_cell(card))
+        self.assertIn(card, self.game.deck_items())
 
     def test_an_unopened_ball_pack_is_discarded_like_any_other_item(self):
         # User request: "Currently, ball packs are never discarded. remove this
@@ -591,3 +630,87 @@ class CentredSeatingTests(GameTestCase):
         self.assertFalse(planned & {g.item_cell(item)
                                     for item in g.owned_items()
                                     if g.item_cell(item) is not None})
+
+
+class StartBlockSeatingTests(CentredSeatingTests):
+    """A spare START block stands beside the one the board already has.
+
+    User request: "make start blocks that the player obtains be placed either to
+    the left or right of an existing start block."
+    """
+
+    def _spare_start(self):
+        return main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.START, 0, 0, "Start")
+
+    def test_a_gained_start_block_stands_to_the_left_of_the_existing_one(self):
+        g, start = self._region()
+        spare = self._spare_start()
+
+        g.toolbox.add(spare)
+
+        self.assertEqual(g.item_cell(spare), (start.x - 1, start.y))
+
+    def test_a_second_spare_takes_the_other_side(self):
+        g, start = self._region()
+        left, right = self._spare_start(), self._spare_start()
+
+        g.toolbox.add(left)
+        g.toolbox.add(right)
+
+        self.assertEqual(g.item_cell(left), (start.x - 1, start.y))
+        self.assertEqual(g.item_cell(right), (start.x + 1, start.y))
+
+    def test_both_sides_taken_falls_back_to_the_usual_seating(self):
+        g, start = self._region()
+        g.grid[(start.x - 1, start.y)] = main.Block(start.x - 1, start.y)
+        g.grid[(start.x + 1, start.y)] = main.Block(start.x + 1, start.y)
+        spare = self._spare_start()
+
+        g.toolbox.add(spare)
+
+        cell = g.item_cell(spare)
+        self.assertIsNotNone(cell)
+        self.assertNotEqual(cell, (start.x - 1, start.y))
+        self.assertNotEqual(cell, (start.x + 1, start.y))
+
+    def test_a_board_with_no_start_block_seats_it_the_usual_way(self):
+        g = self.game
+        g.grid.clear()
+        g.unlocked_cells = {(x, y) for x in range(10, 21) for y in range(4, 13)}
+        spare = self._spare_start()
+
+        g.toolbox.add(spare)
+
+        self.assertIsNotNone(g.item_cell(spare))
+
+    def test_a_bought_start_block_moves_beside_the_existing_one(self):
+        g, start = self._region()
+        offer = self._spare_start()
+        offer.col, offer.row = 1, main.SHOP_ITEM_ROW
+        g.shop.items.append(offer)
+        # Offered far from the Start, the way the shelf deals it.
+        g.set_item_cell(offer, (18, 11))
+        g.cash = 999
+
+        g._buy_shop_item(offer)
+
+        self.assertTrue(g.owns_item(offer))
+        self.assertEqual(g.item_cell(offer), (start.x - 1, start.y))
+
+    def test_an_assembled_start_block_stands_beside_the_existing_one(self):
+        g, start = self._region()
+        piece = main.Component.scorer_component(main.Scorer.START, amount=0)
+        g.toolbox.add(piece)
+        g.ensure_board_cells()
+        g._use_component(piece)
+        # The parts lie two squares away; the block is built beside the Start.
+        g.set_item_cell(piece, (17, 11))
+
+        g._assemble_block(shape=main.Shape.RECT)
+
+        starts = [block for block in g.board_blocks()
+                  if block.scorer == main.Scorer.START]
+        self.assertEqual(sorted((block.x, block.y) for block in starts),
+                         sorted([(start.x, start.y),
+                                 (start.x - 1, start.y)]))

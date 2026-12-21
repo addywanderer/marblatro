@@ -76,8 +76,10 @@ class GamblerTriggerTests(GameTestCase):
                          main.Trigger.ALWAYS)
         self.assertEqual(main.Trigger.of(_card(main.Card.ANCHOR)),
                          main.Trigger.ALWAYS)
+        # ...and the Joker, which raises the height bonus every block gets while
+        # it stands on the board, is always on rather than a start card now.
         self.assertEqual(main.Trigger.of(_card(main.Card.JOKER)),
-                         main.Trigger.START)
+                         main.Trigger.ALWAYS)
 
 
 class GamblerDrawTests(GameTestCase):

@@ -54,7 +54,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -67,7 +66,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -270,19 +268,41 @@ class PayoffsMixin:
         self.score_mult *= factor
         return factor
 
-    def _roll_random_output(self, scorer):
+    def _roll_random_output(self, scorer, item=None):
         """Pre-roll the result of a random-output scorer for this run.
 
-        Lucky makes two independent rolls (a 1/3 chance of +130 chips and a
-        separate 1/9 chance of $40 — it can win both, either, or neither);
+        Lucky makes two independent rolls (a 0.33 chance of +20 mult and a
+        separate 0.11 chance of $40 — it can win both, either, or neither);
         Random picks one of three rewards (+35 chips, +5 mult, +0.3 xMult),
         with the Rigged Casino card shifting the odds to chips:mult:xMult =
         1:3:9 instead of even thirds.
+
+        Lucky's two chances are the scorer's own magnitudes (see
+        Scorer.MAGNITUDES), read off the block that rolls them — user request:
+        "for all fractions that an item contains ..., convert that fraction
+        into a decimal and make that decimal a magnitude"; they were 1/3 and
+        1/9. A composed card whose scorer half is Lucky carries no such slot,
+        so it rolls the catalogue chances. The block's HEIGHT multiplies them
+        like every other magnitude it carries (see _scorer_slot_amount), so a
+        Lucky block up high rolls its two chances more often.
+
+        The dice are the RUN's own (Game.run_rng, seeded from ``run_seed`` and
+        re-seeded whenever the run is laid out again) — user request: "make sure
+        that the randomized rolls of the 'lucky' and 'random' scorers stay the
+        same for each roll". That is the rule every other random output follows
+        (the trial's picks, Glitch's units, the 8 ball's retrigger, Brain Loop's
+        roll): a roll that is replayed rolls the same luck it had the first
+        time, instead of drawing a fresh one off the global stream.
         """
         if scorer == Scorer.LUCKY:
-            return {"chips": random.random() < 1 / 3,
-                    "cash": random.random() < 1 / 9}
-        roll = random.random()
+            scale = getattr(item, "height_factor", 1.0)
+            mult_chance = ((components.item_magnitude(item, "chance_mult")
+                            or MAGNITUDES.LUCKY_MULT_CHANCE) * scale)
+            cash_chance = ((components.item_magnitude(item, "chance_cash")
+                            or MAGNITUDES.LUCKY_CASH_CHANCE) * scale)
+            return {"mult": self.run_rng.random() < mult_chance,
+                    "cash": self.run_rng.random() < cash_chance}
+        roll = self.run_rng.random()
         # The odds multiplier: each step up the ladder (chips -> mult -> xMult)
         # is this much likelier than the one below, and the shares are
         # normalised. Even thirds without the card (odds 1), then 1:3:9.
@@ -333,7 +353,7 @@ class PayoffsMixin:
         decided when the block is sacrificed and then stands for every run (see
         _roll_kept_reward).
         """
-        rolls = self._roll_random_output(scorer)
+        rolls = self._roll_random_output(scorer, item)
         rolls["scorer"] = scorer
         # The run the roll was made for: a roll from an earlier run is stale and
         # is redrawn, but a roll made for THIS run survives every replay of it —
@@ -593,6 +613,33 @@ class PayoffsMixin:
         return (block.scorer_amount * self._effect_resonance(block)
                 * getattr(block, "height_factor", 1.0))
 
+    def _scorer_slot_amount(self, block, key, fallback, magnitude=1.0):
+        """One of a scorer's OWN numbers (see Scorer.MAGNITUDES), as it is paid.
+
+        Lucky's +20 mult, $40 cash and 0.33/0.11 chances (and Random's three
+        rewards) are magnitudes the scorer declares instead of an ``amount``
+        (user request: "make sure that the 'lucky' scorer which has a 0.33
+        chance of +20 mult and a 0.11 chance of $40$, has each number listed
+        (0.33, 20, 0.11, 40) counted as a magnitude"), so they are read the way
+        every other magnitude on the block is: what the block CARRIES (a
+        Strength-scaled or golem-folded copy carries its own numbers, see
+        components.item_magnitude) times the block's HEIGHT, exactly as
+        _resonant_amount multiplies the scorer's amount (user request: "If a
+        block is located 'n' units above the start block ... multiply all of its
+        magnitudes").
+
+        Resonance does NOT reach these: Scorer.RESONANT leaves these scorers out
+        (their numbers are a set of fixed rewards rather than one magnitude a
+        block's own effects scale), so an effect rolled strong does not move
+        them. ``magnitude`` is the factor an Echo pays its copy at, exactly as it
+        is for _resonant_amount.
+        """
+        value = components.item_magnitude(block, key) or fallback
+        scale = getattr(block, "height_factor", 1.0) * magnitude
+        if scale == 1.0:
+            return value
+        return value * scale
+
     def _apply_block_score_effect(self, marble, block, magnitude=1.0):
         """Apply a block's scoring effect once; returns True if it scored.
 
@@ -695,15 +742,25 @@ class PayoffsMixin:
                 block, self._particle_amount_text(applied), RED)
             return True
         if block.scorer == Scorer.QUICK:
-            # Quick blocks reward the marble's speed at impact. Use the marble's
-            # recent peak speed as a floor, so effects that hold or pin the
-            # marble (rotate, gravity, accelerator, black hole, slippery,
-            # fragile) don't read as zero at the exact moment of scoring.
+            # Quick blocks reward the marble's speed at impact with MULT, at the
+            # block's own rate of mult per px/s (user request: "make the 'quick'
+            # scorer pay mult instead of chips, proportional to the speed of the
+            # marble when it hits the block (ex. +0.01 mult per px/s the marble
+            # is travelling when the marble hits it). Make that proportion (ex.
+            # 0.01) that block's magnitude"): a 0.01 Quick block and a marble
+            # moving at 400 px/s pay +4 mult. Use the marble's recent peak speed
+            # as a floor, so effects that hold or pin the marble (rotate,
+            # gravity, accelerator, black hole, slippery, fragile) don't read as
+            # zero at the exact moment of scoring.
             speed = max(np.linalg.norm(marble.velocity),
                         getattr(marble, "recent_speed", 0.0))
-            gained = speed * QUICK_SCALE
-            self.score_chips += gained
-            self._spawn_block_particle(block, self._particle_amount_text(gained), GREEN)
+            # A block with no amount to read (a hand-built or older one) pays the
+            # catalogue rate, exactly as an unrolled effect pays its average.
+            gained = speed * (amount or Scorer.DEFAULT_AMOUNT.get(Scorer.QUICK, 0))
+            if gained > 0:
+                self.score_mult += gained
+                self._spawn_block_particle(
+                    block, self._particle_amount_text(gained), BLUE)
             return True
         if block.scorer == Scorer.CASH:
             # Cash blocks pay out money instead of score. The rolled magnitude
@@ -731,8 +788,7 @@ class PayoffsMixin:
             self._spawn_block_particle(
                 block, self._particle_amount_text(applied), RED)
             return True
-        if block.scorer in (Scorer.SHREDS, Scorer.RUBBLE,
-                            Scorer.IDEAS, Scorer.PICKY):
+        if block.scorer in (Scorer.SHREDS, Scorer.RUBBLE, Scorer.PICKY):
             # Point scorers bank a fraction of a point per trigger
             # (auto-converted into a reward after a run).
             points = resource_points_for(block.scorer, amount)
@@ -768,26 +824,35 @@ class PayoffsMixin:
                     block, self._particle_amount_text(gained), BLUE)
             return True
         if block.scorer == Scorer.RANDOM:
-            # Random blocks grant one of three fixed rewards (their magnitudes
-            # are in components.MAGNITUDES). The reward is chosen BEFORE the run
-            # (see _roll_run_random_outputs), so every trigger of this block
-            # gives the same one and a replay plays it again. The Rigged
-            # Casino card rigs the odds of that pre-roll (chips:mult:xMult =
-            # 1:3:9, instead of the even thirds).
+            # Random blocks grant one of three fixed rewards — +35 chips, +5
+            # mult or +0.3 xMult, and all three are the block's OWN magnitudes
+            # now (user request: "make the "random" scorer's +35 chips, 5 mult
+            # or +0.3 xmult all magnitudes of that scorer"), so a strengthened
+            # block pays more of whichever one it landed. The reward is chosen
+            # BEFORE the run (see _roll_run_random_outputs), so every trigger of
+            # this block gives the same one and a replay plays it again. The
+            # Rigged Casino card rigs the odds of that pre-roll
+            # (chips:mult:xMult = 1:3:9, instead of the even thirds).
             reward = self._run_random_result(block, Scorer.RANDOM)["reward"]
             if reward == 0:
-                self.score_chips += MAGNITUDES.RANDOM_CHIPS
+                chips = self._scorer_slot_amount(
+                    block, "chips", MAGNITUDES.RANDOM_CHIPS, magnitude)
+                self.score_chips += chips
                 self._spawn_block_particle(
-                    block, self._particle_amount_text(MAGNITUDES.RANDOM_CHIPS), GREEN)
+                    block, self._particle_amount_text(chips), GREEN)
             elif reward == 1:
-                self.score_mult += MAGNITUDES.RANDOM_MULT
+                mult = self._scorer_slot_amount(
+                    block, "mult", MAGNITUDES.RANDOM_MULT, magnitude)
+                self.score_mult += mult
                 self._spawn_block_particle(
-                    block, self._particle_amount_text(MAGNITUDES.RANDOM_MULT), BLUE)
+                    block, self._particle_amount_text(mult), BLUE)
             else:
-                factor = 1 + MAGNITUDES.RANDOM_XMULT
-                amount = self._apply_xmult_now(factor)
+                xmult = self._scorer_slot_amount(
+                    block, "xmult", MAGNITUDES.RANDOM_XMULT, magnitude)
+                factor = 1 + xmult
+                gained = self._apply_xmult_now(factor)
                 self._spawn_block_particle(
-                    block, self._particle_amount_text(amount), RED)
+                    block, self._particle_amount_text(gained), RED)
             return True
         if block.scorer == Scorer.SEED:
             # Seed: +scorer_amount mult for each Seed block on the board (the
@@ -828,20 +893,28 @@ class PayoffsMixin:
                 block, f"+{self._particle_amount_text(extra)}", ORANGE)
             return True
         if block.scorer == Scorer.LUCKY:
-            # Lucky makes two INDEPENDENT rolls: a 1/3 chance to add +130 chips
-            # and a separate 1/9 chance to add $40 — it can win both, either,
-            # or neither. Both rolls are chosen BEFORE the run (see
-            # _roll_run_random_outputs), so a replay plays the same outcome.
+            # Lucky makes two INDEPENDENT rolls: a 0.33 chance to add 20 mult and
+            # a separate 0.11 chance to add $40 — it can win both, either, or
+            # neither. Both rewards and both chances are the block's own
+            # magnitudes (user request: "make the scorer, 'lucky', give 20 mult
+            # instead of 130 chips. make its 20 mult, 40 cash, and its
+            # 0.33/0.11 chance of each, respectively, all part of that scorer's
+            # magnitude"), so a strengthened block wins more. Both rolls are
+            # chosen BEFORE the run (see _roll_run_random_outputs), so a replay
+            # plays the same outcome.
             result = self._run_random_result(block, Scorer.LUCKY)
-            if result["chips"]:
-                self.score_chips += MAGNITUDES.LUCKY_CHIPS
+            if result["mult"]:
+                mult = self._scorer_slot_amount(
+                    block, "mult", MAGNITUDES.LUCKY_MULT, magnitude)
+                self.score_mult += mult
                 self._spawn_block_particle(
-                    block,
-                    self._particle_amount_text(MAGNITUDES.LUCKY_CHIPS), GREEN)
+                    block, self._particle_amount_text(mult), BLUE)
             if result["cash"]:
-                self.cash += MAGNITUDES.LUCKY_CASH
-                self.run_cash_gained += MAGNITUDES.LUCKY_CASH
-                self._spawn_block_particle(block, f"${MAGNITUDES.LUCKY_CASH}", YELLOW)
+                cash = int(round(self._scorer_slot_amount(
+                    block, "cash", MAGNITUDES.LUCKY_CASH, magnitude)))
+                self.cash += cash
+                self.run_cash_gained += cash
+                self._spawn_block_particle(block, f"${cash}", YELLOW)
             return True
         if block.scorer == Scorer.ROOMY:
             # Roomy: +scorer_amount chips for each currently-unlocked board
@@ -969,6 +1042,10 @@ class PayoffsMixin:
             # mid-roll — the player rolls on through the squares it opened (see
             # Game._blast_bomb).
             self._spawn_block_particle(block, "Bomb", ORANGE)
+            # The blast takes the bomb and the item it was built from with it, so
+            # the roll's ledger is told first: R puts both back and locks the
+            # squares the bang opened (see _undo_roll_changes).
+            self._note_roll_undone_block(block)
             self._blast_bomb(block.x, block.y)
             return True
         if block.scorer == Scorer.EFFECTIVE:

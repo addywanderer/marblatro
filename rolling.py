@@ -22,6 +22,7 @@ from components import (
     MAGNITUDE_SCALE,
     MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
+    NEGATIVE_CHANCE,
     MATCH_GROUPS,
     PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
@@ -33,9 +34,11 @@ from components import (
     Effect,
     MarbleType,
     Pack,
+    Passive,
     Rarity,
     Scorer,
     Shape,
+    Tool,
     Trial,
     block_price_for,
     card_description,
@@ -43,7 +46,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -56,7 +58,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -89,60 +90,104 @@ def random_action_version(value=None):
 def random_effect_count():
     """How many effects a random shop block has.
 
-    No effect for 1/4 of blocks (a plain wall); the rest follow the geometric
-    schedule: 1 effect for 1/2, 2 for 1/4, 3 for 1/8, and so on, capped at the
-    number of real effects available.
+    No effect for RANDOM_BLOCK_PLAIN_CHANCE of blocks (a plain wall, 1 in 4);
+    the rest follow the geometric schedule: one effect, then another each time
+    RANDOM_BLOCK_EXTRA_EFFECT_CHANCE comes up, capped at the number of real
+    effects available. That averages AVERAGE_BLOCK_EFFECTS (0.9) — 60% of the
+    1.5 it used to (user request: "make blocks from block packs have 60% as many
+    effects on average").
     """
-    if random.random() < 0.25:
+    if random.random() < components.RANDOM_BLOCK_PLAIN_CHANCE:
         return 0
     count = 1
-    while count < len(Effect.REAL_ORDER) and random.random() < 0.5:
+    while (count < len(Effect.REAL_ORDER)
+           and random.random() < components.RANDOM_BLOCK_EXTRA_EFFECT_CHANCE):
         count += 1
     return count
 
 
-def roll_magnitude_deviation():
+def random_block_extra_triggers():
+    """How many EXTRA per-run triggers a randomly built block arrives with.
+
+    A block's VERSION is its trigger limit — 1 plus its RETRIGGERABLE stacks, so
+    v2 is one extra trigger a run, v3 two (see Modifiable.trigger_limit) — and
+    this is the one roll that gives a random block its version (see
+    Shop._random_block_offer and Game._grant_random_block). User request:
+    "change the chance that a random block is v2 to 0.2 ... the chance that a
+    block is v3 should be 0.2x that of v2, or 0.04, and so on, with each extra
+    trigger being 0.2x less common than before."
+
+    So with c = RANDOM_BLOCK_V2_CHANCE, P(exactly k extra triggers) = c**k
+    (v2 0.2, v3 0.04, v4 0.008 ...) and the rest is v1 (0.75 of blocks). The
+    rolls therefore add up to c + c**2 + ... = c/(1 - c) = 0.25 for ANY upgrade
+    at all, and once one lands each further trigger takes another c roll — a
+    block that came out v2 is 0.2 as likely again to be v3, exactly as asked.
+    """
+    chance = components.RANDOM_BLOCK_V2_CHANCE
+    if chance <= 0.0:
+        return 0
+    # c/(1 - c): the chance of any upgrade at all. At 1 the cap says v2 always.
+    any_upgrade = chance / (1.0 - chance) if chance < 1.0 else 1.0
+    if random.random() >= any_upgrade:
+        return 0
+    extra = 1
+    while chance < 1.0 and random.random() < chance:
+        extra += 1
+    return extra
+
+
+def roll_magnitude_deviation(limit=None):
     """A magnitude's deviation from the average, in steps (see roll_magnitude).
 
-    CONTINUOUS: any real number of steps in [-MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_MAX_STEPS] whose probability falls off as
-    1/(x^2 + MAGNITUDE_SPREAD) — a Cauchy distribution truncated to the cap,
-    whose inverse distribution function is a tangent scaled by the
-    distribution's own scale (MAGNITUDE_SCALE, the square root of the spread).
-    So drawing one uniform angle, scaling it and taking its tangent IS an exact
-    draw of it: no rejection loop, no lookup table, and no grid of steps. The
-    spread is the dial on how wild rolls get — at 4 the middle is flatter and
-    the tail much fatter than the 1 it started at, so a roll far from the
-    average is routine rather than a near-impossible outlier. The rolled VALUE
-    is what gets rounded, to the precision a magnitude of its size can mean
-    (see components.magnitude_precision), so the draw stays as fine as the
-    arithmetic allows while descriptions and saves stay tidy.
+    CONTINUOUS and UNCAPPED: any real number of steps whose probability falls
+    off as 1/(x^2 + MAGNITUDE_SPREAD) — a Cauchy distribution, whose inverse
+    distribution function is a tangent scaled by the distribution's own scale
+    (MAGNITUDE_SCALE, the square root of the spread). So drawing one uniform
+    angle, scaling it and taking its tangent IS an exact draw of it: no
+    rejection loop, no lookup table, and no grid of steps. The spread is the
+    dial on how wild rolls get — at 4 the middle is flatter and the tail much
+    fatter than the 1 it started at, so a roll far from the average is routine
+    rather than a near-impossible outlier.
+
+    User request: "remove the cap on magnitudes and allow them to be negative."
+    With no cap the angle runs the whole way to +/- pi/2 and the tangent to the
+    whole real line, so the deviation is never clamped: 6.3% of draws land more
+    than ten steps BELOW the average — a magnitude that is written as a negative
+    number (see roll_magnitude). ``limit`` truncates the draw to +/-limit steps
+    (the angle is drawn in +/-atan(limit / MAGNITUDE_SCALE), so the truncated
+    curve is the same 1/(x^2 + spread) distribution renormalised). That is what
+    a PRICE rolls to (see roll_price): a price is not a magnitude.
     """
-    angle = random.uniform(-MAGNITUDE_ATAN_LIMIT, MAGNITUDE_ATAN_LIMIT)
-    deviation = MAGNITUDE_SCALE * math.tan(angle)
-    # Float noise at the extreme angle could step a hair outside the range the
-    # game documents, so the cap is re-applied to the draw itself.
-    return max(-MAGNITUDE_MAX_STEPS, min(MAGNITUDE_MAX_STEPS, deviation))
+    bound = (math.pi / 2 if limit is None
+             else math.atan(limit / MAGNITUDE_SCALE))
+    angle = random.uniform(-bound, bound)
+    return MAGNITUDE_SCALE * math.tan(angle)
 
 
-def roll_magnitude(average, floor=None):
+def roll_magnitude(average, floor=None, limit=None):
     """Roll an item's OWN magnitude around the average it is built from.
 
     The deviation is continuous: any real number of steps with density
     1/(x^2 + MAGNITUDE_SPREAD), so a +Chips piece averaging 30 chips comes out
     at 31.1 or 27.4 as readily as at a whole number — the 10% grid it used to
     snap to is gone (see roll_magnitude_deviation for the draw). One step is
-    still 10% of the average, so a +Mult piece (average 4) steps by 0.4, a
-    piston (average 1500 px/s) by 150, and a wide roll stays within +/- 80% of
-    the average. A value with no average to speak of (a scorer whose amount is
-    unused) is returned untouched, and ``floor`` is the lowest value a roll may
-    land on. Nothing about the roll reaches the item's PRICE (see
-    components.block_price_for): the roll is upside, not cost.
+    still 10% of the average, so a +Mult piece (average 4) steps by 0.4 and a
+    piston (average 1500 px/s) by 150.
+
+    User request: "remove the cap on magnitudes and allow them to be negative."
+    There is NO cap and NO floor on a magnitude: a roll lands wherever the
+    Cauchy draw puts it, which is below zero 6.3% of the time (see
+    roll_magnitude_deviation). ``floor`` and ``limit`` exist for the one caller
+    that is not a magnitude at all — roll_price, which is a price tag and keeps
+    its $1 floor and its +/- 80% cap. A value with no average to speak of (a
+    scorer whose amount is unused) is returned untouched. Nothing about the roll
+    reaches the item's PRICE (see components.block_price_for): the roll is
+    upside (or, now, downside), not cost.
     """
     step = magnitude_step(average)
     if not step:
         return average
-    deviation = roll_magnitude_deviation()
+    deviation = roll_magnitude_deviation(limit)
     # Scaling by (10 + x)/10 is never rounded to a whole number, because
     # rounding snaps a small magnitude onto a coarser grid than the step it is
     # supposed to move in: a +Mult scorer (average 4, step 0.4) would land on
@@ -159,8 +204,7 @@ def roll_magnitude(average, floor=None):
 
 def roll_scorer_amount(scorer):
     """A scorer item's own magnitude (the average when it has no magnitude)."""
-    return roll_magnitude(Scorer.DEFAULT_AMOUNT.get(scorer, 0),
-                          scorer_magnitude_floor(scorer))
+    return roll_magnitude(Scorer.DEFAULT_AMOUNT.get(scorer, 0))
 
 
 def roll_price(average):
@@ -174,16 +218,21 @@ def roll_price(average):
     is rounded to whole dollars — a $20 offer comes out at $18 or $23 as readily
     as at $20, and occasionally much dearer or much cheaper. Nothing ever rolls
     below $1, and a free thing (price 0) stays free.
+
+    A price is NOT a magnitude, so it also keeps the cap magnitudes lost (user
+    request: "remove the cap on magnitudes and allow them to be negative"): the
+    draw is truncated at +/- MAGNITUDE_MAX_STEPS, and a price can never be
+    negative — a shop that paid the player would be a different game.
     """
     if not average:
         return 0
-    return max(1, int(round(roll_magnitude(average, floor=1))))
+    return max(1, int(round(roll_magnitude(average, floor=1,
+                                           limit=MAGNITUDE_MAX_STEPS))))
 
 
 def roll_effect_magnitude(effect):
     """A scalable effect's own strength (0 for an on/off effect)."""
-    return roll_magnitude(Effect.MAGNITUDE.get(effect, 0),
-                          effect_magnitude_floor(effect))
+    return roll_magnitude(Effect.MAGNITUDE.get(effect, 0))
 
 
 def roll_effect_amounts(effects):
@@ -202,6 +251,107 @@ def block_effect_magnitude(item, effect):
     """An item's own strength for an effect (the average when unrolled)."""
     return getattr(item, "effect_amounts", {}).get(effect,
                                                     Effect.MAGNITUDE.get(effect, 0))
+
+
+def catalogue_magnitude(item, slot):
+    """The catalogue AVERAGE one of an item's magnitude slots rolls around.
+
+    The one definition lives in components (see components.magnitude_base, which
+    the info box also reads as the base of a magnitude's calculation); this is
+    the name the rollers have always called it by.
+    """
+    return components.magnitude_base(item, slot)
+
+
+def roll_item_magnitudes(item, factor=1.0):
+    """Roll EVERY magnitude ``item`` declares, around the average it is built from.
+
+    User request: "randomize the magnitudes of all items using the same
+    distribution as is already implemented." This is the one roller behind an
+    item's numbers: every slot the item declares (see
+    components.item_magnitude_slots) takes its own draw of the same Cauchy
+    distribution every magnitude has always rolled on (see roll_magnitude), so a
+    card's ratio, an action's draws, a tool's steps, a passive's chips, a
+    scorer's odds and an effect's clock are all as rolled as a scorer's amount
+    or a block's piston has been all along — and, like those, they may come out
+    below nothing.
+
+    ``factor`` raises every roll at once: that is how Earthquake makes "every
+    magnitude a pack deals roll 10% higher" (see Shop._quake_factor), and it is
+    applied to the ROLL, so what the player is handed keeps the raised number for
+    good. An item with nothing to roll — a shape, a structure, a pack, a slot
+    whose average is 0 — is left exactly as it was and draws nothing.
+    """
+    for slot in components.item_magnitude_slots(item):
+        average = catalogue_magnitude(item, slot)
+        precision = magnitude_precision(average)
+        # ...measured from the base the chain prints, so that base + deviation
+        # IS the rolled value (see components.magnitude_chain_base) — the
+        # deviation is only ever a clean number if both are at the same scale.
+        base = components.magnitude_chain_base(item, slot)
+        value = roll_magnitude(average)
+        if factor != 1.0:
+            value = round(value * factor, precision)
+        value = round(value, precision)
+        components.set_item_magnitude(item, slot.key, value)
+        # ...and the FIRST stage of that number's calculation: the base it
+        # rolled around and how far the roll moved it (user request: "in any
+        # item's info pop-up, show each stage of calculation for an item's
+        # magnitude ... so that the process for how that item got the magnitude
+        # it has is perfectly clear" — see components.magnitude_calculation).
+        # A re-roll writes the number from the base again, so the chain starts
+        # over rather than piling a second roll onto the first.
+        components.clear_magnitude_stages(item, slot.key)
+        components.record_magnitude_stage(
+            item, slot.key, components.MAGNITUDE_STAGE_ADD,
+            round(value - base, precision), components.MAGNITUDE_ROLL_LABEL)
+    return item
+
+
+def roll_negative_modifier(item):
+    """NEGATIVE_CHANCE of items are BORN with the NEGATIVE modifier.
+
+    User request: "make all items have a 3% chance to have the "negative"
+    modifier: all of that item's magnitudes are multiplied by -2, unless it
+    would break that item (ex. don't multiply the "lucky" scorer's probability
+    of giving +20 mult by -2 because that would make no sense, and don't
+    multiply the "satoru gojo"s magnitude of 2x every marble obtained by -2
+    because multiplying every marble by -4 makes no sense, instead just multiply
+    it by 2)."
+
+    The roll is made ONCE per item, when the item is made — a shelf offer or a
+    pack option (see Shop._offer_of), a grant, a reward, anything the player is
+    handed (see Game._on_item_gained) — and only for an item that HAS a
+    magnitude: a shape, a structure or a pack carries no number to turn round,
+    so it can never be negative. A hit writes the modifier onto the item and
+    rewrites every magnitude it declares (see components.negate_item_magnitudes,
+    and magnitude_is_signed for the ones that flip rather than double).
+    """
+    if item is None or getattr(item, "negative_rolled", False):
+        return False
+    # An item that ALREADY carries the curse is never given a second one: the
+    # modifier STACKS with every other one an item holds (a golden item that is
+    # also negative, a negative item a Strength has raised), but it never stacks
+    # with ITSELF — a second -6 on a number that is already negative would pay it
+    # back out the right way round and quietly un-curse the item. This is also
+    # what keeps a save from re-rolling a curse it already wrote (the flag rides
+    # the save too, see save_system).
+    if components.Modifier.has(item, components.Modifier.NEGATIVE):
+        return False
+    if not components.item_magnitude_slots(item):
+        return False
+    item.negative_rolled = True
+    if random.random() >= NEGATIVE_CHANCE:
+        return False
+    # An item with nothing to turn round — a block whose scorer pays no number,
+    # a tool with no amount — is not made negative: there would be nothing on it
+    # for the modifier to do, and the mark would promise a curse that is not
+    # there (see components.negate_item_magnitudes, which changes nothing and
+    # hands back an empty list).
+    if not components.negate_item_magnitudes(item):
+        return False
+    components.Modifier.add(item, components.Modifier.NEGATIVE, 1)
+    return True
 
 
 def role_block_parts(scorer, shape, effects):

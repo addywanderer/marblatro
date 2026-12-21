@@ -463,7 +463,7 @@ class SaveSystemTests(unittest.TestCase):
         self.game.grid[(1, 1)] = block
         card = _card_item(main.match_group_for_shape(main.Shape.PIPE),
                           main.Scorer.LUCKY)
-        card.random_rolls = {"chips": False, "cash": True,
+        card.random_rolls = {"mult": False, "cash": True,
                              "scorer": main.Scorer.LUCKY,
                              "run": self.game.run_number}
         self.game.cards.append(card)
@@ -765,14 +765,13 @@ class SaveSystemTests(unittest.TestCase):
         self.assertEqual(fresh.actions[2].amount, 4)
 
     def test_resource_points_save_and_load(self):
-        # Shreds/Rubble/Ideas/Picky points persist with the save, along with
+        # Shreds/Rubble/Picky points persist with the save, along with
         # free rerolls (granted by Fresh) and the structures Picky's points
         # bought. Parts and Fresh grant immediately, so they save no point
         # banks.
         self.game.save_slot = 3
         self.game.shred_points = 2
         self.game.rubble_points = 3
-        self.game.idea_points = 4
         self.game.free_rerolls = 2
         self.game.option_points = 1
         self.game.bonus_structures = 3
@@ -780,7 +779,7 @@ class SaveSystemTests(unittest.TestCase):
         data = save_system._read_slot(3)
         self.assertEqual(data["shred_points"], 2)
         self.assertEqual(data["rubble_points"], 3)
-        self.assertEqual(data["idea_points"], 4)
+        self.assertNotIn("idea_points", data)   # the Ideas scorer is gone
         self.assertEqual(data["free_rerolls"], 2)
         self.assertEqual(data["option_points"], 1)
         self.assertEqual(data["bonus_structures"], 3)
@@ -793,7 +792,6 @@ class SaveSystemTests(unittest.TestCase):
         save_system.load_slot(fresh, 3)
         self.assertEqual(fresh.shred_points, 2)
         self.assertEqual(fresh.rubble_points, 3)
-        self.assertEqual(fresh.idea_points, 4)
         self.assertEqual(fresh.free_rerolls, 2)
         self.assertEqual(fresh.option_points, 1)
         self.assertEqual(fresh.bonus_structures, 3)
@@ -2355,18 +2353,28 @@ class ProfileTests(unittest.TestCase):
                              for _ in range(4)]
         for action in self.game.actions:
             self.game._on_item_gained(action)
-        self.assertTrue(self.game._grant_random_action())
-        self.assertEqual(len(self.game.actions), 5)
+        # The random grant is a TOOL now — an old action or an old tool — so
+        # what it hands over is counted wherever it lands (see _grant_random_tool).
+        tools_before = len(self.game.toolbox.every_item())
+        self.assertIsNotNone(self.game._grant_random_tool())
+        self.assertEqual(len(self.game.actions)
+                         + (len(self.game.toolbox.every_item()) - tools_before), 5)
         self.assertNotIn("only hold", self.game.shop_message)
 
         # ...and a save carries the whole crowd.
         self.game.save_slot = 4
         save_system.save_game(self.game)
+        expected_actions = len(self.game.actions)
+        expected_tools = len([t for t in self.game.toolbox.every_item()
+                              if getattr(t, "kind", None) == "tool"])
         fresh = main.Game()
         fresh.title_screen = False
         fresh.trials_enabled = False
         save_system.load_slot(fresh, 4)
-        self.assertEqual(len(fresh.actions), 5)
+        self.assertEqual(len(fresh.actions), expected_actions)
+        self.assertEqual(
+            len([t for t in fresh.toolbox.every_item()
+                 if getattr(t, "kind", None) == "tool"]), expected_tools)
 
     def test_a_banked_odyssey_item_survives_a_save_and_load(self):
         # The item is out of the inventory while the run it waits out is being
@@ -2399,3 +2407,28 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(fresh._return_inaccessible(), 10)
         self.assertIn(banked, fresh.toolbox.items)
 
+    def test_the_profile_rows_answer_the_pointer(self):
+        # User request: "spread the button hover/press code to pack options,
+        # collection entries, and every button in the start menu" ? the profile
+        # switcher's own rows light on hover and sink while held.
+        profiles.migrate_legacy()
+        profiles.switch_to("profile_1")
+        self.game.title_screen = True
+        self.game.profile_menu_open = True
+        names = profiles.list_profiles()
+        _panel, rows, plus = main.ui.profile_menu_geometry(names)
+        for name, rect in (("row", rows[0]), ("new profile", plus)):
+            with self.subTest(target=name):
+                seen = {}
+                for label, pos, held in (("idle", (0, 0), (0, 0, 0)),
+                                         ("hover", rect.center, (0, 0, 0)),
+                                         ("press", rect.center, (1, 0, 0))):
+                    with mock.patch("main.pygame.mouse.get_pos",
+                                    return_value=pos), \
+                            mock.patch("main.pygame.mouse.get_pressed",
+                                       return_value=held):
+                        self.game.screen.fill((0, 0, 0))
+                        main.ui._draw_profile_menu(self.game)
+                    seen[label] = tuple(self.game.screen.get_at(
+                        (rect.x + 6, rect.centery)))[:3]
+                self.assertEqual(len(set(seen.values())), 3, seen)

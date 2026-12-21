@@ -35,9 +35,11 @@ DT = _physics_source.DT
 Effect = _physics_source.Effect
 FRICTION_COEFFICIENT = _physics_source.FRICTION_COEFFICIENT
 GRAVITY = _physics_source.GRAVITY
-# The direction gravity pulls in unless something redirects it: straight down.
-# The Vertigo trial gives a marble its own default instead (marble.base_gravity_dir,
-# see update), and a Gravity-effect block redirects it temporarily.
+# How long a change to a marble's gravity lasts (see update).
+GRAVITY_CHANGE_SECONDS = _physics_source.GRAVITY_CHANGE_SECONDS
+# The direction gravity pulls in unless something changes it: straight down.
+# A Gravity-effect block redirects it, and the Vertigo trial starts a marble on
+# the direction its run rolled, both for GRAVITY_CHANGE_SECONDS (see update).
 DOWN_GRAVITY = np.array([0.0, 1.0])
 GRID_SIZE = _physics_source.GRID_SIZE
 GROW_RADIUS_FACTOR = _physics_source.GROW_RADIUS_FACTOR
@@ -128,16 +130,20 @@ class PhysicsEngine:
         if (not phased and getattr(marble, "phase_block", None) is not None
                 and self._block_collision(marble, marble.phase_block) is None):
             marble.phase_block = None
-        # A marble's gravity points down unless something changes it. The
-        # Vertigo trial gives a marble its own default when it is released
-        # (marble.base_gravity_dir), and a GRAVITY block REDIRECTS it: touching
-        # one points the marble's gravity the way the block's arrow faces, and
-        # the redirect STAYS there — the marble keeps the gravity it was given
-        # until another gravity block touches it. That is what "redirects
-        # gravity to the direction of its arrow" means, and it is how the
-        # effect's siblings behave: Growing doubles the radius when touched and
-        # it stays doubled, while an effect that lasts a set time says so (see
-        # Phase's second).
+        # A marble's gravity points down unless something CHANGES it, and a
+        # change lasts GRAVITY_CHANGE_SECONDS (user request: "make the gravity
+        # effect and vertigo trial only their changes to gravity for 1 second").
+        # Two things change it, and both arm marble.gravity_timer the same way:
+        #   * a GRAVITY block REDIRECTS it — touching one points the marble's
+        #     gravity the way the block's arrow faces (see
+        #     Marble.gravity_dir_override), and the redirect STAYS the direction
+        #     it was given after the marble leaves the block, for the second the
+        #     timer allows;
+        #   * the Vertigo trial starts a released marble on the direction its run
+        #     rolled (see Game._release_start_marble).
+        # The timer counts down here and the marble falls straight down again
+        # once it is spent, so a gravity block is a moment's push, not a new
+        # default for the rest of the roll.
         #
         # It is a COLLISION trigger, NOT a field: the marble has to touch the
         # block, and one that merely passes close by is not affected at all —
@@ -146,16 +152,17 @@ class PhysicsEngine:
         # answer to "is the marble touching this block", including the shapes
         # with no hitbox whose CELL is their contact (a Shape.NONE field, a Key,
         # an opened Lock).
-        base_dir = getattr(marble, "base_gravity_dir", None)
-        base_dir = (np.array(base_dir, dtype=float) if base_dir is not None
-                    else DOWN_GRAVITY)
-        redirect = getattr(marble, "gravity_dir_override", None)
+        marble.gravity_timer = max(0.0, getattr(marble, "gravity_timer", 0.0) - dt)
+        if marble.gravity_timer <= 0:
+            marble.gravity_dir_override = None
         for block in blocks:
             if block.has_effect(Effect.GRAVITY) and self._accelerating(marble, block):
-                redirect = block.get_gravity_direction
-                marble.gravity_dir_override = redirect
+                marble.gravity_dir_override = block.get_gravity_direction
+                marble.gravity_timer = GRAVITY_CHANGE_SECONDS
                 break
-        self.gravity_dir = redirect if redirect is not None else base_dir
+        override = getattr(marble, "gravity_dir_override", None)
+        self.gravity_dir = (override if override is not None
+                            and marble.gravity_timer > 0 else DOWN_GRAVITY)
         # Gravity does not scale below mass 1: a very light marble (the
         # ping-pong ball, mass 0.35) falls at the same speed as a normal one,
         # like real life. Heavier marbles (the Singularity boss) still fall
@@ -353,6 +360,18 @@ class PhysicsEngine:
                 # a phase the moment each one runs out.
                 marble.phase_timer = block.effective_effect_magnitude(Effect.PHASE)
                 marble.phase_block = block
+            if (block.has_effect(Effect.YEETUS)
+                    and getattr(block, "yeetus_timer", 0.0) <= 0.0):
+                # A fresh touch arms a Yeetus block (user request: "add an
+                # effect, "yeetus": when touched, moves towards the marble that
+                # touched it at 200 px/s for 0.5 seconds, where 200 and 0.5 are
+                # its magnitudes"): it remembers WHICH marble touched it and how
+                # long it has to catch it, and the game walks it after that
+                # marble once a frame (see Game._update_yeetus). A block already
+                # chasing is not re-armed — the touch that started the chase is
+                # the one it answers.
+                block.yeetus_timer = block.effective_effect_time(Effect.YEETUS)
+                block.yeetus_target = marble
         marble.distance += np.linalg.norm(marble.position - before_move)
 
         # Update rolling state

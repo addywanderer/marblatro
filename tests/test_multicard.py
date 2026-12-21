@@ -117,12 +117,16 @@ class MulticardCatalogueTests(MulticardCase):
         value = main.Action.MULTICARD
         self.assertEqual(main.MAGNITUDES.MULTICARD_DRAWS, 1)
         self.assertEqual(main.MAGNITUDES.MULTICARD_ENERGY, 1)
-        self.assertEqual(main.MAGNITUDES.MULTICARD_VERB_CHANCE, 3)
+        # The verb chance is a decimal magnitude now, not the "1 in 3" count
+        # (user request: "for all fractions that an item contains ..., convert
+        # that fraction into a decimal and make that decimal a magnitude").
+        self.assertEqual(main.MAGNITUDES.MULTICARD_VERB_CHANCE, 0.33)
         line = main.Action.description(value, 1)
         self.assertIn("Puts a card back in the deck", line)
         self.assertIn(f"draws {main.MAGNITUDES.MULTICARD_DRAWS}", line)
         self.assertIn(f"gains {main.MAGNITUDES.MULTICARD_ENERGY} energy", line)
-        self.assertIn(f"1 in {main.MAGNITUDES.MULTICARD_VERB_CHANCE}", line)
+        self.assertIn(f"{main.MAGNITUDES.MULTICARD_VERB_CHANCE:g} each",
+                      line)
         for verb in main.Verb.ORDER:
             self.assertIn(main.Verb.name(verb), line)
         self.assertIn("(1 energy)", line)
@@ -474,6 +478,6 @@ class MulticardInfoBoxTests(MulticardCase):
     def test_its_own_line_is_the_catalogue_s(self):
         action = self._multicard()
         rows = dict(self.game._describe_item(action))
-        self.assertIn("1 in 3", rows["Card - Multicard"])
+        self.assertIn("0.33 each", rows["Card - Multicard"])
         self.assertNotIn("Version", rows)
         self.assertNotIn("Upgrade", rows)

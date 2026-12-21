@@ -38,11 +38,11 @@ class StructureDataTests(GameTestCase):
         # the nine that pay in something other than an item follow them, and the
         # modifier pack's reliquary comes last.
         self.assertEqual(list(main.Structure.ORDER),
-                         [main.Structure.PIT, main.Structure.CRYSTAL_POOL,
+                         [main.Structure.PIT,
                           main.Structure.MIRROR, main.Structure.GOLEM,
                           main.Structure.QUARRY, main.Structure.SHRINE,
                           main.Structure.VAULT, main.Structure.WORKBENCH,
-                          main.Structure.DEPOT, main.Structure.LIBRARY,
+                          main.Structure.LIBRARY,
                           main.Structure.MINT,
                           main.Structure.RIFT, main.Structure.SHED,
                           main.Structure.SHOP,
@@ -56,15 +56,20 @@ class StructureDataTests(GameTestCase):
         # User request: "make the 'library' structure 3x more common. make the
         # 'shop' structure 2x more common." The frequency is a multiplier on the
         # structure's own rarity weight, and every draw over Structure.ORDER
-        # reads it (see Structure.FREQUENCY / Structure.frequency).
+        # reads it (see Structure.FREQUENCY / Structure.frequency). The Quarry
+        # is dealt half again as often (user request: "make the "quarry"
+        # structure occur 50% more frequently").
         self.assertEqual(main.Structure.frequency(main.Structure.LIBRARY), 3.0)
         self.assertEqual(main.Structure.frequency(main.Structure.SHOP), 2.0)
+        self.assertEqual(main.Structure.frequency(main.Structure.QUARRY), 1.5)
         self.assertEqual(sorted(main.Structure.FREQUENCY),
-                         sorted([main.Structure.LIBRARY, main.Structure.SHOP]))
+                         sorted([main.Structure.LIBRARY, main.Structure.SHOP,
+                                 main.Structure.QUARRY]))
         for value in main.Structure.ORDER:
             with self.subTest(structure=main.Structure.name(value)):
                 expected = 3.0 if value == main.Structure.LIBRARY else (
-                    2.0 if value == main.Structure.SHOP else 1.0)
+                    2.0 if value == main.Structure.SHOP else (
+                        1.5 if value == main.Structure.QUARRY else 1.0))
                 self.assertEqual(main.Structure.frequency(value), expected)
         plain = main.rolling.rarity_weights(main.Structure.ORDER,
                                             main.Structure.rarity)
@@ -77,15 +82,12 @@ class StructureDataTests(GameTestCase):
                                    plain[index] * main.Structure.frequency(value))
 
     def test_a_structure_only_answers_to_its_own_verbs(self):
-        # The table is explicit: a pit can be dug and nothing else, the pool
-        # pays out either way it is opened, and the mirror's two verbs give two
-        # very different halves (user request).
+        # The table is explicit: a pit can be dug and revealed, and the mirror's
+        # two verbs give two very different halves (user request).
         # A pit is dug into, and a light shown down it reveals what else fell
         # in (see Structure.RESULTS).
         self.assertEqual(main.Structure.verbs(main.Structure.PIT),
                          [main.Verb.DIG, main.Verb.REVEAL])
-        self.assertEqual(sorted(main.Structure.verbs(main.Structure.CRYSTAL_POOL)),
-                         sorted([main.Verb.REVEAL, main.Verb.DIG]))
         self.assertEqual(sorted(main.Structure.verbs(main.Structure.MIRROR)),
                          sorted([main.Verb.FIX, main.Verb.BREAK]))
         self.assertIsNone(main.Structure.result(main.Structure.PIT,
@@ -93,14 +95,24 @@ class StructureDataTests(GameTestCase):
         self.assertEqual(main.Structure.result(main.Structure.PIT, main.Verb.DIG),
                          ("pack", main.Pack.PART))
         self.assertEqual(
-            main.Structure.result(main.Structure.CRYSTAL_POOL, main.Verb.REVEAL),
-            ("action", main.Action.CLEANSING))
-        self.assertEqual(
             main.Structure.result(main.Structure.MIRROR, main.Verb.FIX),
             ("action", main.Action.RECOGNITION))
         self.assertEqual(
             main.Structure.result(main.Structure.MIRROR, main.Verb.BREAK),
             ("action", main.Action.STRENGTH))
+
+    def test_the_crystal_pool_is_gone(self):
+        # User request: "remove the "crystal pool" structure and the "cleansing"
+        # tool": the number is never handed to a structure again, and the mirror
+        # is the one door left that hands an action over.
+        self.assertFalse(hasattr(main.Structure, "CRYSTAL_POOL"))
+        self.assertNotIn(1, main.Structure.ORDER)
+        self.assertNotIn(1, main.Structure.RESULTS)
+        action_doors = [
+            value for value in main.Structure.ORDER
+            if any((main.Structure.result(value, verb) or ("", 0))[0] == "action"
+                   for verb in main.Structure.verbs(value))]
+        self.assertEqual(action_doors, [main.Structure.MIRROR])
 
     def test_every_verb_has_exactly_one_tool(self):
         # The four the player starts with are one per verb; every other tool in
@@ -390,8 +402,8 @@ class GolemTests(ToolCase):
     def test_two_different_items_are_refused_and_nothing_is_spent(self):
         golem = self._structure(main.Structure.GOLEM)
         lantern = self._lantern()
-        other = main.ActionItem(main.Action.CLEANSING,
-                                main.Action.PRICES[main.Action.CLEANSING])
+        other = main.ActionItem(main.Action.DEATH,
+                                main.Action.PRICES[main.Action.DEATH])
         self.game._adopt_action(other)
         self._seat(other)
         energy = self.game.energy
@@ -767,16 +779,17 @@ class OneShotToolTests(ToolCase):
         self.assert_discarded(brick)
 
     def test_a_match_reveals_draws_and_is_discarded(self):
-        pool = self._structure(main.Structure.CRYSTAL_POOL)
+        shed = self._structure(main.Structure.SHED)
         match = self._tool_item(main.Tool.MATCH)
         deck = self._deck()
         energy = self.game.energy
 
-        self._use_tool(main.Verb.REVEAL, pool, match)
+        self._use_tool(main.Verb.REVEAL, shed, match)
 
         self.assertEqual(self.game.energy, energy - 1)     # 1 energy
-        self.assertEqual([action.value for action in self.game.actions],
-                         [main.Action.CLEANSING])
+        packs = [item for item in self.game.toolbox.items
+                 if getattr(item, "kind", None) == "pack"]
+        self.assertEqual([pack.pack_type for pack in packs], [main.Pack.TOOL])
         # Using it is what spends the use — the fuel buys the reveal, not the
         # match — and it draws its one item on the way out, then returns to the
         # deck, where the draw can deal it again (user request: "when tools are
@@ -798,14 +811,15 @@ class OneShotToolTests(ToolCase):
         self.assertEqual(self.game.discarded_items_run, 0)
 
     def test_a_match_still_opens_with_nothing_to_draw(self):
-        pool = self._structure(main.Structure.CRYSTAL_POOL)
+        shed = self._structure(main.Structure.SHED)
         match = self._tool_item(main.Tool.MATCH)
         self.assertEqual(self.game.deck_items(), [])
 
-        self._use_tool(main.Verb.REVEAL, pool, match)
+        self._use_tool(main.Verb.REVEAL, shed, match)
 
-        self.assertEqual([action.value for action in self.game.actions],
-                         [main.Action.CLEANSING])
+        packs = [item for item in self.game.toolbox.items
+                 if getattr(item, "kind", None) == "pack"]
+        self.assertEqual([pack.pack_type for pack in packs], [main.Pack.TOOL])
         # There was nothing to deal, and the match is discarded all the same.
         self.assert_discarded(match)
 
@@ -833,11 +847,11 @@ class OneShotToolTests(ToolCase):
         # The tool is in the deck the instant it is discarded, so its "draw 1"
         # has to leave it out: an empty deck deals nothing rather than dealing
         # the match back onto the square it just gave up.
-        pool = self._structure(main.Structure.CRYSTAL_POOL)
+        shed = self._structure(main.Structure.SHED)
         match = self._tool_item(main.Tool.MATCH)
         self.assertEqual(self.game.deck_items(), [])
 
-        self._use_tool(main.Verb.REVEAL, pool, match)
+        self._use_tool(main.Verb.REVEAL, shed, match)
 
         self.assertNotIn("drew", self.game.shop_message)
         self.assert_discarded(match)
@@ -887,24 +901,6 @@ class StructureToolTests(ToolCase):
         self.assertFalse(self.game.owns_item(pit))
         self.assertIsNone(self._item_cell(pit))
 
-    def test_revealing_a_crystal_pool_yields_cleansing(self):
-        pool = self._structure(main.Structure.CRYSTAL_POOL)
-
-        self._use_tool(main.Verb.REVEAL, pool)
-
-        self.assertIn("revealed", self.game.shop_message)
-        self.assertEqual([action.value for action in self.game.actions],
-                         [main.Action.CLEANSING])
-        self.assertFalse(self.game.owns_item(pool))
-
-    def test_digging_a_crystal_pool_yields_cleansing_too(self):
-        pool = self._structure(main.Structure.CRYSTAL_POOL)
-
-        self._use_tool(main.Verb.DIG, pool)
-
-        self.assertEqual([action.value for action in self.game.actions],
-                         [main.Action.CLEANSING])
-
     def test_fixing_a_mirror_yields_recognition(self):
         mirror = self._structure(main.Structure.MIRROR)
 
@@ -952,18 +948,18 @@ class StructureToolTests(ToolCase):
 
     def test_two_structures_are_one_too_many(self):
         pit = self._structure(main.Structure.PIT)
-        pool = self._structure(main.Structure.CRYSTAL_POOL, cell=(5,
-                                                                 main.SHOP_ITEM_ROW))
+        quarry = self._structure(main.Structure.QUARRY, cell=(5,
+                                                             main.SHOP_ITEM_ROW))
         shovel = self._tool(main.Verb.DIG)
         self._click(self._item_pos(shovel))
         self._click(self._item_pos(pit))
-        self._click(self._item_pos(pool))
+        self._click(self._item_pos(quarry))
 
         self.assertFalse(self.game._apply_tool())
 
         self.assertIn("needs 1 structure — 2 selected", self.game.shop_message)
         self.assertTrue(self.game.owns_item(pit))
-        self.assertTrue(self.game.owns_item(pool))
+        self.assertTrue(self.game.owns_item(quarry))
 
     def test_a_tool_needs_selecting_first(self):
         self.assertIsNone(self.game.selected_tool)
@@ -982,11 +978,11 @@ class StructureToolTests(ToolCase):
 
         self.assert_discarded(shovel)
         self.assertIn("goes back in the deck", self.game.shop_message)
-        pool = self._structure(main.Structure.CRYSTAL_POOL, cell=(5,
-                                                                 main.SHOP_ITEM_ROW))
-        self._use_tool(main.Verb.REVEAL, pool)
+        mirror = self._structure(main.Structure.MIRROR, cell=(5,
+                                                              main.SHOP_ITEM_ROW))
+        self._use_tool(main.Verb.FIX, mirror)
         self.assertEqual([action.value for action in self.game.actions],
-                         [main.Action.CLEANSING])
+                         [main.Action.RECOGNITION])
 
     def test_a_reusable_tool_opens_structure_after_structure(self):
         # The keyword is the whole of it: the same shovel marked reusable digs
@@ -994,22 +990,21 @@ class StructureToolTests(ToolCase):
         shovel = self._tool(main.Verb.DIG)
         main.Modifier.add(shovel, main.Modifier.REUSABLE, 1)
         pit = self._structure(main.Structure.PIT)
-        pool = self._structure(main.Structure.CRYSTAL_POOL, cell=(5,
-                                                                 main.SHOP_ITEM_ROW))
+        quarry = self._structure(main.Structure.QUARRY, cell=(5,
+                                                             main.SHOP_ITEM_ROW))
 
         self._use_tool(main.Verb.DIG, pit, tool=shovel)
-        self._use_tool(main.Verb.DIG, pool, tool=shovel)
+        self._use_tool(main.Verb.DIG, quarry, tool=shovel)
 
         self.assertTrue(self.game.owns_item(shovel))
-        self.assertEqual([action.value for action in self.game.actions],
-                         [main.Action.CLEANSING])
-        self.assertEqual(len(self._packs()), 1)
+        self.assertEqual(sorted(pack.pack_type for pack in self._packs()),
+                         sorted([main.Pack.PART, main.Pack.BLOCK]))
 
     def test_the_reward_appears_where_the_structure_stood(self):
         # "remove the structure and put the reward in its place" (user request):
         # every kind of reward takes the square the structure was standing on.
         cases = ((main.Structure.PIT, main.Verb.DIG, "pack"),
-                 (main.Structure.CRYSTAL_POOL, main.Verb.REVEAL, "action"),
+                 (main.Structure.SHED, main.Verb.REVEAL, "pack"),
                  (main.Structure.MIRROR, main.Verb.FIX, "action"))
         for index, (value, verb, kind) in enumerate(cases):
             with self.subTest(structure=main.Structure.name(value)):
@@ -1147,7 +1142,7 @@ class StructureToolTests(ToolCase):
         # No purchase: a tool opens the level's structure where it stands, and
         # the reward replaces it on that square.
         self.game.cash = 0
-        structures = self._start_level_with_structures(3)   # level 4: crystal pool
+        structures = self._start_level_with_structures(3)   # level 4: quarry
         offer = structures[0]
         home = self._item_cell(offer)
         self.assertIsNotNone(home)
@@ -1188,9 +1183,9 @@ class StructureToolTests(ToolCase):
         self.assertEqual(len(packs), 1)
         self.assertEqual(self._item_cell(packs[0]), home)
 
-    def _cleansing(self, version=1):
-        action = main.ActionItem(main.Action.CLEANSING,
-                                 main.Action.PRICES[main.Action.CLEANSING],
+    def _strength(self, version=1):
+        action = main.ActionItem(main.Action.STRENGTH,
+                                 main.Action.PRICES[main.Action.STRENGTH],
                                  version=version)
         self.game.actions.append(action)
         return action
@@ -1201,7 +1196,7 @@ class StructureToolTests(ToolCase):
         self.game.selected_action_subject = subject
         return self.game._apply_action()
 
-    def _cleansing_block(self):
+    def _magnify_block(self):
         block = main.BlockItem(0, 0, main.Shape.PIPE, main.Effect.PISTON,
                                main.Scorer.CHIPS_ADD, 20, 40, "Pipe",
                                effects=[main.Effect.PISTON],
@@ -1209,19 +1204,9 @@ class StructureToolTests(ToolCase):
         self.game.toolbox.add(block)
         return block
 
-    def test_cleansing_data_lives_in_components(self):
-        self.assertIn(main.Action.CLEANSING, main.Action.ORDER)
-        self.assertEqual(main.Action.name(main.Action.CLEANSING), "Cleansing")
-        self.assertTrue(main.Action.comment(main.Action.CLEANSING))
-        self.assertIn("by 1.5", main.Action.description(main.Action.CLEANSING, 1))
-        self.assertIn("by 2.5", main.Action.description(main.Action.CLEANSING, 2))
-        self.assertIn(main.Action.CLEANSING, main.Action.PRICES)
-        self.assertIn(main.Action.CLEANSING, main.Action.COLORS)
-        self.assertIn(main.Action.CLEANSING, main.Action.GLYPHS)
-
-    def test_cleansing_raises_a_blocks_scorer_and_every_effect(self):
-        action = self._cleansing()
-        block = self._cleansing_block()
+    def test_strength_raises_a_blocks_scorer_and_every_effect(self):
+        action = self._strength()
+        block = self._magnify_block()
 
         self.assertTrue(self._apply(action, block))
 
@@ -1229,32 +1214,32 @@ class StructureToolTests(ToolCase):
         self.assertEqual(block.effect_amounts[main.Effect.PISTON], 600)  # 400
         self.assertEqual(self.game.actions, [])                   # consumed
 
-    def test_cleansing_v2_is_two_and_a_half_times(self):
-        action = self._cleansing(version=2)
-        block = self._cleansing_block()
+    def test_strength_v2_is_three_times(self):
+        action = self._strength(version=2)
+        block = self._magnify_block()
 
         self.assertTrue(self._apply(action, block))
 
-        self.assertEqual(block.scorer_amount, 50)                 # 20 * 2.5
-        self.assertEqual(block.effect_amounts[main.Effect.PISTON], 1000)
+        self.assertEqual(block.scorer_amount, 60)                 # 20 * 3
+        self.assertEqual(block.effect_amounts[main.Effect.PISTON], 1200)
 
-    def test_cleansing_works_on_a_loose_effect_and_scorer(self):
+    def test_strength_works_on_a_loose_effect_and_scorer(self):
         effect = main.Component.effect_component(main.Effect.PISTON)
         effect.amount = 40
         self.game.toolbox.add(effect)
-        self.assertTrue(self._apply(self._cleansing(), effect))
+        self.assertTrue(self._apply(self._strength(), effect))
         self.assertEqual(effect.amount, 60)
 
         scorer = main.Component.scorer_component(main.Scorer.CHIPS_ADD)
         scorer.amount = 18
         self.game.toolbox.add(scorer)
-        self.assertTrue(self._apply(self._cleansing(), scorer))
+        self.assertTrue(self._apply(self._strength(), scorer))
         self.assertEqual(scorer.amount, 27)
 
-    def test_cleansing_refuses_a_piece_with_no_magnitude(self):
+    def test_strength_refuses_a_piece_with_no_magnitude(self):
         shape = main.Component.shape_component(main.Shape.PIPE)
         self.game.toolbox.add(shape)
-        action = self._cleansing()
+        action = self._strength()
 
         self.assertFalse(self._apply(action, shape))
 
@@ -1263,23 +1248,25 @@ class StructureToolTests(ToolCase):
         self.assertIn("needs 1 target", self.game.shop_message)
         self.assertEqual(self.game.actions, [action])   # not consumed
 
-    def test_cleansing_magnifies_a_card_that_pays_a_number(self):
+    def test_strength_magnifies_a_card_that_pays_a_number(self):
         # User request: "Give all cards and scorers a magnitude ... Make the
         # 'strength' and 'cleansing' cards affect these magnitudes." A whole card
-        # pays with its own numbers now, so a Cleansing can make it stronger.
-        card = main.CardItem(main.Card.JOKER, 24)
+        # pays with its own numbers now, so a Strength can make it stronger.
+        card = main.CardItem(main.Card.ASTRONAUT,
+                             main.Card.PRICES[main.Card.ASTRONAUT])
         self.game.cards.append(card)
         self.game._on_item_gained(card)
-        action = self._cleansing()
+        action = self._strength()
 
         self.assertTrue(self._apply(action, card))
 
-        self.assertEqual(card.magnitude("ratio"), 1.5)
-        # ...and a card that pays NO number has nothing to clean.
+        self.assertEqual(card.magnitude("ratio"),
+                         main.MAGNITUDES.CARD_RATIOS[main.Card.ASTRONAUT] * 1.5)
+        # ...and a card that pays NO number has nothing to strengthen.
         idle = main.CardItem(main.Card.ANCHOR, 30)
         self.game.cards.append(idle)
         self.game._on_item_gained(idle)
-        spare = self._cleansing()
+        spare = self._strength()
 
         self.assertFalse(self._apply(spare, idle))
 
@@ -1613,8 +1600,8 @@ class StructureOwnershipTests(ToolCase):
         # A structure is FREE (Structure.PRICES), so its worth is what opening it
         # hands over, priced as the shop prices that thing.
         self.assertEqual(
-            main.Structure.worth(main.Structure.CRYSTAL_POOL),
-            main.Action.PRICES[main.Action.CLEANSING])
+            main.Structure.worth(main.Structure.MIRROR),
+            main.Action.PRICES[main.Action.STRENGTH])
         self.assertEqual(
             main.Structure.worth(main.Structure.CHEST),
             (main.MAGNITUDES.CHEST_CASH_MIN
@@ -1648,7 +1635,7 @@ class StructureOwnershipTests(ToolCase):
                 self.assertGreater(main.Structure.worth(value), 0)
 
     def test_a_door_sells_for_half_of_its_worth(self):
-        door = self._level_door(main.Structure.CRYSTAL_POOL)
+        door = self._level_door(main.Structure.MIRROR)
         cash = self.game.cash
 
         self.game.selected_toolbox_item = door
@@ -1656,7 +1643,7 @@ class StructureOwnershipTests(ToolCase):
 
         self.assertEqual(self.game.cash,
                          cash + main.Structure.worth(door.value) // 2)
-        self.assertIn("Sold Crystal Pool", self.game.shop_message)
+        self.assertIn("Sold Mirror", self.game.shop_message)
         self.assertFalse(self.game.owns_item(door))
         self.assertIsNone(self.game.item_cell(door))
 
@@ -1692,14 +1679,14 @@ class StructureOwnershipTests(ToolCase):
     # --- destroy and discard -------------------------------------------------
 
     def test_toad_juice_destroys_a_door(self):
-        door = self._level_door(main.Structure.CRYSTAL_POOL)
+        door = self._level_door(main.Structure.MIRROR)
         action = main.ActionItem(main.Action.TOAD_JUICE, 24)
         self.game.actions.append(action)
 
         self.assertTrue(self.game._action_toad_juice(action, door))
 
         self.assertFalse(self.game.owns_item(door))
-        self.assertIn("destroyed Crystal Pool", self.game.shop_message)
+        self.assertIn("destroyed Mirror", self.game.shop_message)
         self.assertGreaterEqual(self.game.discarded_items_run, 1)
 
     def test_wasteful_throws_a_door_away(self):
@@ -1748,7 +1735,7 @@ class StructureOwnershipTests(ToolCase):
     # --- selling with Death --------------------------------------------------
 
     def test_death_sells_a_door_for_its_worth(self):
-        door = self._level_door(main.Structure.CRYSTAL_POOL)
+        door = self._level_door(main.Structure.MIRROR)
         death = main.ActionItem(main.Action.DEATH, 24)
         self.game.actions.append(death)
         cash = self.game.cash
@@ -1757,7 +1744,7 @@ class StructureOwnershipTests(ToolCase):
 
         self.assertEqual(self.game.cash,
                          cash + int(main.Structure.worth(door.value) * 1.5))
-        self.assertIn("Death sold Crystal Pool", self.game.shop_message)
+        self.assertIn("Death sold Mirror", self.game.shop_message)
         self.assertFalse(self.game.owns_item(door))
 
     def test_recycling_sends_a_door_back_to_the_level(self):

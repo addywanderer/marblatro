@@ -24,12 +24,14 @@ class WastefulDataTests(GameTestCase):
         # It is on/off: there is no magnitude to roll.
         self.assertNotIn(main.Effect.WASTEFUL, main.Effect.MAGNITUDE)
         # Effects must be APPENDED, never inserted (see
-        # test_new_effects_were_appended_to_the_effect_order): the newest one is
-        # last, and it is the one it is.
-        self.assertIn(main.Effect.WASTEFUL, main.Effect.ORDER[-2:])
-        self.assertIn(main.Effect.WASTEFUL, main.Effect.REAL_ORDER[-2:])
-        self.assertEqual(main.Effect.ORDER[-1], main.Effect.MIME)
-        self.assertEqual(main.Effect.REAL_ORDER[-1], main.Effect.MIME)
+        # test_new_effects_were_appended_to_the_effect_order): Wasteful stays at
+        # the head of the appended run, with Mime and Yeetus after it (see
+        # test_mime.py / test_yeetus.py).
+        self.assertIn(main.Effect.WASTEFUL, main.Effect.ORDER[-3:])
+        self.assertIn(main.Effect.WASTEFUL, main.Effect.REAL_ORDER[-3:])
+        self.assertEqual(main.Effect.ORDER[-3:],
+                         [main.Effect.WASTEFUL, main.Effect.MIME,
+                          main.Effect.YEETUS])
 
     def test_a_block_wearing_it_is_a_wasteful_block(self):
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.WASTEFUL,

@@ -28,6 +28,7 @@ from components import (
     magnitude_precision,
     pack_price,
     resource_points_for,
+    tool_grant_pool,
     tool_pack_options,
 )
 from config import *
@@ -267,14 +268,14 @@ class Shop:
     def _quake(self, value, average):
         """One magnitude this roller rolls, raised by the Earthquake whole card.
 
-        Earthquake makes every effect strength and scorer amount a PACK deals
-        10% higher (see EARTHQUAKE_MAGNITUDE_FACTOR); the shelf itself sells
-        nothing, so a pack is the only place an offer is rolled at all. The roll
-        is scaled HERE, once, as the offer is built — so a component or block
-        gained while the card is owned keeps the raised number for good, and
-        keeps it even if the card is later sold. The value is re-rounded to the
-        precision a magnitude of its size means, the same rounding the roll
-        itself used, so the raised number is as tidy as the rolled one.
+        Earthquake makes every magnitude a PACK deals roll 10% higher (see
+        EARTHQUAKE_MAGNITUDE_FACTOR); the shelf itself sells nothing, so a pack
+        is the only place an offer is rolled at all. The roll is scaled HERE,
+        once, as the offer is built — so a component or block gained while the
+        card is owned keeps the raised number for good, and keeps it even if the
+        card is later sold. The value is re-rounded to the precision a magnitude
+        of its size means, the same rounding the roll itself used, so the raised
+        number is as tidy as the rolled one.
         """
         factor = self._quake_factor()
         if factor == 1.0:
@@ -282,19 +283,14 @@ class Shop:
         return round(value * factor, magnitude_precision(average))
 
     def _quake_scorer(self, scorer):
-        """A shop roll of a scorer amount, raised by Earthquake."""
+        """A shop roll of a scorer amount, raised by Earthquake.
+
+        The one roll Earthquake still makes by hand: a resource option is not an
+        item and declares no magnitude slots, so its scorer amount is rolled here
+        (see rolling.roll_item_magnitudes for the roll every ITEM gets).
+        """
         return self._quake(roll_scorer_amount(scorer),
                            Scorer.DEFAULT_AMOUNT.get(scorer, 0))
-
-    def _quake_effect(self, effect):
-        """A shop roll of a scalable effect's strength, raised by Earthquake."""
-        return self._quake(roll_effect_magnitude(effect),
-                           Effect.MAGNITUDE.get(effect, 0))
-
-    def _quake_effect_amounts(self, effects):
-        """A shop roll of a block's {effect: magnitude} map, raised by Earthquake."""
-        return {effect: self._quake(value, Effect.MAGNITUDE.get(effect, 0))
-                for effect, value in roll_effect_amounts(effects).items()}
 
     def _scorer_offer(self, scorer, col, row):
         """The shop offer for a drawn scorer.
@@ -312,8 +308,10 @@ class Shop:
             return BlockItem(col, row, shape, Effect.NONE, scorer, amount,
                              block_price_for(shape, effects, scorer), name,
                              effects=effects)
-        amount = self._quake_scorer(scorer)
-        return Component.scorer_component(scorer, amount=amount, col=col, row=row)
+        # The piece is built at the catalogue average and rolled by the door the
+        # offer comes through (see _offer_of), which is what raises it for
+        # Earthquake too.
+        return Component.scorer_component(scorer, col=col, row=row)
 
     def _random_block_offer(self, col, row):
         """A ready-made block, rolled the way the shelf rolls one.
@@ -326,9 +324,10 @@ class Shop:
         otherwise 1, 2, 3 ... effects on the geometric schedule, each drawn by
         its tier too. Any shape or scorer may turn up (a plain Rect block with no
         scorer is a legitimately useful wall) except that a block built around a
-        run ROLE is always a plain Rect (see role_block_parts). The magnitudes are
-        rolled here, once, exactly as a component's are, so Earthquake raises them
-        (see _quake_scorer / _quake_effect_amounts).
+        run ROLE is always a plain Rect (see role_block_parts). The block is built
+        at the catalogue averages and every magnitude it declares is rolled by the
+        door the offer comes through (see _offer_of), exactly as a component's
+        are, so Earthquake raises them (see _quake_factor).
 
         An item comes up as often as its RARITY says (see Rarity.WEIGHTS and
         rarity_weighted_choice), and a block is no exception: it is the one item
@@ -344,6 +343,12 @@ class Shop:
         The ONE roller for a random block: the shelf's offers, a generated
         structure and a block pack all deal the same blocks (see _random_offer
         and _roll_pack), so they can never drift apart.
+
+        Its VERSION is rolled here too: a random block is v1, or arrives already
+        RETRIGGERABLE — v2 RANDOM_BLOCK_V2_CHANCE of the time, v3 0.2 as often as
+        that, and so on (see rolling.random_block_extra_triggers, user request:
+        "the chance that a random block is v2 [is] 0.2"). The version is its
+        trigger limit, so the block is simply built with the limit the roll gave.
         """
         item = None
         for _ in range(BLOCK_OFFER_TRIES):
@@ -353,10 +358,13 @@ class Shop:
             shape, effects = role_block_parts(scorer, shape, effects)
             name = role_block_name(scorer, shape)
             price = block_price_for(shape, effects, scorer)
+            # Its scorer and its effects are built at the catalogue average; the
+            # door the offer comes through rolls every one of them (see
+            # _offer_of), which is what raises them for Earthquake too.
             item = BlockItem(col, row, shape, Effect.NONE, scorer,
-                             self._quake_scorer(scorer), price, name,
-                             effects=effects,
-                             effect_amounts=self._quake_effect_amounts(effects))
+                             Scorer.DEFAULT_AMOUNT.get(scorer, 0), price, name,
+                             trigger_limit=1 + random_block_extra_triggers(),
+                             effects=effects)
             if random.random() < Rarity.weight(Rarity.from_price(price)):
                 return item
         return item
@@ -416,6 +424,24 @@ class Shop:
         return set(level.authored_structures)
 
     def _offer_of(self, source, col, row, parts_only=False):
+        """One item of a PACK TYPE's goods, rolled and possibly NEGATIVE.
+
+        The offer is dealt (see _deal_offer), its magnitudes are rolled (user
+        request: "randomize the magnitudes of all items using the same
+        distribution as is already implemented"; see rolling.roll_item_magnitudes
+        — raised by Earthquake, see _quake_factor) and then it takes its one
+        chance at the NEGATIVE modifier (user request: "make all items have a 3%
+        chance to have the "negative" modifier"; see
+        rolling.roll_negative_modifier): this is the one door every shelf offer,
+        pack option and generated structure comes through, so every item the
+        player can SEE has had the roll exactly once.
+        """
+        item = self._deal_offer(source, col, row, parts_only)
+        rolling.roll_item_magnitudes(item, self._quake_factor())
+        rolling.roll_negative_modifier(item)
+        return item
+
+    def _deal_offer(self, source, col, row, parts_only=False):
         """An offer of one PACK TYPE's goods, at this shop's rolls and prices.
 
         ``source`` is a components.Pack type (Pack.SHAPE, Pack.BLOCK, ...), NOT
@@ -431,9 +457,12 @@ class Shop:
         only the scorer branch has anything whole in it (a run role, see
         _scorer_offer), so a part pack passes it to rule the roles out.
 
-        The one source that is not a pack type is Pack.ACTION_KIND, the loose
-        action the counter sells (see _action_offer): the Action Pack itself is
-        gone (user request: "remove the cabinet structure and action pack").
+        The one source that is not a pack type is Pack.TOOL_KIND, the loose tool
+        the counter sells (see _tool_offer): the Action Pack itself is gone
+        (user request: "remove the cabinet structure and action pack"), and what
+        the loose kind hands over is drawn from the combined TOOLS family — an
+        old action or an old tool (user request: "make sure all items that give
+        "actions" instead give tools").
         """
         if source == Pack.SHAPE:
             pool = [s for s in Shape.ORDER if s != Shape.RECT]
@@ -444,9 +473,8 @@ class Shop:
             pool = [e for e in Effect.ORDER if e != Effect.NONE]
             value = rolling.rarity_weighted_choice(
                 pool, lambda e: Rarity.of_kind(Component.EFFECT, e))
-            return Component.effect_component(value,
-                                              magnitude=self._quake_effect(value),
-                                              col=col, row=row)
+            # Built at no strength and rolled by the door (see _offer_of).
+            return Component.effect_component(value, col=col, row=row)
         if source == Pack.SCORER:
             pool = [s for s in Scorer.SHOP_ORDER if s != Scorer.NONE]
             if parts_only:
@@ -469,28 +497,39 @@ class Shop:
             return make_card_item(value, col=col, row=row)
         if source == Pack.RESOURCE:
             return self._roll_resource_option()
-        if source == Pack.ACTION_KIND:
-            return self._action_offer(col, row)
-        # Anything else is an action: a tool, modifier or random type is dealt
-        # by _roll_pack_option, which asks for the kind it hands over, so the
-        # one thing that gets here is a pack an old save still holds from before
-        # the ACTION pack was taken out (its type number is in no table now).
-        return self._action_offer(col, row)
+        if source == Pack.TOOL_KIND:
+            return self._tool_offer(col, row)
+        # Anything else is a loose tool: a modifier or random type is dealt by
+        # _roll_pack_option, which asks for the kind it hands over, so the one
+        # thing that gets here is a pack an old save still holds from before the
+        # ACTION pack was taken out (its type number is in no table now).
+        return self._tool_offer(col, row)
 
-    def _action_offer(self, col, row):
-        """One loose ACTION for the counter (see Pack.ACTION_KIND).
+    def _tool_offer(self, col, row):
+        """One loose TOOL for the counter (see Pack.TOOL_KIND).
 
-        Every action in the catalogue is on offer, held or not: an action is
-        one-use goods, so a second copy is a card in hand like any other (see
-        the CARD slot of _offer_of). The Action Pack is gone (user request:
-        "remove the cabinet structure and action pack"), but the counter still
-        sells an action on its own now and then, drawn by its own tier.
+        User request: "make sure all items that give "actions" instead give
+        tools (which is the combined group of the old actions, plus the old
+        tools)". Every item in the TOOLS family is on offer — an old action or
+        an old tool, held or not, since both are one-use goods — drawn from the
+        combined pool by its own tier (see components.tool_grant_pool and
+        Rarity.of_kind), so a plain Shovel or a cheap action comes up far more
+        often than a Multi-Tool. The Action Pack is gone (user request: "remove
+        the cabinet structure and action pack"), but the counter still sells one
+        loose tool on its own now and then.
         """
-        value = rolling.rarity_weighted_choice(
-            Action.ORDER, lambda a: Rarity.of_kind("action", a))
-        return ActionItem(value, Action.PRICES.get(value, 60),
-                          version=rolling.random_action_version(value),
-                          col=col, row=row)
+        kind, value = rolling.rarity_weighted_choice(
+            tool_grant_pool(), lambda entry: Rarity.of_kind(*entry))
+        if kind == "action":
+            item = ActionItem(value, Action.PRICES.get(value, 60),
+                              version=rolling.random_action_version(value),
+                              col=col, row=row)
+        else:
+            item = ToolItem(value, Tool.PRICES.get(value, 12), col=col, row=row)
+        # An action or a tool does not come through _offer_of, so its own
+        # magnitudes are rolled here, at the shop's roll (see
+        # rolling.roll_item_magnitudes).
+        return rolling.roll_item_magnitudes(item, self._quake_factor())
 
     def _roll_tool_option(self, used=None):
         """One option of a TOOL pack: a one-shot tool or a passive item.
@@ -511,8 +550,12 @@ class Shop:
         kind, value = rolling.rarity_weighted_choice(
             pool, lambda entry: Rarity.of_kind(*entry))
         if kind == "passive":
-            return PassiveItem(value, Passive.PRICES.get(value, 16))
-        return ToolItem(value, Tool.PRICES.get(value, 12))
+            item = PassiveItem(value, Passive.PRICES.get(value, 16))
+        else:
+            item = ToolItem(value, Tool.PRICES.get(value, 12))
+        # A passive or a tool is not dealt through _offer_of, so its magnitude
+        # is rolled here, at the shop's roll (see rolling.roll_item_magnitudes).
+        return rolling.roll_item_magnitudes(item, self._quake_factor())
 
     def _roll_resource_option(self, used=None):
         """One resource pack option: points of a random resource scorer.
@@ -552,12 +595,14 @@ class Shop:
 
         User request: "add 'modifier packs', which have modifiers in them." The
         pool is the grafts a pack may hand over (see Modifier.PACKABLE — the
-        curses and the two tiers are earned elsewhere) and WHAT comes up is
-        decided by its tier, exactly like every other pack's options (see
-        Modifier.rarity / rarity_weighted_choice), so a Break gift is the
-        ordinary find and the xMult buff is the rare one. ``used`` keeps an
-        option off the ones the pack has already shown: it holds OFFER KEYS (see
-        items.offer_key), which a graft's is ("modifier", kind).
+        curses, the two tiers and the nine states a +BUFF card pours are not
+        dealt: user request "if there is no difference between the dig gift ...
+        and the +dig ... then remove the modifiers I mentioned because they are
+        duplicates") and WHAT comes up is decided by its tier, exactly like every
+        other pack's options (see Modifier.rarity / rarity_weighted_choice), so a
+        Reusable is the ordinary find and a Version 2 the rare one. ``used``
+        keeps an option off the ones the pack has already shown: it holds OFFER
+        KEYS (see items.offer_key), which a graft's is ("modifier", kind).
         """
         pool = [modifier for modifier in Modifier.PACKABLE
                 if ("modifier", modifier) not in (used or ())]

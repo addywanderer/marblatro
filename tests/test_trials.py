@@ -111,7 +111,9 @@ class NewTrialTests(GameTestCase):
                          {(0.0, -1.0), (-1.0, 0.0), (1.0, 0.0)})
         marble = self._run_under(main.Trial.VERTIGO)
         self.assertEqual(self.game.trial_gravity_dir, main.VERTIGO_DIRECTIONS[0])
-        self.assertEqual(marble.base_gravity_dir, main.VERTIGO_DIRECTIONS[0])
+        self.assertEqual(tuple(marble.gravity_dir_override),
+                         main.VERTIGO_DIRECTIONS[0])
+        self.assertAlmostEqual(marble.gravity_timer, main.GRAVITY_CHANGE_SECONDS)
         # Gravity really pulls that way: a marble left alone moves along the
         # rolled direction, and not one pixel the other way.
         direction = np.array(self.game.trial_gravity_dir, dtype=float)
@@ -122,6 +124,22 @@ class NewTrialTests(GameTestCase):
         self.assertGreater(float(np.dot(delta, direction)), 0.0)
         across = np.array([direction[1], -direction[0]])
         self.assertAlmostEqual(float(np.dot(delta, across)), 0.0, delta=1e-3)
+
+    def test_vertigo_only_changes_gravity_for_one_second(self):
+        # User request: "make the gravity effect and vertigo trial only their
+        # changes to gravity for 1 second". After the window the marble falls
+        # straight down again.
+        self.assertAlmostEqual(main.GRAVITY_CHANGE_SECONDS, 1.0)
+        marble = self._run_under(main.Trial.VERTIGO)
+        self.assertNotEqual(tuple(self.game.trial_gravity_dir), (0.0, 1.0))
+
+        frames = int(round(main.GRAVITY_CHANGE_SECONDS / main.DT)) + 2
+        for _ in range(frames):
+            marble.physics.update(marble, main.DT, [])
+
+        self.assertIsNone(marble.gravity_dir_override)
+        self.assertEqual(float(marble.physics.gravity_dir[1]), 1.0)
+        self.assertEqual(float(marble.physics.gravity_dir[0]), 0.0)
 
     def test_vertigo_direction_is_decided_once_for_the_run(self):
         self._run_under(main.Trial.VERTIGO)
@@ -197,6 +215,13 @@ class NewTrialTests(GameTestCase):
         self.assertTrue(self.game.card_sold)
         self.assertFalse(self.game._deal_breaker_gags())
         self.assertIn("Deal breaker", self.game.shop_message)
+        # The sale is a board edit like any other, so it reset the roll in flight
+        # (user request: "when the player assembles or disassembles a block or
+        # sells anything, reset the roll"): the run is rolled again to read the
+        # board the sale freed.
+        self.assertFalse(self.game.run_active)
+        marble = self._run_under(main.Trial.DEAL_BREAKER)
+        self.game.score_chips = 0
         paid = main.Block(6, 5, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
         marble.collisions_this_tick = [paid]
         self.game._handle_block_contacts([paid])

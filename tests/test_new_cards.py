@@ -581,16 +581,19 @@ class ConnoisseurTests(GameTestCase):
     """Connoisseur pays xMult for the marble rarity tiers the player holds."""
 
     def _start(self, *values):
-        """Own the cards, fire the start of the run, and settle the xMult.
+        """Own the cards, fire the end of the run, and settle the xMult.
 
-        An xMult a card earns is BANKED for the run and lands when the run
-        settles (see Game._apply_xmult / _flush_run_xmult), so a test reading the
-        multiplier has to settle it — the same two steps Stencil's tests take.
+        Connoisseur is an xMult card, and an xMult a card pays is a run-end
+        calculation (user request: "make all unplayable cards that give xmult
+        apply their xmult at the end of the run"), so it pays with the other end
+        cards and the bank lands when the run settles (see Game._apply_xmult /
+        _flush_run_xmult) — the same two steps Stencil's tests take.
         """
         self.game.cards = _own(*values)
         self._seat_cards()
         self.game.score_mult = 1
         self.game._apply_cards()
+        self.game._apply_cards_on_finish()
         self.game._flush_run_xmult()
 
     def test_each_rarity_tier_adds_its_xmult(self):

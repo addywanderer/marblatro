@@ -184,11 +184,14 @@ class RollBoundaryTests(BoundaryCase):
         wall = self._place(item, (7, 7))
         card = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
         self.game._adopt_card(card)
+        tool = main.ToolItem(main.Tool.SHOVEL, 0)
+        self.game.toolbox.add(tool)
         self.game.ensure_board_cells()
         self.assertIsNotNone(self.game.item_cell(card))
+        self.assertIsNotNone(self.game.item_cell(tool))
 
         # The re-draw is held back so the DISCARD itself is what is being read:
-        # a fresh hand could deal the same card straight back, and then the board
+        # a fresh hand could deal the same item straight back, and then the board
         # would say nothing about where it had been.
         with mock.patch.object(self.game, "draw_deck_hand", return_value=[]):
             self._roll()
@@ -197,11 +200,17 @@ class RollBoundaryTests(BoundaryCase):
             # The block and its ITEM both stayed on their square...
             self.assertIs(self.game.grid[(7, 7)], wall)
             self.assertEqual(self.game.item_cell(item), (7, 7))
-            # ...while the card was put back in the deck (user request: "Between
+            # ...and so did the CARD: every card is persistent now (user request:
+            # "make all cards with the unplayable keyword also have the persistent
+            # keyword"), so a roll leaves the card standing where the hand dealt
+            # it, exactly as it leaves the build.
+            self.assertIsNotNone(self.game.item_cell(card))
+            self.assertNotIn(card, self.game.deck_items())
+            # ...while the tool was put back in the deck (user request: "Between
             # each roll, discard all items except for blocks").
-            self.assertTrue(self.game.owns_item(card))
-            self.assertIsNone(self.game.item_cell(card))
-            self.assertIn(card, self.game.deck_items())
+            self.assertTrue(self.game.owns_item(tool))
+            self.assertIsNone(self.game.item_cell(tool))
+            self.assertIn(tool, self.game.deck_items())
 
 
     def test_a_roll_boundary_neither_duplicates_nor_loses_an_item(self):

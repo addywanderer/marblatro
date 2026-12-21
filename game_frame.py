@@ -50,7 +50,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -63,7 +62,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -138,6 +136,10 @@ class FrameMixin:
                 or self.upgrades_open or self.collection_open):
             return
         self._tick_autosave(DT)
+        # The board's drifting dust runs on the game's own clock (see
+        # ui._draw_dust): a frame that was played moves it on, a redraw does
+        # not.
+        self.dust_time += DT
         # The top bar's marble COLUMN: it is a view of the tray, so it is
         # re-read every frame — that is also what makes the marbles behind a spent
         # one DROP into its place (see Game.sync_marble_column) — and there is
@@ -162,6 +164,32 @@ class FrameMixin:
         for particle in self.trail_particles:
             particle.update(DT)
         self.trail_particles = [p for p in self.trail_particles if not p.dead()]
+        # The juice a score threw (sparks, rings and shards — see Game._emit_fx)
+        # dies out on its own too, and so does the outline flash on the block
+        # that just fired (see Game._decay_block_flashes).
+        for particle in self.fx_particles:
+            particle.update(DT)
+        self.fx_particles = [p for p in self.fx_particles if not p.dead()]
+        self._decay_block_flashes(DT)
+        # The bar's three big score numbers roll up to what they really are
+        # (a display only — see Game._tick_score_display).
+        self._tick_score_display(DT)
+        # The mouse parallax the next frame is drawn with (see
+        # Game.parallax_target / view_camera): eased toward what the pointer
+        # asks for, so the world GLIDES after the mouse instead of snapping.
+        self._tick_parallax(DT)
+        # The open pack's own clock: it starts at nothing when a pack opens,
+        # deals its options in, and starts again when they are rerolled (see
+        # ui.draw_pack_overlay).
+        if self.open_pack is not None:
+            if self._pack_anim_pack is not self.open_pack:
+                self._pack_anim_pack = self.open_pack
+                self.pack_anim = 0.0
+            else:
+                self.pack_anim += DT
+        else:
+            self._pack_anim_pack = None
+            self.pack_anim = 0.0
         if self.shop_message_timer > 0:
             self.shop_message_timer -= 1
             if self.shop_message_timer <= 0:
@@ -171,6 +199,10 @@ class FrameMixin:
             # The cable cars slide before the frame's block list is built, so
             # the marbles meet each gondola where it has just moved to.
             self._update_gondolas(DT)
+            # ...and a Yeetus block chases the marble that just touched it, by
+            # the same rule and in the same place in the frame (see
+            # _update_yeetus).
+            self._update_yeetus(DT)
             # Locked board squares act as solid walls this frame (they confine
             # the marbles to the unlocked region but never score or count as
             # block contacts) — for a marble still ON the board: a marble out
@@ -260,6 +292,11 @@ class FrameMixin:
                     # A Satanic block dying is a block destroyed this run (the
                     # Undertaker scorer counts them).
                     self.run_blocks_destroyed += 1
+                    # A destruction the roll did is written down before it lands,
+                    # so R puts the block and its item back and un-counts the
+                    # break (see _undo_roll_changes).
+                    self._note_roll_undone_block(block)
+                    self._note_roll_undone_count()
                     # The item the block was built from is destroyed with it (see
                     # _release_block_item), so nothing is left to place twice.
                     self._release_block_item(block)
@@ -284,6 +321,77 @@ class FrameMixin:
         if not self.paused:
             self._update_fire(DT)
             self._update_shake(DT)
+
+    def _decay_block_flashes(self, dt):
+        """Count down every block's "I just fired" outline flash.
+
+        The flash is SET where a block scores (see Game._spawn_block_particle)
+        and DRAWN by ui._draw_block_flash; this only counts it away. Walking the
+        grid rather than building ``board_blocks`` keeps this to one attribute
+        read per occupied square — a card or an action has no flash and is
+        skipped.
+        """
+        for item in self.grid.values():
+            flash = getattr(item, "trigger_flash", 0.0)
+            if flash > 0.0:
+                item.trigger_flash = max(0.0, flash - dt)
+
+    def _tick_score_display(self, dt):
+        """Ease the bar's three big score numbers up to what they really are.
+
+        User request: "Start on the juice sprint ..." A score that jumped
+        straight to its new value reads as a number being replaced; one that
+        rolls up to it reads as a hit landing. This only ever moves what the BAR
+        draws (see ui._score_box_text): Game.score_chips, score_mult and
+        score_total are what the game itself reads — the target, the fire, the
+        save — and are never touched.
+
+        The roll is exponential (SCORE_TICK_RATE), so it is quick at first and
+        settles, about a fifth of a second to come home. It SNAPS instead of
+        rolling whenever the real number went DOWN (a new roll, a reset) or the
+        run is not being played (the end of a run), so the bar can never show a
+        number the run no longer has.
+        """
+        for key, actual in (("chips", self.score_chips),
+                            ("mult", self.score_mult),
+                            ("total", self.score_total)):
+            shown = self.score_display.get(key)
+            if shown is None or actual <= shown or not self.run_active:
+                self.score_display[key] = actual
+                continue
+            shown += (actual - shown) * min(1.0, dt * SCORE_TICK_RATE)
+            # Within a hair of the real number: land on it rather than crawl.
+            if actual - shown <= max(1e-9, abs(actual) * 0.002):
+                shown = actual
+            self.score_display[key] = shown
+
+    def _tick_parallax(self, dt):
+        """Ease the frame's mouse parallax toward what the pointer asks for.
+
+        User request: "add a parallax effect that moves every element on the
+        screen when the player's mouse is in different positions ..." The
+        pointer's offset is read every frame (see Game.parallax_target) and the
+        world follows it at PARALLAX_RESPONSE, so a mouse swept across the
+        window slides the board after it instead of teleporting it. Within a
+        tenth of a pixel of the target it SNAPS, so a pointer left alone at rest
+        comes to rest at exactly what it asked for (and a pointer in the middle
+        of the window comes back to exactly no shift at all).
+
+        This runs in update() — not in the drawing code — so the parallax is
+        game state like the dust clock: a frame that was played moves it on, a
+        redraw of the same frame does not, and a Game that has never ticked (a
+        test's, a screenshot's) draws at exactly (0, 0).
+        """
+        target = self.parallax_target()
+        rate = min(1.0, max(0.0, dt * PARALLAX_RESPONSE))
+        x, y = getattr(self, "parallax", (0.0, 0.0))
+        x += (target[0] - x) * rate
+        y += (target[1] - y) * rate
+        if abs(target[0] - x) < PARALLAX_SNAP:
+            x = target[0]
+        if abs(target[1] - y) < PARALLAX_SNAP:
+            y = target[1]
+        self.parallax = (x, y)
 
     def _has_all_effects(self, item):
         """True when the item is a block holding every real effect in the game."""
@@ -371,10 +479,15 @@ class FrameMixin:
         # Growing starts over each run (see physics.update / GROW_MAX_TRIGGERS).
         marble.grow_triggers = 0
         # The vertigo trial pulls in the direction the run rolled (see
-        # _apply_trial); every other trial — and no trial at all — leaves the
-        # marble's gravity pointing straight down.
-        marble.base_gravity_dir = (self.trial_gravity_dir
-                                   if self._has_trial(Trial.VERTIGO) else None)
+        # _apply_trial) for GRAVITY_CHANGE_SECONDS after the marble is released
+        # — the same one-second window a GRAVITY block grants (user request:
+        # "make the gravity effect and vertigo trial only their changes to
+        # gravity for 1 second"). Every other trial — and no trial at all —
+        # leaves the marble's gravity pointing straight down.
+        if self._has_trial(Trial.VERTIGO) and self.trial_gravity_dir is not None:
+            marble.gravity_dir_override = np.array(self.trial_gravity_dir,
+                                                   dtype=float)
+            marble.gravity_timer = GRAVITY_CHANGE_SECONDS
         # The marble the ROLL is using drives the marble's behavior and look:
         # the 8 ball retriggers block scorers, the rubber ball bounces (and
         # wears two random half-colors), the ping-pong ball is very light. It is

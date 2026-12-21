@@ -275,14 +275,12 @@ class BlocksTests(GameTestCase):
         # settle: the bench of banked points must survive that.
         self.game.shred_points = 3
         self.game.rubble_points = 1
-        self.game.idea_points = 2
         self.game.option_points = 1
         self.game.run_complete = False
         self.game.awaiting_after_run = False
         self.game._settle_finished_run()
         self.assertEqual(self.game.shred_points, 3)
         self.assertEqual(self.game.rubble_points, 1)
-        self.assertEqual(self.game.idea_points, 2)
         self.assertEqual(self.game.option_points, 1)
 
 
@@ -294,7 +292,7 @@ class BlocksTests(GameTestCase):
         self.game.grid[(0, 0)] = block
         self.game.score_chips = 100
         self.game.score_mult = 1
-        with mock.patch("main.random.random", return_value=0.0):
+        with mock.patch.object(self.game.run_rng, "random", return_value=0.0):
             self.game._roll_run_random_outputs()
         self._touch_block(block, 0.9)
         self.assertEqual(self.game.score_chips, 135)
@@ -375,6 +373,25 @@ class BlocksTests(GameTestCase):
         self.assertTrue(lock.locked)
         self.assertFalse(self.game.run_blocks_destroyed)
         self.assertFalse(self.game.debt_run_triggered)
+
+    def test_a_lock_the_marble_opened_closes_again_on_a_reset_roll(self):
+        # User request: "When the player resets the run, make sure to reset
+        # EVERYTHING that the marble affected." Passing the Key opens the Locks
+        # that answer to it, and R is the same roll starting again — so the
+        # snapshot carries `locked` and the door is shut once more (see
+        # Game._take_roll_marble_state).
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        lock = main.Block(1, 1, shape=main.Shape.LOCK, key_number=5)
+        self.game.grid[(1, 1)] = lock
+        self.assertTrue(self.game.start_roll())
+
+        self.game._unlock_matching_locks(
+            main.Block(3, 3, shape=main.Shape.KEY, key_number=5))
+        self.assertFalse(lock.locked)
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertTrue(lock.locked)
 
 
     def test_a_placed_lock_starts_locked(self):
@@ -1518,20 +1535,21 @@ class BlocksTests(GameTestCase):
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_wrecking_ball_bonus_grows_when_fragile_block_breaks(self):
-        # Each fragile block break adds 3 to the run's mult gain (applied to
+        # Each fragile block break adds 10 to the run's mult gain (applied to
         # the current run live) and pops its particle near the block. It only
-        # becomes permanent after a run.
+        # becomes permanent after a run (user request: "wrecking ball: +10 mult
+        # instead of +3").
         self.game.cards.append(main.CardItem(main.Card.WRECKING_BALL, 30))
         self._seat_cards()
         block = main.Block(0, 0, effect=main.Effect.FRAGILE)
         self.game.score_mult = 1
         self.game.run_active = True
         self.game._on_fragile_broken(block)
-        self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 3)
+        self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 10)
         self.assertEqual(self.game.wrecking_bonus[main.Scorer.MULT_ADD], 0)  # not committed
-        self.assertEqual(self.game.score_mult, 4)
+        self.assertEqual(self.game.score_mult, 11)
         p = self.game.score_particles[0]
-        self.assertEqual(p.text, "3")
+        self.assertEqual(p.text, "10")
         self.assertEqual(p.color, main.BLUE)
         self.assertEqual((p.x, p.y), (block.rect.centerx, block.rect.centery))
 
@@ -1552,10 +1570,10 @@ class BlocksTests(GameTestCase):
         self.game.run_active = True
         for _ in range(40):
             self.game.update()
-            if self.game.wrecking_run_gain[main.Scorer.MULT_ADD] >= 3:
+            if self.game.wrecking_run_gain[main.Scorer.MULT_ADD] >= 10:
                 break
         self.assertEqual(block.shape, main.Shape.NONE)  # the block shattered
-        self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 3)
+        self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 10)
         self.assertEqual(self.game.wrecking_bonus[main.Scorer.MULT_ADD], 0)
         p = self.game.score_particles[0]
         self.assertEqual((p.x, p.y), (block.rect.centerx, block.rect.centery))
@@ -1665,16 +1683,24 @@ class BlocksTests(GameTestCase):
         self.assertTrue(self.game.run_complete)  # still waiting for the choice
 
 
-    def test_effect_descriptions_state_the_deviation_inline(self):
-        # An effect states its own magnitude in the text, with the deviation
-        # right after it.
+    def test_effect_descriptions_state_the_final_magnitude_alone(self):
+        # An effect states its own magnitude — the FINAL number it gives — and
+        # nothing beside it: the roll's deviation is the info box's Magnitudes
+        # row's business now (user request: "only show an item's FINAL magnitude
+        # that it actually gives when triggered, after all modifiers to the
+        # magnitude have been applied").
         strong = main.effect_description(main.Effect.PISTON, 1800)
         self.assertEqual(strong,
-                         "Launches marbles at 1800 px/s along its surface (+300).")
+                         "Launches marbles at 1800 px/s along its surface.")
         weak = main.effect_description(main.Effect.PISTON, 900)
-        self.assertIn("900 px/s along its surface (-600).", weak)
+        self.assertIn("900 px/s along its surface.", weak)
         average = main.effect_description(main.Effect.BLACK_HOLE)
-        self.assertIn("3000 px/s^2 of gravity (0)", average)
+        self.assertIn("3000 px/s^2 of gravity, stronger up close", average)
+        for effect in main.Effect.ORDER:
+            with self.subTest(effect=main.Effect.name(effect)):
+                self.assertNotRegex(
+                    main.effect_description(effect, 42),
+                    r"\([+-]?\d+(\.\d+)?\)")
         # An on/off effect has no magnitude to report.
         self.assertNotIn("average", main.effect_description(main.Effect.FRAGILE))
         self.assertEqual(main.effect_description(main.Effect.FRAGILE),
@@ -1688,10 +1714,10 @@ class BlocksTests(GameTestCase):
         average = main.Effect.MAGNITUDE[main.Effect.REPULSOR]
         self.assertEqual(piece.effect_magnitude, average)
         rows = dict(self.game._describe_item(piece))
-        self.assertIn(f"{average:g} px/s^2 of force (0)", rows["Effect - Repulsor"])
+        self.assertIn(f"{average:g} px/s^2 of force", rows["Effect - Repulsor"])
         self.assertNotIn(" 0 px/s", rows["Effect - Repulsor"])
         self.assertNotIn(" 0 px/s", main.effect_description(main.Effect.REPULSOR, 0))
-        self.assertIn(f"{average:g} px/s^2 of force (0)",
+        self.assertIn(f"{average:g} px/s^2 of force",
                       main.effect_description(main.Effect.REPULSOR, 0))
         # A stored 0 can never shadow the average on a block either.
         block = main.Block(0, 0, effect=main.Effect.REPULSOR,
@@ -1870,21 +1896,21 @@ class BlocksTests(GameTestCase):
 
     def test_moving_a_lucky_block_keeps_both_of_its_rolls(self):
         # Lucky rolls two independent outcomes; a move must carry both, so a
-        # block that rolled "no chips, yes cash" keeps paying the $40 without
-        # the +130 the patched 0.0 draw would have granted.
+        # block that rolled "no mult, yes cash" keeps paying the $40 without the
+        # +20 mult the patched 0.0 draw would have granted.
         block = main.Block(1, 1, scorer=main.Scorer.LUCKY)
         self.game.grid[(1, 1)] = block
-        block.random_rolls = {"chips": False, "cash": True,
+        block.random_rolls = {"mult": False, "cash": True,
                               "scorer": main.Scorer.LUCKY,
                               "run": self.game.run_number}
         self.game._select_placed_block(block)
         self.assertTrue(self.game._place_block_at(4, 5))
 
         moved = self.game.grid[(4, 5)]
-        self.game.score_chips = 0
+        self.game.score_mult = 0
         self.game.cash = 100
         self._touch_block(moved, random_value=0.0)
-        self.assertEqual(self.game.score_chips, 0)      # the chips roll said no
+        self.assertEqual(self.game.score_mult, 0)       # the mult roll said no
         self.assertEqual(self.game.cash, 100 + 40)      # the cash roll said yes
 
 
@@ -1920,7 +1946,7 @@ class BlocksTests(GameTestCase):
         moved = self.game.grid[(4, 5)]
 
         self.game.run_number += 1          # the run advances
-        with mock.patch("main.random.random", return_value=0.9):
+        with mock.patch.object(self.game.run_rng, "random", return_value=0.9):
             self.game._roll_run_random_outputs()
         self.assertEqual(moved.random_rolls["reward"], 2)   # re-rolled: xMult
 
@@ -2080,21 +2106,82 @@ class BlocksTests(GameTestCase):
 
     def test_random_effect_count_geometric_distribution(self):
         random.seed(1234)
-        trials = 4000
+        trials = 40000
         observed = {}
         for _ in range(trials):
             c = main.random_effect_count()
             observed[c] = observed.get(c, 0) + 1
-        # Roughly 1/4 no-effect, then 1/2 of the rest one-effect (~0.375),
-        # 1/4 of the rest two-effect (~0.19), 1/8 three-effect (~0.09)...
-        self.assertGreater(observed.get(0, 0) / trials, 0.15)
-        self.assertLess(observed.get(0, 0) / trials, 0.35)
-        self.assertGreater(observed.get(1, 0) / trials, 0.3)
-        self.assertGreater(observed.get(2, 0) / trials, 0.15)
-        self.assertGreater(observed.get(3, 0) / trials, 0.07)
+        # A quarter of blocks are plain walls, then 5/6 of the rest carry one
+        # effect (~0.625), 1/6 of those a second (~0.10), 1/6 of those a third
+        # (~0.017)... The average is AVERAGE_BLOCK_EFFECTS, 0.9: 60% of the 1.5
+        # a random block used to roll (user request: "make blocks from block
+        # packs have 60% as many effects on average").
+        self.assertAlmostEqual(main.components.AVERAGE_BLOCK_EFFECTS, 0.9)
+        self.assertAlmostEqual(observed.get(0, 0) / trials, 0.25, delta=0.02)
+        self.assertAlmostEqual(observed.get(1, 0) / trials, 0.625, delta=0.02)
+        self.assertLess(observed.get(2, 0) / trials, 0.15)
+        mean = sum(count * seen for count, seen in observed.items()) / trials
+        self.assertAlmostEqual(mean, main.components.AVERAGE_BLOCK_EFFECTS,
+                               delta=0.03)
         # Fewer blocks with more effects.
         self.assertGreater(observed.get(1, 0), observed.get(2, 0))
         self.assertGreater(observed.get(2, 0), observed.get(3, 0))
+
+
+    def test_a_random_block_is_v2_a_fifth_of_the_time(self):
+        # User request: "the chance that a random block is v2 [is] 0.2 ... the
+        # chance that a block is v3 should be 0.2x that of v2, or 0.04, and so
+        # on, with each extra trigger being 0.2x less common than before." A
+        # block's version IS its trigger limit (1 + RETRIGGERABLE stacks), so
+        # the roll hands out the extra triggers.
+        self.assertAlmostEqual(main.components.RANDOM_BLOCK_V2_CHANCE, 0.2)
+        random.seed(99)
+        trials = 40000
+        observed = {}
+        for _ in range(trials):
+            extra = main.random_block_extra_triggers()
+            observed[extra] = observed.get(extra, 0) + 1
+        share = {k: seen / trials for k, seen in observed.items()}
+        self.assertAlmostEqual(share.get(1, 0), 0.2, delta=0.015)     # v2
+        self.assertAlmostEqual(share.get(2, 0), 0.04, delta=0.008)    # v3
+        self.assertAlmostEqual(share.get(3, 0), 0.008, delta=0.004)   # v4
+        self.assertGreater(share.get(4, 0), 0.0)                      # v5 turns up
+        # ...each extra trigger 0.2x as common as the one before it.
+        self.assertAlmostEqual(share[2] / share[1], 0.2, delta=0.06)
+        self.assertAlmostEqual(share[0], 0.75, delta=0.02)            # the rest
+
+
+    def test_a_random_block_is_dealt_at_the_version_it_rolled(self):
+        # The one roller for a random block (Shop._random_block_offer) deals the
+        # version it rolled, so a block pack's v2 really arrives retriggerable
+        # and reads "v2" — and the rubble conversion's block does the same.
+        random.seed(7)
+        seen = {}
+        for _ in range(400):
+            offer = self.game.shop._random_block_offer(1, main.SHOP_ITEM_ROW)
+            seen[offer.trigger_limit] = seen.get(offer.trigger_limit, 0) + 1
+        self.assertIn(1, seen)
+        self.assertIn(2, seen)
+        self.assertGreater(seen[1], seen[2])          # v1 is still the common one
+        # A v2 block is named for its version, as every upgraded block is.
+        random.seed(9)
+        offer = None
+        for _ in range(200):
+            offer = self.game.shop._random_block_offer(1, main.SHOP_ITEM_ROW)
+            if offer.trigger_limit == 2:
+                break
+        self.assertEqual(offer.trigger_limit, 2)
+        self.assertTrue(self.game._item_name(offer).endswith("v2"))
+        # ...and the rubble conversion rolls the same version.
+        random.seed(11)
+        limits = set()
+        for _ in range(200):
+            self.game.toolbox.items.clear()
+            self.game.toolbox.stash.clear()
+            self.assertTrue(self.game._grant_random_block())
+            limits.add(self.game.toolbox.items[-1].trigger_limit)
+        self.assertIn(1, limits)
+        self.assertIn(2, limits)
 
 
     def test_effect_real_order_excludes_none(self):
@@ -2226,10 +2313,13 @@ class BlocksTests(GameTestCase):
         self.assertEqual(a.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
         self.assertEqual(b.portal_uses_left, main.PORTAL_MAX_ACTIVATIONS)
 
-    def test_portal_description_mentions_the_100_use_cap(self):
+    def test_portal_description_mentions_the_10_use_cap(self):
+        # User request: "make the "portal" effect have a max of 10 uses instead
+        # of 100": the line states the same number the physics spends.
+        self.assertEqual(main.PORTAL_MAX_ACTIVATIONS, 10)
         desc = main.effect_description(main.Effect.PORTAL)
         self.assertIn("portal", desc.lower())
-        self.assertIn("100", desc)
+        self.assertIn("10 times a roll", desc)
         self.assertIn("roll", desc.lower())
 
 
@@ -2244,20 +2334,22 @@ class BlocksTests(GameTestCase):
         rolled = {main.roll_effect_magnitude(main.Effect.PORTAL)
                   for _ in range(40)}
         self.assertGreater(len(rolled), 1, "the range is rolled, not fixed")
-        self.assertTrue(all(value >= main.effect_magnitude_floor(main.Effect.PORTAL)
-                            for value in rolled))
+        for value in rolled:
+            self.assertRolledMagnitude(value, main.Effect.MAGNITUDE[main.Effect.PORTAL])
 
 
     def test_the_description_states_the_range(self):
-        # An average portal says 10 rows; a wider one says its own number, with
-        # the deviation beside it; and every one of them still says how long the
-        # pair lasts.
+        # An average portal says 10 rows; a wider one says its own number — the
+        # FINAL one it gives, with nothing beside it (user request: "only show
+        # an item's FINAL magnitude that it actually gives when triggered, after
+        # all modifiers to the magnitude have been applied") — and every one of
+        # them still says how long the pair lasts.
         average = main.effect_description(main.Effect.PORTAL)
         self.assertIn("within 10 rows", average)
-        self.assertIn("100 times a roll", average)
+        self.assertIn("10 times a roll", average)
         wider = main.effect_description(main.Effect.PORTAL, 12)
         self.assertIn("within 12 rows", wider)
-        self.assertIn("(+2)", wider)
+        self.assertNotIn("(+2)", wider)
         for magnitude in (2, 10, 12, 30):
             with self.subTest(magnitude=magnitude):
                 text = main.effect_description(main.Effect.PORTAL, magnitude)
@@ -2279,9 +2371,10 @@ class BlocksTests(GameTestCase):
                     continue
                 average = main.Effect.MAGNITUDE[main.Effect.PORTAL]
                 with self.subTest(rolled=offer.effect_magnitude):
-                    self.assertGreater(offer.effect_magnitude, 0)
-                    self.assertGreaterEqual(offer.effect_magnitude, average * 0.2)
-                    self.assertLessEqual(offer.effect_magnitude, average * 1.8)
+                    # The reach is a rolled magnitude like any other, so it may
+                    # be negative now (user request: "remove the cap on
+                    # magnitudes and allow them to be negative").
+                    self.assertRolledMagnitude(offer.effect_magnitude, average)
                 ranges.add(offer.effect_magnitude)
         self.assertTrue(ranges, "no portal turned up in 40 effect packs")
 

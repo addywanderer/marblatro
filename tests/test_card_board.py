@@ -25,50 +25,68 @@ class UnplayableOnBoardTests(GameTestCase):
         self.game.cards.append(card)
         return card
 
+    def _pillar(self):
+        """A Pillar the player OWNS IN THE DECK (an item with no board square).
+
+        A start-of-run card whose payoff is plain mult (+1 a block in the
+        fullest column), so the run's own mult says whether it is in play.
+        """
+        card = main.CardItem(main.Card.PILLAR,
+                             main.Card.PRICES[main.Card.PILLAR])
+        self.game.cards.append(card)
+        return card
+
+    def _three_column(self):
+        """Three blocks stacked in one column: a Pillar pays +3 mult for them."""
+        for gy in range(3):
+            self.game.grid[(1, gy)] = main.Block(1, gy)
+
     def _start_block(self):
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
 
     # --- the whole cards -----------------------------------------------------
 
     def test_a_whole_card_in_the_deck_pays_nothing_at_the_start_of_a_run(self):
-        self._joker()
+        self._pillar()
+        self._three_column()
         self._start_block()
 
         self.assertTrue(self.game.reset_run(False))
 
         self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT)
 
-        # ...and the same card, dealt into the hand, pays its +4.
+        # ...and the same card, dealt into the hand, pays it (Pillar is +2 mult
+        # a block now).
         self._seat_cards()
         self.assertTrue(self.game.reset_run(False))
-        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 6)
 
     def test_the_effect_answers_for_the_board_and_ownership_for_both(self):
-        card = self._joker()
+        card = self._pillar()
 
         # Still theirs — but not in play.
-        self.assertTrue(self.game._owns_card(main.Card.JOKER))
-        self.assertFalse(self.game._has_card(main.Card.JOKER))
+        self.assertTrue(self.game._owns_card(main.Card.PILLAR))
+        self.assertFalse(self.game._has_card(main.Card.PILLAR))
         self.assertFalse(self.game._card_live(card))
-        self.assertEqual(self.game._card_count(main.Card.JOKER), 0)
-        self.assertEqual(self.game.card_magnitude(main.Card.JOKER, "ratio"), 0)
-        self.assertEqual(self.game._card_activations(main.Card.JOKER), [])
+        self.assertEqual(self.game._card_count(main.Card.PILLAR), 0)
+        self.assertEqual(self.game.card_magnitude(main.Card.PILLAR, "ratio"), 0)
+        self.assertEqual(self.game._card_activations(main.Card.PILLAR), [])
 
         self._seat_cards()
-        self.assertTrue(self.game._has_card(main.Card.JOKER))
+        self.assertTrue(self.game._has_card(main.Card.PILLAR))
         self.assertTrue(self.game._card_live(card))
-        self.assertEqual(self.game._card_count(main.Card.JOKER), 1)
-        self.assertEqual(self.game.card_magnitude(main.Card.JOKER, "ratio"),
-                         1.0)
-        self.assertEqual(self.game._card_activations(main.Card.JOKER), [0])
+        self.assertEqual(self.game._card_count(main.Card.PILLAR), 1)
+        self.assertEqual(self.game.card_magnitude(main.Card.PILLAR, "ratio"),
+                         main.MAGNITUDES.CARD_RATIOS[main.Card.PILLAR])
+        self.assertEqual(self.game._card_activations(main.Card.PILLAR), [0])
 
         # A card put back in the deck stops paying again...
         self.game._to_deck(card)
-        self.assertFalse(self.game._has_card(main.Card.JOKER))
-        self.assertTrue(self.game._owns_card(main.Card.JOKER))
+        self.assertFalse(self.game._has_card(main.Card.PILLAR))
+        self.assertTrue(self.game._owns_card(main.Card.PILLAR))
         # ...and a card dealt out of the deck pays again.
         self.game._on_item_gained(card)
-        self.assertTrue(self.game._has_card(main.Card.JOKER))
+        self.assertTrue(self.game._has_card(main.Card.PILLAR))
 
     def test_a_decked_card_stops_driving_its_passive_rule(self):
         cases = (
@@ -99,7 +117,8 @@ class UnplayableOnBoardTests(GameTestCase):
         self.assertFalse(self.game._has_card(main.Card.JOKER))
 
     def test_a_blueprint_does_not_copy_a_card_in_the_deck(self):
-        joker = self._joker()
+        pillar = self._pillar()
+        self._three_column()
         blueprint = main.CardItem(main.Card.BLUEPRINT,
                                   main.Card.PRICES[main.Card.BLUEPRINT])
         self.game.cards.append(blueprint)
@@ -109,10 +128,11 @@ class UnplayableOnBoardTests(GameTestCase):
         self.game._apply_cards()
         self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT)
 
-        # The Joker joins the hand and the Blueprint copies it again.
-        self.game._on_item_gained(joker)
+        # The Pillar joins the hand and the Blueprint copies it again (Pillar is
+        # +2 mult a block now — user request: "Pillar: +2 mult instead of +1").
+        self.game._on_item_gained(pillar)
         self.game._apply_cards()
-        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 8)
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 6 + 6)
 
     def test_a_collision_card_in_the_deck_does_not_fire(self):
         value = _group_card(main.match_group_for_shape(main.Shape.PIPE),

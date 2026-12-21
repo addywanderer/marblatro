@@ -23,14 +23,14 @@ class MagnitudeStoreTests(GameTestCase):
     """What an item declares, and where the numbers come from."""
 
     def test_a_measured_card_declares_its_ratio(self):
-        joker = main.CardItem(main.Card.JOKER, 24)
-        slots = joker.magnitude_slots()
+        plane = main.CardItem(main.Card.PLANE, main.Card.PRICES[main.Card.PLANE])
+        slots = plane.magnitude_slots()
 
         self.assertEqual([slot.key for slot in slots], ["ratio"])
         self.assertEqual(slots[0].base,
-                         main.MAGNITUDES.CARD_RATIOS[main.Card.JOKER])
-        self.assertEqual(joker.magnitude("ratio"),
-                         main.MAGNITUDES.CARD_RATIOS[main.Card.JOKER])
+                         main.MAGNITUDES.CARD_RATIOS[main.Card.PLANE])
+        self.assertEqual(plane.magnitude("ratio"),
+                         main.MAGNITUDES.CARD_RATIOS[main.Card.PLANE])
 
     def test_every_measured_card_is_in_the_table(self):
         for value in main.Card.NAMED:
@@ -153,38 +153,48 @@ class MagnifyTests(GameTestCase):
         self.assertEqual(die.magnitude("mult"), 2)
         self.assertIn("The One Die", self.game.shop_message)
 
-    def test_cleansing_multiplies_them_by_its_own_factor(self):
-        die = self._own(main.Card.THE_ONE_DIE)
-
-        self.assertTrue(self.game._action_cleansing(
-            self._action(main.Action.CLEANSING), die))
-
-        self.assertEqual(die.magnitude("cap"), 15)
-        self.assertEqual(die.magnitude("mult"), 2)
+    def test_the_cleansing_action_is_gone(self):
+        # User request: "remove the "crystal pool" structure and the "cleansing"
+        # tool": Strength is the one magnifier left, so its factor is the only
+        # one the multiplier cards can carry.
+        self.assertFalse(hasattr(main.Action, "CLEANSING"))
+        self.assertNotIn(13, main.Action.ORDER)
+        self.assertFalse(hasattr(self.game, "_action_cleansing"))
 
     def test_strength_v2_is_three_times(self):
-        joker = self._own(main.Card.JOKER)
+        astronaut = self._own(main.Card.ASTRONAUT)
 
         self.assertTrue(self.game._action_strength(
-            self._action(main.Action.STRENGTH, version=2), joker))
+            self._action(main.Action.STRENGTH, version=2), astronaut))
 
-        self.assertEqual(joker.magnitude("ratio"), 3.0)
+        self.assertEqual(astronaut.magnitude("ratio"),
+                         main.MAGNITUDES.CARD_RATIOS[main.Card.ASTRONAUT] * 3.0)
 
     def test_a_magnified_measured_card_pays_more(self):
-        self._own(main.Card.JOKER)
+        # A Pillar pays +1 mult a block in the fullest column, so the board needs
+        # a column for it to measure.
+        for gy in range(3):
+            self.game.grid[(1, gy)] = main.Block(1, gy)
+        self._own(main.Card.PILLAR)
         self.game.score_mult = 1
         main.cards.apply_cards(self.game)
         plain = self.game.score_mult
-        joker = next(c for c in self.game.cards if c.value == main.Card.JOKER)
+        pillar = next(c for c in self.game.cards
+                      if c.value == main.Card.PILLAR)
 
-        self.game._action_cleansing(self._action(main.Action.CLEANSING), joker)
+        self.game._action_strength(self._action(main.Action.STRENGTH), pillar)
         self.game.score_mult = 1
         main.cards.apply_cards(self.game)
 
-        # +4 mult at the average, +6 after a Cleansing.
-        self.assertEqual(plain, 1 + main.MAGNITUDES.MULT_PER_UNIT)
-        self.assertEqual(self.game.score_mult,
-                         1 + main.MAGNITUDES.MULT_PER_UNIT * 1.5)
+        # +3 mult at the average (3 blocks at a mult a block), and half again as
+        # much after a Strength: the card's own ratio is what was magnified.
+        base_ratio = main.MAGNITUDES.CARD_RATIOS[main.Card.PILLAR]
+        self.assertEqual(plain, 1 + main.MAGNITUDES.MULT_PER_UNIT * base_ratio * 3)
+        scaled = pillar.magnitude("ratio")
+        self.assertGreater(scaled, base_ratio)
+        self.assertAlmostEqual(
+            self.game.score_mult,
+            1 + main.MAGNITUDES.MULT_PER_UNIT * scaled * 3)
 
     def test_a_magnified_one_die_really_takes_three(self):
         die = self._own(main.Card.THE_ONE_DIE)
@@ -274,6 +284,32 @@ class MagnitudeDisplayTests(GameTestCase):
         self.assertEqual(rows["Card - The One Die"],
                          main.Card.description(main.Card.THE_ONE_DIE))
 
+    def test_a_measured_card_pays_what_its_own_ratio_says(self):
+        # The "Now" row reads the ratio THIS copy carries, not the catalogue's
+        # (user request: "randomize the magnitudes of all items using the same
+        # distribution as is already implemented"): a Painting that rolled a
+        # third of its rate pays a third of the chips.
+        card = self._own(main.Card.PAINTING)
+        ratio = main.MAGNITUDES.CARD_RATIOS[main.Card.PAINTING] / 3
+        card.set_magnitude("ratio", ratio)
+        self._place_priced_block(3, 3, 300)
+        units = main.cards._named_card_units(self.game, "painting")
+        payoff = main.components.magnitude_payoff(main.Scorer.CHIPS_ADD,
+                                                  ratio, units)
+        self.assertIn(main.components.payoff_text(*payoff),
+                      self._rows(card)["Now"])
+
+    def test_a_scorer_piece_states_the_numbers_it_rolled(self):
+        # A Lucky piece's own line only ever states the catalogue's four
+        # numbers, so the four it really carries get a Magnitudes row once they
+        # have been rolled (see Scorer.MAGNITUDES).
+        piece = main.Component.scorer_component(main.Scorer.LUCKY)
+        self.assertNotIn("Magnitudes", self._rows(piece))
+        main.roll_item_magnitudes(piece)
+        row = self._rows(piece)["Magnitudes"]
+        self.assertIn("Mult", row)
+        self.assertIn("Cash chance", row)
+
 
 class MagnitudeUnderlineTests(GameTestCase):
     """The box underlines the numbers an item's magnitudes are written as."""
@@ -288,8 +324,12 @@ class MagnitudeUnderlineTests(GameTestCase):
                          {"2", "10", "1"})
 
     def test_a_measured_card_states_its_payoff_not_its_ratio(self):
-        joker = main.CardItem(main.Card.JOKER, 24)
-        self.assertEqual(main.components.magnitude_number_texts(joker), {"4"})
+        # Pillar pays +2 mult a block now (user request: "Pillar: +2 mult
+        # instead of +1"), so the number the box underlines is the 2 its line
+        # states, not the 0.5 ratio behind it.
+        pillar = main.CardItem(main.Card.PILLAR,
+                               main.Card.PRICES[main.Card.PILLAR])
+        self.assertEqual(main.components.magnitude_number_texts(pillar), {"2"})
 
     def test_a_blocks_own_scorer_is_its_number(self):
         self.assertEqual(main.components.magnitude_number_texts(self._block()),
@@ -325,6 +365,148 @@ class MagnitudeUnderlineTests(GameTestCase):
         self.assertIn("15", main.components.magnitude_number_texts(die))
 
 
+class LuckyMagnitudeTests(GameTestCase):
+    """The Lucky scorer's four numbers are magnitudes wherever they are listed.
+
+    User request: "make sure that the 'lucky' scorer which has a 0.33 chance of
+    +20 mult and a 0.11 chance of +40$, has each number listed (0.33, 20, 0.11,
+    40) counted as a magnitude." Lucky declares no ``amount`` at all: its four
+    numbers ARE the scorer's magnitudes (see Scorer.MAGNITUDES), so they have to
+    be the numbers the box underlines and lists, the numbers Strength raises,
+    the numbers a block built from the piece carries, and the numbers the
+    block's height multiplies.
+    """
+
+    def _piece(self):
+        piece = main.Component.scorer_component(main.Scorer.LUCKY, amount=0)
+        self.game.toolbox.add(piece)
+        return piece
+
+    def _lucky_block(self, row=0, amount=None):
+        block = main.Block(0, row, scorer=main.Scorer.LUCKY)
+        if amount is not None:
+            block.scorer_amount = amount
+        self.game.grid[(0, row)] = block
+        return block
+
+    def test_the_piece_declares_all_four_of_its_numbers(self):
+        piece = self._piece()
+
+        slots = main.components.item_magnitude_slots(piece)
+
+        self.assertEqual([slot.key for slot in slots],
+                         ["mult", "cash", "chance_mult", "chance_cash"])
+        self.assertEqual(main.components.item_magnitude(piece, "mult"), 20)
+        self.assertEqual(main.components.item_magnitude(piece, "cash"), 40)
+        self.assertAlmostEqual(main.components.item_magnitude(piece, "chance_mult"), 0.33)
+        self.assertAlmostEqual(main.components.item_magnitude(piece, "chance_cash"), 0.11)
+        # ...so the box writes and underlines every one of them.
+        self.assertEqual(set(main.components.magnitude_number_texts(piece)),
+                         {"20", "40", "0.33", "0.11"})
+
+    def test_the_piece_is_no_longer_described_by_a_zero(self):
+        piece = self._piece()
+        self.assertNotIn("amount", [s.key for s in
+                                    main.components.item_magnitude_slots(piece)])
+
+    def test_strength_raises_all_four_numbers(self):
+        piece = self._piece()
+        changed = self.game.scale_item_magnitudes(piece, 2.0)
+
+        self.assertEqual(len(changed), 4)
+        self.assertEqual(main.components.item_magnitude(piece, "mult"), 40)
+        self.assertEqual(main.components.item_magnitude(piece, "cash"), 80)
+        self.assertAlmostEqual(main.components.item_magnitude(piece, "chance_mult"), 0.66)
+        self.assertAlmostEqual(main.components.item_magnitude(piece, "chance_cash"), 0.22)
+
+    def test_a_block_built_from_the_raised_piece_carries_the_numbers(self):
+        piece = self._piece()
+        self.game.scale_item_magnitudes(piece, 2.0)
+        self.game._use_component(piece)
+        self.game._assemble_block()
+
+        block = self.game.selected_toolbox_item
+        self.assertEqual(block.scorer, main.Scorer.LUCKY)
+        self.assertEqual(main.components.item_magnitude(block, "mult"), 40)
+        self.assertEqual(main.components.item_magnitude(block, "cash"), 80)
+        self.assertAlmostEqual(main.components.item_magnitude(block, "chance_mult"), 0.66)
+
+    def test_the_carried_numbers_survive_being_put_down_and_picked_up(self):
+        piece = self._piece()
+        self.game.scale_item_magnitudes(piece, 2.0)
+        self.game._use_component(piece)
+        self.game._assemble_block()
+        self.game._place_block_at(4, 4)
+        placed = self.game.grid[(4, 4)]
+
+        self.assertEqual(main.components.item_magnitude(placed, "mult"), 40)
+        # Taken up again as a block item it still carries them...
+        self.game._erase_block_at(4, 4)
+        item = [i for i in self.game.toolbox.items
+                if getattr(i, "scorer", None) == main.Scorer.LUCKY][-1]
+        self.assertEqual(main.components.item_magnitude(item, "mult"), 40)
+        # ...and put back down they are still there.
+        self.game._arm_block(item)
+        self.game._place_block_at(4, 4)
+        self.assertEqual(main.components.item_magnitude(self.game.grid[(4, 4)], "mult"), 40)
+
+    def test_the_height_multiplies_the_two_rewards_and_the_two_chances(self):
+        # The height rule multiplies "all of a block's magnitudes" (see
+        # Game.height_factor), and these four are its magnitudes.
+        self.game.grid[(0, 5)] = main.Block(0, 5, scorer=main.Scorer.START)
+        block = self._lucky_block(row=3)          # two rows above the Start
+        block.height_factor = self.game.height_factor(block)
+        self.assertAlmostEqual(block.height_factor, 1.08)
+        self.game._refresh_height_factors()
+        block.height_factor = self.game.height_factor(block)
+
+        with mock.patch.object(self.game.run_rng, "random",
+                               return_value=0.0):
+            rolled = self.game._roll_random_output(main.Scorer.LUCKY, block)
+        self.assertTrue(rolled["mult"])
+        self.assertTrue(rolled["cash"])
+        self.game.cash = 0
+        self.game.score_mult = 0
+        marble = self._add_marble()
+        self.game.run_active = True
+        with mock.patch.object(self.game, "_run_random_result",
+                               return_value={"mult": True, "cash": True}):
+            self.game._apply_block_score_effect(marble, block)
+        # 20 mult and $40, both at x1.08.
+        self.assertAlmostEqual(self.game.score_mult, 20 * 1.08)
+        self.assertEqual(self.game.cash, int(round(40 * 1.08)))
+
+    def test_the_height_raises_the_two_chances(self):
+        self.game.grid[(0, 5)] = main.Block(0, 5, scorer=main.Scorer.START)
+        block = self._lucky_block(row=1)          # four rows above the Start
+        block.height_factor = self.game.height_factor(block)
+        self.assertAlmostEqual(block.height_factor, 1.16)
+        # A roll of 0.37 beats the catalogue 0.33 and loses to 0.33 x 1.16.
+        with mock.patch.object(self.game.run_rng, "random",
+                               return_value=0.37):
+            rolled = self.game._roll_random_output(main.Scorer.LUCKY, block)
+        self.assertTrue(rolled["mult"])
+        self.assertFalse(rolled["cash"])
+
+    def test_luckys_numbers_are_not_resonated(self):
+        # A block's own effects scale the scorers in Scorer.RESONANT; Lucky's
+        # four numbers are a set of fixed rewards (see Game._scorer_slot_amount).
+        self.assertNotIn(main.Scorer.LUCKY, main.Scorer.RESONANT)
+        self.assertNotIn(main.Scorer.RANDOM, main.Scorer.RESONANT)
+
+    def test_the_other_declared_scorers_declare_their_numbers_too(self):
+        # The same rule for the rest of Scorer.MAGNITUDES: Random's three
+        # rewards, and Sharp's break chance beside the amount it still has.
+        rnd = main.Component.scorer_component(main.Scorer.RANDOM, amount=0)
+        self.assertEqual([slot.key for slot in
+                          main.components.item_magnitude_slots(rnd)],
+                         ["chips", "mult", "xmult"])
+        sharp = main.Component.scorer_component(main.Scorer.SHARP, amount=2)
+        self.assertEqual([slot.key for slot in
+                          main.components.item_magnitude_slots(sharp)],
+                         ["amount", "chance"])
+
+
 class MagnitudeSaveTests(GameTestCase):
     """A magnified item is the same item after a save."""
 
@@ -351,3 +533,632 @@ class MagnitudeSaveTests(GameTestCase):
         restored_action = next(a for a in fresh.actions
                                if a.value == main.Action.LANTERN)
         self.assertEqual(restored_action.magnitude("amount"), 5)
+class MagnitudeRollTests(GameTestCase):
+    """Every item's numbers are rolled, not only a scorer's amount.
+
+    User request: "randomize the magnitudes of all items using the same
+    distribution as is already implemented." The distribution is the one every
+    magnitude has always rolled on (see rolling.roll_magnitude): one draw per
+    slot, around the CATALOGUE average, so a card's ratio, an action's draws, a
+    tool's steps, a passive's chips, a scorer's odds and an effect's clock are
+    rolled exactly as a scorer's amount is (see rolling.roll_item_magnitudes).
+    """
+
+    def _lucky(self):
+        """A Lucky block: a scorer whose four numbers its own line never says."""
+        return main.Block(0, 0, shape=main.Shape.RECT, effect=main.Effect.NONE,
+                          scorer=main.Scorer.LUCKY, scorer_amount=0)
+
+    def _yeetus(self):
+        """A block whose effect carries a second magnitude (the chase clock)."""
+        return main.Block(0, 0, shape=main.Shape.RECT, effect=main.Effect.YEETUS,
+                          scorer=main.Scorer.CHIPS_ADD, scorer_amount=30,
+                          effects=[main.Effect.YEETUS],
+                          effect_amounts={main.Effect.YEETUS: 200})
+
+    def test_the_average_a_slot_rolls_around_is_the_catalogues(self):
+        # A slot answers the number a FRESH item comes with, whatever the item
+        # carries now: an item that already rolled — or was strengthened — still
+        # rolls around the catalogue (see rolling.catalogue_magnitude).
+        def average_of(item, key):
+            slots = {slot.key: slot for slot in
+                     main.components.item_magnitude_slots(item)}
+            return main.rolling.catalogue_magnitude(item, slots[key])
+
+        piece = main.Component.scorer_component(main.Scorer.CHIPS_ADD, amount=99)
+        self.assertEqual(average_of(piece, "amount"),
+                         main.Scorer.DEFAULT_AMOUNT[main.Scorer.CHIPS_ADD])
+        effect = main.Component.effect_component(main.Effect.BOUNCY, magnitude=999)
+        self.assertEqual(average_of(effect, "amount"),
+                         main.Effect.MAGNITUDE[main.Effect.BOUNCY])
+        chisel = main.ToolItem(main.Tool.CHISEL, amount=7)
+        self.assertEqual(average_of(chisel, "amount"),
+                         main.Tool.amount(main.Tool.CHISEL))
+        concrete = main.PassiveItem(main.Passive.CONCRETE, amount=7)
+        self.assertEqual(average_of(concrete, "amount"),
+                         main.Passive.amount(main.Passive.CONCRETE))
+        block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.CHIPS_ADD, 99, 20, "Block",
+                               effects=[main.Effect.PISTON],
+                               effect_amounts={main.Effect.PISTON: 999})
+        self.assertEqual(average_of(block, "amount"),
+                         main.Scorer.DEFAULT_AMOUNT[main.Scorer.CHIPS_ADD])
+        self.assertEqual(average_of(block, f"effect:{main.Effect.PISTON}"),
+                         main.Effect.MAGNITUDE[main.Effect.PISTON])
+        # A slot a TABLE declares keeps its own base: a card's ratio, a scorer's
+        # odds, the clock an effect runs for.
+        card = main.CardItem(main.Card.ATTRITION,
+                             main.Card.PRICES.get(main.Card.ATTRITION, 20))
+        self.assertEqual(average_of(card, "ratio"),
+                         main.MAGNITUDES.CARD_RATIOS[main.Card.ATTRITION])
+        self.assertEqual(average_of(self._lucky(), "mult"),
+                         main.MAGNITUDES.LUCKY_MULT)
+        self.assertEqual(average_of(self._lucky(), "chance_cash"),
+                         main.MAGNITUDES.LUCKY_CASH_CHANCE)
+        clock = main.components.effect_time_key(main.Effect.YEETUS)
+        self.assertEqual(average_of(self._yeetus(), clock),
+                         main.MAGNITUDES.YEETUS_TIME)
+
+    def test_every_magnitude_an_item_declares_is_rolled_the_same_way(self):
+        # One seed, replayed: each slot is the draw roll_magnitude makes of its
+        # own average, in the order the info box lists them — so the roll a
+        # card's ratio gets is the very roll a scorer's amount has always got.
+        items = [
+            main.CardItem(main.Card.THE_ONE_DIE,
+                          main.Card.PRICES[main.Card.THE_ONE_DIE]),
+            main.CardItem(main.Card.BATTERY,
+                          main.Card.PRICES[main.Card.BATTERY]),
+            main.ActionItem(main.Action.LANTERN,
+                            main.Action.PRICES[main.Action.LANTERN]),
+            main.ToolItem(main.Tool.CHISEL, main.Tool.PRICES[main.Tool.CHISEL]),
+            main.PassiveItem(main.Passive.CONCRETE,
+                             main.Passive.PRICES[main.Passive.CONCRETE]),
+            main.Component.scorer_component(main.Scorer.CHIPS_ADD),
+            self._lucky(),
+            self._yeetus(),
+        ]
+        for item in items:
+            slots = main.components.item_magnitude_slots(item)
+            with self.subTest(item=f"{type(item).__name__} ({len(slots)} slots)"):
+                random.seed(31337)
+                main.roll_item_magnitudes(item)
+                got = [main.components.item_magnitude(item, slot.key)
+                       for slot in slots]
+                random.seed(31337)
+                want = [main.roll_magnitude(
+                            main.rolling.catalogue_magnitude(item, slot))
+                        for slot in slots]
+                self.assertEqual(got, want)
+                self.assertNotEqual(got, [slot.base for slot in slots])
+
+    def test_the_roll_is_made_around_the_catalogue_whatever_was_rolled_before(self):
+        # Rolled twice from the one seed, the second roll is the catalogue's draw
+        # again: a strong roll never drags the next one up with it.
+        card = main.CardItem(main.Card.ATTRITION,
+                             main.Card.PRICES.get(main.Card.ATTRITION, 20))
+        random.seed(11)
+        main.roll_item_magnitudes(card)
+        first = main.components.item_magnitude(card, "ratio")
+        random.seed(11)
+        main.roll_item_magnitudes(card)
+        self.assertEqual(main.components.item_magnitude(card, "ratio"), first)
+        random.seed(11)
+        self.assertEqual(main.roll_magnitude(
+            main.MAGNITUDES.CARD_RATIOS[main.Card.ATTRITION]), first)
+
+    def test_an_item_with_no_magnitude_draws_nothing(self):
+        # A shape, a structure and a pack declare no number, so they are left
+        # exactly as they are and the roller takes no draw at all.
+        shape = main.Component.shape_component(main.Shape.PIPE)
+        self.assertEqual(main.components.item_magnitude_slots(shape), ())
+        random.seed(3)
+        before = random.random()
+        random.seed(3)
+        self.assertIs(main.roll_item_magnitudes(shape), shape)
+        self.assertEqual(random.random(), before)
+
+    def test_the_shop_deals_rolled_magnitudes(self):
+        # The one door every shelf offer and pack option comes through rolls
+        # every slot the item declares (see Shop._offer_of).
+        random.seed(2024)
+        dealt = 0
+        rolled_slots = 0
+        for source in (main.Pack.CARD, main.Pack.SCORER, main.Pack.EFFECT,
+                       main.Pack.TOOL):
+            for _ in range(12):
+                item = self.game.shop._offer_of(source, 0, 0)
+                for slot in main.components.item_magnitude_slots(item):
+                    average = main.rolling.catalogue_magnitude(item, slot)
+                    if not average:
+                        continue    # a slot with no average rolls nothing
+                    dealt += 1
+                    if (main.components.item_magnitude(item, slot.key)
+                            != average):
+                        rolled_slots += 1
+        self.assertGreater(dealt, 20)
+        self.assertGreater(rolled_slots, dealt * 0.9)
+
+    def test_a_card_a_door_deals_rolls_every_number_it_declares(self):
+        # make_card_item is the card door (the shop, a grant, a conversion), so
+        # a whole card that arrives there has rolled the numbers its own table
+        # declares — the One Die's four among them.
+        random.seed(6)
+        die = main.make_card_item(main.Card.THE_ONE_DIE)
+        slots = main.components.item_magnitude_slots(die)
+        self.assertNotEqual(
+            [main.components.item_magnitude(die, slot.key) for slot in slots],
+            [slot.base for slot in slots])
+        # A match-group card has no card magnitudes of its own: it rolls only
+        # its scorer half, exactly as it always did.
+        card = main.make_card_item(main.match_group_card(
+            main.MATCH_GROUPS[0], main.Scorer.CHIPS_ADD))
+        self.assertTrue(card.amount)
+        self.assertEqual(main.components.item_magnitude_slots(card), ())
+
+    def test_a_granted_part_and_a_granted_block_are_rolled(self):
+        # The conversion grants hand over rolled goods too, not only the shop's
+        # (see Game._grant_random_component / _grant_random_block).
+        random.seed(909)
+        for _ in range(20):
+            self.game._grant_random_component()
+            part = self.game.toolbox.items[-1]
+            slots = main.components.item_magnitude_slots(part)
+            if not slots:
+                continue    # a shape part declares no number
+            # A slot with no average (an on/off effect) has nothing to roll.
+            averages = [main.rolling.catalogue_magnitude(part, slot)
+                        for slot in slots]
+            if not any(averages):
+                continue
+            self.assertTrue(
+                any(main.components.item_magnitude(part, slot.key)
+                    != average
+                    for slot, average in zip(slots, averages)),
+                getattr(part, "name", "part"))
+        random.seed(808)
+        self.game._grant_random_block()
+        block = self.game.toolbox.items[-1]
+        self.assertTrue(any(
+            main.components.item_magnitude(block, slot.key)
+            != main.rolling.catalogue_magnitude(block, slot)
+            for slot in main.components.item_magnitude_slots(block)))
+
+    def test_earthquake_raises_every_magnitude_a_pack_deals(self):
+        # The raise is applied to the ROLL, so it now reaches the numbers that
+        # never rolled before as well: a card's energy, an action's draws.
+        shop = self.game.shop
+
+        def deals():
+            """What one seeded run of offers gives, slot by slot."""
+            random.seed(77)
+            out = []
+            for source in (main.Pack.CARD, main.Pack.TOOL, main.Pack.SCORER,
+                           main.Pack.CARD):
+                item = shop._offer_of(source, 0, 0)
+                out.append((item, [
+                    (slot, main.components.item_magnitude(item, slot.key))
+                    for slot in main.components.item_magnitude_slots(item)]))
+            return out
+
+        plain = deals()
+        self.game.cards.append(main.CardItem(main.Card.EARTHQUAKE, 38))
+        self._seat_cards()
+        raised = deals()
+        for (item, slots), (same, raised_slots) in zip(plain, raised):
+            # The same item (the same draws pick its parts), at a raised number.
+            self.assertEqual(getattr(item, "value", None),
+                             getattr(same, "value", None))
+            self.assertEqual([slot.key for slot, _ in slots],
+                             [slot.key for slot, _ in raised_slots])
+            for (slot, was), (_, now) in zip(slots, raised_slots):
+                average = main.rolling.catalogue_magnitude(item, slot)
+                self.assertAlmostEqual(
+                    now,
+                    round(was * main.EARTHQUAKE_MAGNITUDE_FACTOR,
+                          main.magnitude_precision(average)),
+                    msg=slot.key)
+
+    def test_a_negative_item_flips_the_numbers_a_roll_gave_it(self):
+        # The modifier rewrites every magnitude the item carries (see
+        # negate_item_magnitudes) — the numbers a door rolled included, not only
+        # the catalogue's.
+        random.seed(52)
+        piece = main.Component.scorer_component(main.Scorer.CHIPS_ADD)
+        main.roll_item_magnitudes(piece)
+        rolled = piece.amount
+        self.assertGreater(rolled, 0)
+        self.assertTrue(main.negate_item_magnitudes(piece))
+        self.assertEqual(piece.amount,
+                         main.components.scale_magnitude(
+                             rolled, main.NEGATIVE_FACTOR))
+
+
+class MagnitudeCalculationTests(GameTestCase):
+    """The box shows every stage that got a magnitude to the number it has.
+
+    User request: "in any item's info pop-up, show each stage of calculation for
+    an item's magnitude: [base], +[rolled magnitude], *[modifiers ex
+    golden/diamond, negative, strength, etc.] so that the process for how that
+    item got the magnitude it has is perfectly clear."
+    """
+
+    def _rows(self, item):
+        return dict(self.game._describe_item(item))
+
+    def _rolled_piece(self, scorer=main.Scorer.CHIPS_ADD, seed=11):
+        random.seed(seed)
+        piece = main.Component.scorer_component(scorer)
+        main.roll_item_magnitudes(piece)
+        return piece
+
+    def _number(self, value):
+        return main.components._stage_number(value)
+
+    def test_the_chain_reads_base_roll_and_final(self):
+        piece = self._rolled_piece()
+        base = main.components.magnitude_base(piece,
+                                              piece.magnitude_slots()[0])
+        delta = self._number(piece.amount - base)
+        signed = delta if delta.startswith("-") else f"+{delta}"
+        row = self._rows(piece)["Magnitudes"]
+        # "[base] +[roll] = [final]"
+        self.assertEqual(row, f"{self._number(base)} {signed} rolled"
+                              f" = {self._number(piece.amount)}")
+
+    def test_every_modifier_is_its_own_stage_in_the_order_applied(self):
+        piece = self._rolled_piece()
+        base = main.components.magnitude_base(piece,
+                                              piece.magnitude_slots()[0])
+        delta = self._number(piece.amount - base)
+        self.game.scale_item_magnitudes(piece, 1.5, label="Strength")
+        main.negate_item_magnitudes(piece)
+
+        row = self._rows(piece)["Magnitudes"]
+
+        self.assertIn(f"{self._number(base)} {delta} rolled", row)
+        self.assertIn("\u00d71.5 Strength", row)
+        self.assertIn("\u00d7-6 negative", row)
+        # ...in the order they happened, ending on the number it holds now.
+        self.assertLess(row.index("rolled"), row.index("Strength"))
+        self.assertLess(row.index("Strength"), row.index("negative"))
+        self.assertTrue(row.endswith(f"= {self._number(piece.amount)}"))
+
+    def test_a_golden_fold_shows_the_copy_it_swallowed(self):
+        random.seed(21)
+        first = main.Component.scorer_component(main.Scorer.CHIPS_ADD)
+        second = main.Component.scorer_component(main.Scorer.CHIPS_ADD)
+        main.roll_item_magnitudes(first)
+        main.roll_item_magnitudes(second)
+        swallowed = second.amount
+        self.game.toolbox.add(first)
+        self.game.toolbox.add(second)
+
+        self.game._combine_items(first, [second])
+        row = self._rows(first)["Magnitudes"]
+
+        self.assertEqual(main.Quality.of(first), main.Quality.GOLDEN)
+        self.assertIn(f"+{self._number(swallowed)} golden", row)
+        self.assertTrue(row.endswith(f"= {self._number(first.amount)}"))
+
+    def test_the_chain_adds_up(self):
+        # base, then every stage in order, IS the number the item carries.
+        piece = self._rolled_piece(seed=5)
+        self.game.scale_item_magnitudes(piece, 1.5, label="Strength")
+        slot = piece.magnitude_slots()[0]
+        total = main.components.magnitude_base(piece, slot)
+        for op, value, _label in main.magnitude_stages(piece, slot.key):
+            total = (total + value) if op == main.components.MAGNITUDE_STAGE_ADD \
+                else main.components.scale_magnitude(total, value)
+        self.assertAlmostEqual(total, piece.amount, places=2)
+
+    def _printed_total(self, text):
+        """A chain AS PRINTED, worked out the way a player would: the numbers on
+        the page, in order, off a calculator."""
+        chain, _sep, printed = text.rpartition(" = ")
+        tokens = chain.split()
+        total = float(tokens[0])
+        for operand, _label in zip(tokens[1::2], tokens[2::2]):
+            if operand.startswith("\u00d7"):
+                total *= float(operand[1:])
+            else:
+                total += float(operand)
+        return total, float(printed)
+
+    def _stacked(self, item):
+        """Every kind of stage on one item: roll, Strength, golden, negative."""
+        random.seed(3)
+        main.roll_item_magnitudes(item)
+        self.game.scale_item_magnitudes(item, 1.5, label="Strength")
+        self.game._add_item_magnitudes(item, self.game._item_magnitudes(item),
+                                       label="golden")
+        main.negate_item_magnitudes(item)
+        self.game.scale_item_magnitudes(item, 3.0, label="Strength")
+        return item
+
+    def test_the_printed_chain_adds_up(self):
+        # User report: "in your example, (30 + 6.6) * 1.5 is not 36.6" — the
+        # numbers a chain PRINTS are the numbers it is worth, so the arithmetic
+        # written in the box is the arithmetic a calculator gives back. Two
+        # decimals a stage (as this used to keep) turned 30 + 6.6 = 36.6 into a
+        # chain reading "×1.5 = 54.9" only by luck and broke on every fraction:
+        # 0.33 + 0.072 rolled = 0.402 ×1.5 Strength = 0.6 was no sum at all.
+        for item in (self._stacked(main.Component.scorer_component(
+                                    main.Scorer.CHIPS_ADD)),
+                     self._stacked(main.make_card_item(main.Card.PAINTING)),
+                     self._stacked(main.ToolItem(main.Tool.CHISEL, 0))):
+            for slot in item.magnitude_slots():
+                text = main.magnitude_calculation(item, slot)
+                if not text:
+                    continue
+                total, printed = self._printed_total(text)
+                self.assertAlmostEqual(total, printed, places=6, msg=text)
+
+    def test_a_repeating_average_starts_from_the_number_it_rolls_at(self):
+        # A Painting's ratio averages 0.023333333..., which is 0.02333 at the
+        # five places it rolls at. The chain starts from THAT number, or its
+        # first two terms would not make its rolled value: the deviation has to
+        # be measured from the number printed beside it.
+        card = main.make_card_item(main.Card.PAINTING)
+        main.roll_item_magnitudes(card)
+        slot = next(slot for slot in card.magnitude_slots() if slot.key == "ratio")
+        base = main.components.magnitude_chain_base(card, slot)
+        delta = main.magnitude_stages(card, slot.key)[0][1]
+
+        self.assertEqual(main.components._stage_number(base + delta),
+                         main.components._stage_number(card.magnitude("ratio")))
+
+    def test_a_magnified_item_states_the_base_it_started_from(self):
+        # ...even one that never rolled: the base is the first term.
+        card = main.CardItem(main.Card.THE_ONE_DIE,
+                             main.Card.PRICES[main.Card.THE_ONE_DIE])
+        self.game.cards.append(card)
+        self.game._on_item_gained(card)
+        action = main.ActionItem(main.Action.STRENGTH,
+                                 main.Action.PRICES[main.Action.STRENGTH])
+        self.game._adopt_action(action)
+        self.game._action_strength(action, card)
+
+        row = self._rows(card)["Magnitudes"]
+        # the cap: 10 x 1.5 = 15, named by its slot because the card has four
+        cap = next(slot for slot in card.magnitude_slots() if slot.key == "cap")
+        self.assertIn(f"{cap.label} 10 \u00d71.5 Strength"
+                      f" = {self._number(card.magnitude('cap'))}", row)
+
+    def test_an_item_nothing_happened_to_shows_no_calculation(self):
+        card = main.CardItem(main.Card.THE_ONE_DIE,
+                             main.Card.PRICES[main.Card.THE_ONE_DIE])
+        self.assertNotIn("Magnitudes", self._rows(card))
+        block = main.Block(3, 3, shape=main.Shape.RECT,
+                           scorer=main.Scorer.CHIPS_ADD, scorer_amount=30)
+        self.assertNotIn("Magnitudes", self._rows(block))
+
+    def test_a_slot_that_is_nothing_and_stays_nothing_is_left_out(self):
+        # A Lucky block's scorer amount is 0: "0 +0 rolled = 0" is not a
+        # calculation worth reading.
+        block = main.Block(3, 3, shape=main.Shape.RECT, scorer=main.Scorer.LUCKY)
+        main.roll_item_magnitudes(block)
+        row = self._rows(block)["Magnitudes"]
+        self.assertNotIn("Scorer 0", row)
+        self.assertIn("Mult 20", row)        # ...while its real numbers do show
+
+    def test_a_negative_delta_keeps_a_single_sign(self):
+        for seed in range(20):
+            piece = self._rolled_piece(seed=seed)
+            row = self._rows(piece)["Magnitudes"]
+            self.assertNotIn("+-", row)
+            self.assertNotIn("--", row)
+
+    def test_a_blocks_calculation_is_readable_on_the_board(self):
+        item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.CHIPS_ADD, 30, 10, "Rect +Chips")
+        main.roll_item_magnitudes(item)
+        self.game.toolbox.add(item)
+        self.game._equip_block(item)
+        self.game.set_item_cell(item, (3, 3))
+        self.game._place_block_at(3, 3)
+        block = self.game.grid[(3, 3)]
+
+        self.assertEqual(self._rows(block)["Magnitudes"],
+                         self._rows(item)["Magnitudes"])
+        self.assertIn("rolled", self._rows(block)["Magnitudes"])
+
+    def test_assembling_a_block_keeps_its_parts_calculations(self):
+        scorer = self._rolled_piece(seed=9)
+        effect = main.Component.effect_component(main.Effect.BOUNCY)
+        main.roll_item_magnitudes(effect)
+        shape = main.Component.shape_component(main.Shape.RECT)
+        self.game.toolbox.add(shape)
+        self.game.toolbox.add(scorer)
+        self.game.toolbox.add(effect)
+        self.game._use_component(shape)
+        self.game._use_component(scorer)
+        self.game._use_component(effect)
+
+        self.game._assemble_block()
+
+        block = self.game.selected_toolbox_item
+        self.assertEqual(main.magnitude_stages(block, "amount"),
+                         main.magnitude_stages(scorer, "amount"))
+        self.assertEqual(
+            main.magnitude_stages(block, f"effect:{main.Effect.BOUNCY}"),
+            main.magnitude_stages(effect, "amount"))
+        row = self._rows(block)["Magnitudes"]
+        # ...each part's chain lands on the number that part gave the block
+        self.assertTrue(row.startswith("Scorer "), row)
+        self.assertIn(f"= {self._number(block.scorer_amount)} | Bouncy ", row)
+        self.assertTrue(row.endswith(f"= {self._number(effect.amount)}"), row)
+
+    def test_the_calculation_rides_through_a_save(self):
+        piece = self._rolled_piece(seed=13)
+        self.game.toolbox.add(piece)
+        self.game.save_slot = 7
+        save_system.save_game(self.game)
+        fresh = main.Game()
+        fresh.title_screen = False
+        save_system.load_slot(fresh, 7)
+
+        restored = next(item for item in fresh.toolbox.items
+                        if getattr(item, "kind", None) == main.Component.SCORER
+                        and item.value == main.Scorer.CHIPS_ADD)
+        self.assertEqual(main.magnitude_stages(restored),
+                         main.magnitude_stages(piece))
+        self.assertEqual(dict(fresh._describe_item(restored))["Magnitudes"],
+                         self._rows(piece)["Magnitudes"])
+
+
+class FinalMagnitudeTextTests(GameTestCase):
+    """Every description line states the FINAL magnitude and nothing beside it.
+
+    User request: "in the first, topmost entry of an item's info pop-up (where
+    each entry is separated by a green-colored header), only show an item's
+    FINAL magnitude that it actually gives when triggered, after all modifiers
+    to the magnitude have been applied." How the number was arrived at is the
+    Magnitudes row's job (see MagnitudeCalculationTests); the rows themselves
+    carry no roll-deviation token like "(+2)" or "(0)" any more.
+    """
+
+    TOKEN = re.compile(r"\([+-]?\d+(\.\d+)?\)")
+
+    def _rows(self, item):
+        return self.game._describe_item(item)
+
+    def _without_chain(self, rows):
+        return [(label, text) for label, text in rows
+                if label != "Magnitudes"]
+
+    def test_a_modified_blocks_rows_state_the_number_it_now_gives(self):
+        block = main.Block(3, 3, shape=main.Shape.RECT,
+                           scorer=main.Scorer.CHIPS_ADD, scorer_amount=30,
+                           effects=[main.Effect.PISTON],
+                           effect_amounts={main.Effect.PISTON: 1500})
+        random.seed(7)
+        main.roll_item_magnitudes(block)
+        self.game.scale_item_magnitudes(block, 1.5, label="Strength")
+        final = block.scorer_amount
+        piston = block.effect_magnitude(main.Effect.PISTON)
+
+        rows = dict(self._rows(block))
+
+        self.assertEqual(rows["Scorer - +Chips"],
+                         f"Adds {final:g} chips when touched")
+        self.assertEqual(rows["Effect - Piston"],
+                         f"Launches marbles at {piston:g} px/s along its surface.")
+        self.assertEqual(rows[main.TRIGGER_ROW_LABEL],
+                         f"(collision -> {final:+g} chips, piston)")
+        # ...and the calculation is still right there, one row below.
+        self.assertIn("Strength", rows["Magnitudes"])
+        self.assertTrue(rows["Magnitudes"].endswith(f"= {final:g}")
+                        or f"= {final:g} |" in rows["Magnitudes"])
+
+    def test_no_description_row_carries_a_deviation_token(self):
+        random.seed(3)
+        samples = [
+            main.roll_item_magnitudes(main.Block(
+                3, 3, shape=main.Shape.RECT, scorer=main.Scorer.SHARP,
+                scorer_amount=2)),
+            main.roll_item_magnitudes(main.Component.scorer_component(
+                main.Scorer.LUCKY)),
+            main.roll_item_magnitudes(main.Component.effect_component(
+                main.Effect.BOUNCY)),
+            main.roll_item_magnitudes(main.make_card_item(
+                main.match_group_card(main.match_group_for_shape(main.Shape.PIPE),
+                                      main.Scorer.MULT_ADD))),
+            main.roll_item_magnitudes(main.CardItem(main.Card.SMELLY_SOCKS,
+                                                    40)),
+            main.roll_item_magnitudes(main.CardItem(main.Card.THE_ONE_DIE,
+                                                    47)),
+        ]
+        for item in samples:
+            with self.subTest(item=getattr(item, "name", None)):
+                for label, text in self._without_chain(self._rows(item)):
+                    self.assertIsNone(self.TOKEN.search(text),
+                                      (label, text))
+
+    def test_a_scorer_piece_states_the_rate_it_rolled(self):
+        piece = main.Component.scorer_component(main.Scorer.VOYAGER)
+        random.seed(11)
+        main.roll_item_magnitudes(piece)
+
+        row = dict(self._rows(piece))["Scorer - Voyager"]
+
+        self.assertIn(f"{piece.amount:g} mult", row)
+        self.assertIsNone(self.TOKEN.search(row), row)
+
+    def test_the_codex_entry_states_the_catalogue_number_alone(self):
+        for scorer in (main.Scorer.CHIPS_ADD, main.Scorer.MULT_ADD,
+                       main.Scorer.VOYAGER, main.Scorer.PICKY):
+            with self.subTest(scorer=main.Scorer.name(scorer)):
+                text = main.scorer_description(scorer)
+                self.assertIsNone(self.TOKEN.search(text), text)
+
+
+class StackedDoublingTests(GameTestCase):
+    """Golden (and diamond) doubles EVERY magnitude an item declares.
+
+    User request: "make sure that stacking different modifiers (ex. having a
+    scorer with both the golden and negative modifiers) makes that item work as
+    intended, and still show each stage of calculation as mentioned above." The
+    doubling reads the item's own magnitude slots (see Game._item_magnitudes),
+    so a card's own number and a Lucky piece's four odds double exactly as a
+    block's scorer always did.
+    """
+
+    def _rows(self, item):
+        return dict(self.game._describe_item(item))
+
+    def _doubled(self, item, label="golden"):
+        self.game._add_item_magnitudes(item, self.game._item_magnitudes(item),
+                                       label=label)
+        return item
+
+    def test_the_map_is_the_items_own_slots(self):
+        card = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
+        main.roll_item_magnitudes(card)
+        self.assertEqual(set(self.game._item_magnitudes(card)), {"bonus"})
+        lucky = main.Component.scorer_component(main.Scorer.LUCKY)
+        self.assertEqual(set(self.game._item_magnitudes(lucky)),
+                         {"mult", "cash", "chance_mult", "chance_cash"})
+
+    def test_a_golden_card_doubles_the_number_it_declares(self):
+        card = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
+        main.roll_item_magnitudes(card)
+        rolled = card.magnitude("bonus")
+        self._doubled(card)
+
+        self.assertAlmostEqual(
+            card.magnitude("bonus"),
+            main.components.scale_magnitude(rolled, 2), places=2)
+        row = self._rows(card)["Magnitudes"]
+        self.assertIn("golden", row)
+        self.assertTrue(row.endswith(
+            f"= {main.components._stage_number(card.magnitude('bonus'))}"))
+
+    def test_a_golden_piece_doubles_all_four_of_luckys_numbers(self):
+        lucky = main.Component.scorer_component(main.Scorer.LUCKY)
+        main.roll_item_magnitudes(lucky)
+        before = {key: lucky.magnitude(key) for key in
+                  ("mult", "cash", "chance_mult", "chance_cash")}
+        self._doubled(lucky)
+
+        for key, was in before.items():
+            self.assertAlmostEqual(lucky.magnitude(key), was * 2, places=2,
+                                   msg=key)
+        row = self._rows(lucky)["Magnitudes"]
+        self.assertEqual(row.count("golden"), 4)
+
+    def test_a_diamond_stage_doubles_a_golden_item_again(self):
+        card = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
+        main.roll_item_magnitudes(card)
+        rolled = card.magnitude("bonus")
+        self._doubled(card, label="golden")
+        self._doubled(card, label="diamond")
+
+        # Two doublings under the one rounding rule a magnitude is scaled by
+        # (components.scale_magnitude: fractions keep two places).
+        expected = main.components.scale_magnitude(
+            main.components.scale_magnitude(rolled, 2), 2)
+        self.assertAlmostEqual(card.magnitude("bonus"), expected, places=2)
+        row = self._rows(card)["Magnitudes"]
+        self.assertLess(row.index("golden"), row.index("diamond"))
+        self.assertTrue(row.endswith(
+            f"= {main.components._stage_number(card.magnitude('bonus'))}"))

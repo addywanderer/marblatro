@@ -20,6 +20,12 @@ from components import (
     MAGNITUDE_SCALE,
     MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
+    NEGATIVE_CHANCE,
+    NEGATIVE_DOUBLE_FACTOR,
+    NEGATIVE_FACTOR,
+    SIGNED_MAGNITUDE_UNITS,
+    magnitude_is_signed,
+    negate_item_magnitudes,
     MATCH_GROUPS,
     PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
@@ -41,7 +47,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -54,7 +59,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 
@@ -83,12 +87,13 @@ PAN_THRESHOLD = 4
 
 # How many cards and how many actions the player may own. The player may hold ANY
 # NUMBER of either (user requests: "make the player able to have any number of
-# cards", "make the player able to have infinitely many actions"), so
-# Game.max_cards and Game.max_actions both answer SLOTS_UNLIMITED and nothing ever
-# refuses a card or an action for want of room. MAX_CARDS stays as the FIVE-SLOT
-# AREA the two cards whose rule was written against it still read — Stencil's
-# empty slots and Cleansweep's sweep — so those keep the numbers they promise
-# instead of counting to infinity.
+# cards", "make the player able to have infinitely many actions", and again "make
+# the player able to have unlimited cards"), so Game.max_cards and
+# Game.max_actions both answer SLOTS_UNLIMITED and nothing ever refuses a card or
+# an action for want of room. MAX_CARDS stays as the FIVE-SLOT AREA Stencil's
+# rule was written against — cards.stencil_units counts its empty slots, and the
+# card's line says so ("for each of the 5 card slots no other card fills") — so it
+# keeps the numbers it promises instead of counting to infinity.
 MAX_CARDS = 5
 SLOTS_UNLIMITED = 999
 
@@ -243,7 +248,12 @@ FONT_SIZES = {
     "total": 52,     # score totals
 }
 BORD_WIDTH = 6
-REQUIRED_SCORES = [100]
+# The score the first run asks for, and the start of the schedule every later
+# run's target grows from (see main.get_next_required_score). Every required
+# score is this number's schedule, so raising it tenfold raises the whole game's
+# targets tenfold (user request: "multiply all required scores by 10").
+REQUIRED_SCORE_START = 1000
+REQUIRED_SCORES = [REQUIRED_SCORE_START]
 # The score every run starts from, before a card, scorer or upgrade adds to it:
 # the chips and mult that _compute_total_score raises to the exponent. Kept here
 # so the reset paths and the tests read one number.
@@ -287,7 +297,7 @@ INFINITY_ANCHOR = 0.75
 # saturating curve reads INFINITY_ANCHOR at SCALE * tan(INFINITY_ANCHOR * pi/2)
 # — 12071 px of travel, or 48.3 types, for the game's own two scales.
 INFINITY_ANCHOR_TANGENT = math.tan(INFINITY_ANCHOR * math.pi / 2)
-QUICK_SCALE = MAGNITUDES.QUICK_CHIPS_PER_SPEED  # chips a Quick scorer grants per px/s
+QUICK_SCALE = MAGNITUDES.SCORERS[Scorer.QUICK]  # mult a Quick block grants per px/s
 RECENT_SPEED_DECAY = 0.9
 # Rule 1 — EFFECT RESONANCE (user request: "make effects scale the scorers of the
 # block they are on based on their magnitude"). A block's scorer pays out in
@@ -408,6 +418,14 @@ BALL_PACK_TOP_KEEP = 2
 # FROM: reaching 4 options costs $45, and reaching the top (5 options and the
 # second marble) costs $80.
 BALL_PACK_UPGRADE_COSTS = {3: 45, 4: 80}
+# The marker pack_type of the SHAPE pop-up S opens with nothing selected — a
+# pack of every shape a plain block can be built with (user request: "when the
+# player assembles a block with no scorer or effects by just pressing s with
+# nothing selected, create a pop-up using the same code as that of a pack, and
+# allow the player to assemble that block with any shape of their choice and
+# with no effects or scorer"). Typed once in components (a marker string, like
+# a ball or a marble pack's) and re-exported here with the rest of the tunables.
+SHAPE_PICK_PACK = components.SHAPE_PICK_PACK
 # Spirit tokens (see Action.SPIRIT): a token keeps the whole block a Spirit
 # destroyed and is drawn as that block (see ui.draw_token). A token is PART of
 # the inventory rather than an area of its own: it takes the inventory cell
@@ -460,8 +478,10 @@ TRIGGER_UPGRADE_MARKUP = 1.1
 # up it stops teleporting until the next roll hands the budget back (see
 # Game._refill_portal_uses). This caps the free movement a portal pair can
 # provide each roll (user request: "portals should be able to teleport a marble
-# 100 times per roll, not per level").
-PORTAL_MAX_ACTIVATIONS = 100
+# 100 times per roll, not per level", and later "make the "portal" effect have a
+# max of 10 uses instead of 100"). The number itself lives in components, because
+# the effect's own line states it; this is the same number re-exported.
+PORTAL_MAX_ACTIVATIONS = components.PORTAL_MAX_ACTIVATIONS
 ROUND_COUNT = 8  # Rounds in a full game
 RUNS_PER_ROUND = 3  # Marble runs per round
 TOTAL_RUNS = ROUND_COUNT * RUNS_PER_ROUND  # 24 runs per game
@@ -491,6 +511,30 @@ SHAKE_RATE = 26.0
 # SCORE — a bomb on an unburning board would otherwise shake nothing at all.
 SHAKE_BURST_PIXELS = 10.0
 SHAKE_BURST_SECONDS = 0.4
+# How fast the bar's score boxes roll up to a new value, in 1/s (user request:
+# "Start on the juice sprint ..." — see Game._tick_score_display). This is a
+# DISPLAY only: Game.score_chips / score_mult / score_total are what the game
+# reads (the target, the fire, the save) and are never touched by the roll.
+SCORE_TICK_RATE = 14.0
+# Mouse parallax (user request: "add a parallax effect that moves every element
+# on the screen when the player's mouse is in different positions, as if the
+# background, board, and its items are in the far back of the screen, with the
+# top bar and marble area hovers over the background (meaning that they move
+# less than the background as the player moves their mouse)"): the world — the
+# background, the board and everything on it — slides by up to
+# PARALLAX_WORLD_PIXELS from the middle of the window to a corner, the top bar
+# and the marble column by PARALLAX_HUD_PIXELS (so they read as hovering over
+# it), and the front layers — an open pack, the shop counter, the info box, the
+# deck, the game-over screen — do not move at all. PARALLAX_RESPONSE is how fast
+# the frame eases toward the pointer (1/s), so the slide is smooth rather than
+# snapped: see Game.parallax_target / view_camera / hud_parallax.
+PARALLAX_WORLD_PIXELS = 9.0
+PARALLAX_HUD_PIXELS = 3.0
+PARALLAX_RESPONSE = 12.0
+# Within this many pixels of what the pointer asks for, the parallax LANDS on
+# it rather than easing forever: a pointer left alone comes to rest at exactly
+# its own offset (and one in the middle of the window at exactly no shift).
+PARALLAX_SNAP = 0.05
 # Fixed UI button/overlay rects. These used to be Game methods returning a
 # constant rect; they are now module-level constants (the parameterized
 # upgrade_card_rect method stays, since it depends on an index).
@@ -687,8 +731,11 @@ MARKET_SELL_FRACTION = 0.75
 PEDESTAL_RETRIGGERS = 3
 WATCH_BLOCK_LIMIT = 8
 # The Brain Loop whole card's chance of handing over a random action on a fresh
-# touch of a Sticky block (see Game._brain_loop_roll).
-BRAIN_LOOP_ACTION_CHANCE = 1 / 3
+# touch of a Sticky block (see Game._brain_loop_roll). It is the card's own
+# chance magnitude now, a decimal rather than the fraction 1/3 (user request:
+# "for all fractions that an item contains ..., convert that fraction into a
+# decimal and make that decimal a magnitude").
+BRAIN_LOOP_ACTION_CHANCE = MAGNITUDES.BRAIN_LOOP_CHANCE
 # The Gate whole card's reward for one trip through a lock: one standard chips
 # unit (+30 chips), paid by Game._gate_key_and_lock every time a marble that
 # collected the lock's Key passes through it.
@@ -701,7 +748,8 @@ FOUNTAIN_STREAK_LENGTH = 3
 # The Inferno whole card adds this to the total-score exponent.
 INFERNO_EXPONENT_BONUS = MAGNITUDES.INFERNO_EXPONENT_BONUS
 # The Tesseract whole card permanently gains this much xMult for every shop
-# reroll (saved with the game; applied at the start of each run).
+# reroll (saved with the game; banked at the start of each run and applied when
+# the run ends).
 TESSERACT_REROLL_XMULT = MAGNITUDES.TESSERACT_REROLL_XMULT
 # The Doppelganger whole card's extra marble leaves the Start block with this
 # sideways drift (px/s), so the two marbles separate instead of overlapping.
@@ -728,6 +776,12 @@ MAX_MARBLE_SPEED = 6000  # px/s, clamps runaway speed to bound simulation cost
 MAX_SUB_STEPS = 64  # Hard cap on movement sub-steps per update
 MAX_STEP_DISTANCE = 4.0  # px per sub-step; <= 2 * MARBLE_RADIUS prevents tunneling
 GRAVITY = 2500  # pixels/s^2
+# How long a change to a marble's gravity lasts — a GRAVITY block's redirect and
+# the Vertigo trial's direction alike (user request: "make the gravity effect
+# and vertigo trial only their changes to gravity for 1 second"). Typed once in
+# components, because the effect's own line states it (see GRAVITY_CHANGE_SECONDS
+# there); it is re-exported here with the rest of the tunables.
+GRAVITY_CHANGE_SECONDS = components.GRAVITY_CHANGE_SECONDS
 MARBLE_RADIUS = 8
 MARBLE_MASS = 1 # scales gravity and air resistance
 # The Singularity trial makes the marble gain mass at this rate (mass per

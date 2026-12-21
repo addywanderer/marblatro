@@ -29,9 +29,11 @@ class MimeCatalogueTests(GameTestCase):
     def test_it_was_appended_to_the_effect_order(self):
         # Effects are appended, never inserted: an effect's id is its index in
         # ORDER, so an insert would renumber every saved effect and collection
-        # entry (see test_new_effects_were_appended_to_the_effect_order).
-        self.assertEqual(main.Effect.ORDER[-1], main.Effect.MIME)
-        self.assertEqual(main.Effect.REAL_ORDER[-1], main.Effect.MIME)
+        # entry (see test_new_effects_were_appended_to_the_effect_order). Mime
+        # was the batch's last, and Yeetus came after it (see
+        # test_yeetus.py), so it is the second-to-last of the appended run.
+        self.assertEqual(main.Effect.ORDER[-2], main.Effect.MIME)
+        self.assertEqual(main.Effect.REAL_ORDER[-2], main.Effect.MIME)
 
     def test_it_is_worth_more_than_a_one_trick_effect(self):
         # Mime does two things (a block on the collision, a tool on the use), so

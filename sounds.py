@@ -207,6 +207,14 @@ def _splitter_wave():
     )
 
 
+def _yeetus_wave():
+    """A lunge: a whoosh that climbs as the block sets off after the marble."""
+    return _mix(
+        (_noise(0.20, volume=0.20, decay=13.0), 0.00),
+        (_tone(230, 0.22, volume=0.36, decay=9.0, slide=880.0), 0.00),
+    )
+
+
 # The effects with a hand-made sound; the rest use the parametric thump.
 _EFFECT_SPECIALS = {
     Effect.BOUNCY: _bouncy_wave,
@@ -218,6 +226,7 @@ _EFFECT_SPECIALS = {
     Effect.ZIPPER: _zipper_wave,
     Effect.PHASE: _phase_wave,
     Effect.SPLITTER: _splitter_wave,
+    Effect.YEETUS: _yeetus_wave,
 }
 
 

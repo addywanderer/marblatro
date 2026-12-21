@@ -55,7 +55,7 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
+    item_magnitude_values,
     magnitude_precision,
     magnitude_step,
     marble_pack_copies,
@@ -64,13 +64,13 @@ from components import (
     match_group_card_meta,
     match_group_label,
     match_group_trigger,
+    negate_item_magnitudes,
     pack_price,
     paired_shape,
     points_text,
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -269,10 +269,13 @@ class EndingMixin:
         # Cards owned DURING the finished run are destroyed when the player
         # moves on, BEFORE any reward grants below (so a card that the continue
         # itself grants is not instantly destroyed by it).
-        # Sharp-scorer blocks in the marble box have a 1/4 chance to be
-        # destroyed when the player moves on from a run.
+        # Sharp-scorer blocks in the marble box have a 0.25 chance to be
+        # destroyed when the player moves on from a run — the scorer's own
+        # chance magnitude (see Scorer.MAGNITUDES), so a Strength on the block
+        # raises the odds it breaks at.
         for block in self.board_blocks():
-            if block.scorer == Scorer.SHARP and random.random() < 0.25:
+            if (block.scorer == Scorer.SHARP
+                    and random.random() < components.item_magnitude(block, "chance")):
                 self.grid.pop((block.x, block.y), None)
                 # The block is gone, so its switch goes off with it (and only
                 # its own: every other item keeps the state the player left it),
@@ -282,13 +285,14 @@ class EndingMixin:
                 self._forget_item(block)
                 self._release_block_item(block)
         # Sharp-scorer cards (a generic card whose scorer half is Sharp) also
-        # have a 1/4 chance to be destroyed after each run.
+        # have the catalogue 0.25 chance to be destroyed after each run: a
+        # composed card carries no chance slot of its own.
         if self.cards:
             kept_cards = []
             destroyed = []
             for card in self.cards:
                 if card_scorer(card.value) == Scorer.SHARP \
-                        and random.random() < 0.25:
+                        and random.random() < MAGNITUDES.SHARP_BREAK_CHANCE:
                     destroyed.append(card)
                     continue
                 kept_cards.append(card)
@@ -312,6 +316,10 @@ class EndingMixin:
                 self.cards[:] = kept_cards
                 for card in destroyed:
                     self._forget_item(card)
+        # Cards destroyed by the run above stop applying (see _card_live), so the
+        # rules the board's own numbers are derived from are read again without
+        # them (the Joker's height bonus, see height_factor).
+        self._refresh_height_factors()
         # Resource points earned by Shreds/Rubble/Ideas/Picky scorers during
         # the finished run move into the bank (and convert into rewards) after
         # a run only. These grants run
@@ -349,14 +357,16 @@ class EndingMixin:
             self.card_magnitude(Card.CONQUISTADOR, "units"), announce=False)
         self._announce_board_expansion(blasted, drilled, conquered)
         # 1000-handed: after every run, its thousand hands fetch one random
-        # action (the same grant the Ideas conversion gives; the action area
-        # holds any number of them, so the gift always lands — see
-        # Game.max_actions).
+        # TOOL — an action or a tool, drawn from the combined family (user
+        # request: "make sure all items that give "actions" instead give
+        # tools"); the action area holds any number of them, so the gift always
+        # lands (see Game.max_actions / _grant_random_tool).
         if (self._has_card(Card.THOUSAND_HANDED)
-                and self.card_magnitude(Card.THOUSAND_HANDED, "actions")
-                and self._grant_random_action()):
-            self._set_shop_message(
-                f"1000-handed grants {self._item_name(self.actions[-1])}")
+                and self.card_magnitude(Card.THOUSAND_HANDED, "actions")):
+            granted = self._grant_random_tool()
+            if granted is not None:
+                self._set_shop_message(
+                    f"1000-handed grants {self._item_name(granted)}")
         # Odyssey: every item the card put away for the finished run comes back
         # into the inventory here, and pays a fraction of its sell price. It is
         # part of committing the run (see _return_inaccessible), and the
@@ -392,6 +402,10 @@ class EndingMixin:
         # marble I used is refunded even though I used it on the last run".
         self._roll_undo = None
         self._roll_undo_done = False
+        self.roll_undo_blocked = None
+        # The ledger of what the run's rolls destroyed or handed over is the
+        # run's own and has nothing left to undo once it is committed.
+        self.roll_undone = []
         self.roll_marbles_spent = []
         # The finished run is COMMITTED now, so the free rerolls its Fresh hits
         # banked are the player's to keep: clearing the per-run counter here
@@ -772,8 +786,12 @@ class EndingMixin:
         # that kind out of a Modifier Pack (see Game._discover_modifier). The
         # kinds a pack never deals are here too — the two tiers, the block states
         # and the curses — because the codex lists what a modifier IS, whether or
-        # not that one can be found in a pack.
-        for value in Modifier.ORDER:
+        # not that one can be found in a pack. The nine gift states a "+BUFF"
+        # card pours are NOT entries of their own: they would only be those
+        # cards by another name (user request: "In the collection, remove the
+        # duplicate modifiers I mentioned earlier (fi/break/dig/reveal gift,
+        # chips/mult/xmult/reroll/cash buff)"), so the list is Modifier.CODEX.
+        for value in Modifier.CODEX:
             d = collection.is_modifier_discovered(value)
             entries.append(("modifier", value,
                             Modifier.title(value) if d else "???",
@@ -861,6 +879,57 @@ class EndingMixin:
             # info box describes the modifier itself (see _describe_item_parts).
             return ModifierItem(value, Modifier.PRICES.get(value, 0))
         return None
+
+    def _collection_negative_item(self, entry):
+        """The NEGATIVE version of a codex entry's item, or None when it has none.
+
+        User request: "when the collection is open, allow the player to press
+        "n" to show the negative version of every entry in the collection (if
+        applicable)." The entry is turned into the item it lists (see
+        _collection_entry_item) and the NEGATIVE rule is put on it exactly as a
+        roll would (see components.negate_item_magnitudes): a thing that declares
+        no magnitude at all — a shape, a pack, a structure, a marble, a trial, a
+        modifier, a match-group card — has no negative version and answers None.
+
+        An EFFECT piece carries the strength it rolled, and a codex entry has no
+        roll of its own, so the piece is built at the catalogue's strength first:
+        that is the number the codex states, doubled.
+        """
+        item = self._collection_entry_item(entry)
+        if item is None:
+            return None
+        if entry[0] == Component.EFFECT and not getattr(item, "amount", 0):
+            item.amount = Effect.MAGNITUDE.get(entry[1], 0)
+        if not negate_item_magnitudes(item):
+            return None
+        Modifier.add(item, Modifier.NEGATIVE, 1)
+        return item
+
+    def _collection_negative_description(self, entry, item):
+        """The codex sentence for an entry's NEGATIVE version, at ITS numbers.
+
+        The catalogue text states the catalogue's numbers (see
+        Game._collection_entries); the negative copy the N key shows states its
+        own, exactly as an item's info box does in a game (user request: "for
+        negative items, show the final magnitude of the item in its info pop-up
+        after the negative modifier's effects are applied").
+        """
+        kind, value = entry[0], entry[1]
+        amount = getattr(item, "amount", 0)
+        if kind == "card":
+            return card_description(value, amount,
+                                    magnitudes=item_magnitude_values(item))
+        if kind == "action":
+            return Action.description(value, 1, amount)
+        if kind == "passive":
+            return Passive.description(value, amount)
+        if kind == "effect":
+            return effect_description(value, amount)
+        if kind == Component.SCORER:
+            return scorer_description(value, amount, item=item)
+        if kind == "tool":
+            return Tool.description(value)
+        return entry[3]
 
     def _toggle_crt_filter(self):
         """F2: switch the CRT screen filter on and off, and remember it."""

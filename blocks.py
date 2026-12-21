@@ -43,7 +43,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     Modifiable,
     Modifier,
@@ -58,7 +57,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -114,6 +112,10 @@ class Block(Modifiable):
         self.trigger_limit = trigger_limit
         self.trigger_paid = trigger_paid
         self.triggers_left = trigger_limit
+        # Seconds left of the "this block just fired" outline flash (see
+        # Game._spawn_block_particle and ui._draw_block_flash). Purely cosmetic,
+        # counted down every frame and never saved.
+        self.trigger_flash = 0.0
         # A portal pair can be travelled through at most PORTAL_MAX_ACTIVATIONS
         # times per ROLL (user request: "portals should be able to teleport a
         # marble 100 times per roll, not per level"); both portals share one
@@ -129,6 +131,17 @@ class Block(Modifiable):
         # why the travel cannot live in the rect, and Game._reset_gondola).
         self.gondola_travel = 0.0
         self.gondola_dir = None
+        # A Yeetus block (Effect.YEETUS) chases the marble that touched it for a
+        # moment: a fresh touch arms it with its own clock and the marble it
+        # follows (see PhysicsEngine.update), and the game walks it toward that
+        # marble each frame (see Game._update_yeetus). Its travel from its own
+        # cell is kept as a float PAIR — a chase heads any way it likes, not
+        # just along an axis — for the same reason a cable car's travel is a
+        # float (see gondola_travel), and all of it is undone by _reset_yeetus.
+        self.yeetus_timer = 0.0
+        self.yeetus_target = None
+        self.yeetus_dx = 0.0
+        self.yeetus_dy = 0.0
         # The inventory item this block was placed FROM, if any (see
         # Game._place_block_at): the item keeps the spot it was bought into, and
         # the block remembers it so erasing the block puts that same item back
@@ -332,6 +345,29 @@ class Block(Modifiable):
         yet), so a plain board behaves exactly as before.
         """
         return self.effect_magnitude(effect) * getattr(self, "height_factor", 1.0)
+
+    def effect_time(self, effect):
+        """How long one of this block's effects runs for (see Effect.MAGNITUDES).
+
+        The effect's SECOND magnitude — the clock of a timed effect, which is a
+        Yeetus block's chase — read off the block the way a scorer's odds are
+        (see components.item_magnitude). A block that carries no value of its
+        own reads the catalogue's average (user request: "add an effect,
+        "yeetus": when touched, moves towards the marble that touched it at 200
+        px/s for 0.5 seconds, where 200 and 0.5 are its magnitudes"), and the
+        height bonus is NOT in this number: see effective_effect_time.
+        """
+        return components.item_magnitude(
+            self, components.effect_time_key(effect))
+
+    def effective_effect_time(self, effect):
+        """How long an effect actually runs for, height bonus included.
+
+        The same rule as effective_effect_magnitude: every magnitude a block
+        carries — its effects' strengths AND their clocks — is multiplied by the
+        height factor the game derived (see Game.height_factor).
+        """
+        return self.effect_time(effect) * getattr(self, "height_factor", 1.0)
 
     @property
     def amount(self):

@@ -11,7 +11,8 @@ The game itself is split over a few modules:
 * marble.py    — the marble: its state and its trail.
 * game.py      — Game, assembled from the feature mixins in game_*.py.
 * components.py, ui.py, cards.py, save_system.py, physics.py, profiles.py,
-  metagame.py, achievements.py, collection.py, sounds.py, crt.py — the rest.
+  metagame.py, achievements.py, collection.py, sounds.py, crt.py, juice.py —
+  the rest.
 
 This module re-exports all of it, because the code and the tests refer to it as
 main.Block, main.Game, main.SHOP_COORDS, ...; the modules that need the game's
@@ -28,6 +29,7 @@ import pygame
 
 import components
 import crt
+import juice
 from components import (
     CARD_SCORERS,
     COMPONENT_PRICES,
@@ -37,6 +39,12 @@ from components import (
     MAGNITUDE_SCALE,
     MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
+    NEGATIVE_CHANCE,
+    NEGATIVE_DOUBLE_FACTOR,
+    NEGATIVE_FACTOR,
+    SIGNED_MAGNITUDE_UNITS,
+    magnitude_is_signed,
+    negate_item_magnitudes,
     PIPE_GROUP_SHAPES,  # noqa: F401  re-exported for ui.py and the tests
     RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
@@ -60,11 +68,11 @@ from components import (
     Verb,
     block_price_for,
     card_description,
+    card_text,
     card_price_for,
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -79,7 +87,6 @@ from components import (
     points_text,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 
@@ -127,6 +134,7 @@ from items import (                      # noqa: F401
     resource_point_label,
     roll_ball_pack,
     roll_marble_pack,
+    shape_pick_pack,
 )
 import shop                              # noqa: F401
 from shop import Shop                    # noqa: F401
@@ -178,6 +186,7 @@ from components import (  # noqa: F401
     marble_rarity,
     marble_stats,
     split_enemy_health,
+    tool_grant_pool,
     tool_pack_options,
 )
 
@@ -228,6 +237,10 @@ match_group_for_shape = components.match_group_for_shape
 match_group_matches_block = components.match_group_matches_block
 match_group_price = components.match_group_price
 resource_points_for = components.resource_points_for
+resource_bank_note = components.resource_bank_note
+item_magnitude_values = components.item_magnitude_values
+magnitude_calculation = components.magnitude_calculation
+magnitude_stages = components.magnitude_stages
 draw_card = ui.draw_card
 draw_card_back = ui.draw_card_back
 draw_marble_box = ui.draw_marble_box

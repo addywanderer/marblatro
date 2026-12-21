@@ -52,7 +52,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -65,7 +64,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -232,6 +230,7 @@ class InputMixin:
                         self.collection_open = True
                         self.title_screen = False
                         self.collection_scroll = 0
+                        self.collection_negative = False
                     else:
                         save_system.handle_slot_click(self, mouse_pos)
                 continue
@@ -283,13 +282,19 @@ class InputMixin:
                 continue
             elif self.collection_open:
                 # The COLLECTION tab accepts its return button, mouse-wheel
-                # scrolling, or QUIT.
+                # scrolling, the N key — which swaps every entry that has one for
+                # its NEGATIVE version (user request: "when the collection is
+                # open, allow the player to press "n" to show the negative
+                # version of every entry in the collection (if applicable)") —
+                # or QUIT.
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     if COLLECTION_BACK_BUTTON_RECT.collidepoint(mouse_pos):
                         self.collection_open = False
                         self.title_screen = True
                 elif event.type == pygame.MOUSEWHEEL:
                     self.collection_scroll -= event.y * 40
+                elif event.type == pygame.KEYDOWN and event.key == pygame.K_n:
+                    self.collection_negative = not self.collection_negative
                 continue
             elif event.type == pygame.KEYDOWN:
                 # The SHOP structure's counter is modal: ESC (or S) closes it and
@@ -358,7 +363,12 @@ class InputMixin:
                     # meanings: assemble the assigned parts into a block (missing
                     # parts default to the free Rect shape / no effect / no
                     # scorer), disassemble a selected block, or -- with nothing
-                    # selected at all -- build the plain default wall.
+                    # selected at all -- open the shape pop-up for the plain
+                    # block (user request: "when the player assembles a block
+                    # with no scorer or effects by just pressing s with nothing
+                    # selected, create a pop-up using the same code as that of a
+                    # pack, and allow the player to assemble that block with any
+                    # shape of their choice and with no effects or scorer").
                     if not self._use_ability():
                         if self.has_assigned_parts():
                             self._assemble_block()
@@ -366,7 +376,7 @@ class InputMixin:
                                         (Block, BlockItem)):
                             self._disassemble_block()
                         elif self.selected_toolbox_item is None:
-                            self._assemble_block()
+                            self._open_shape_pick()
                         else:
                             self._disassemble_block()
                 elif event.key == pygame.K_f:

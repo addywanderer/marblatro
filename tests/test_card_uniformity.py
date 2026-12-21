@@ -41,13 +41,18 @@ class CardKeywordTests(GameTestCase):
         # A whole card is never used: it pays on its own (user request: "give
         # all original cards ... the keyword 'unplayable' because that is how
         # they behave"). That covers the named cards, the utility cards and
-        # every card built on a match group.
+        # every card built on a match group — and every one of them is
+        # PERSISTENT too now (user request: "make all cards with the unplayable
+        # keyword also have the persistent keyword"), so a roll leaves the card
+        # standing where the hand dealt it.
         for value in _whole_cards():
             with self.subTest(card=main.Card.name(value)):
                 item = main.CardItem(value, main.Card.PRICES.get(value, 20))
                 self.assertEqual(main.Keyword.of(item),
-                                 (main.Keyword.UNPLAYABLE,))
-                self.assertEqual(main.Keyword.line(item), "unplayable")
+                                 (main.Keyword.UNPLAYABLE,
+                                  main.Keyword.PERSISTENT))
+                self.assertEqual(main.Keyword.line(item),
+                                 "unplayable, persistent")
                 # ...and it has no ability at all, which is what the word means.
                 self.assertIsNone(main.Ability.of(item))
 
@@ -161,7 +166,8 @@ class CardInfoBoxTests(GameTestCase):
         # apart is the keywords below it — every one of the three says what
         # using it does, so every one has a Keywords row.
         cases = [
-            (main.CardItem(main.Card.JOKER, 24), "Joker", "unplayable"),
+            (main.CardItem(main.Card.JOKER, 24), "Joker",
+             "unplayable, persistent"),
             (main.ActionItem(main.Action.DEATH, 24), "Death", "consume"),
             (main.ToolItem(main.Tool.BRICK, 0), "Brick", "break, dig, consume"),
         ]
@@ -175,7 +181,9 @@ class CardInfoBoxTests(GameTestCase):
     def test_a_whole_card_states_its_keyword_and_when_it_fires(self):
         item = main.CardItem(main.Card.JOKER, 24)
         rows = self._rows(item)
-        self.assertEqual(rows["Keywords"], "unplayable")
+        # A whole card wears both of its words (user request: "make all cards
+        # with the unplayable keyword also have the persistent keyword").
+        self.assertEqual(rows["Keywords"], "unplayable, persistent")
         # The word's RULE is no longer a row of its own: the box lists the
         # words, and each one says its rule when the player hovers it (user
         # request: "show the description of a keyword when the player hovers
@@ -184,8 +192,12 @@ class CardInfoBoxTests(GameTestCase):
         self.assertIn("Cannot be used",
                       main.Keyword.description(main.Keyword.UNPLAYABLE))
         # WHEN it fires and WHAT it does, as one pair (user request: "format them
-        # in the following way: ([trigger] -> [effect])").
-        self.assertEqual(rows["Triggers"], "(start -> adds 4 mult)")
+        # in the following way: ([trigger] -> [effect])"): the Joker raises the
+        # height bonus while it stands on the board rather than paying at the
+        # start of a run, so it reads "always".
+        self.assertEqual(
+            rows["Triggers"],
+            "(always -> blocks get 0.02 more per row above the Start block)")
 
     def test_every_whole_card_says_when_it_acts(self):
         # Nothing a card does is left to the word "card" to imply: every whole

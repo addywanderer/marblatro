@@ -53,7 +53,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -66,7 +65,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -302,8 +300,9 @@ class InventoryMixin:
         Called after a finished run. A token that did not fire this run keeps
         all of its runs (one created mid-run had nothing to fire for), and the
         scorer's own self-destruction rules apply: a Satanic token dies with
-        its scorer after a single run, and a Sharp token has the same 1/4
-        chance to be destroyed that a Sharp block or card has.
+        its scorer after a single run, and a Sharp token has the same chance to
+        be destroyed that a Sharp block or card has — the scorer's own chance
+        magnitude (see Scorer.MAGNITUDES).
         """
         kept = []
         for token in self.tokens:
@@ -313,8 +312,10 @@ class InventoryMixin:
             token.fired = False
             if token.scorer == Scorer.SATANIC:
                 continue  # the scorer destroys itself after a run
-            if token.scorer == Scorer.SHARP and random.random() < 0.25:
-                continue  # the scorer's 1/4 self-destruction rule
+            if (token.scorer == Scorer.SHARP
+                    and random.random()
+                    < components.item_magnitude(token.block, "chance")):
+                continue  # the scorer's own self-destruction chance
             if token.runs_left is not None:
                 token.runs_left -= 1
                 if token.runs_left <= 0:
@@ -338,6 +339,11 @@ class InventoryMixin:
           _grant_forgotten_items, given once per run here).
         * TEMPORARY is destroyed here: "the keyword 'temporary' means it will be
           destroyed next round", which is the run it was made for having ended.
+          NOTHING takes its place — the item simply goes (user request: "when a
+          temporary item is destroyed because it has the temporary keyword
+          (destroyed after the level), don't create a pack in its place"), which
+          is the one destruction that pays no pack (compare _pack_from_destruction,
+          which every destroyer the PLAYER aims does).
         """
         forgotten = sum(Modifier.stacks(item, Modifier.FORGOTTEN)
                         for item in self.owned_items())
@@ -436,6 +442,9 @@ class InventoryMixin:
         if self.cash < cost:
             self._set_shop_message(f"Need ${cost} to upgrade")
             return
+        # A purchase the marble cannot undo: a roll still in flight gives way
+        # before the cash leaves the wallet (see _player_changed).
+        self._player_changed("an action was upgraded")
         self.cash -= cost
         action.version = 2
         # An action that carries a MAGNITUDE gets stronger in that number, which
@@ -616,12 +625,19 @@ class InventoryMixin:
         return pool
 
     def _sell_selected_action(self):
-        """Sell the selected action for a fraction of its price."""
+        """Sell the selected action for a fraction of its price.
+
+        A sale is a board edit like any other (user request: "when the player
+        assembles or disassembles a block or sells anything, reset the roll"), so
+        the roll in flight is reset once the action is known to be the player's
+        (see _reset_roll_for_edit).
+        """
         action = self.selected_action
         if action is None or action not in self.actions:
             self._set_shop_message("Item is not owned")
             return
         sell_price = self._sell_price(action)
+        self._reset_roll_for_edit()
         self.actions.remove(action)
         self.cash += sell_price
         self._clear_action_selection()

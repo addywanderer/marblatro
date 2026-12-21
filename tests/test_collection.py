@@ -628,8 +628,14 @@ class CardsAreaTests(GameTestCase):
         kinds = [entry[0] for entry in self._entries()]
         self.assertIn(kinds[0], ("card", "match_group"))
 
-    def _first_in_tier(self, kind):
-        """The first item of KIND outside the Common tier, as (kind, item)."""
+    def _first_in_tier(self, kind, tier=main.Rarity.UNUSUAL):
+        """The first item of KIND in ``tier``, as (kind, item).
+
+        The TIER is named rather than "the first one that is not Common": the
+        three kinds have to be compared in the SAME tier for their frames to be
+        comparable, and the first non-Common card is a Legendary one now (Joker)
+        while the first non-Common action and tool are Unusual.
+        """
         prices = {"card": main.Card.PRICES, "action": main.Action.PRICES,
                   "tool": main.Tool.PRICES}
         order = {"card": main.Card.ORDER, "action": main.Action.ORDER,
@@ -637,7 +643,7 @@ class CardsAreaTests(GameTestCase):
         factory = {"card": main.CardItem, "action": main.ActionItem,
                    "tool": main.ToolItem}[kind]
         for value in order:
-            if main.Rarity.of_kind(kind, value) != main.Rarity.COMMON:
+            if main.Rarity.of_kind(kind, value) == tier:
                 return kind, factory(value, prices[kind].get(value, 0))
         return None
 

@@ -208,6 +208,11 @@ class NewModifierToolTests(GameTestCase):
                 if getattr(item, "kind", None) == "tool" and item.value == value
                 and self.game.item_cell(item) is not None]
 
+    def _packs(self):
+        """Every pack the player owns (see Game._adopt_pack)."""
+        return [item for item in self.game.toolbox.every_item()
+                if getattr(item, "kind", None) == "pack"]
+
     # --- dirt ---------------------------------------------------------------
 
     def test_dirt_does_nothing(self):
@@ -302,6 +307,24 @@ class NewModifierToolTests(GameTestCase):
         self.game._age_modifiers()
 
         self.assertFalse(self.game.owns_item(spark))
+
+    def test_tempers_destroying_an_item_leaves_no_pack_behind(self):
+        # User request: "when a temporary item is destroyed because it has the
+        # temporary keyword (destroyed after the level), don't create a pack in
+        # its place." Tempers is the one destruction that pays nothing: the item
+        # simply goes (compare _pack_from_destruction, which every destroyer the
+        # PLAYER aims does).
+        first = self._tool(main.Tool.SPARK)
+        second = self._tool(main.Tool.SPARK)
+        before = self._packs()
+
+        self.game._age_modifiers()
+
+        self.assertFalse(self.game.owns_item(first))
+        self.assertFalse(self.game.owns_item(second))
+        new = [pack for pack in self._packs() if pack not in before]
+        self.assertEqual(new, [])
+        self.assertNotIn("Tempers", self.game.shop_message)
 
     # --- vodka and forgotten ------------------------------------------------
 

@@ -53,7 +53,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     item_magnitude,
     magnitude_precision,
     magnitude_step,
@@ -67,7 +66,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -266,6 +264,9 @@ class SlotsMixin:
         if self.cash < cost:
             self._set_shop_message(f"Need ${cost} to upgrade the trigger")
             return
+        # A purchase the marble cannot undo: a roll still in flight gives way
+        # before the cash leaves the wallet (see _player_changed).
+        self._player_changed("a trigger limit was upgraded")
         self.cash -= cost
         item.trigger_limit += 1
         item.trigger_paid += cost
@@ -524,11 +525,11 @@ class SlotsMixin:
         refuses anything: SLOTS_UNLIMITED is what every capacity check compares
         against (see _card_capacity_for).
 
-        The two cards whose RULE was written against a five-slot area read
-        MAX_CARDS directly instead of this: Stencil counts empty slots and
-        Cleansweep sweeps them, and counting to a limit that no longer exists
-        would make both pay off forever (see cards.stencil_units and
-        Game._action_cleansweep).
+        The one card whose RULE was written against a five-slot area reads
+        MAX_CARDS directly instead of this: Stencil counts empty slots, and
+        counting to a limit that no longer exists would make it pay off forever
+        (see cards.stencil_units). Cleansweep's sweep is its own rule now — it
+        fills the board's empty squares (see Game._action_cleansweep).
         """
         return SLOTS_UNLIMITED
 
@@ -647,9 +648,10 @@ class SlotsMixin:
             effects = effect_sample(random_effect_count())
             shape, effects = role_block_parts(scorer, shape, effects)
             block = Block(0, 0, shape=shape, effect=Effect.NONE, scorer=scorer,
-                          scorer_amount=roll_scorer_amount(scorer),
-                          effects=effects,
-                          effect_amounts=roll_effect_amounts(effects))
+                          effects=effects)
+            # A token's block rolls its magnitudes like any other block (see
+            # rolling.roll_item_magnitudes).
+            roll_item_magnitudes(block)
             # A permanent token's Random/Lucky reward is rolled once, here, and
             # kept for every run the token fires in (see _roll_kept_reward).
             self._roll_kept_reward(block)

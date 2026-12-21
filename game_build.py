@@ -54,7 +54,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -67,7 +66,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -85,6 +83,7 @@ from items import (
     make_card_item,
     offer_key,
     resource_point_label,
+    shape_pick_pack,
 )
 from enemies import Enemy
 from components import enemy_type_for
@@ -243,6 +242,16 @@ class BuildMixin:
         # returns the same price (a free, assembled-from-nothing wall is worth
         # $0, not the sum of its default parts).
         placed = self.grid[(gx, gy)]
+        # ...and the scorer numbers the item carried (see
+        # selected_scorer_magnitudes): a block put down from a piece a Strength
+        # raised pays the numbers the piece promised.
+        if getattr(self, "selected_scorer_magnitudes", None):
+            placed._magnitudes = dict(self.selected_scorer_magnitudes)
+        # ...and HOW those numbers got there: the calculation (see
+        # components.magnitude_stages) rides with the numbers, so a roll, a
+        # Strength or a golden fold done to the item before it went down is
+        # still read out on the block standing on the board.
+        components.copy_magnitude_stages(placed, item)
         placed.resale_price = getattr(item, "resale_price", getattr(item, "price", None))
         if placed.resale_price is None:
             # A block with no stored price of its own (hand-built) gets one
@@ -763,6 +772,9 @@ class BuildMixin:
     def _set_scorer(self, scorer):
         self.selected_scorer = scorer
         self.selected_scorer_amount = Scorer.DEFAULT_AMOUNT.get(scorer, 0)
+        # A scorer picked from the catalogue carries none of a piece's raises
+        # (see selected_scorer_magnitudes).
+        self.selected_scorer_magnitudes = {}
 
     def _set_shop_message(self, text):
         self.shop_message = text
@@ -804,6 +816,10 @@ class BuildMixin:
         self.selected_effect = item.effect
         self.selected_scorer = item.scorer
         self.selected_scorer_amount = item.scorer_amount
+        # The block's own scorer numbers (see Scorer.MAGNITUDES and
+        # selected_scorer_magnitudes) ride along with it, so putting a Lucky
+        # block a Strength has raised down again keeps the numbers it carries.
+        self.selected_scorer_magnitudes = dict(getattr(item, "_magnitudes", None) or {})
         # The equipped block's own effect strengths travel with the selection,
         # so placing it puts the same piston/black hole/conveyor on the board.
         self.selected_effect_amounts = dict(getattr(item, "effect_amounts", {}))
@@ -980,6 +996,7 @@ class BuildMixin:
         self.selected_effect = None
         self.selected_scorer = None
         self.selected_scorer_amount = None
+        self.selected_scorer_magnitudes = {}
         self.selected_effect_amounts = {}
         # An armed TOOL is part of "in hand": nothing is aimed at a structure any
         # more once the hand is empty (see _select_tool / _apply_tool).
@@ -1184,7 +1201,48 @@ class BuildMixin:
     #     self._set_shop_message(f"Built card: {Card.name(value)}")
     #     sounds.play_coin()
 
-    def _assemble_block(self):
+    def _open_shape_pick(self):
+        """S with nothing selected: pick the SHAPE of the plain block S builds.
+
+        User request: "when the player assembles a block with no scorer or
+        effects by just pressing s with nothing selected, create a pop-up using
+        the same code as that of a pack, and allow the player to assemble that
+        block with any shape of their choice and with no effects or scorer." So
+        the pop-up IS the pack overlay (see Game.open_pack / ui.draw_pack_overlay):
+        the pack is the SHAPE_PICK_PACK marker (see items.shape_pick_pack) with
+        one shape option per Shape.ORDER entry, and keeping one assembles the
+        plain block with that shape (see _pick_block_shape). CANCEL closes it and
+        builds nothing.
+
+        A pack that is already open owns the screen, so S refuses to open a
+        second one on top of it.
+        """
+        if self.open_pack is not None:
+            self._set_shop_message(
+                "Pick a shape or press CANCEL first"
+                if getattr(self.open_pack, "pack_type", None) == SHAPE_PICK_PACK
+                else "Finish the open pack first")
+            return False
+        pack = shape_pick_pack()
+        self.open_pack = pack
+        sounds.play_mech()
+        self._set_shop_message(
+            f"{pack.name} — pick the shape of the block you build")
+        return True
+
+    def _pick_block_shape(self, option):
+        """The shape pop-up's pick: build the plain block with the shape chosen.
+
+        User request: "allow the player to assemble that block with any shape of
+        their choice and with no effects or scorer." The option is the shape
+        (see items.shape_pick_pack): the pop-up closes and the assembly S runs
+        with nothing assigned builds the block with that shape — no effects, no
+        scorer, priced like the free defaults it is made of (see _assemble_block).
+        """
+        self.open_pack = None
+        self._assemble_block(shape=option.value)
+
+    def _assemble_block(self, shape=None):
         """Combine the assigned components into a block.
 
         Uses the assigned shape, scorer, and any toggled effect components (all
@@ -1192,13 +1250,16 @@ class BuildMixin:
         which joins the inventory and is equipped. A part that is NOT assigned
         becomes its free default — no effect, or no scorer — so any combination
         of parts (even none at all) assembles: a lone +Chips scorer makes a
-        +Chips block, and S with nothing selected makes a plain wall.
+        +Chips block, and S with nothing selected opens the shape pop-up (see
+        _open_shape_pick), whose pick calls this with the shape chosen.
 
         The SHAPE is not a default any more (user request: "when the player
         creates a block, that block gets a random shape from among all shapes,
         with shapes that have a higher rarity being less likely to occur"): a
         block with no shape piece assigned ROLLS one, by rarity, through the
-        same roller a ready-made block uses (see rolling.roll_shape). A shape
+        same roller a ready-made block uses (see rolling.roll_shape) — unless
+        ``shape`` names one, which is how the shape pop-up's pick builds the
+        block the player chose. A shape
         piece is only honoured when the player still holds one — no structure
         hands one out any more (see components.Structure) — and it is consumed
         like any other piece.
@@ -1210,7 +1271,16 @@ class BuildMixin:
         _assemble_anchor_cell): it takes the square of the shape (or else of the
         first assigned piece) and the pieces are consumed from the board — that
         is the whole point of laying components out on it.
+
+        An assembly is a BOARD EDIT (user request: "when the player assembles or
+        disassembles a block or sells anything, reset the roll"): the parts go
+        off the board and a block comes onto it, so the roll in flight is reset
+        here, BEFORE any of that lands (see _reset_roll_for_edit) — the same
+        rule placing or moving a block obeys.
         """
+        # The roll in flight is invalidated by the edit below; see
+        # _reset_roll_for_edit (a quiet no-op when nothing is rolling).
+        self._reset_roll_for_edit()
         anchor = self._assemble_anchor_cell()
         shape_piece = self.assigned_part(Component.SHAPE)
         scorer_piece = self.assigned_part(Component.SCORER)
@@ -1224,13 +1294,39 @@ class BuildMixin:
         # bought is what the block does.
         amounts = {e.value: e.amount for e in effect_pieces
                    if getattr(e, "amount", 0)}
-        # No shape piece: the new block rolls its own shape, by rarity.
-        shape = (shape_piece.value if shape_piece is not None
-                 else roll_shape())
+        # The shape piece wins when one is assigned; otherwise the shape the
+        # player picked in the shape pop-up when one was given (see
+        # _open_shape_pick); otherwise the new block rolls its own shape, by
+        # rarity.
+        if shape_piece is not None:
+            shape = shape_piece.value
+        elif shape is None:
+            shape = roll_shape()
         # The other half of a Key/Lock pair (None for every other shape).
         pair_shape = paired_shape(shape)
         scorer = scorer_piece.value if scorer_piece is not None else Scorer.NONE
         amount = scorer_piece.amount if scorer_piece is not None else 0
+        # The numbers the scorer piece declares of its OWN (see
+        # Scorer.MAGNITUDES: the Lucky scorer's 20 mult, $40 cash and 0.33/0.11
+        # chances, Random's three rewards) ride onto the block it is assembled
+        # into, so a piece a Strength has raised builds the block it promises.
+        scorer_magnitudes = dict(getattr(scorer_piece, "_magnitudes", None) or {})
+
+        def built(block_item):
+            if scorer_magnitudes:
+                block_item._magnitudes = dict(scorer_magnitudes)
+            # ...and the calculation each part's numbers came from: the scorer
+            # piece's own chain is the block's (its "amount" is the block's
+            # scorer), and each effect piece's is its effect's (see
+            # components.magnitude_stages).
+            if scorer_piece is not None:
+                components.copy_magnitude_stages(block_item, scorer_piece)
+            for piece in effect_pieces:
+                components.copy_magnitude_stages(
+                    block_item, piece,
+                    into={"amount": f"effect:{piece.value}"})
+            return block_item
+
         name = f"{Shape.name(shape)} {Scorer.name(scorer)}"
         price = self._assemble_price()
         # Consume the assigned components: a piece is part of the new block now,
@@ -1239,16 +1335,26 @@ class BuildMixin:
             self._consume_board_part(c)
             self.toolbox.remove(c)
         self._clear_assigned_parts()
+        if scorer == Scorer.START:
+            # A Start block built by hand stands beside a Start block the board
+            # already has, whichever square its parts were laid out on (user
+            # request: "make start blocks that the player obtains be placed
+            # either to the left or right of an existing start block"); the
+            # parts' square answers when there is no Start to stand beside.
+            seat = self._start_block_seat(self.ensure_board_cells())
+            if seat is not None:
+                anchor = seat
         if Effect.PORTAL in effects:
             # A portal block is assembled as a pair sharing a fresh number.
             number = next_portal_number()
-            item = BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
-                             portal_number=number, effects=effects,
-                             effect_amounts=amounts)
+            item = built(BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
+                                   portal_number=number, effects=effects,
+                                   effect_amounts=amounts))
             self.toolbox.add(item)
-            self.toolbox.add(BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
-                                       portal_number=number, effects=effects,
-                                       effect_amounts=amounts))
+            self.toolbox.add(built(BlockItem(
+                0, 0, shape, Effect.NONE, scorer, amount, price, name,
+                portal_number=number, effects=effects,
+                effect_amounts=amounts)))
             self._finish_assembly(item, anchor)
             self._set_shop_message(f"Assembled {name} (portal pair #{number})")
             sounds.play_mech()
@@ -1258,21 +1364,22 @@ class BuildMixin:
             # key number: both halves carry the same effects and scorer, one
             # drawn as the Key and one as the Lock.
             number = next_key_number()
-            item = BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
-                             key_number=number, effects=effects,
-                             effect_amounts=amounts)
+            item = built(BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
+                                   key_number=number, effects=effects,
+                                   effect_amounts=amounts))
             self.toolbox.add(item)
-            self.toolbox.add(BlockItem(0, 0, pair_shape, Effect.NONE, scorer, amount, price,
-                                       f"{Shape.name(pair_shape)} {Scorer.name(scorer)}",
-                                       key_number=number, effects=effects,
-                                       effect_amounts=amounts))
+            self.toolbox.add(built(BlockItem(
+                0, 0, pair_shape, Effect.NONE, scorer, amount, price,
+                f"{Shape.name(pair_shape)} {Scorer.name(scorer)}",
+                key_number=number, effects=effects,
+                effect_amounts=amounts)))
             self._discover_component(Component.SHAPE, pair_shape)
             self._finish_assembly(item, anchor)
             self._set_shop_message(f"Assembled {name} (key/lock pair #{number})")
             sounds.play_mech()
             return
-        item = BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
-                         effects=effects, effect_amounts=amounts)
+        item = built(BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
+                               effects=effects, effect_amounts=amounts))
         self.toolbox.add(item)
         self._finish_assembly(item, anchor)
         self._set_shop_message(f"Assembled {name}")
@@ -1357,6 +1464,15 @@ class BuildMixin:
         # The block becomes a portable item again, lying on the square it stood
         # on (the board is the inventory: there is nowhere else for it to go).
         self.set_item_cell(item, (block.x, block.y))
+        # The scorer numbers the block had been carrying (see
+        # selected_scorer_magnitudes) go back into the item with it, so erasing
+        # and replacing a raised Lucky block does not quietly drop its raise.
+        carried = getattr(block, "_magnitudes", None)
+        if carried:
+            item._magnitudes = dict(carried)
+        # ...and the calculation that got them there, so a block a Strength or a
+        # fold changed reads the same chain off the board as in the hand.
+        components.copy_magnitude_stages(item, block)
         rolls = getattr(block, "random_rolls", None)
         if rolls is not None:
             item.random_rolls = dict(rolls)
@@ -1470,6 +1586,19 @@ class BuildMixin:
         with the cell it now stands in — see _carry_trial_mark).
         """
         item.placed_cell = None
+        # A placed block and its item are ONE existence (see _place_block_at), so
+        # the numbers the BOARD has changed on the block — a Strength, a golden
+        # pour, the NEGATIVE curse — come back to the item with it. Without this
+        # a modifier applied to a block standing on the board was silently lost
+        # the moment the block was picked up again (user request: "make sure that
+        # stacking different modifiers ... makes that item work as intended").
+        item.scorer_amount = getattr(block, "scorer_amount", item.scorer_amount)
+        if getattr(block, "effect_amounts", None):
+            item.effect_amounts = dict(block.effect_amounts)
+        carried = getattr(block, "_magnitudes", None)
+        if carried is not None:
+            item._magnitudes = dict(carried)
+        components.copy_magnitude_stages(item, block)
         if getattr(block, "_fragile_shape", None) is not None:
             item.shape = block._fragile_shape
             block._fragile_shape = None

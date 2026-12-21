@@ -416,20 +416,22 @@ class CardsTests(GameTestCase):
     def test_two_copies_of_a_card_both_activate(self):
         # The rule a card's per-copy activation follows: the card area fires
         # EVERY card in it, so a second copy of an activating card pays a second
-        # time (a second Joker adds its +mult again at the run's start), and a
+        # time (a second Pillar adds its +mult again at the run's start), and a
         # Blueprint applies the count as well. Procrastination's rewinds are the
         # same rule with a cap of one activation per copy.
         def run_mult(values):
             self.game.cards = [main.CardItem(v, main.Card.PRICES[v]) for v in values]
             self._seat_cards()
             self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+            for gy in range(3):
+                self.game.grid[(1, gy)] = main.Block(1, gy)
             self.game.upgrades_enabled = False
             return self._start_run_base()[1]
 
         plain = run_mult([])
-        one = run_mult([main.Card.JOKER])
-        two = run_mult([main.Card.JOKER, main.Card.JOKER])
-        blueprint = run_mult([main.Card.JOKER, main.Card.BLUEPRINT])
+        one = run_mult([main.Card.PILLAR])
+        two = run_mult([main.Card.PILLAR, main.Card.PILLAR])
+        blueprint = run_mult([main.Card.PILLAR, main.Card.BLUEPRINT])
         self.assertGreater(one, plain)
         self.assertAlmostEqual(two - plain, 2 * (one - plain))
         self.assertAlmostEqual(blueprint - plain, 2 * (one - plain))
@@ -968,7 +970,8 @@ class CardsTests(GameTestCase):
         self.assertTrue(composed)
         for card in composed:
             scorer = main.card_scorer(card.value)
-            self.assertGreaterEqual(card.amount, main.scorer_magnitude_floor(scorer))
+            self.assertRolledMagnitude(card.amount,
+                                       main.Scorer.DEFAULT_AMOUNT[scorer])
             self.assertEqual(card.price, main.card_price_for(card.value))
 
 
@@ -1057,7 +1060,8 @@ class CardsTests(GameTestCase):
         marble.collisions_this_tick = [block]
         self.game.run_active = True
         self.game.score_mult = 2
-        with mock.patch("main.random.random", return_value=0.5):  # middle -> mult
+        with mock.patch.object(self.game.run_rng, "random",
+                               return_value=0.5):  # middle -> mult
             self.game._handle_block_contacts([block])
         self.assertAlmostEqual(self.game.score_mult, 7)
 
@@ -1537,10 +1541,9 @@ class CardsTests(GameTestCase):
         self.assertIn(main.Scorer.SHARP, components.CARD_SCORERS)
         self.assertIn(main.Scorer.QUICK, components.CARD_SCORERS)
         self.assertIn(main.Scorer.PARTS, components.CARD_SCORERS)
-        self.assertIn(main.Scorer.IDEAS, components.CARD_SCORERS)
         for scorer in (main.Scorer.CASH, main.Scorer.SHARP, main.Scorer.QUICK,
                        main.Scorer.PARTS, main.Scorer.SHREDS,
-                       main.Scorer.RUBBLE, main.Scorer.IDEAS):
+                       main.Scorer.RUBBLE):
             value = main.condition_scorer_card(main.Condition.SHAPE_PIPE, scorer)
             self.assertIsNotNone(value)
             self.assertGreaterEqual(value, components.GENERIC_CARD_OFFSET)
@@ -2660,38 +2663,39 @@ class CardsTests(GameTestCase):
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
-    def test_joker_gives_plus_four_mult_at_run_start(self):
-        self.game.cards.append(main.CardItem(main.Card.JOKER, 20))
+    def test_the_joker_raises_the_height_bonus_instead_of_paying_at_run_start(self):
+        # User request: "make the 'joker' card have the 'legendary' rarity and
+        # make it increase the buff per row above the start block that blocks get
+        # (which starts at 0.04) by 0.02": the Joker pays no start-of-run mult any
+        # more — every block above the Start is worth more instead (see
+        # test_height.JokerHeightTests).
+        self.game.grid[(0, 1)] = main.Block(0, 1, scorer=main.Scorer.START)
+        above = main.Block(0, 0, scorer=main.Scorer.MULT_ADD, scorer_amount=4)
+        self.game.grid[(0, 0)] = above
+        self.game.cards.append(main.CardItem(
+            main.Card.JOKER, main.Card.PRICES[main.Card.JOKER]))
         self._seat_cards()
-        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         self.assertTrue(self.game.reset_run())
-        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4)  # +4
+        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT)
         self.assertEqual(self.game.score_chips, main.RUN_BASE_CHIPS)
+        self.assertAlmostEqual(self.game.height_factor(above), 1.06)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
-    def test_joker_mult_applies_every_run(self):
-        self.game.cards.append(main.CardItem(main.Card.JOKER, 20))
-        self._seat_cards()
-        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
-        self.game.reset_run()
-        self.game.reset_run()
-        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4)
-
-
-    @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
-    def test_banker_card_gives_chip_per_ten_dollars(self):
+    def test_banker_card_pays_its_rate_per_dollar_held(self):
         self.game.cards.append(main.CardItem(main.Card.BANKER, 25))
         self._seat_cards()
         self.game.score_chips = 1
         self.game.cash = 555
         self.game._apply_cards()
-        self.assertEqual(self.game.score_chips, 1 + 555 // 10)
+        # User request: "Banker: 0.3 chips per $1 held, where 0.3 is its
+        # magnitude".
+        self.assertEqual(self.game.score_chips, 1 + 0.3 * 555)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_pillar_card_gives_mult_for_fullest_column(self):
-        # Column 3 holds the most blocks (3), so Pillar adds +3 mult.
+        # Column 3 holds the most blocks (3), so Pillar adds +2 x 3 mult.
         self.game.grid[(0, 0)] = main.Block(0, 0)
         self.game.grid[(1, 0)] = main.Block(1, 0)
         self.game.grid[(1, 1)] = main.Block(1, 1)
@@ -2703,7 +2707,8 @@ class CardsTests(GameTestCase):
         self._seat_cards()
         self.game.score_mult = 1
         self.game._apply_cards()
-        self.assertEqual(self.game.score_mult, 1 + 3)
+        # User request: "Pillar: +2 mult instead of +1".
+        self.assertEqual(self.game.score_mult, 1 + 2 * 3)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
@@ -2795,14 +2800,18 @@ class CardsTests(GameTestCase):
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_blueprint_copies_left_card_at_run_start(self):
-        # A Blueprint next to a Joker behaves like a second Joker.
-        self.game.cards.append(main.CardItem(main.Card.JOKER, 20))      # left
+        # A Blueprint next to a Pillar behaves like a second Pillar: the fullest
+        # column holds 3 blocks, so each copy adds +3 mult.
+        self.game.cards.append(main.CardItem(main.Card.PILLAR, 26))     # left
         self._seat_cards()
         self.game.cards.append(main.CardItem(main.Card.BLUEPRINT, 35))  # copies it
         self._seat_cards()
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        for gy in range(3):
+            self.game.grid[(1, gy)] = main.Block(1, gy)
         self.game.reset_run()
-        self.assertEqual(self.game.score_mult, main.RUN_BASE_MULT + 4 + 4)
+        self.assertEqual(self.game.score_mult,
+                         main.RUN_BASE_MULT + 2 * 3 + 2 * 3)
 
 
     def test_blueprint_with_no_left_card_does_nothing(self):
@@ -2885,7 +2894,8 @@ class CardsTests(GameTestCase):
         self.game.score_mult = 1
         self.game.black_hole_time = 2.5
         self.game._apply_cards_on_finish()
-        self.assertAlmostEqual(self.game.score_mult, 1 + 4 * 2.5)
+        # User request: "astronaut: +20 instead of +4".
+        self.assertAlmostEqual(self.game.score_mult, 1 + 20 * 2.5)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
@@ -3026,22 +3036,32 @@ class CardsTests(GameTestCase):
         self.assertNotIn("Tesseract", self.game.shop_message)
 
 
-    def test_tesseract_bonus_applies_at_the_start_of_a_run(self):
+    def test_tesseract_bonus_applies_at_the_end_of_a_run(self):
+        # User request: "make all unplayable cards that give xmult apply their
+        # xmult at the end of the run" — so the saved factor is BANKED with the
+        # run's other card xMult (see Game._apply_xmult) and lands when the run
+        # settles, not on the multiplier the run starts with.
         self.game.cards.append(main.CardItem(main.Card.TESSERACT, 44))
         self._seat_cards()
         self.game.tesseract_bonus = 1.5
         self.game.score_mult = 2.0
+        self.game.run_xmult_pending = 1.0
 
         self.game._apply_cards()
 
+        self.assertEqual(self.game.score_mult, 2.0)          # nothing yet
+        self.assertAlmostEqual(self.game.run_xmult_pending, 1.5)
+        self.game._flush_run_xmult()
         self.assertAlmostEqual(self.game.score_mult, 3.0)
 
 
     def test_tesseract_bonus_does_nothing_without_the_card(self):
         self.game.tesseract_bonus = 1.5
         self.game.score_mult = 2.0
+        self.game.run_xmult_pending = 1.0
 
         self.game._apply_cards()
+        self.game._flush_run_xmult()
 
         self.assertEqual(self.game.score_mult, 2.0)
 
@@ -3083,19 +3103,35 @@ class CardsTests(GameTestCase):
         self.assertEqual(self.game.score_mult, 1 + 9)
 
 
-    # --- 1000-handed: a random action after every run --------------------
+    # --- 1000-handed: a random tool after every run ----------------------
 
-    def test_thousand_handed_grants_a_random_action_after_every_run(self):
+    def _granted_tool(self, before_actions, before_tools):
+        """The one tool (an old action or an old tool) a run has just granted."""
+        actions = [a for a in self.game.actions if a not in before_actions]
+        tools = [t for t in self.game.toolbox.every_item()
+                 if t not in before_tools and getattr(t, "kind", None) == "tool"]
+        self.assertEqual(len(actions) + len(tools), 1,
+                         (self.game.actions, self.game.toolbox.items))
+        return (actions or tools)[0]
+
+    def test_thousand_handed_grants_a_random_tool_after_every_run(self):
+        # User request: "make sure all items that give "actions" instead give
+        # tools (which is the combined group of the old actions, plus the old
+        # tools)": the card fetches one item from the combined family.
         self.game.cards.append(main.CardItem(main.Card.THOUSAND_HANDED, 42))
         self._seat_cards()
         self.game.actions.clear()
+        before_actions = list(self.game.actions)
+        before_tools = list(self.game.toolbox.every_item())
         self.game.run_complete = True
         self.game.awaiting_after_run = True
 
         self.game._continue_run()
 
-        self.assertEqual(len(self.game.actions), 1)
-        self.assertIn(self.game.actions[0].value, main.Action.ORDER)
+        granted = self._granted_tool(before_actions, before_tools)
+        self.assertIn((granted.kind, granted.value),
+                      [("action", value) for value in main.Action.ORDER]
+                      + [("tool", value) for value in main.Tool.ORDER])
         self.assertIn("1000-handed", self.game.shop_message)
 
 
@@ -3107,13 +3143,20 @@ class CardsTests(GameTestCase):
         self._seat_cards()
         self.game.actions = [main.ActionItem(main.Action.DEATH, 48),
                              main.ActionItem(main.Action.RECOGNITION, 48)]
+        before_actions = list(self.game.actions)
+        before_tools = list(self.game.toolbox.every_item())
         self.game.run_complete = True
         self.game.awaiting_after_run = True
 
         self.game._continue_run()
 
-        self.assertEqual(len(self.game.actions), 3)
-        self.assertIn(self.game.actions[0].value, main.Action.ORDER)
+        granted = self._granted_tool(before_actions, before_tools)
+        self.assertIsNotNone(granted)
+        # The two actions were kept, and the third tool landed beside them.
+        self.assertEqual(len(self.game.actions)
+                         + len([t for t in self.game.toolbox.every_item()
+                                if getattr(t, "kind", None) == "tool"
+                                and t not in before_tools]), 3)
 
 
     def test_anointment_refuses_role_blocks_and_cards(self):

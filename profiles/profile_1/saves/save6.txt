@@ -1,62 +1,61 @@
 {
   "version": 1,
-  "cash": 99823,
-  "run_number": 1,
+  "cash": 60,
+  "home_camera": [
+    0,
+    0
+  ],
+  "home_zoom": 1.0,
+  "max_cash_held": 60,
+  "max_last_run_cash_gained": 0,
+  "run_number": 0,
   "round_index": 0,
-  "run_in_round": 1,
-  "required_score": 200,
+  "run_in_round": 0,
+  "required_score": 1000,
   "target_forced": false,
   "required_scores": [
-    100,
-    200
+    1000
   ],
   "run_results": [],
   "runs_cleared": 0,
   "failed_runs": 0,
-  "current_trial": 0,
-  "trial_decision": null,
-  "difficulty": 4,
-  "cards": [
-    {
-      "kind": "card",
-      "value": 78,
-      "price": 48,
-      "amount": 0,
-      "col": 1,
-      "row": 1,
-      "board_cell": [
+  "current_trial": 3,
+  "second_trial": null,
+  "trial_decision": {
+    "trial": 3,
+    "finish_cells": [
+      [
+        10,
+        8
+      ],
+      [
+        12,
+        13
+      ],
+      [
+        13,
+        6
+      ],
+      [
+        13,
+        13
+      ],
+      [
         14,
-        0
+        6
       ],
-      "name": "Showman",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 91,
-      "price": 40,
-      "amount": 0,
-      "col": 2,
-      "row": 1,
-      "board_cell": null,
-      "name": "Watch",
-      "random_rolls": null
-    },
-    {
-      "kind": "card",
-      "value": 85,
-      "price": 46,
-      "amount": 0,
-      "col": 3,
-      "row": 1,
-      "board_cell": [
-        8,
-        0
+      [
+        16,
+        6
       ],
-      "name": "Doppelganger",
-      "random_rolls": null
-    }
-  ],
+      [
+        19,
+        13
+      ]
+    ]
+  },
+  "difficulty": 4,
+  "cards": [],
   "actions": [],
   "toolbox": [
     {
@@ -65,8 +64,8 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        10,
-        0
+        19,
+        7
       ],
       "shape": 0,
       "effects": [],
@@ -75,6 +74,7 @@
       "scorer_amount": 0.0,
       "price": 109,
       "name": "Start Block",
+      "quality": 0,
       "portal_number": 0,
       "key_number": 0,
       "trigger_limit": 1,
@@ -83,9 +83,11 @@
       "triggers_left": null,
       "random_rolls": null,
       "placed_cell": [
-        4,
-        4
-      ]
+        19,
+        7
+      ],
+      "modifiers": [],
+      "uid": 1
     },
     {
       "kind": "block",
@@ -94,7 +96,7 @@
       "row": 1,
       "board_cell": [
         11,
-        0
+        12
       ],
       "shape": 0,
       "effects": [],
@@ -103,6 +105,7 @@
       "scorer_amount": 0.0,
       "price": 53,
       "name": "Finish Block",
+      "quality": 0,
       "portal_number": 0,
       "key_number": 0,
       "trigger_limit": 1,
@@ -110,33 +113,223 @@
       "angle": null,
       "triggers_left": null,
       "random_rolls": null,
-      "placed_cell": null
+      "placed_cell": [
+        11,
+        12
+      ],
+      "modifiers": [],
+      "uid": 2
     },
     {
-      "kind": "scorer",
-      "value": 16,
-      "amount": 0.935,
-      "price": 17,
-      "name": "Picky",
-      "col": 4,
-      "row": 1,
+      "kind": "tool",
+      "value": 0,
+      "amount": 0.0,
+      "col": 0,
+      "row": 0,
       "board_cell": [
-        12,
+        19,
+        9
+      ],
+      "name": "Shovel",
+      "verbs": [
         0
-      ]
+      ],
+      "modifiers": [],
+      "uid": 3
     },
     {
-      "kind": "effect",
-      "value": 8,
-      "amount": 0,
-      "price": 12,
-      "name": "Slippery",
-      "col": 5,
-      "row": 1,
+      "kind": "tool",
+      "value": 1,
+      "amount": 0.0,
+      "col": 1,
+      "row": 0,
       "board_cell": [
-        13,
-        0
-      ]
+        17,
+        8
+      ],
+      "name": "Flashlight",
+      "verbs": [
+        1
+      ],
+      "modifiers": [],
+      "uid": 4
+    },
+    {
+      "kind": "tool",
+      "value": 2,
+      "amount": 0.0,
+      "col": 2,
+      "row": 0,
+      "board_cell": [
+        17,
+        9
+      ],
+      "name": "Screwdriver",
+      "verbs": [
+        2
+      ],
+      "modifiers": [],
+      "uid": 5
+    },
+    {
+      "kind": "tool",
+      "value": 3,
+      "amount": 0.0,
+      "col": 3,
+      "row": 0,
+      "board_cell": [
+        18,
+        9
+      ],
+      "name": "Hammer",
+      "verbs": [
+        3
+      ],
+      "modifiers": [],
+      "uid": 6
+    },
+    {
+      "kind": "pack",
+      "pack_type": "ball",
+      "size": 3,
+      "keep": 1,
+      "kept": 0,
+      "price": 0,
+      "rarity": null,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        16,
+        7
+      ],
+      "name": "Ball pack",
+      "options": [
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 0,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Common marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 0,
+              "amount": 5,
+              "name": "Vanilla",
+              "modifiers": [],
+              "uid": 7
+            },
+            {
+              "kind": "marble",
+              "value": 13,
+              "amount": 5,
+              "name": "Boulder",
+              "modifiers": [],
+              "uid": 8
+            },
+            {
+              "kind": "marble",
+              "value": 7,
+              "amount": 5,
+              "name": "Steel Ball",
+              "modifiers": [],
+              "uid": 9
+            }
+          ],
+          "modifiers": [],
+          "uid": 10
+        },
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 1,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Unusual marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 6,
+              "amount": 4,
+              "name": "Ghost Ball",
+              "modifiers": [],
+              "uid": 11
+            },
+            {
+              "kind": "marble",
+              "value": 6,
+              "amount": 4,
+              "name": "Ghost Ball",
+              "modifiers": [],
+              "uid": 12
+            },
+            {
+              "kind": "marble",
+              "value": 1,
+              "amount": 4,
+              "name": "8 Ball",
+              "modifiers": [],
+              "uid": 13
+            }
+          ],
+          "modifiers": [],
+          "uid": 14
+        },
+        {
+          "kind": "pack",
+          "pack_type": "marble",
+          "size": 3,
+          "keep": 1,
+          "kept": 0,
+          "price": 0,
+          "rarity": 2,
+          "col": 0,
+          "row": 0,
+          "board_cell": null,
+          "name": "Rare marble pack",
+          "options": [
+            {
+              "kind": "marble",
+              "value": 9,
+              "amount": 3,
+              "name": "Glass Ball",
+              "modifiers": [],
+              "uid": 15
+            },
+            {
+              "kind": "marble",
+              "value": 5,
+              "amount": 3,
+              "name": "Gum Ball",
+              "modifiers": [],
+              "uid": 16
+            },
+            {
+              "kind": "marble",
+              "value": 11,
+              "amount": 3,
+              "name": "Loaded Ball",
+              "modifiers": [],
+              "uid": 17
+            }
+          ],
+          "modifiers": [],
+          "uid": 18
+        }
+      ],
+      "modifiers": [],
+      "uid": 19
     }
   ],
   "toolbox_stash": [],
@@ -144,13 +337,14 @@
     {
       "kind": "block",
       "placed": true,
-      "x": 4,
-      "y": 4,
+      "x": 19,
+      "y": 7,
       "shape": 0,
       "effects": [],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
+      "quality": 0,
       "angle": 0,
       "portal_number": 0,
       "key_number": 0,
@@ -161,340 +355,136 @@
       "portal_uses_left": 0,
       "fragile_shape": null,
       "resale_price": 109,
-      "random_rolls": null
+      "random_rolls": null,
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": [],
+      "uid": 20
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 11,
+      "y": 12,
+      "shape": 0,
+      "effects": [],
+      "effect_amounts": {},
+      "scorer": 5,
+      "scorer_amount": 0.0,
+      "quality": 0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 53,
+      "random_rolls": null,
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": [],
+      "uid": 21
     }
   ],
-  "shop": [
-    {
-      "kind": "scorer",
-      "value": 10,
-      "amount": 0.855,
-      "price": 16,
-      "name": "Shreds",
-      "col": 1,
-      "row": 1,
-      "board_cell": [
-        0,
-        0
-      ]
-    },
-    {
-      "kind": "scorer",
-      "value": 1,
-      "amount": 31.56,
-      "price": 12,
-      "name": "+Chips",
-      "col": 2,
-      "row": 1,
-      "board_cell": [
-        1,
-        0
-      ]
-    },
-    {
-      "kind": "card",
-      "value": 3184,
-      "price": 47,
-      "amount": 1.98,
-      "col": 3,
-      "row": 1,
-      "board_cell": [
-        2,
-        0
-      ],
-      "name": "Peg/Spike/Sawtooth card (Drill)",
-      "random_rolls": null
-    },
-    {
-      "kind": "scorer",
-      "value": 31,
-      "amount": 2.956,
-      "price": 24,
-      "name": "Cluster",
-      "col": 4,
-      "row": 1,
-      "board_cell": [
-        3,
-        0
-      ]
-    },
-    {
-      "kind": "effect",
-      "value": 9,
-      "amount": 0,
-      "price": 20,
-      "name": "Fragile",
-      "col": 5,
-      "row": 1,
-      "board_cell": [
-        4,
-        0
-      ]
-    },
-    {
-      "kind": "pack",
-      "pack_type": 0,
-      "size": 2,
-      "keep": 1,
-      "kept": 0,
-      "price": 18,
-      "col": 6,
-      "row": 1,
-      "board_cell": [
-        5,
-        0
-      ],
-      "name": "Jumbo Shape Pack",
-      "options": [
-        {
-          "kind": "shape",
-          "value": 13,
-          "amount": 0,
-          "price": 10,
-          "name": "Spike",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        },
-        {
-          "kind": "shape",
-          "value": 1,
-          "amount": 0,
-          "price": 11,
-          "name": "Slope",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        },
-        {
-          "kind": "shape",
-          "value": 19,
-          "amount": 0,
-          "price": 9,
-          "name": "Bump",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        },
-        {
-          "kind": "shape",
-          "value": 14,
-          "amount": 0,
-          "price": 8,
-          "name": "Platform",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        },
-        {
-          "kind": "shape",
-          "value": 12,
-          "amount": 0,
-          "price": 12,
-          "name": "Half Pipe",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        }
-      ]
-    },
-    {
-      "kind": "pack",
-      "pack_type": 6,
-      "size": 4,
-      "keep": 2,
-      "kept": 0,
-      "price": 55,
-      "col": 7,
-      "row": 1,
-      "board_cell": [
-        6,
-        0
-      ],
-      "name": "Giga Action Pack",
-      "options": [
-        {
-          "kind": "action",
-          "value": 0,
-          "price": 24,
-          "version": 1,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Death"
-        },
-        {
-          "kind": "action",
-          "value": 11,
-          "price": 24,
-          "version": 1,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Inaction"
-        },
-        {
-          "kind": "action",
-          "value": 3,
-          "price": 32,
-          "version": 1,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Anointment"
-        },
-        {
-          "kind": "action",
-          "value": 7,
-          "price": 25,
-          "version": 1,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Expansion"
-        },
-        {
-          "kind": "action",
-          "value": 5,
-          "price": 36,
-          "version": 1,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Spirit"
-        },
-        {
-          "kind": "action",
-          "value": 4,
-          "price": 28,
-          "version": 1,
-          "col": 0,
-          "row": 0,
-          "board_cell": null,
-          "name": "Strength"
-        }
-      ]
-    },
-    {
-      "kind": "pack",
-      "pack_type": 1,
-      "size": 4,
-      "keep": 2,
-      "kept": 0,
-      "price": 36,
-      "col": 8,
-      "row": 1,
-      "board_cell": [
-        7,
-        0
-      ],
-      "name": "Giga Effect Pack",
-      "options": [
-        {
-          "kind": "effect",
-          "value": 12,
-          "amount": 0.5128,
-          "price": 22,
-          "name": "Sticky",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        },
-        {
-          "kind": "effect",
-          "value": 2,
-          "amount": 19282.0,
-          "price": 25,
-          "name": "Accelerator",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        },
-        {
-          "kind": "effect",
-          "value": 3,
-          "amount": 1207.0,
-          "price": 36,
-          "name": "Piston",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        },
-        {
-          "kind": "effect",
-          "value": 17,
-          "amount": 0,
-          "price": 124,
-          "name": "Splitter",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        },
-        {
-          "kind": "effect",
-          "value": 11,
-          "amount": 0,
-          "price": 24,
-          "name": "Shrinking",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        },
-        {
-          "kind": "effect",
-          "value": 9,
-          "amount": 0,
-          "price": 20,
-          "name": "Fragile",
-          "col": 0,
-          "row": 0,
-          "board_cell": null
-        }
-      ]
-    },
-    {
-      "kind": "unit",
-      "price": 8,
-      "col": 9,
-      "row": 1,
-      "board_cell": [
-        9,
-        0
-      ],
-      "name": "Board Unit"
-    }
-  ],
+  "level_enemy_hp": {
+    "0": 1000.0
+  },
+  "shop": [],
   "open_pack": {
     "kind": "pack",
-    "pack_type": 0,
-    "size": 1,
+    "pack_type": "shape",
+    "size": 21,
     "keep": 1,
     "kept": 0,
-    "price": 14,
-    "col": 6,
-    "row": 1,
+    "price": 0,
+    "rarity": null,
+    "col": 0,
+    "row": 0,
     "board_cell": null,
-    "name": "Big Shape Pack",
+    "name": "Block Shape",
     "options": [
       {
         "kind": "shape",
-        "value": 14,
+        "value": 0,
         "amount": 0,
-        "price": 8,
-        "name": "Platform",
+        "price": 6,
+        "name": "Rect",
+        "quality": 0,
         "col": 0,
         "row": 0,
-        "board_cell": null
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 22
       },
       {
         "kind": "shape",
-        "value": 9,
+        "value": 1,
         "amount": 0,
-        "price": 8,
-        "name": "Convex Slope",
+        "price": 11,
+        "name": "Slope",
+        "quality": 0,
         "col": 0,
         "row": 0,
-        "board_cell": null
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 23
+      },
+      {
+        "kind": "shape",
+        "value": 2,
+        "amount": 0,
+        "price": 12,
+        "name": "Line",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 24
+      },
+      {
+        "kind": "shape",
+        "value": 3,
+        "amount": 0,
+        "price": 10,
+        "name": "None",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 25
+      },
+      {
+        "kind": "shape",
+        "value": 4,
+        "amount": 0,
+        "price": 8,
+        "name": "Circle",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 26
+      },
+      {
+        "kind": "shape",
+        "value": 5,
+        "amount": 0,
+        "price": 12,
+        "name": "Curved Slope",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 27
       },
       {
         "kind": "shape",
@@ -502,9 +492,90 @@
         "amount": 0,
         "price": 9,
         "name": "Pipe",
+        "quality": 0,
         "col": 0,
         "row": 0,
-        "board_cell": null
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 28
+      },
+      {
+        "kind": "shape",
+        "value": 7,
+        "amount": 0,
+        "price": 10,
+        "name": "Drain",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 29
+      },
+      {
+        "kind": "shape",
+        "value": 8,
+        "amount": 0,
+        "price": 12,
+        "name": "Pipe Bend",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 30
+      },
+      {
+        "kind": "shape",
+        "value": 9,
+        "amount": 0,
+        "price": 8,
+        "name": "Convex Slope",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 31
+      },
+      {
+        "kind": "shape",
+        "value": 10,
+        "amount": 0,
+        "price": 12,
+        "name": "Flat Line",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 32
+      },
+      {
+        "kind": "shape",
+        "value": 11,
+        "amount": 0,
+        "price": 12,
+        "name": "Curved Slope Line",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 33
+      },
+      {
+        "kind": "shape",
+        "value": 12,
+        "amount": 0,
+        "price": 12,
+        "name": "Half Pipe",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 34
       },
       {
         "kind": "shape",
@@ -512,26 +583,110 @@
         "amount": 0,
         "price": 10,
         "name": "Spike",
+        "quality": 0,
         "col": 0,
         "row": 0,
-        "board_cell": null
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 35
+      },
+      {
+        "kind": "shape",
+        "value": 14,
+        "amount": 0,
+        "price": 8,
+        "name": "Platform",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 36
+      },
+      {
+        "kind": "shape",
+        "value": 15,
+        "amount": 0,
+        "price": 9,
+        "name": "Corner",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 37
+      },
+      {
+        "kind": "shape",
+        "value": 16,
+        "amount": 0,
+        "price": 7,
+        "name": "Peg",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 38
+      },
+      {
+        "kind": "shape",
+        "value": 17,
+        "amount": 0,
+        "price": 11,
+        "name": "Sawtooth",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 39
+      },
+      {
+        "kind": "shape",
+        "value": 19,
+        "amount": 0,
+        "price": 9,
+        "name": "Bump",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 40
+      },
+      {
+        "kind": "shape",
+        "value": 20,
+        "amount": 0,
+        "price": 48,
+        "name": "Key",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 41
+      },
+      {
+        "kind": "shape",
+        "value": 21,
+        "amount": 0,
+        "price": 60,
+        "name": "Lock",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [],
+        "uid": 42
       }
-    ]
-  },
-  "pending_pack_action": null,
-  "shop_locked": [],
-  "component_purchases": [
-    [
-      "scorer",
-      16,
-      1
     ],
-    [
-      "effect",
-      8,
-      1
-    ]
-  ],
+    "modifiers": [],
+    "uid": 43
+  },
+  "shop_locked": [],
+  "component_purchases": [],
   "wrecking_bonus": [
     [
       1,
@@ -553,20 +708,27 @@
   "idea_points": 0,
   "free_rerolls": 0,
   "option_points": 0,
-  "bonus_slots": 0,
   "inaction_used": 0,
-  "card_slots_won": 0,
-  "inventory_slots_won": 0,
+  "foresight_draws": 0,
+  "next_roll_energy": 0,
   "card_sold": false,
-  "action_slots_won": 0,
-  "action_slots_unlimited": false,
   "inaccessible": [],
   "resource_gain_mult": 1.0,
   "resource_gain_bonus": 1.0,
   "reroll_discount": 1.0,
   "run_xmult_bonus": 0.0,
   "marble_type": 0,
+  "marbles_owned": [
+    0,
+    0
+  ],
+  "hole_marble": 0,
+  "score_banked": 0.0,
+  "roll_marbles_spent": [],
   "upgrades_enabled": true,
+  "mode": 0,
+  "height_magnitude_multiplier": 0.04,
+  "endless_plan": null,
   "game_over": false,
   "game_won": false,
   "game_perfect": false,
@@ -577,1659 +739,179 @@
   "last_run_cash_breakdown": {},
   "unlocked_cells": [
     [
-      27,
-      4
+      12,
+      7
     ],
     [
-      8,
-      0
-    ],
-    [
-      19,
-      0
-    ],
-    [
-      27,
-      13
-    ],
-    [
-      8,
-      9
-    ],
-    [
-      19,
-      9
-    ],
-    [
-      0,
-      5
-    ],
-    [
-      11,
-      5
-    ],
-    [
-      0,
-      14
-    ],
-    [
-      11,
-      14
-    ],
-    [
-      4,
-      2
-    ],
-    [
-      22,
+      12,
       10
     ],
     [
-      3,
-      6
-    ],
-    [
-      15,
+      14,
       7
     ],
     [
-      26,
-      7
+      14,
+      10
     ],
     [
-      7,
-      3
+      17,
+      9
     ],
     [
-      18,
-      3
-    ],
-    [
-      7,
+      17,
       12
     ],
     [
-      18,
+      19,
+      9
+    ],
+    [
+      19,
       12
     ],
     [
-      27,
+      11,
       8
     ],
     [
-      8,
-      4
-    ],
-    [
-      19,
-      4
-    ],
-    [
-      0,
-      0
+      13,
+      11
     ],
     [
       11,
-      0
-    ],
-    [
-      0,
-      9
-    ],
-    [
-      11,
-      9
-    ],
-    [
-      25,
       11
     ],
     [
-      22,
-      5
+      13,
+      8
     ],
     [
-      3,
-      1
-    ],
-    [
-      14,
-      1
-    ],
-    [
-      22,
-      14
-    ],
-    [
-      3,
-      10
-    ],
-    [
-      14,
-      10
-    ],
-    [
-      15,
-      2
-    ],
-    [
-      26,
-      2
-    ],
-    [
-      15,
-      11
-    ],
-    [
-      26,
-      11
-    ],
-    [
-      7,
+      16,
       7
+    ],
+    [
+      15,
+      11
+    ],
+    [
+      16,
+      10
+    ],
+    [
+      15,
+      8
     ],
     [
       18,
       7
     ],
     [
-      29,
-      13
-    ],
-    [
-      11,
-      4
-    ],
-    [
-      10,
-      8
-    ],
-    [
-      25,
-      6
-    ],
-    [
-      2,
-      13
-    ],
-    [
-      22,
-      0
-    ],
-    [
-      22,
-      9
-    ],
-    [
-      3,
-      5
-    ],
-    [
-      14,
-      5
-    ],
-    [
-      3,
-      14
-    ],
-    [
-      14,
-      14
-    ],
-    [
-      15,
-      6
-    ],
-    [
-      26,
-      6
-    ],
-    [
-      7,
-      2
-    ],
-    [
-      18,
-      2
-    ],
-    [
-      7,
-      11
-    ],
-    [
-      18,
-      11
-    ],
-    [
-      29,
-      8
-    ],
-    [
-      21,
-      13
-    ],
-    [
-      10,
-      3
-    ],
-    [
-      25,
-      1
-    ],
-    [
-      10,
-      12
-    ],
-    [
-      2,
-      8
-    ],
-    [
-      25,
-      10
-    ],
-    [
-      22,
-      4
-    ],
-    [
-      3,
-      0
-    ],
-    [
-      14,
-      0
-    ],
-    [
-      22,
-      13
-    ],
-    [
-      3,
-      9
-    ],
-    [
-      14,
-      9
-    ],
-    [
-      26,
-      1
-    ],
-    [
-      29,
-      3
-    ],
-    [
-      6,
-      10
-    ],
-    [
-      29,
-      12
-    ],
-    [
-      21,
-      8
-    ],
-    [
-      10,
-      7
-    ],
-    [
-      2,
-      3
-    ],
-    [
-      25,
-      5
-    ],
-    [
-      2,
-      12
-    ],
-    [
-      25,
-      14
-    ],
-    [
-      22,
-      8
-    ],
-    [
-      3,
-      4
-    ],
-    [
-      14,
-      4
-    ],
-    [
-      17,
-      6
-    ],
-    [
-      28,
-      6
-    ],
-    [
-      9,
-      11
-    ],
-    [
-      6,
-      5
-    ],
-    [
-      29,
-      7
-    ],
-    [
-      21,
-      3
-    ],
-    [
-      6,
-      14
-    ],
-    [
-      21,
-      12
-    ],
-    [
-      10,
-      2
-    ],
-    [
-      25,
-      0
-    ],
-    [
-      10,
-      11
-    ],
-    [
-      2,
-      7
-    ],
-    [
-      25,
-      9
-    ],
-    [
-      13,
-      13
-    ],
-    [
-      24,
-      13
-    ],
-    [
-      17,
-      1
-    ],
-    [
-      28,
-      1
-    ],
-    [
-      17,
-      10
-    ],
-    [
-      5,
-      8
-    ],
-    [
-      28,
-      10
-    ],
-    [
-      9,
-      6
-    ],
-    [
-      6,
-      0
-    ],
-    [
-      29,
-      2
-    ],
-    [
-      6,
-      9
-    ],
-    [
-      29,
-      11
-    ],
-    [
-      21,
-      7
-    ],
-    [
-      10,
-      6
-    ],
-    [
-      2,
-      2
-    ],
-    [
-      2,
-      11
-    ],
-    [
-      13,
-      8
-    ],
-    [
-      24,
-      8
-    ],
-    [
-      16,
-      13
-    ],
-    [
-      5,
-      3
-    ],
-    [
-      17,
-      5
-    ],
-    [
-      28,
-      5
-    ],
-    [
-      9,
-      1
-    ],
-    [
-      5,
-      12
-    ],
-    [
-      17,
-      14
-    ],
-    [
-      28,
-      14
-    ],
-    [
-      9,
-      10
-    ],
-    [
-      6,
-      4
-    ],
-    [
-      29,
-      6
-    ],
-    [
-      21,
-      2
-    ],
-    [
-      6,
-      13
-    ],
-    [
-      13,
-      3
-    ],
-    [
-      24,
-      3
-    ],
-    [
-      1,
-      10
-    ],
-    [
-      13,
-      12
-    ],
-    [
-      24,
-      12
-    ],
-    [
-      16,
-      8
-    ],
-    [
-      17,
-      0
-    ],
-    [
-      28,
-      0
-    ],
-    [
-      5,
-      7
-    ],
-    [
-      17,
-      9
-    ],
-    [
-      28,
-      9
-    ],
-    [
-      9,
-      5
-    ],
-    [
-      9,
-      14
-    ],
-    [
-      20,
-      1
-    ],
-    [
-      20,
-      10
-    ],
-    [
-      12,
-      6
-    ],
-    [
-      23,
-      6
-    ],
-    [
-      4,
-      11
-    ],
-    [
-      1,
-      5
-    ],
-    [
-      13,
-      7
-    ],
-    [
-      24,
-      7
-    ],
-    [
-      16,
-      3
-    ],
-    [
-      1,
-      14
-    ],
-    [
-      16,
-      12
-    ],
-    [
-      5,
-      2
-    ],
-    [
-      17,
-      4
-    ],
-    [
-      28,
-      4
-    ],
-    [
-      9,
-      0
-    ],
-    [
-      5,
-      11
-    ],
-    [
-      9,
-      9
-    ],
-    [
-      8,
-      13
-    ],
-    [
-      19,
-      13
-    ],
-    [
-      20,
-      5
-    ],
-    [
-      12,
-      1
-    ],
-    [
-      23,
-      1
-    ],
-    [
-      20,
-      14
-    ],
-    [
-      12,
-      10
-    ],
-    [
-      23,
-      10
-    ],
-    [
-      4,
-      6
-    ],
-    [
-      1,
-      0
-    ],
-    [
-      13,
-      2
-    ],
-    [
-      24,
-      2
-    ],
-    [
-      1,
-      9
-    ],
-    [
-      13,
-      11
-    ],
-    [
-      24,
-      11
-    ],
-    [
-      16,
-      7
-    ],
-    [
-      5,
-      6
-    ],
-    [
-      27,
-      3
-    ],
-    [
-      27,
-      12
-    ],
-    [
-      19,
-      8
-    ],
-    [
-      8,
-      8
-    ],
-    [
-      0,
-      4
-    ],
-    [
-      0,
-      13
-    ],
-    [
-      11,
-      13
-    ],
-    [
-      20,
-      0
-    ],
-    [
-      20,
-      9
-    ],
-    [
-      12,
-      5
-    ],
-    [
-      23,
-      5
-    ],
-    [
-      4,
-      1
-    ],
-    [
-      12,
-      14
-    ],
-    [
-      23,
-      14
-    ],
-    [
-      4,
-      10
-    ],
-    [
-      1,
-      4
-    ],
-    [
-      24,
-      6
-    ],
-    [
-      16,
-      2
-    ],
-    [
-      1,
-      13
-    ],
-    [
-      27,
-      7
-    ],
-    [
-      8,
-      3
-    ],
-    [
-      19,
-      3
-    ],
-    [
-      8,
-      12
-    ],
-    [
-      19,
-      12
-    ],
-    [
-      0,
-      8
-    ],
-    [
-      11,
-      8
-    ],
-    [
-      20,
-      4
-    ],
-    [
-      12,
-      0
-    ],
-    [
-      23,
-      0
-    ],
-    [
-      20,
-      13
-    ],
-    [
-      12,
-      9
-    ],
-    [
-      23,
-      9
-    ],
-    [
-      4,
-      5
-    ],
-    [
-      4,
-      14
-    ],
-    [
-      15,
-      1
-    ],
-    [
-      15,
-      10
-    ],
-    [
-      26,
-      10
-    ],
-    [
-      7,
-      6
-    ],
-    [
-      18,
-      6
-    ],
-    [
-      27,
-      2
-    ],
-    [
-      27,
-      11
-    ],
-    [
-      19,
-      7
-    ],
-    [
-      8,
-      7
-    ],
-    [
-      0,
-      3
-    ],
-    [
-      11,
-      3
-    ],
-    [
-      0,
-      12
-    ],
-    [
-      11,
-      12
-    ],
-    [
-      12,
-      4
-    ],
-    [
-      23,
-      4
-    ],
-    [
-      4,
-      0
-    ],
-    [
-      4,
-      9
-    ],
-    [
-      3,
-      13
-    ],
-    [
-      14,
-      13
-    ],
-    [
-      15,
-      5
-    ],
-    [
-      26,
-      5
-    ],
-    [
-      7,
-      1
-    ],
-    [
-      18,
-      1
-    ],
-    [
-      15,
-      14
-    ],
-    [
-      26,
-      14
-    ],
-    [
-      7,
-      10
-    ],
-    [
       18,
       10
     ],
     [
-      27,
-      6
+      12,
+      9
     ],
     [
-      8,
-      2
+      12,
+      12
     ],
     [
-      19,
-      2
+      14,
+      9
     ],
     [
-      8,
+      14,
+      12
+    ],
+    [
+      17,
       11
     ],
     [
-      19,
-      11
+      17,
+      8
     ],
     [
-      0,
-      7
+      19,
+      11
     ],
     [
       11,
       7
     ],
     [
-      22,
-      3
-    ],
-    [
-      22,
-      12
-    ],
-    [
-      3,
-      8
-    ],
-    [
-      14,
-      8
-    ],
-    [
-      15,
-      0
-    ],
-    [
-      26,
-      0
-    ],
-    [
-      15,
-      9
-    ],
-    [
-      26,
-      9
-    ],
-    [
-      7,
-      5
-    ],
-    [
-      18,
-      5
-    ],
-    [
-      7,
-      14
-    ],
-    [
-      18,
-      14
-    ],
-    [
-      27,
-      1
-    ],
-    [
       19,
-      6
-    ],
-    [
-      0,
-      2
+      8
     ],
     [
       11,
-      2
+      10
     ],
     [
-      25,
-      4
-    ],
-    [
-      25,
-      13
-    ],
-    [
-      22,
+      13,
       7
     ],
     [
-      3,
-      3
+      13,
+      10
     ],
     [
-      14,
-      3
+      16,
+      9
     ],
     [
-      3,
-      12
+      15,
+      7
     ],
     [
-      14,
+      16,
       12
     ],
     [
       15,
-      4
-    ],
-    [
-      26,
-      4
-    ],
-    [
-      7,
-      0
+      10
     ],
     [
       18,
-      0
+      9
+    ],
+    [
+      18,
+      12
+    ],
+    [
+      12,
+      11
+    ],
+    [
+      12,
+      8
+    ],
+    [
+      14,
+      11
+    ],
+    [
+      14,
+      8
+    ],
+    [
+      17,
+      7
     ],
     [
       15,
-      13
-    ],
-    [
-      26,
-      13
-    ],
-    [
-      7,
-      9
-    ],
-    [
-      18,
-      9
-    ],
-    [
-      21,
-      11
-    ],
-    [
-      10,
-      1
-    ],
-    [
-      10,
-      10
-    ],
-    [
-      2,
-      6
-    ],
-    [
-      25,
-      8
-    ],
-    [
-      7,
-      8
-    ],
-    [
-      22,
-      2
-    ],
-    [
-      22,
-      11
-    ],
-    [
-      3,
-      7
-    ],
-    [
-      14,
-      7
-    ],
-    [
-      7,
-      4
-    ],
-    [
-      18,
-      4
-    ],
-    [
-      29,
-      1
-    ],
-    [
-      26,
       12
-    ],
-    [
-      6,
-      8
-    ],
-    [
-      29,
-      10
-    ],
-    [
-      21,
-      6
-    ],
-    [
-      10,
-      5
-    ],
-    [
-      2,
-      1
-    ],
-    [
-      25,
-      3
-    ],
-    [
-      10,
-      14
-    ],
-    [
-      2,
-      10
-    ],
-    [
-      25,
-      12
-    ],
-    [
-      22,
-      6
-    ],
-    [
-      3,
-      2
-    ],
-    [
-      14,
-      2
-    ],
-    [
-      3,
-      11
-    ],
-    [
-      14,
-      11
-    ],
-    [
-      17,
-      13
-    ],
-    [
-      28,
-      13
-    ],
-    [
-      6,
-      3
-    ],
-    [
-      29,
-      5
-    ],
-    [
-      21,
-      1
-    ],
-    [
-      6,
-      12
-    ],
-    [
-      29,
-      14
-    ],
-    [
-      21,
-      10
-    ],
-    [
-      10,
-      0
-    ],
-    [
-      10,
-      9
-    ],
-    [
-      2,
-      5
-    ],
-    [
-      25,
-      7
-    ],
-    [
-      2,
-      14
-    ],
-    [
-      22,
-      1
-    ],
-    [
-      14,
-      6
-    ],
-    [
-      17,
-      8
-    ],
-    [
-      28,
-      8
-    ],
-    [
-      9,
-      4
-    ],
-    [
-      9,
-      13
-    ],
-    [
-      29,
-      0
-    ],
-    [
-      6,
-      7
-    ],
-    [
-      29,
-      9
-    ],
-    [
-      21,
-      5
-    ],
-    [
-      21,
-      14
-    ],
-    [
-      10,
-      4
-    ],
-    [
-      2,
-      0
-    ],
-    [
-      25,
-      2
-    ],
-    [
-      10,
-      13
-    ],
-    [
-      2,
-      9
-    ],
-    [
-      13,
-      6
-    ],
-    [
-      16,
-      11
-    ],
-    [
-      5,
-      1
-    ],
-    [
-      17,
-      3
-    ],
-    [
-      28,
-      3
-    ],
-    [
-      5,
-      10
-    ],
-    [
-      17,
-      12
-    ],
-    [
-      28,
-      12
-    ],
-    [
-      9,
-      8
-    ],
-    [
-      6,
-      2
-    ],
-    [
-      29,
-      4
-    ],
-    [
-      21,
-      0
-    ],
-    [
-      6,
-      11
-    ],
-    [
-      21,
-      9
-    ],
-    [
-      2,
-      4
-    ],
-    [
-      13,
-      1
-    ],
-    [
-      24,
-      1
-    ],
-    [
-      1,
-      8
-    ],
-    [
-      13,
-      10
-    ],
-    [
-      24,
-      10
-    ],
-    [
-      16,
-      6
-    ],
-    [
-      5,
-      5
-    ],
-    [
-      17,
-      7
-    ],
-    [
-      28,
-      7
-    ],
-    [
-      9,
-      3
-    ],
-    [
-      5,
-      14
-    ],
-    [
-      9,
-      12
-    ],
-    [
-      6,
-      6
-    ],
-    [
-      21,
-      4
-    ],
-    [
-      20,
-      8
-    ],
-    [
-      12,
-      13
-    ],
-    [
-      23,
-      13
-    ],
-    [
-      1,
-      3
-    ],
-    [
-      13,
-      5
-    ],
-    [
-      24,
-      5
-    ],
-    [
-      16,
-      1
-    ],
-    [
-      1,
-      12
-    ],
-    [
-      13,
-      14
-    ],
-    [
-      24,
-      14
-    ],
-    [
-      16,
-      10
-    ],
-    [
-      5,
-      0
-    ],
-    [
-      17,
-      2
-    ],
-    [
-      28,
-      2
-    ],
-    [
-      5,
-      9
-    ],
-    [
-      17,
-      11
-    ],
-    [
-      28,
-      11
-    ],
-    [
-      9,
-      7
-    ],
-    [
-      6,
-      1
-    ],
-    [
-      20,
-      3
-    ],
-    [
-      20,
-      12
-    ],
-    [
-      12,
-      8
-    ],
-    [
-      23,
-      8
-    ],
-    [
-      4,
-      4
-    ],
-    [
-      4,
-      13
-    ],
-    [
-      13,
-      0
-    ],
-    [
-      24,
-      0
-    ],
-    [
-      1,
-      7
-    ],
-    [
-      13,
-      9
-    ],
-    [
-      24,
-      9
-    ],
-    [
-      16,
-      5
-    ],
-    [
-      16,
-      14
-    ],
-    [
-      5,
-      4
-    ],
-    [
-      9,
-      2
-    ],
-    [
-      5,
-      13
-    ],
-    [
-      27,
-      10
-    ],
-    [
-      8,
-      6
-    ],
-    [
-      0,
-      11
-    ],
-    [
-      11,
-      11
-    ],
-    [
-      20,
-      7
-    ],
-    [
-      12,
-      3
-    ],
-    [
-      23,
-      3
-    ],
-    [
-      12,
-      12
-    ],
-    [
-      23,
-      12
-    ],
-    [
-      4,
-      8
-    ],
-    [
-      1,
-      2
-    ],
-    [
-      13,
-      4
-    ],
-    [
-      24,
-      4
-    ],
-    [
-      16,
-      0
-    ],
-    [
-      1,
-      11
-    ],
-    [
-      16,
-      9
-    ],
-    [
-      27,
-      5
-    ],
-    [
-      8,
-      1
     ],
     [
       19,
-      1
+      7
     ],
     [
-      27,
-      14
-    ],
-    [
-      8,
+      17,
       10
     ],
     [
@@ -2237,145 +919,54 @@
       10
     ],
     [
-      0,
-      6
-    ],
-    [
       11,
-      6
-    ],
-    [
-      20,
-      2
-    ],
-    [
-      20,
-      11
-    ],
-    [
-      12,
-      7
-    ],
-    [
-      23,
-      7
-    ],
-    [
-      4,
-      3
-    ],
-    [
-      4,
-      12
-    ],
-    [
-      1,
-      6
-    ],
-    [
-      16,
-      4
-    ],
-    [
-      15,
-      8
-    ],
-    [
-      26,
-      8
-    ],
-    [
-      7,
-      13
-    ],
-    [
-      18,
-      13
-    ],
-    [
-      27,
-      0
-    ],
-    [
-      27,
       9
     ],
     [
-      19,
-      5
-    ],
-    [
-      8,
-      5
-    ],
-    [
-      0,
-      1
-    ],
-    [
       11,
-      1
-    ],
-    [
-      8,
-      14
-    ],
-    [
-      19,
-      14
-    ],
-    [
-      0,
-      10
-    ],
-    [
-      11,
-      10
-    ],
-    [
-      20,
-      6
-    ],
-    [
-      12,
-      2
-    ],
-    [
-      23,
-      2
-    ],
-    [
-      12,
-      11
-    ],
-    [
-      23,
-      11
-    ],
-    [
-      4,
-      7
-    ],
-    [
-      1,
-      1
-    ],
-    [
-      15,
-      3
-    ],
-    [
-      26,
-      3
-    ],
-    [
-      15,
       12
+    ],
+    [
+      13,
+      9
+    ],
+    [
+      13,
+      12
+    ],
+    [
+      15,
+      9
+    ],
+    [
+      16,
+      8
+    ],
+    [
+      18,
+      11
+    ],
+    [
+      16,
+      11
     ],
     [
       18,
       8
     ]
   ],
-  "board_units": 0
+  "board_units": 0,
+  "energy": 3,
+  "tinkerer_used": false,
+  "level_number": 1,
+  "enemies_defeated": 0,
+  "level_enemies_required": 1,
+  "spent_enemies": [],
+  "stripped_enemies": [],
+  "spent_structures": [],
+  "bonus_structures": 0,
+  "bonus_structure_values": [],
+  "spent_bonus_structures": [],
+  "structure_rerolls": [],
+  "saved_at": 1797697821.06111
 }

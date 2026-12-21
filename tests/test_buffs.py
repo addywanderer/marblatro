@@ -159,6 +159,43 @@ class BuffCatalogueTests(BuffCase):
                 self.assertTrue(art.get_bounding_rect().width)
 
 
+class BuffDedupTests(BuffCase):
+    """The card is the ONE way to write the nine gifts it pours.
+
+    User request: "if there is no difference between the dig gift, reveal gift,
+    fix gift, break gift, chips buff, +mult buff, xmult buff, reroll buff, cash
+    buff (which are all modifiers), and the +dig, +reveal, +fix, +break, +chips,
+    +mult, +xmult, +reroll, +cash (all tools), then remove the modifiers I
+    mentioned because they are duplicates." A graft and a card poured the same
+    modifier, the same stacks, for no energy, and both were spent by the use, so
+    the nine graft ITEMS are gone (see Modifier.PACKABLE): the state stays, and
+    the card that pours it is what puts it on the item.
+    """
+
+    def test_every_card_pours_a_kind_no_pack_deals(self):
+        for value, buff in main.Action.BUFFS.items():
+            with self.subTest(card=main.Action.name(value)):
+                self.assertNotIn(buff, main.Modifier.PACKABLE)
+                block = self._block_item()
+                card = self._buff(value)
+                self.assertTrue(self._use(card, block))
+                self.assertEqual(main.Modifier.stacks(block, buff), 1)
+                self.assertFalse(self.game.owns_item(card), "the card was kept")
+
+    def test_the_gift_is_a_state_and_not_a_codex_entry(self):
+        # User request: "In the collection, remove the duplicate modifiers I
+        # mentioned earlier (fi/break/dig/reveal gift, chips/mult/xmult/reroll/
+        # cash buff)". The gift is still written on the item — the card is the
+        # one way to write it — but pouring it reveals nothing in the codex,
+        # because those nine are no longer entries of their own (see
+        # Modifier.CODEX).
+        block = self._block_item()
+        self.assertTrue(self._use(self._buff(main.Action.PLUS_CHIPS), block))
+        self.assertEqual(main.Modifier.stacks(block, main.Modifier.BUFF_CHIPS), 1)
+        self.assertNotIn(main.Modifier.BUFF_CHIPS, main.Modifier.CODEX)
+        self.assertFalse(collection.is_modifier_discovered(main.Modifier.BUFF_CHIPS))
+
+
 class BuffPayoffTests(BuffCase):
     """+Chips and +Mult: the item pays at the start of every run."""
 

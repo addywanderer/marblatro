@@ -568,6 +568,10 @@ class EnemyHandlingTests(GameTestCase):
         # score is short of the target too, so the run is lost.
         self._start_level()
         self._disassemble(self.game.live_enemies()[0])
+        # The take-apart reset the roll in flight (user request: "when the player
+        # assembles or disassembles a block or sells anything, reset the roll"),
+        # so the run is laid out and rolled again to read the level it leaves.
+        self.assertTrue(self.game.reset_run(False))
         self.game.score_total = 10 ** 9
         self.game.required_score = 10 ** 9
         for marble in self.game.marbles:

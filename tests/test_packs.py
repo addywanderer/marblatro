@@ -209,9 +209,11 @@ class PackRollTests(GameTestCase):
 
     def test_an_effect_pack_deals_effects_at_their_own_strength(self):
         # Every effect carries the strength a shelf offer would roll for it: a
-        # scalable one its own deviation from the average (never zero, never the
+        # scalable one its own deviation from the average (rolled, never the
         # average copied), and an on/off one none at all (see Effect.MAGNITUDE /
         # roll_effect_amounts, which leaves those out of a block's map too).
+        # User request: "remove the cap on magnitudes and allow them to be
+        # negative", so the roll is no longer held inside +/- 80% of the average.
         rolled = set()
         for _ in range(40):
             pack = self.game.shop._roll_pack(main.Pack.EFFECT, main.Pack.JUMBO)
@@ -221,11 +223,8 @@ class PackRollTests(GameTestCase):
                     self.assertNotEqual(option.value, main.Effect.NONE)
                     average = main.Effect.MAGNITUDE.get(option.value, 0)
                     if average:
-                        self.assertGreater(option.effect_magnitude, 0)
-                        self.assertGreaterEqual(option.effect_magnitude,
-                                                average * 0.2)
-                        self.assertLessEqual(option.effect_magnitude,
-                                             average * 1.8)
+                        self.assertRolledMagnitude(option.effect_magnitude,
+                                                   average)
                         if option.value == main.Effect.PISTON:
                             rolled.add(option.effect_magnitude)
                     else:
@@ -267,25 +266,34 @@ class PackRollTests(GameTestCase):
         self.assertEqual(len({main.offer_key(o) for o in pack.options}),
                          len(pack.options))  # distinct deal
 
-    def test_the_action_pack_is_gone_and_the_counter_sells_actions_itself(self):
-        # User request: "remove the cabinet structure and action pack". No pack
-        # hands over actions any more, but the SHOP counter still puts a loose
-        # action up now and then: its kind is the plain ACTION_KIND string, not a
-        # pack type (see Pack.SHELF_KINDS / Shop._action_offer).
+    def test_the_action_pack_is_gone_and_the_counter_sells_loose_tools_itself(self):
+        # User request: "remove the cabinet structure and action pack", and then
+        # "make sure all items that give "actions" instead give tools (which is
+        # the combined group of the old actions, plus the old tools)". No pack
+        # hands over actions any more, and the SHOP counter's loose kind is the
+        # plain TOOL_KIND string — not a pack type (see Pack.SHELF_KINDS /
+        # Shop._tool_offer) — which deals either an old action or an old tool.
         self.assertFalse(hasattr(main.Pack, "ACTION"))
-        self.assertNotIn(main.Pack.ACTION_KIND, main.Pack.DEALABLE)
-        self.assertIn(main.Pack.ACTION_KIND, main.Pack.SHELF_KINDS)
+        self.assertNotIn(main.Pack.TOOL_KIND, main.Pack.DEALABLE)
+        self.assertIn(main.Pack.TOOL_KIND, main.Pack.SHELF_KINDS)
         # A random pack may still deal one (it deals anything any pack might),
         # and the kind carries the tier the pack had.
-        self.assertIn(main.Pack.ACTION_KIND, main.Pack.RANDOM_SOURCES)
-        self.assertEqual(main.Pack.kind_rarity(main.Pack.ACTION_KIND),
+        self.assertIn(main.Pack.TOOL_KIND, main.Pack.RANDOM_SOURCES)
+        self.assertEqual(main.Pack.kind_rarity(main.Pack.TOOL_KIND),
                          main.Rarity.RARE)
-        for _ in range(20):
-            item = self.game.shop._action_offer(0, main.SHOP_ITEM_ROW)
-            self.assertEqual(item.kind, "action")
-            self.assertIn(item.value, main.Action.ORDER)
-            self.assertEqual(item.price, main.Action.PRICES[item.value])
-            self.assertIn(item.version, (1, 2))
+        kinds = set()
+        for _ in range(60):
+            item = self.game.shop._tool_offer(0, main.SHOP_ITEM_ROW)
+            self.assertIn(item.kind, ("action", "tool"))
+            kinds.add(item.kind)
+            if item.kind == "action":
+                self.assertIn(item.value, main.Action.ORDER)
+                self.assertEqual(item.price, main.Action.PRICES[item.value])
+                self.assertIn(item.version, (1, 2))
+            else:
+                self.assertIn(item.value, main.Tool.ORDER)
+                self.assertEqual(item.price, main.Tool.PRICES[item.value])
+        self.assertEqual(kinds, {"action", "tool"})
 
     def test_a_resource_pack_deals_points_of_the_four_resource_scorers(self):
         pack = self.game.shop._roll_pack(main.Pack.RESOURCE, main.Pack.GIGA)
@@ -342,30 +350,35 @@ class PackRollTests(GameTestCase):
         # Lock, whatever the tiers' sizes.
         random.seed(31337)
         cases = (
-            (main.Pack.SHAPE, lambda value: main.Rarity.of_kind(
-                main.Component.SHAPE, value),
+            (main.Pack.SHAPE,
+             lambda option: option.value,
+             lambda value: main.Rarity.of_kind(main.Component.SHAPE, value),
              [s for s in main.Shape.ORDER if s != main.Shape.RECT]),
-            (main.Pack.EFFECT, lambda value: main.Rarity.of_kind(
-                main.Component.EFFECT, value),
+            (main.Pack.EFFECT,
+             lambda option: option.value,
+             lambda value: main.Rarity.of_kind(main.Component.EFFECT, value),
              [e for e in main.Effect.ORDER if e != main.Effect.NONE]),
-            (main.Pack.ACTION_KIND,
-             lambda value: main.Rarity.of_kind("action", value),
-             list(main.Action.ORDER)),
-            (main.Pack.TOOL, lambda entry: main.Rarity.of_kind(*entry),
+            # The counter's loose kind deals the whole TOOLS family — an old
+            # action or an old tool — each drawn by its own tier.
+            (main.Pack.TOOL_KIND,
+             lambda option: (option.kind, option.value),
+             lambda entry: main.Rarity.of_kind(*entry),
+             list(main.tool_grant_pool())),
+            (main.Pack.TOOL,
+             lambda option: (option.kind, option.value),
+             lambda entry: main.Rarity.of_kind(*entry),
              list(main.tool_pack_options())),
         )
-        for pack_type, tier_of, pool in cases:
+        for pack_type, entry_of, tier_of, pool in cases:
             sizes = collections.Counter(tier_of(entry) for entry in pool)
             counted = collections.Counter()
             draws = 8000
             for _ in range(draws):
                 option = self.game.shop._roll_pack_option(pack_type, set())
-                counted[tier_of((option.kind, option.value)
-                                if pack_type == main.Pack.TOOL
-                                else option.value)] += 1
+                counted[tier_of(entry_of(option))] += 1
             common = counted[main.Rarity.COMMON] / sizes[main.Rarity.COMMON]
             for tier in sizes:
-                label = ("Action" if pack_type == main.Pack.ACTION_KIND
+                label = ("Loose tool" if pack_type == main.Pack.TOOL_KIND
                          else main.Pack.name(pack_type))
                 with self.subTest(pack=label,
                                   tier=main.Rarity.name(tier)):
@@ -384,7 +397,7 @@ class PackRollTests(GameTestCase):
         # The options are deduped like the shelf's slots (see OFFER_DUPLICATE_TRIES),
         # so a giga pack of six shapes never shows one shape twice.
         for pack_type in (main.Pack.SHAPE, main.Pack.EFFECT, main.Pack.PART,
-                          main.Pack.CARD, main.Pack.ACTION_KIND):
+                          main.Pack.CARD, main.Pack.TOOL_KIND):
             for _ in range(30):
                 pack = self.game.shop._roll_pack(pack_type, main.Pack.GIGA)
                 keys = [main.offer_key(o) for o in pack.options]
@@ -421,14 +434,14 @@ class PackRollTests(GameTestCase):
         # under it. Pinned at 1.0 nothing is ever kept, so the offer costs the
         # whole budget; pinned at 0.0 the first roll is kept.
         shop = self.game.shop
-        original = shop._quake_scorer
+        original = main.shop.roll_shape
         rolls = []
 
-        def counting(scorer):
-            rolls.append(scorer)
-            return original(scorer)
+        def counting(*args, **kwargs):
+            rolls.append(1)
+            return original(*args, **kwargs)
 
-        with mock.patch.object(shop, "_quake_scorer", counting):
+        with mock.patch.object(main.shop, "roll_shape", counting):
             with mock.patch("random.random", return_value=1.0):
                 shop._random_block_offer(0, 0)
             self.assertEqual(len(rolls), main.BLOCK_OFFER_TRIES)
@@ -880,7 +893,7 @@ class ShopStructureTests(GameTestCase):
         for offer in self.game.shop_offers:
             self.assertIn(getattr(offer, "kind", None),
                           ("shape", "effect", "scorer", "block", "card",
-                           "action", "pack"))
+                           "action", "tool", "pack"))
 
     def test_a_click_buys_an_offer_and_it_leaves_the_counter(self):
         self._shop()
@@ -1457,7 +1470,7 @@ class ResourcePackTests(GameTestCase):
         # bank (see _grant_resource_points) and never in the run's PENDING gains,
         # which are what a retry takes back.
         cases = ((main.Scorer.SHREDS, "shred_run_gain", "shred_points"),
-                 (main.Scorer.IDEAS, "idea_run_gain", "idea_points"))
+                 (main.Scorer.RUBBLE, "rubble_run_gain", "rubble_points"))
         for scorer, run_gain, banked in cases:
             with self.subTest(scorer=main.Scorer.name(scorer)):
                 self._open(main.ResourceOption(scorer, 0.25, 0.25))

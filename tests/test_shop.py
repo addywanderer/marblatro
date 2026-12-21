@@ -116,7 +116,7 @@ class ShopTests(GameTestCase):
 
     def test_resource_scorers_are_defined_and_shop_available(self):
         for scorer, name in ((main.Scorer.PARTS, "Parts"), (main.Scorer.SHREDS, "Shreds"),
-                             (main.Scorer.RUBBLE, "Rubble"), (main.Scorer.IDEAS, "Ideas")):
+                             (main.Scorer.RUBBLE, "Rubble")):
             self.assertIn(scorer, main.Scorer.ORDER)
             self.assertIn(scorer, main.Scorer.SHOP_ORDER)
             self.assertEqual(main.Scorer.name(scorer), name)
@@ -206,11 +206,10 @@ class ShopTests(GameTestCase):
     def test_the_counters_kinds_follow_their_tiers(self):
         # User request: "make the frequency of everything in the collection
         # change based on its rarity, including in the shop." A loose offer's
-        # KIND is a pack type (but for the loose action, see Pack.ACTION_KIND),
-        # so it is drawn by its own tier (see Pack.kind_rarity): the Common
-        # kinds come up most, the Rare cards and actions least (the mix used to
-        # be a hand-written table, SHELF_WEIGHTS). A seeded stream keeps it
-        # stable.
+        # KIND is a pack type (but for the loose tool, see Pack.TOOL_KIND), so
+        # it is drawn by its own tier (see Pack.kind_rarity): the Common kinds
+        # come up most, the Rare cards and loose tools least (the mix used to be
+        # a hand-written table, SHELF_WEIGHTS). A seeded stream keeps it stable.
         # A SHAPE is not sold any more (user request: "make shapes not
         # obtainable through structures" — the counter is opened through the
         # SHOP structure): a block rolls its own shape when it is created.
@@ -366,7 +365,15 @@ class ShopTests(GameTestCase):
         self.assertIn(main.Scorer.QUICK, main.Scorer.SHOP_ORDER)
         self.assertEqual(main.Scorer.name(main.Scorer.QUICK), "Quick")
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.QUICK)], 0)
-        self.assertIn("fast", main.scorer_description(main.Scorer.QUICK).lower())
+        # Quick pays MULT at its own rate per px/s now (user request: "make the
+        # 'quick' scorer pay mult instead of chips, proportional to the speed of
+        # the marble when it hits the block ... Make that proportion (ex. 0.01)
+        # that block's magnitude"), so its line states the rate it pays at.
+        desc = main.scorer_description(main.Scorer.QUICK)
+        self.assertIn("mult", desc)
+        self.assertIn(f"{main.Scorer.DEFAULT_AMOUNT[main.Scorer.QUICK]:g}",
+                      desc)
+        self.assertIn("px/s", desc)
 
 
     def test_random_scorer_is_defined_and_shop_available(self):
@@ -401,29 +408,40 @@ class ShopTests(GameTestCase):
         self.assertEqual(main.Scorer.color(main.Scorer.LUCKY), (255, 185, 0))
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.LUCKY)], 0)
         desc = main.scorer_description(main.Scorer.LUCKY)
-        self.assertIn("1/3", desc)
-        self.assertIn("130", desc)
+        # The two chances are decimal magnitudes now (user request: "for all
+        # fractions that an item contains ..., convert that fraction into a
+        # decimal and make that decimal a magnitude"): they were 1/3 and 1/9. Its
+        # rewards are magnitudes too, and the mult is 20 now rather than 130
+        # chips (user request: "make the scorer, 'lucky', give 20 mult instead of
+        # 130 chips. make its 20 mult, 40 cash, and its 0.33/0.11 chance of each,
+        # respectively, all part of that scorer's magnitude").
+        self.assertIn(f"{main.MAGNITUDES.LUCKY_MULT_CHANCE:g}", desc)
+        self.assertIn(f"+{main.MAGNITUDES.LUCKY_MULT} mult", desc)
+        self.assertNotIn("130", desc)
         self.assertIn("$40", desc)
-        self.assertIn("1/9", desc)
+        self.assertIn(f"{main.MAGNITUDES.LUCKY_CASH_CHANCE:g}", desc)
 
 
     def test_a_new_run_rerolls_random_outputs(self):
         # Moving on to the NEXT run chooses fresh outcomes — while replaying the
-        # SAME run (R, T) keeps the ones it already decided.
+        # SAME run (R, T) keeps the ones it already decided. The dice are the
+        # run's own (Game.run_rng), so the patched draw has to rig those.
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         block = main.Block(1, 0, scorer=main.Scorer.RANDOM)
         self.game.grid[(1, 0)] = block
-        with mock.patch("main.random.random", return_value=0.9):  # xMult
+        with mock.patch.object(self.game.run_rng, "random",
+                               return_value=0.9):  # xMult
             self.game.reset_run(True)
         self.assertEqual(block.random_rolls["reward"], 2)
         # Replaying the run (R / T, same run number) does not re-roll it, even
         # with the RNG rigged the other way.
-        with mock.patch("main.random.random", return_value=0.0):
+        with mock.patch.object(self.game.run_rng, "random", return_value=0.0):
             self.game.reset_run(True)
         self.assertEqual(block.random_rolls["reward"], 2)
         # The next run decides afresh.
         self.game.run_number += 1
-        with mock.patch("main.random.random", return_value=0.0):  # chips
+        with mock.patch.object(self.game.run_rng, "random",
+                               return_value=0.0):  # chips
             self.game.reset_run(True)
         self.assertEqual(block.random_rolls["reward"], 0)
 
@@ -432,15 +450,17 @@ class ShopTests(GameTestCase):
         self.assertIn(main.Scorer.ROOMY, main.Scorer.ORDER)
         self.assertIn(main.Scorer.ROOMY, main.Scorer.SHOP_ORDER)
         self.assertEqual(main.Scorer.name(main.Scorer.ROOMY), "Roomy")
-        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.ROOMY], 2)
+        # User request: "roomy: 1 instead of 2".
+        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.ROOMY], 1)
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.ROOMY)], 0)
-        desc = main.scorer_description(main.Scorer.ROOMY, 2)
-        self.assertIn("2 chips", desc)
+        desc = main.scorer_description(main.Scorer.ROOMY, 1)
+        self.assertIn("1 chips", desc)
         self.assertIn("unlocked board unit", desc)
 
 
-    def test_roomy_gives_two_chips_per_unlocked_board_unit(self):
-        # Roomy pays +2 chips for every unlocked board unit when touched.
+    def test_roomy_gives_a_chip_per_unlocked_board_unit(self):
+        # Roomy pays +1 chip for every unlocked board unit when touched (user
+        # request: "roomy: 1 instead of 2").
         self.game.unlocked_cells = {(0, 0), (0, 1), (1, 0), (1, 1)}  # 4 units
         self.game.score_chips = 100
         block = main.Block(0, 0, scorer=main.Scorer.ROOMY)
@@ -449,7 +469,7 @@ class ShopTests(GameTestCase):
         marble.collisions_this_tick = [block]
         self.game.run_active = True
         self.game._handle_block_contacts([block])
-        self.assertEqual(self.game.score_chips, 100 + 2 * 4)
+        self.assertEqual(self.game.score_chips, 100 + 1 * 4)
         self.assertEqual(block.triggers_left, 0)
 
 
@@ -787,7 +807,9 @@ class ShopTests(GameTestCase):
 
 
     def test_selling_essence_distils_two_permanent_tokens(self):
-        random.seed(11)
+        # (The seed is the one that draws two scorers that do not destroy
+        # themselves: the catalogue shifted when the Ideas scorer came out.)
+        random.seed(12)
         self.game.cards = [main.CardItem(main.Card.ESSENCE, 48)]
         self.game.selected_toolbox_item = self.game.cards[0]
 
@@ -804,11 +826,7 @@ class ShopTests(GameTestCase):
             self.assertIn(token.scorer, shop_scorers)
             self.assertIsNone(token.runs_left)  # permanent
             average = main.Scorer.DEFAULT_AMOUNT[token.scorer]
-            self.assertGreaterEqual(token.scorer_amount,
-                                    main.scorer_magnitude_floor(token.scorer))
-            self.assertLessEqual(token.scorer_amount,
-                                 average + main.magnitude_step(average)
-                                 * main.MAGNITUDE_MAX_STEPS)
+            self.assertRolledMagnitude(token.scorer_amount, average)
             self.assertTrue(set(token.effects) <= set(main.Effect.REAL_ORDER))
         # A permanent token survives a run (its scorer's own self-destruction
         # rules aside), so the distils really are for every run after this one.
@@ -938,11 +956,7 @@ class ShopTests(GameTestCase):
                 if not step:
                     self.assertEqual(item.amount, average)
                 else:
-                    floor = main.scorer_magnitude_floor(scorer)
-                    self.assertGreaterEqual(item.amount, floor)
-                    self.assertLessEqual(item.amount,
-                                         average + step * main.MAGNITUDE_MAX_STEPS)
-                    self.assertEqual(item.amount, round(item.amount, 9))
+                    self.assertRolledMagnitude(item.amount, average)
                 seen.add(item.amount)
                 self.assertEqual(item.price, main.card_price_for(item.value))
         # The rolls really vary (a flat average would give one value).
@@ -955,20 +969,31 @@ class ShopTests(GameTestCase):
         strong = main.make_card_item(value, amount=45)
         weak = main.make_card_item(value, amount=15)
 
-        # The roll shows in what the card pays and says...
+        # The roll shows in what the card pays and says — the FINAL number
+        # alone, with no roll-deviation token beside it (user request: "only
+        # show an item's FINAL magnitude that it actually gives when triggered,
+        # after all modifiers to the magnitude have been applied")...
         rows = dict(self.game._describe_item(strong))
         text = rows[f"Card - {main.Card.name(value)}"]
-        self.assertIn("+45 chips (+15)", text)
+        self.assertIn("+45 chips", text)
+        self.assertNotIn("(+15)", text)
         # ...but never in what it costs.
         self.assertEqual(strong.price, catalog)
         self.assertEqual(weak.price, catalog)
         self.assertEqual(strong.price, main.card_price_for(value))
-        # A whole card keeps its catalog text and price.
+        # A whole card keeps its catalog PRICE, but it does state the numbers it
+        # rolled — a Coupon rolled to 27% says 27%, not the catalogue's 25%
+        # (user request: "for negative items, show the final magnitude of the
+        # item in its info pop-up after the negative modifier's effects are
+        # applied").
         coupon = main.make_card_item(main.Card.COUPON)
         self.assertEqual(coupon.amount, 0)
         self.assertEqual(coupon.price, main.Card.PRICES[main.Card.COUPON])
         self.assertEqual(dict(self.game._describe_item(coupon))
                          [f"Card - {main.Card.name(main.Card.COUPON)}"],
+                         main.card_text(main.Card.COUPON,
+                                        main.item_magnitude_values(coupon)))
+        self.assertEqual(main.card_text(main.Card.COUPON),
                          main.Card.description(main.Card.COUPON))
 
 
@@ -1122,7 +1147,8 @@ class ShopTests(GameTestCase):
             marble = self._add_marble()
             marble.collisions_this_tick = [block]
             self.game.run_active = True
-            with mock.patch("main.random.random", return_value=roll):
+            with mock.patch.object(self.game.run_rng, "random",
+                                   return_value=roll):
                 self.game._handle_block_contacts([block])
             return block
 
@@ -1599,23 +1625,95 @@ class ShopTests(GameTestCase):
         self.assertEqual(len([i for i in self.game.toolbox.items if i.kind != "block"]), 3)
 
 
-    def test_s_key_with_nothing_assembles_a_rolled_wall(self):
-        # Pressing S with no parts assigned and nothing selected builds the
-        # default block: an effect-less, scorer-less wall whose SHAPE is rolled
-        # (user request: "when the player creates a block, that block gets a
-        # random shape from among all shapes").
+    def test_s_key_with_nothing_opens_the_shape_popup_and_builds_the_pick(self):
+        # User request: "when the player assembles a block with no scorer or
+        # effects by just pressing s with nothing selected, create a pop-up using
+        # the same code as that of a pack, and allow the player to assemble that
+        # block with any shape of their choice and with no effects or scorer."
+        # So S opens a pack (see Game._open_shape_pick) whose options are every
+        # shape in the game, and keeping one assembles the plain block with that
+        # shape: no effects, no scorer, worth nothing (the free defaults).
         self.game.toolbox.items.clear()
         self.game.selected_toolbox_item = None
         self.game._clear_assigned_parts()
 
         self._press(main.pygame.K_s)
 
+        pack = self.game.open_pack
+        self.assertIsNotNone(pack)
+        self.assertEqual(pack.pack_type, main.SHAPE_PICK_PACK)
+        self.assertEqual([option.value for option in pack.options],
+                         list(main.Shape.ORDER))
+        self.assertEqual(self.game.pack_keep(pack), 1)
+        # Nothing has been built yet: the player is choosing the shape.
+        self.assertEqual([i for i in self.game.toolbox.items if i.kind == "block"],
+                         [])
+        # Keep the Slope: the pop-up closes and the block is built with it.
+        index = [option.value for option in pack.options].index(main.Shape.SLOPE)
+        self._click(main.ui.pack_option_rects(self.game)[index].center)
+
+        self.assertIsNone(self.game.open_pack)
         blocks = [i for i in self.game.toolbox.items if i.kind == "block"]
         self.assertEqual(len(blocks), 1)
-        self.assertIn(blocks[0].shape, main.Shape.ORDER)
+        self.assertEqual(blocks[0].shape, main.Shape.SLOPE)
         self.assertEqual(blocks[0].effect, main.Effect.NONE)
         self.assertEqual(blocks[0].scorer, main.Scorer.NONE)
         self.assertEqual(blocks[0].price, 0)  # free defaults are worth nothing
+
+    def test_the_shape_popup_can_be_cancelled(self):
+        # The pop-up's one button is CANCEL (see ui.pack_button_label): every
+        # shape is on the table, so there is no reroll and no rest to skip, and
+        # cancelling builds nothing.
+        self.game.toolbox.items.clear()
+        self.game.selected_toolbox_item = None
+        self.game._clear_assigned_parts()
+        self._press(main.pygame.K_s)
+
+        self.assertEqual(sorted(main.ui.pack_footer_rects(self.game)), ["skip"])
+        self.assertIsNone(main.ui.pack_reroll_rect(self.game))
+        self.assertEqual(main.ui.pack_button_label(self.game, "skip"), "CANCEL")
+        self._click(main.ui.pack_skip_rect(self.game).center)
+
+        self.assertIsNone(self.game.open_pack)
+        self.assertEqual([i for i in self.game.toolbox.items if i.kind == "block"],
+                         [])
+        self.assertIn("no shape picked", self.game.shop_message)
+
+    def test_the_shape_popup_lays_every_shape_out_on_the_screen(self):
+        # The pop-up is the pack overlay's own panel (see ui.draw_pack_overlay),
+        # with the shapes in a wide row so the panel stays on the screen.
+        self.game.selected_toolbox_item = None
+        self.game._clear_assigned_parts()
+        self.game._open_shape_pick()
+
+        panel = main.ui.pack_panel_rect(self.game)
+        rects = main.ui.pack_option_rects(self.game)
+        self.assertEqual(len(rects), len(main.Shape.ORDER))
+        self.assertLessEqual(panel.top, panel.bottom)
+        self.assertTrue(main.pygame.Rect(0, 0, main.SCREEN_WIDTH,
+                                         main.SCREEN_HEIGHT).contains(panel))
+        for rect in rects:
+            self.assertTrue(panel.contains(rect))
+        # Every shape's own cell: the hit test maps a click back to its option.
+        self.assertEqual(self.game.pack_option_at(rects[0].center), 0)
+        self.assertEqual(self.game.pack_option_at(rects[-1].center),
+                         len(main.Shape.ORDER) - 1)
+        main.ui.draw_pack_overlay(self.game)
+        self.game.open_pack = None
+
+    def test_the_shape_popup_does_not_open_over_another_pack(self):
+        # One pack owns the screen at a time: S with nothing selected while a
+        # real pack is open refuses rather than replacing its options.
+        pack = self.game.shop._roll_pack(main.Pack.EFFECT, main.Pack.NORMAL)
+        self.game.open_pack = pack
+        self.game.selected_toolbox_item = None
+        self.game._clear_assigned_parts()
+
+        self.assertFalse(self.game._open_shape_pick())
+
+        self.assertIs(self.game.open_pack, pack)
+        self.assertIn("Finish the open pack", self.game.shop_message)
+        self.game.open_pack = None
 
 
     def test_selecting_component_assigns_it_to_the_next_block(self):
@@ -1953,11 +2051,12 @@ class ShopTests(GameTestCase):
         self.assertIn(main.Scorer.VOYAGER, main.Scorer.SHOP_ORDER)
         self.assertEqual(main.Scorer.name(main.Scorer.VOYAGER), "Voyager")
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.VOYAGER)], 0)
-        # The magnitude is the mult per PIXEL of travel, rolled around 0.01.
-        self.assertAlmostEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.VOYAGER], 0.01)
-        desc = main.scorer_description(main.Scorer.VOYAGER, 0.01)
+        # The magnitude is the mult per PIXEL of travel, rolled around 0.007
+        # (user request: "voyager: 0.007 instead of 0.01").
+        self.assertAlmostEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.VOYAGER], 0.007)
+        desc = main.scorer_description(main.Scorer.VOYAGER, 0.007)
         self.assertIn("traveled", desc.lower())
-        self.assertIn("0.01 mult", desc)
+        self.assertIn("0.007 mult", desc)
         self.assertIn("pixel", desc.lower())
         # Voyager is also a card scorer: every match group can offer it (a card
         # that adds mult from the run's total travel).
@@ -2133,8 +2232,9 @@ class ShopTests(GameTestCase):
         action_values = set()
         for _ in range(400):
             card_values.add(self.game.shop._offer_of(main.Pack.CARD, 0, 0).value)
-            action_values.add(
-                self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0).value)
+            offer = self.game.shop._offer_of(main.Pack.TOOL_KIND, 0, 0)
+            if offer.kind == "action":
+                action_values.add(offer.value)
         self.assertIn(main.Card.GARDEN, card_values)
         self.assertIn(main.Action.DEATH, action_values)
 
@@ -2198,20 +2298,29 @@ class ShopTests(GameTestCase):
         self.assertTrue(seen & {main.Card.GARDEN, main.Card.RIGGED_CASINO,
                                 main.Card.CONQUISTADOR})
 
-    def test_action_packs_deal_actions_over_rolls(self):
-        # The catalogue is far bigger than a pack option, so an action turns up
-        # now and then — always a real action, priced by the catalogue, and
-        # rolled for its version (a v1 normally, a free v2 now and then).
-        seen = set()
-        for _ in range(120):
-            item = self.game.shop._offer_of(main.Pack.ACTION_KIND, 0,
+    def test_the_loose_tool_kind_deals_the_whole_tools_family(self):
+        # User request: "make sure all items that give "actions" instead give
+        # tools (which is the combined group of the old actions, plus the old
+        # tools)". The counter's loose kind deals either an old action (priced
+        # by the catalogue, rolled for its version) or an old tool (priced by
+        # Tool.PRICES) — never anything outside the two catalogues.
+        action_values, tool_values = set(), set()
+        for _ in range(400):
+            item = self.game.shop._offer_of(main.Pack.TOOL_KIND, 0,
                                             main.SHOP_ITEM_ROW)
-            self.assertIn(item.value, main.Action.ORDER)
-            self.assertEqual(item.price, main.Action.PRICES[item.value])
-            self.assertIn(item.version, (1, 2))
             self.assertEqual(item.row, main.SHOP_ITEM_ROW)
-            seen.add(item.value)
-        self.assertTrue(seen)
+            if item.kind == "action":
+                self.assertIn(item.value, main.Action.ORDER)
+                self.assertEqual(item.price, main.Action.PRICES[item.value])
+                self.assertIn(item.version, (1, 2))
+                action_values.add(item.value)
+            else:
+                self.assertEqual(item.kind, "tool")
+                self.assertIn(item.value, main.Tool.ORDER)
+                self.assertEqual(item.price, main.Tool.PRICES[item.value])
+                tool_values.add(item.value)
+        self.assertTrue(action_values)
+        self.assertTrue(tool_values)
 
     def test_action_prices_are_halved_and_the_upgrade_costs_200(self):
         # The first three action prices were halved (48 -> 24, 56 -> 28) and
@@ -2235,8 +2344,42 @@ class ShopTests(GameTestCase):
         self.assertEqual(main.Action.PRICES[main.Action.ANOINTMENT], 32)
         self.assertEqual(main.Action.PRICES[main.Action.STRENGTH], 28)
         self.assertEqual(main.Action.PRICES[main.Action.SPIRIT], 36)
-        action = self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0)
+        action = None
+        for _ in range(60):
+            offer = self.game.shop._offer_of(main.Pack.TOOL_KIND, 0, 0)
+            if offer.kind == "action":
+                action = offer
+                break
+        self.assertIsNotNone(action)
         self.assertEqual(action.price, main.Action.PRICES[action.value])
+
+    def test_a_random_tool_grant_draws_from_the_whole_tools_group(self):
+        # User request: "make sure all items that give "actions" instead give
+        # tools (which is the combined group of the old actions, plus the old
+        # tools)". The pool is that whole family — every old action and every
+        # old tool the player is not simply given — and a grant lands as the
+        # item it is: an old action in the action area, an old tool in the
+        # toolbox.
+        pool = main.tool_grant_pool()
+        self.assertEqual({kind for kind, _value in pool}, {"action", "tool"})
+        self.assertEqual([value for kind, value in pool if kind == "action"],
+                         list(main.Action.ORDER))
+        tools = [value for kind, value in pool if kind == "tool"]
+        self.assertNotIn(main.Tool.SHOVEL, tools)      # the starter kit is free
+        self.assertTrue(set(tools) <= set(main.Tool.ORDER))
+        self.assertTrue(set(main.Tool.PACK_ORDER) <= set(tools))
+        # ...and both halves of the family really do turn up.
+        self.game.actions.clear()
+        kinds = set()
+        for _ in range(40):
+            item = self.game._grant_random_tool()
+            self.assertIsNotNone(item)
+            kinds.add(item.kind)
+            if item.kind == "action":
+                self.assertIn(item, self.game.actions)
+            else:
+                self.assertIn(item, self.game.toolbox.every_item())
+        self.assertEqual(kinds, {"action", "tool"})
 
 
     def test_a_v2_action_on_the_shelf_prices_in_gold(self):
@@ -2429,18 +2572,18 @@ class ShopTests(GameTestCase):
             if not step:
                 self.assertEqual(block.scorer_amount, average)
             else:
-                self.assertGreaterEqual(block.scorer_amount,
-                                        main.scorer_magnitude_floor(block.scorer))
-                self.assertLessEqual(abs(block.scorer_amount - average),
-                                     step * main.MAGNITUDE_MAX_STEPS)
                 # ...and free of arithmetic noise, so a price and a description
-                # read the value the block actually pays.
-                self.assertEqual(block.scorer_amount, round(block.scorer_amount, 9))
+                # read the value the block actually pays. A roll may now be
+                # negative and as large as the uncapped draw takes it (user
+                # request: "remove the cap on magnitudes and allow them to be
+                # negative").
+                self.assertRolledMagnitude(block.scorer_amount, average)
             # A scaleable effect records its strength; an on/off one has none.
             for e in block.effects:
                 if e in main.Effect.MAGNITUDE:
                     self.assertIn(e, block.effect_amounts)
-                    self.assertGreater(block.effect_amounts[e], 0)
+                    self.assertRolledMagnitude(block.effect_amounts[e],
+                                               main.Effect.MAGNITUDE[e])
                 else:
                     self.assertNotIn(e, block.effect_amounts)
 
@@ -2934,20 +3077,20 @@ class ShopTests(GameTestCase):
                     self.assertEqual(item.effect_magnitude, 0)  # an on/off effect
                     continue
                 average = main.Effect.MAGNITUDE[item.value]
-                step = main.magnitude_step(average)
-                magnitude = item.effect_magnitude
-                self.assertGreaterEqual(magnitude, main.effect_magnitude_floor(item.value))
-                self.assertLessEqual(magnitude, average + step * main.MAGNITUDE_MAX_STEPS)
+                self.assertRolledMagnitude(item.effect_magnitude, average)
                 self.assertEqual(item.price,
                                  main.effect_component_price(item.value))
                 # ...and the sidebar never claims a zero strength.
                 text = dict(self.game._describe_item(item))["Effect - "
                                                             f"{main.Effect.name(item.value)}"]
                 self.assertNotIn(" 0 px/s", text)  # the bug read "0 px/s^2, 3000 below"
-        # A repulsor rolled over and over never comes out at 0.
+        # A repulsor rolled over and over never comes out at exactly 0: the
+        # draw is continuous, so the chance of landing on one exact number is
+        # none (it may now land on any number at all, negative included).
         seen = {main.roll_effect_magnitude(main.Effect.REPULSOR) for _ in range(3000)}
         self.assertNotIn(0, seen)
-        self.assertGreaterEqual(min(seen), main.effect_magnitude_floor(main.Effect.REPULSOR))
+        self.assertTrue(any(value < 0 for value in seen),
+                        "the strength never went negative")
 
 
     def test_disassembling_a_block_hands_back_its_own_magnitudes(self):
@@ -3608,23 +3751,25 @@ class EarthquakeTests(GameTestCase):
     def test_the_block_rolls_are_raised_too(self):
         # A pre-built block rolls its own scorer amount and effect strengths;
         # both are the shop's rolls, so both are quaked (and the same seed
-        # gives the same underlying roll to compare against).
-        scorer = main.Scorer.MULT_ADD
-        effects = [main.Effect.PISTON]
-        random.seed(31)
-        plain_amount = main.roll_scorer_amount(scorer)
-        plain_amounts = main.roll_effect_amounts(effects)
+        # gives the same block to compare against).
+        def roll_one_block():
+            random.seed(31)
+            return self.game.shop._offer_of(main.Pack.BLOCK, 0, 0)
+
+        plain = roll_one_block()
 
         self._own_earthquake()
-        random.seed(31)
-        raised_amount = self.game.shop._quake_scorer(scorer)
-        raised_amounts = self.game.shop._quake_effect_amounts(effects)
+        raised = roll_one_block()
 
-        self.assertAlmostEqual(raised_amount, self._expected(
-            ("scorer", scorer, plain_amount)))
-        for effect, magnitude in plain_amounts.items():
+        # The same block — the same draws decide its parts and its tier — at a
+        # raised strength.
+        self.assertEqual(plain.scorer, raised.scorer)
+        self.assertEqual(plain.effects, raised.effects)
+        self.assertAlmostEqual(raised.amount, self._expected(
+            ("scorer", plain.scorer, plain.amount)))
+        for effect, magnitude in plain.effect_amounts.items():
             self.assertAlmostEqual(
-                raised_amounts[effect],
+                raised.effect_amounts[effect],
                 round(magnitude * main.EARTHQUAKE_MAGNITUDE_FACTOR,
                       main.magnitude_precision(
                           main.Effect.MAGNITUDE.get(effect, 0))))
@@ -3633,8 +3778,15 @@ class EarthquakeTests(GameTestCase):
         # The quake is applied to the ROLL, so what the player buys carries the
         # raise for good — selling the card afterwards does not shrink it.
         self._own_earthquake()
-        offer = self.game.shop._scorer_offer(main.Scorer.CHIPS_ADD, 1,
-                                            main.SHOP_ITEM_ROW)
+        # A scorer PIECE off the shelf (a run role is dealt as a whole block).
+        offer = None
+        for _ in range(200):
+            dealt = self.game.shop._offer_of(main.Pack.SCORER, 1,
+                                             main.SHOP_ITEM_ROW)
+            if dealt.kind == main.Component.SCORER:
+                offer = dealt
+                break
+        self.assertIsNotNone(offer, "no scorer piece was dealt")
         raised = offer.amount
         self.game.shop.items = [offer]
 

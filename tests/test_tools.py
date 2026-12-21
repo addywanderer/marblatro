@@ -386,12 +386,12 @@ class NewToolPlayTests(GameTestCase):
 
     def test_a_gilding_cloth_brings_the_reward_up_a_tier(self):
         cloth = self._tool(main.Tool.GILDING_CLOTH)
-        pool = self._structure(main.Structure.CRYSTAL_POOL, self._free_cell())
+        mirror = self._structure(main.Structure.MIRROR, self._free_cell())
 
-        self._use(cloth, pool, energy=2)
+        self._use(cloth, mirror, energy=2)
 
         actions = [item for item in self.game.actions
-                   if item.value == main.Action.CLEANSING]
+                   if item.value == main.Action.RECOGNITION]
         self.assertEqual(len(actions), 1)
         self.assertEqual(main.Quality.of(actions[0]), main.Quality.GOLDEN)
         self.assert_discarded(cloth)
@@ -414,13 +414,13 @@ class NewToolPlayTests(GameTestCase):
         anchor, right, below, _further = self._free_cells(
             ((1, 0), (0, 1), (0, 2)))
         vault = self._structure(main.Structure.VAULT, anchor)
-        depot = self._structure(main.Structure.DEPOT, right)
+        rift = self._structure(main.Structure.RIFT, right)
         library = self._structure(main.Structure.LIBRARY, below)
 
         self._use(bar, vault, energy=1)
 
         self.assertNotIn(vault, self._structures())
-        self.assertNotIn(depot, self._structures())      # opened with it
+        self.assertNotIn(rift, self._structures())       # opened with it
         self.assertIn(library, self._structures())       # a reveal-only door
         self.assertEqual(len(self._rewards("pack")), 2)
         self.assert_discarded(bar)
@@ -434,7 +434,7 @@ class NewToolPlayTests(GameTestCase):
             (vault_cell[0] - 1, vault_cell[1]),
             (vault_cell[0], vault_cell[1] + 1),
             (vault_cell[0], vault_cell[1] - 1)))
-        far = self._structure(main.Structure.DEPOT, far_cell)
+        far = self._structure(main.Structure.CHEST, far_cell)
 
         self._use(bar, vault, energy=1)
 
@@ -445,13 +445,13 @@ class NewToolPlayTests(GameTestCase):
         bar = self._tool(main.Tool.WRECKING_BAR)
         _anchor, right, below = self._free_cells(((1, 0), (0, 1)))
         vault = self._structure(main.Structure.VAULT, right)
-        depot = self._structure(main.Structure.DEPOT, below)
+        chest = self._structure(main.Structure.CHEST, below)
 
         self._use(bar, vault, energy=1)
         self.game.reset_run(False)
 
         self.assertNotIn(vault, self._structures())
-        self.assertNotIn(depot, self._structures())
+        self.assertNotIn(chest, self._structures())
 
     # --- the collection, the icon and the save ------------------------------
 
@@ -488,8 +488,11 @@ class NewToolPlayTests(GameTestCase):
         self.assertIn("Sweep", rows)
 
     def test_the_golem_folds_two_chisels_and_not_two_glowsticks(self):
+        # The map is keyed by the item's own magnitude slots (see
+        # components.item_magnitude_slots): a chisel's amount is "amount", and a
+        # tool that holds no number at all has nothing to fold.
         chisel = main.ToolItem(main.Tool.CHISEL)
-        self.assertEqual(self.game._item_magnitudes(chisel), {("amount",): 1})
+        self.assertEqual(self.game._item_magnitudes(chisel), {"amount": 1})
         glowstick = main.ToolItem(main.Tool.GLOWSTICK)
         self.assertEqual(self.game._item_magnitudes(glowstick), {})
 

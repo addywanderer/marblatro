@@ -59,7 +59,6 @@ from components import (
     can_be_used,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     item_energy_cost,
     item_magnitude,
     item_magnitude_slots,
@@ -78,7 +77,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -156,8 +154,8 @@ class ActionsMixin:
         """True when ``item`` is something an active action can be aimed at.
 
         A block or a card is the usual subject; a component piece counts too,
-        because Cleansing is aimed at a block, an effect or a scorer (see
-        _action_cleansing) and each action refuses the targets it cannot use.
+        because Strength is aimed at a block, an effect or a scorer (see
+        _action_strength) and each action refuses the targets it cannot use.
 
         ``action`` is the action being aimed: the kind of target it takes comes
         from its own table (see Action.STRUCTURE_TARGET and Action.ANY_TARGET),
@@ -344,6 +342,16 @@ class ActionsMixin:
             return False
         subject = targets[0] if targets else None
         self.selected_action_subject = subject
+        if action.value != Action.EYEBALL:
+            # Using a card is the player's own doing, which the marble cannot
+            # undo: while the marble is still rolling the roll gives way HERE,
+            # before the card does anything, so what the card does lands on the
+            # board the reset handed back (see _player_changed — user request:
+            # "if the marble is rolling and the player does anything at all to
+            # modify the board, then reset the run"). The Eyeball is the one card
+            # that only ARMS a pick — nothing is spent or changed until a card is
+            # really drawn (see _click_deck_pick, which is where it gives way).
+            self._player_changed("an action was used")
         applied = False
         if (self.is_structure(subject)
                 and not Action.targets_structures(action.value)
@@ -390,8 +398,6 @@ class ActionsMixin:
             applied = self._action_strength(action, subject)
         elif action.value == Action.SPIRIT:
             applied = self._action_spirit(action, subject)
-        elif action.value == Action.CLEANSING:
-            applied = self._action_cleansing(action, subject)
         elif action.value == Action.REROLL:
             applied = self._action_reroll(action, subject)
         elif action.value == Action.DYNAMITE:
@@ -427,6 +433,8 @@ class ActionsMixin:
                 # cards are actually drawn (see _finish_deck_pick), so closing
                 # the deck costs nothing.
                 return applied
+            # The card was used, which the marble cannot undo — the roll already
+            # gave way for it above (see _player_changed).
             self.energy -= cost
             self._consume_action(action)
         return applied
@@ -510,35 +518,45 @@ class ActionsMixin:
         Modifier.set_stacks(card, Modifier.EXHAUST, left - 1)
 
     def _action_cleansweep(self, action):
-        """Cleansweep fills every empty card slot with a random card.
+        """Cleansweep fills every empty unlocked board square with a random card.
+
+        User request: "make the 'cleansweep' tool, instead of creating 5 cards,
+        fill every empty unlocked board square with a random card (item with the
+        unplayable keyword)." The board IS the card area (see
+        Game.ensure_board_cells), so "every empty square" is every unlocked
+        square nothing stands on — no block, no item, and no square a placed
+        block's item still keeps for itself (see Game._clean_sweep_cells).
 
         The sweep is paid for with the whole purse — v1 leaves the player with
         $0 — while v2 spares it. The cards come from the same pool a converted
         card does (see _draw_random_card_value), and the sweep's OWN cards are
-        kept apart from each other: one sweep never fills two slots with the
-        same card, even though duplicates are allowed everywhere now (the
-        one-copy rule is gone — user request: "remove the one-copy rule").
-
-        The sweep fills the FIVE-SLOT AREA its rule was written against
-        (MAX_CARDS), not the card area's size: the player may hold any number of
-        cards now (see Game.max_cards), so "every empty slot" would otherwise be
-        every card left in the pool, for one price. Refused once the player holds
-        that many, because then there is nothing to sweep and the cash would go
-        for nothing.
+        kept apart from each other: one sweep never stands two of the same card
+        side by side, even though duplicates are allowed everywhere now (the
+        one-copy rule is gone — user request: "remove the one-copy rule"); once
+        the pool is exhausted it repeats, so a wide board is filled to the last
+        square. Refused when the board has no empty square to sweep, because
+        then there is nothing to fill and the cash would go for nothing.
         """
-        if len(self.cards) >= MAX_CARDS:
-            self._set_shop_message(f"You can only hold {MAX_CARDS} cards — nothing to sweep")
+        cells = self._clean_sweep_cells()
+        if not cells:
+            self._set_shop_message(
+                "No empty unlocked board square — nothing to sweep")
             return False
         spent = 0 if action.version >= 2 else self.cash
         self.cash -= spent
         drawn = 0
         drawn_values = set()
-        while len(self.cards) < MAX_CARDS:
+        for cell in cells:
             value = self._draw_random_card_value(drawn_values)
             if value is None:
                 break
             drawn_values.add(value)
-            self._adopt_card(make_card_item(value))
+            card = make_card_item(value)
+            # The square it is swept onto is set FIRST: a card that already has
+            # a square is not seated again (see Game._on_item_gained), so the
+            # sweep fills exactly the squares it counted.
+            self.set_item_cell(card, cell)
+            self._adopt_card(card)
             self._discover_owned_card(value)
             drawn += 1
         cards_text = f"{drawn} card{'' if drawn == 1 else 's'}"
@@ -549,6 +567,18 @@ class ActionsMixin:
         if drawn:
             sounds.play_coin()
         return True
+
+    def _clean_sweep_cells(self):
+        """The empty unlocked squares Cleansweep fills, in reading order.
+
+        "Empty" is the board's own word for it: a square nothing is laid out on
+        (see Game.ensure_board_cells, whose claimed set is the blocks, every
+        item's own square, the spots placed blocks keep and the shop's offers).
+        """
+        claimed = self.ensure_board_cells()
+        return sorted((cell for cell in self.unlocked_cells
+                       if cell not in claimed),
+                      key=lambda cell: (cell[1], cell[0]))
 
     def _action_expansion(self, action):
         """Expansion hands over Board Units: 4 of them (v1) or the whole board (v2).
@@ -601,7 +631,7 @@ class ActionsMixin:
         """Mass production multiplies resource points: x3 this run (v1), x2 for good (v2).
 
         The run factor is applied where a resource point is BANKED (see
-        _add_resource_points), so every Shreds/Rubble/Ideas/Picky trigger of the
+        _add_resource_points), so every Shreds/Rubble/Picky trigger of the
         run pays the multiplied fraction, and it is spent when that run's points
         are committed. The permanent factor is set, not multiplied, so a second
         Mass production cannot compound it into a runaway.
@@ -826,7 +856,14 @@ class ActionsMixin:
         return True
 
     def _action_death(self, action, subject):
-        """Death sells a chosen block or card for 1.5x (v1) / 6x (v2) its price."""
+        """Death sells a chosen block or card for 1.5x (v1) / 6x (v2) its price.
+
+        What it sells leaves the board (or the hand) exactly as a sale by the B
+        key does, so it is a BOARD EDIT too: the roll in flight is reset before
+        the subject goes (user request: "when the player assembles or disassembles
+        a block or sells anything, reset the roll"; see _reset_roll_for_edit). A
+        refused target resets nothing.
+        """
         if self._unsellable(subject):
             if self.is_enemy_item(subject):
                 self._set_shop_message(
@@ -844,7 +881,10 @@ class ActionsMixin:
                 self._set_shop_message("Action target is not owned")
                 return False
             gained = int(subject.price * multiplier)
+            self._reset_roll_for_edit()
             self.cards.remove(subject)
+            # A card sold by an action stops applying at once (see height_factor).
+            self._refresh_height_factors()
             self.cash += gained
             self._set_shop_message(self._card_sold_message(
                 subject, f"{action.name} sold {subject.name} for ${gained}"))
@@ -854,6 +894,7 @@ class ActionsMixin:
             # A placed block sells for its own stored price (what it was placed
             # with), never a recount of its parts.
             gained = int(block_resale_price(subject) * multiplier)
+            self._reset_roll_for_edit()
             self.grid.pop((subject.x, subject.y), None)
             if subject.scorer == Scorer.START:
                 self.marbles = [m for m in self.marbles
@@ -881,6 +922,7 @@ class ActionsMixin:
                 return False
             gained = int(Structure.worth(subject.value) * multiplier)
             name = self._item_name(subject)
+            self._reset_roll_for_edit()
             self._consume_structure(subject, discover=False)
             self.cash += gained
             self._set_shop_message(
@@ -888,6 +930,7 @@ class ActionsMixin:
             sounds.play_coin()
             return True
         gained = int(subject.price * multiplier)
+        self._reset_roll_for_edit()
         self.toolbox.remove(subject)
         self.assigned_toolbox_indexes.pop(subject, None)
         self._forget_item(subject)
@@ -910,9 +953,17 @@ class ActionsMixin:
             if self.cash < subject.price:
                 self._set_shop_message(f"Need ${subject.price} to duplicate {subject.name}")
                 return False
-            # ...and a copy of a combined card is combined too (see Quality).
+            # ...and a copy of a combined card is combined too (see Quality). A
+            # copy is the card it duplicates, magnitudes and all — the numbers a
+            # whole card rolled (see rolling.roll_item_magnitudes) are copied
+            # over rather than rolled again.
             copy = make_card_item(subject.value,
                                   amount=getattr(subject, "amount", 0))
+            copy._magnitudes = dict(getattr(subject, "_magnitudes", None) or {})
+            # ...and the calculation those numbers came from (see
+            # components.magnitude_stages): the copy's own roll is void, since
+            # it is the ORIGINAL's numbers it carries.
+            components.copy_magnitude_stages(copy, subject)
             copy.quality = Quality.of(subject)
             self._adopt_card(copy)
             self.cash -= subject.price
@@ -1190,25 +1241,18 @@ class ActionsMixin:
         sounds.play_mech()
         return True
 
-    def _action_cleansing(self, action, subject):
-        """Cleansing multiplies every magnitude on a target: x1.5, or x2.5 (v2).
-
-        The gentler of the two magnifiers (see _action_strength), and the one
-        that has always worked on parts as well as blocks: an effect or a scorer
-        component carries its own amount, a whole card its own numbers, so the
-        same door serves all of them (see scale_item_magnitudes).
-        """
-        return self._magnify_target(action, subject,
-                                    2.5 if action.version >= 2 else 1.5,
-                                    "Cleansing")
-
     @staticmethod
     def _clean_amount(amount, factor):
-        """One magnitude, multiplied: whole numbers stay whole, rest keep 2dp."""
+        """One magnitude, multiplied: whole numbers stay whole, fractions keep
+        the arithmetic (see components.scale_magnitude — the same
+        MAGNITUDE_DUST places, so a magnitude the golem doubles still adds up
+        in the box's chain)."""
         if amount is None:
             return amount
         raised = amount * factor
-        return int(raised + 0.5) if isinstance(amount, int) else round(raised, 2)
+        if isinstance(amount, int):
+            return int(raised + 0.5) if raised >= 0 else int(raised - 0.5)
+        return round(raised, components.MAGNITUDE_DUST)
 
     def _action_reroll(self, action, subject):
         """Reroll: a structure becomes another one, or what is open is refreshed.
@@ -1270,7 +1314,11 @@ class ActionsMixin:
         refreshed, exactly like a structure reroll: the use IS the cost.
         """
         refreshed = []
-        if self.open_pack is not None:
+        if (self.open_pack is not None
+                and getattr(self.open_pack, "pack_type", None)
+                != SHAPE_PICK_PACK):
+            # The SHAPE pop-up (see _open_shape_pick) is not a pack of rolled
+            # stock: every shape is on the table, so there is nothing to refresh.
             self._reroll_pack(self.open_pack)
             refreshed.append(f"the {self.open_pack.name}")
         if self.shop_open:
@@ -1606,7 +1654,8 @@ class ActionsMixin:
           Recycling's rule, so nothing is destroyed), one item comes out of that
           same deck and the use hands back the energy it charged
           (MAGNITUDES.MULTICARD_ENERGY). Each verb the eaten card carried is then
-          rolled for at 1 in MAGNITUDES.MULTICARD_VERB_CHANCE: won, this card
+          rolled for at MAGNITUDES.MULTICARD_VERB_CHANCE (the decimal chance the
+          card's own magnitude carries): won, this card
           LEARNS the verb (see Modifier.VERB_*) and the card it learned it from
           LOSES it — user request: "when multitool gains a keyword from a card
           with break, fix, reveal, dig, remove that keyword from the card that
@@ -1647,12 +1696,18 @@ class ActionsMixin:
         self.energy += MAGNITUDES.MULTICARD_ENERGY
         learned = []
         rolled = 0
+        # The verb chance is the card's OWN magnitude (see Action.MAGNITUDES), so
+        # a Multicard that rolled a better or worse one rolls with it — the same
+        # number its info box shows (user request: "randomize the magnitudes of
+        # all items using the same distribution as is already implemented").
+        chance = (components.item_magnitude(action, "chance")
+                  or MAGNITUDES.MULTICARD_VERB_CHANCE)
         for verb in verbs:
             modifier = Modifier.VERB_MODIFIERS[verb]
             if Modifier.has(action, modifier):
                 continue        # already known: nothing to roll, nothing to eat
             rolled += 1
-            if random.random() >= 1 / MAGNITUDES.MULTICARD_VERB_CHANCE:
+            if random.random() >= chance:
                 continue
             Modifier.set_stacks(action, modifier, 1)
             self._take_verb(target, verb)
@@ -2133,23 +2188,29 @@ class ActionsMixin:
             self.structure_rerolls[index] = new_value
         self._forget_item(structure)
 
-    def scale_item_magnitudes(self, item, factor):
+    def scale_item_magnitudes(self, item, factor, label=None):
         """Multiply every magnitude ``item`` declares by ``factor``.
 
-        The ONE rule behind every "make this item stronger" card — Strength,
-        Cleansing, and the magnifiers still to come (user request: "Make the
-        'strength' and 'cleansing' cards affect these magnitudes. The magnitudes
-        of effects should also be affected by strength and cleansing ... I plan
-        to add more of these modifier cards that affect item magnitude like
-        this"). A whole card's numbers, a block's scorer AND each of its effect
-        strengths, an action's magnitude, an effect or scorer component's own:
-        every slot the item declares is scaled, whole numbers staying whole and
-        fractions keeping two places (see components.scale_magnitude).
+        The ONE rule behind every "make this item stronger" card — Strength, and
+        any magnifier still to come (user request: "Make the 'strength' and
+        'cleansing' cards affect these magnitudes. The magnitudes of effects
+        should also be affected by strength and cleansing ... I plan to add more
+        of these modifier cards that affect item magnitude like this"; the
+        Cleansing half of that pair is out of the game now — user request:
+        "remove the "crystal pool" structure and the "cleansing" tool"). A whole
+        card's numbers, a block's scorer AND each of its effect strengths, an
+        action's magnitude, an effect or scorer component's own: every slot the
+        item declares is scaled, whole numbers staying whole and fractions
+        keeping the arithmetic they were given (see components.scale_magnitude
+        and components.MAGNITUDE_DUST).
 
         Returns the (slot, before, after) tuples it really changed, so a card
         can say what it did — and an empty list means the item carries no
         magnitude at all, which is how a magnifier refuses a shape, a structure
         or a card that pays nothing (see _magnify_target).
+
+        ``label`` is the name the box's calculation gives this stage ("Strength",
+        see components.magnitude_calculation); a bare scale is a "modifier".
         """
         changed = []
         for slot in item_magnitude_slots(item):
@@ -2158,19 +2219,25 @@ class ActionsMixin:
             if after == before:
                 continue
             set_item_magnitude(item, slot.key, after)
+            # ...and the stage that number went through, so the box can show
+            # how the item got the number it holds (user request: "show each
+            # stage of calculation for an item's magnitude").
+            components.record_magnitude_stage(
+                item, slot.key, components.MAGNITUDE_STAGE_SCALE, factor,
+                label or components.MAGNITUDE_MODIFIER_LABEL)
             changed.append((slot, before, after))
         return changed
 
-    def _magnify_target(self, action, subject, factor, verb):
+    def _magnify_target(self, action, subject, factor, verb, label=None):
         """Scale every magnitude on a target, or refuse it by name.
 
-        The shared body of Strength and Cleansing: both are "multiply what this
-        item is worth", and they differ only in the factor and the word they
-        report (see _action_strength / _action_cleansing). A block has to be the
-        one standing on its square (or the item in hand that builds one);
-        everything else has to be owned. Anything without a magnitude — a shape,
-        a structure, a pack, a card that pays nothing — is refused, because
-        there is nothing there to make stronger.
+        The shared body of the magnifiers (see _action_strength, the one action
+        that is one): "multiply what this item is worth", reported in the
+        verb's own word. A block has to be the one standing on its square (or
+        the item in hand that builds one); everything else has to be owned.
+        Anything without a magnitude — a shape, a structure, a pack, a card that
+        pays nothing — is refused, because there is nothing there to make
+        stronger.
         """
         if subject is None:
             self._set_shop_message(f"{verb} needs a card, block or part to use on")
@@ -2186,7 +2253,8 @@ class ActionsMixin:
             self._set_shop_message(
                 f"The level's {self._item_name(subject)} is not yours to change")
             return False
-        changed = self.scale_item_magnitudes(subject, factor)
+        changed = self.scale_item_magnitudes(subject, factor,
+                                             label=label or verb)
         if not changed:
             self._set_shop_message(
                 f"{self._item_name(subject)} has no magnitude to {verb.lower()}")
@@ -2206,27 +2274,14 @@ class ActionsMixin:
         User request: "Make the 'strength' and 'cleansing' cards affect these
         magnitudes. The magnitudes of effects should also be affected by
         strength and cleansing." Strength used to raise a block's scorer amount
-        and nothing else; it is now the same rule Cleansing is — every slot the
-        target declares, its effect strengths included — at a heavier factor.
-        So a Joker reads +4 mult and a Strength makes it +6, a One Die's four
-        numbers all move, and a Bouncy block's bounce gets stronger with its
-        chips.
+        and nothing else; it is now the magnify rule — every slot the target
+        declares, its effect strengths included. So a Joker reads +4 mult and a
+        Strength makes it +6, a One Die's four numbers all move, and a Bouncy
+        block's bounce gets stronger with its chips.
         """
         return self._magnify_target(action, subject,
                                     3.0 if action.version >= 2 else 1.5,
                                     "Strength")
-
-    def _action_cleansing(self, action, subject):
-        """Cleansing multiplies every magnitude on a target: x1.5, or x2.5 (v2).
-
-        The gentler of the two magnifiers (see _action_strength), and the one
-        that has always worked on parts as well as blocks: an effect or a scorer
-        component carries its own amount, a whole card its own numbers, so the
-        same door serves all of them (see scale_item_magnitudes).
-        """
-        return self._magnify_target(action, subject,
-                                    2.5 if action.version >= 2 else 1.5,
-                                    "Cleansing")
 
     def _action_spirit(self, action, subject):
         """Spirit destroys a block and keeps its scorer firing for later runs.
@@ -2529,6 +2584,12 @@ class ActionsMixin:
             if pair is None:
                 return False
             keep, absorb = pair
+            # The combine is the player's own doing, which the marble cannot
+            # undo: a roll still in flight gives way here, before the tool, the
+            # golem or the board changes at all (see _player_changed — user
+            # request: "if the marble is rolling and the player does anything at
+            # all to modify the board, then reset the run").
+            self._player_changed("a tool was used")
             self._spend_tool_energy(tool)
             self._consume_structure(structure)
             self._combine_items(keep, absorb)
@@ -2541,6 +2602,12 @@ class ActionsMixin:
             # found BEFORE the target is spent: the squares are read from where
             # the target stands, and _consume_structure takes it off the board.
             sweep_targets = self._sweep_targets(tool, structure)
+            # Opening a door with the player's own tool is their doing, which the
+            # marble cannot undo: a roll still in flight gives way here, before
+            # the tool, the door or the board changes at all (see _player_changed
+            # — user request: "if the marble is rolling and the player does
+            # anything at all to modify the board, then reset the run").
+            self._player_changed("a tool was used")
             if kind == "shop":
                 # The SHOP structure: opening it puts its COUNTER up (user
                 # request: "add a new structure, the 'shop' ... it shows a
@@ -2615,6 +2682,10 @@ class ActionsMixin:
             return False
         modifier, stacks = pour
         card = cards[0]
+        # The pour is the player's own doing, not the marble's (see
+        # _player_changed): a roll still in flight gives way before the card
+        # changes.
+        self._player_changed("a tool was used")
         self._spend_tool_energy(tool)
         self._add_item_modifier(card, modifier, stacks)
         held = Modifier.stacks(card, modifier)
@@ -2679,13 +2750,18 @@ class ActionsMixin:
             return False
         stacks = max(1, int(getattr(item, "amount", 1) or 1))
         stair = self._item_name(subject)
+        # A graft the player pours is theirs to keep: the marble cannot undo it,
+        # so a roll still in flight gives way before the pour (see
+        # _player_changed).
+        self._player_changed("a modifier was applied")
         if modifier in (Modifier.GOLDEN, Modifier.DIAMOND):
             # The two TIERS are the ladder a golem fold climbs (see Quality):
             # the pour doubles the item's magnitudes and raises it a rung, which
             # is what the anvil does with a subject it was handed (see
             # _pay_structure_reward).
-            self._add_item_magnitudes(subject, self._item_magnitudes(subject))
             tier = Quality.combines_into(Quality.of(subject))
+            self._add_item_magnitudes(subject, self._item_magnitudes(subject),
+                                      label=self._quality_stage(tier))
             self._set_quality(subject, tier)
             message = f"{stair} is {Quality.name(tier)} now"
         else:
@@ -2720,7 +2796,7 @@ class ActionsMixin:
         names = []
         on_board = True
         for _ in range(count):
-            item = ToolItem(value)
+            item = roll_item_magnitudes(ToolItem(value))
             on_board = can_be_used(item)
             self.toolbox.add(item)  # seats it on a free square (see _on_item_gained)
             if not on_board:
@@ -2853,8 +2929,8 @@ class ActionsMixin:
         """The items a structure holds, built and NOT yet the player's.
 
         A pit hands over a pack of parts at a randomly rolled size (like any pack
-        the shop sells, so a pit can be a small handful or a big one); a crystal
-        pool and a mirror hand over the action their table names.
+        the shop sells, so a pit can be a small handful or a big one); a mirror
+        hands over the action its table names.
 
         A door that names a SIZE deals that size rather than rolling one (see
         Structure.PACK_SIZES: a wishing well's promise is worth a Giga pack), and
@@ -2888,7 +2964,11 @@ class ActionsMixin:
             copies = 1
             if shape == "pack_size":
                 copies += max(0, int(getattr(tool, "amount", 0)))
-            rewards = [ActionItem(value, Action.PRICES.get(value, 24))
+            # A door's reward is a fresh item, so it rolls its magnitudes like
+            # everything else the player is handed (see
+            # rolling.roll_item_magnitudes).
+            rewards = [roll_item_magnitudes(
+                           ActionItem(value, Action.PRICES.get(value, 24)))
                        for _ in range(copies)]
         for reward in rewards:
             self._shape_reward_quality(reward, tool)
@@ -2994,6 +3074,14 @@ class ActionsMixin:
         if kind in ("pack", "action"):
             rewards = self._structure_rewards(kind, value, tool, structure, verb)
             self._adopt_rewards(rewards, origin)
+            if verb is None:
+                # A door the MARBLE opened is the roll's doing, so what it hands
+                # over is the roll's too: R takes it back off the board (user
+                # request: "the 'gallows' structure that was unlocked by the
+                # marble and turned into a random pack should turn back into its
+                # structure"; see Game._undo_roll_changes).
+                for reward in rewards:
+                    self._note_roll_granted(reward)
             made = Pack.name(value) if kind == "pack" else Action.name(value)
             if len(rewards) > 1:
                 made = f"{len(rewards)}x {made}"
@@ -3003,6 +3091,8 @@ class ActionsMixin:
             # the one reward no pack door could reach (see Pack.RANDOM_SOURCES).
             pack = roll_marble_pack(value)
             self._adopt_rewards([pack], origin)
+            if verb is None:
+                self._note_roll_granted(pack)
             return "a marble pack"
         if kind == "rerolls":
             count = random.randint(MAGNITUDES.DICE_TOWER_REROLLS_MIN,
@@ -3049,8 +3139,9 @@ class ActionsMixin:
             # is exactly what a golem fold does to one (see _combine_items): the
             # ladder is the same, the anvil just does not need a matching pair.
             was = self._item_name(subject)
-            self._add_item_magnitudes(subject, self._item_magnitudes(subject))
             tier = Quality.combines_into(Quality.of(subject))
+            self._add_item_magnitudes(subject, self._item_magnitudes(subject),
+                                      label=self._quality_stage(tier))
             self._set_quality(subject, tier)
             return f"{was} is {Quality.name(tier)} now"
         return "nothing"
@@ -3250,45 +3341,64 @@ class ActionsMixin:
         return isinstance(item, Block) or getattr(item, "kind", None) == "block"
 
     def _item_magnitudes(self, item):
-        """Every magnitude an item carries, keyed by where it lives.
+        """Every magnitude an item carries, keyed by the SLOT it lives in.
 
-        ("scorer",) is a block's scorer amount, ("effect", value) one of its
-        effect strengths, and ("amount",) the single number every other item
-        carries -- the Lantern's draws, a +30 chip scorer's 30, a Concrete's 30
-        chips (EVERY item has an amount; those with no magnitude of their own,
-        a structure or a tool, carry 0 and so have nothing for a golem to
-        double).
+        The slots are the item's own (see components.item_magnitude_slots): a
+        block's scorer amount ("amount") and each of its effect strengths
+        ("effect:<id>"), a card's own numbers, a Lucky piece's four odds, an
+        action's draws — so a golem fold or a golden pour doubles EVERY number
+        the item declares, and each doubling is one stage the info box reads out
+        ("+36.6 golden", see components.magnitude_calculation). Keying by the
+        slot is what makes a Stacked pair of modifiers (golden and NEGATIVE on
+        the same item) land on the same numbers: both walk this one map.
+
+        A magnitude that is an ``amount`` with no slot declared for it — a graft's
+        stacks (its price is its magnitude), a match-group card's scorer half — is
+        carried under "amount", which is what has always been doubled. An item
+        that pays nothing at all (a shape, a structure, a pack) answers {}, and so
+        does a slot holding nothing (a Glowstick's 0): nothing can be doubled on
+        it.
         """
-        kind = getattr(item, "kind", None)
-        if isinstance(item, Block) or kind == "block":
-            values = {}
-            scorer = getattr(item, "scorer", Scorer.NONE)
-            if scorer not in (Scorer.NONE, Scorer.START, Scorer.FINISH):
-                values[("scorer",)] = item.scorer_amount
-            for effect in (getattr(item, "effects", ()) or ()):
-                if Effect.MAGNITUDE.get(effect, 0):
-                    values[("effect", effect)] = item.effect_magnitude(effect)
-            return values
-        amount = item.amount
-        return {("amount",): amount} if amount else {}
+        values = {}
+        for slot in item_magnitude_slots(item):
+            value = item_magnitude(item, slot.key)
+            if value:
+                values[slot.key] = value
+        amount = getattr(item, "amount", 0)
+        if amount and "amount" not in values:
+            values["amount"] = amount
+        return values
 
-    def _add_item_magnitudes(self, item, extra):
-        """Add a magnitude map (see _item_magnitudes) to what ``item`` carries."""
-        kind = getattr(item, "kind", None)
-        if isinstance(item, Block) or kind == "block":
-            for key, amount in extra.items():
-                if key == ("scorer",):
-                    item.scorer_amount = self._clean_amount(
-                        item.scorer_amount + amount, 1.0)
-                    continue
-                effect = key[1]
-                amounts = dict(getattr(item, "effect_amounts", None) or {})
-                current = amounts.get(effect, Effect.MAGNITUDE.get(effect, 0))
-                amounts[effect] = self._clean_amount(current + amount, 1.0)
-                item.effect_amounts = amounts
-            return
-        item.amount = self._clean_amount(item.amount + extra.get(("amount",), 0),
-                                        1.0)
+    def _quality_stage(self, tier):
+        """The name a golden/diamond DOUBLING wears in a magnitude's calculation.
+
+        The tier the item is about to become is what the box's calculation calls
+        the stage ("+36.6 golden" — see components.magnitude_calculation), so the
+        one word names the modifier the player actually met in a Modifier Pack, a
+        golem fold or the anvil.
+        """
+        if tier is None:
+            return None
+        return Quality.name(tier).lower() or None
+
+    def _add_item_magnitudes(self, item, extra, label=None):
+        """Add a magnitude map (see _item_magnitudes) to what ``item`` carries.
+
+        Every slot a map names is written the one way a magnitude is written
+        (components.set_item_magnitude), so a block's scorer, its effects, a
+        card's ratio and a scorer piece's odds all double alike. ``label`` is the
+        name the box's calculation gives the stage it adds ("golden",
+        "diamond"): what is added is a SECOND copy's worth of the number, which is
+        how a golem fold and the anvil double an item.
+        """
+        for key, amount in extra.items():
+            if not amount:
+                continue
+            after = self._clean_amount(item_magnitude(item, key) + amount, 1.0)
+            set_item_magnitude(item, key, after)
+            if label is not None:
+                components.record_magnitude_stage(
+                    item, key, components.MAGNITUDE_STAGE_ADD, amount, label)
 
     def _combine_items(self, keep, absorb):
         """Fold other items' magnitudes into one, then throw the others away.
@@ -3311,12 +3421,14 @@ class ActionsMixin:
         _add_item_magnitudes already does, a shared effect's strengths summed the
         same way).
         """
+        tier = Quality.combines_into(Quality.of(keep))
         for item in absorb:
             if self._is_block_item(keep) and self._is_block_item(item):
                 self._merge_block_parts(keep, item)
-            self._add_item_magnitudes(keep, self._item_magnitudes(item))
+            self._add_item_magnitudes(keep, self._item_magnitudes(item),
+                                      label=self._quality_stage(tier))
             self._discard_item(item)
-        self._set_quality(keep, Quality.combines_into(Quality.of(keep)))
+        self._set_quality(keep, tier)
 
     def _merge_block_parts(self, keep, other):
         """Give the surviving block one parent's SHAPE and both parents' EFFECTS.
@@ -3460,6 +3572,10 @@ class ActionsMixin:
             self._set_shop_message("Mime needs a tool in the deck to draw — kept")
             return False
         origin = self.item_cell(actor)
+        # A block the player spends is not the marble's to hand back: a roll
+        # still in flight gives way before the block or the board changes (see
+        # _player_changed).
+        self._player_changed("a Mime block was used")
         self.energy -= cost
         # The block is spent by the use, and it goes through the same door every
         # discard does (user request: "When a block with the 'mime' effect is used
@@ -3507,6 +3623,10 @@ class ActionsMixin:
         origin = self.item_cell(actor)
         actor_name = self._item_name(actor)
         target_name = self._item_name(target)
+        # What the player throws away is gone for good: the marble cannot undo
+        # it, so a roll still in flight gives way before anything is discarded
+        # (see _player_changed).
+        self._player_changed("a Wasteful block was used")
         self._discard_item(target)
         self._discard_item(actor)
         drawn = self._draw_one_item(origin)

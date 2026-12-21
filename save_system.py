@@ -61,6 +61,7 @@ MAX_ENERGY = _save_source.MAX_ENERGY
 PORTAL_MAX_ACTIVATIONS = _save_source.PORTAL_MAX_ACTIVATIONS
 MARBLE_START_COUNT = _save_source.MARBLE_START_COUNT
 REQUIRED_SCORES = _save_source.REQUIRED_SCORES
+REQUIRED_SCORE_START = _save_source.REQUIRED_SCORE_START
 ResourceOption = _save_source.ResourceOption
 ROUND_COUNT = _save_source.ROUND_COUNT
 RUNS_PER_ROUND = _save_source.RUNS_PER_ROUND
@@ -300,6 +301,21 @@ def _serialize_item(item):
     magnitudes = getattr(item, "_magnitudes", None)
     if magnitudes:
         data["magnitudes"] = {str(key): value for key, value in magnitudes.items()}
+    # ...and HOW those numbers got there: the calculation the info box reads out
+    # (see components.magnitude_stages, and magnitude_calculation). One list per
+    # slot, in the order the stages were applied; absent for an item nothing has
+    # happened to, so an older save simply reads as one.
+    steps = getattr(item, "_magnitude_steps", None)
+    if steps:
+        data["magnitude_steps"] = {
+            str(key): [[op, value, label] for op, value, label in chain]
+            for key, chain in steps.items() if chain}
+    # Whether this item has already taken its ONE roll for the NEGATIVE modifier
+    # (see rolling.roll_negative_modifier): the roll is made once per item, so a
+    # loaded item must not take it again — a second -6 on an item that is already
+    # negative would turn its numbers back the right way round.
+    if getattr(item, "negative_rolled", False):
+        data["negative_rolled"] = True
     # The catalogue price this item's PRICE rolled against (see
     # Game._roll_offer_prices), so a loaded item still shows the same deviation
     # token instead of being re-rolled. Absent for anything never sold.
@@ -563,6 +579,20 @@ def _deserialize_item(data):
         stored = data.get("magnitudes")
         if stored:
             item._magnitudes = {str(key): value for key, value in stored.items()}
+        # ...and the stages each of those numbers went through, so the info box
+        # still reads out the same calculation after a load (see
+        # components.magnitude_stages).
+        steps = data.get("magnitude_steps")
+        if steps:
+            item._magnitude_steps = {
+                str(key): [(str(op), value, str(label))
+                           for op, value, label in chain]
+                for key, chain in steps.items() if chain}
+        # ...and that the item has already taken its one roll for the NEGATIVE
+        # modifier (see rolling.roll_negative_modifier): a loaded item keeps the
+        # curse it was written with and never rolls a second one.
+        if data.get("negative_rolled"):
+            item.negative_rolled = True
         # The catalogue price its price rolled against, so the deviation token it
         # showed in the shop (see Game.offer_price_deviation) survives the load.
         base_price = data.get("base_price")
@@ -940,7 +970,6 @@ def _save_data(game):
                    for t in game.tokens],
         "shred_points": game.shred_points,
         "rubble_points": game.rubble_points,
-        "idea_points": game.idea_points,
         "free_rerolls": game.free_rerolls,
         "option_points": game.option_points,
         # The two permanent gifts the "do nothing" actions hand over: Inaction's
@@ -1224,8 +1253,8 @@ def _load_save_data(game, data, slot):
     game.target_forced = bool(data.get("target_forced", False))
     # The lazily-grown required-score schedule persists so a loaded game
     # continues the same targets. reset_game (called above) clears it first;
-    # a fresh game keeps the clean [1] default.
-    REQUIRED_SCORES[:] = data.get("required_scores", [1])
+    # a save that predates the schedule starts from the game's opening target.
+    REQUIRED_SCORES[:] = data.get("required_scores", [REQUIRED_SCORE_START])
     game.run_results = list(data.get("run_results", []))
     game.runs_cleared = data.get("runs_cleared", sum(game.run_results))
     game.failed_runs = data.get("failed_runs", len(game.run_results) - sum(game.run_results))
@@ -1315,15 +1344,15 @@ def _load_save_data(game, data, slot):
             Block(_x, _y, shape=_sh, effect=Effect.NONE, scorer=_s,
                   scorer_amount=_a, effects=_ef),
             runs_left=None if _runs < 0 else _runs))
-    # Resource points from Shreds/Rubble/Ideas/Picky scorers persist too, as do
-    # free rerolls (granted by Fresh). A legacy part_points key from before
-    # Parts granted components directly is ignored. Picky's reward is now a
-    # permanent STRUCTURE generated every run (user request), so a save that
-    # still counts "bonus shop slots" has them carried over as structures: the
-    # reward changed shape, not the points spent on it.
+    # Resource points from Shreds/Rubble/Picky scorers persist too, as do free
+    # rerolls (granted by Fresh). Legacy keys are ignored: part_points from
+    # before Parts granted components directly, and idea_points from the Ideas
+    # scorer (out of the game — user request: "remove the "ideas" scorer"). Picky's
+    # reward is now a permanent STRUCTURE generated every run (user request), so
+    # a save that still counts "bonus shop slots" has them carried over as
+    # structures: the reward changed shape, not the points spent on it.
     game.shred_points = data.get("shred_points", 0)
     game.rubble_points = data.get("rubble_points", 0)
-    game.idea_points = data.get("idea_points", 0)
     game.free_rerolls = data.get("free_rerolls", 0)
     game.option_points = data.get("option_points", 0)
     game.bonus_structures = data.get(
@@ -1370,6 +1399,8 @@ def _load_save_data(game, data, slot):
     game.run_started = bool(data.get("run_started", False))
     game._roll_undo = None
     game._roll_undo_done = False
+    game.roll_undo_blocked = None
+    game.roll_undone = []
     game.roll_marble = data.get("roll_marble")
     # The column is a VIEW of the tray (see Game.sync_marble_column), so it is
     # refilled from what the save restored — and an empty front slot is filled
@@ -1683,17 +1714,29 @@ def _draw_slot_box(game, index, rect):
     has = _slot_has_save(index + 1)
     damaged = _slot_status(index + 1) == SLOT_DAMAGED
     data = _read_slot(index + 1)
+    # A slot is a button (user request: "spread the button hover/press code to
+    # pack options, collection entries, and every button in the start menu"):
+    # it brightens under the pointer and darkens while a click is held on it,
+    # and its text rides a pixel up or down with the state. Imported here
+    # because ui imports this module at import time.
+    import ui as _ui
+    hovered, pressed = _ui.button_state(rect)
+    lift = _ui.button_lift(hovered, pressed)
     if has:
-        pygame.draw.rect(game.screen, (35, 40, 60), rect, border_radius=10)
-        pygame.draw.rect(game.screen, (255, 215, 0), rect, 3, border_radius=10)
+        fill, hover, press = (35, 40, 60), (52, 58, 90), (24, 28, 42)
+        border, hover_border = (255, 215, 0), (255, 238, 130)
     elif damaged:
-        pygame.draw.rect(game.screen, (45, 30, 30), rect, border_radius=10)
-        pygame.draw.rect(game.screen, (200, 90, 90), rect, 3, border_radius=10)
+        fill, hover, press = (45, 30, 30), (68, 44, 44), (32, 20, 20)
+        border, hover_border = (200, 90, 90), (240, 130, 130)
     else:
-        pygame.draw.rect(game.screen, (25, 25, 35), rect, border_radius=10)
-        pygame.draw.rect(game.screen, (120, 120, 130), rect, 3, border_radius=10)
+        fill, hover, press = (25, 25, 35), (38, 38, 54), (16, 16, 24)
+        border, hover_border = (120, 120, 130), (180, 180, 195)
+    colour = press if pressed else (hover if hovered else fill)
+    pygame.draw.rect(game.screen, colour, rect, border_radius=10)
+    pygame.draw.rect(game.screen, hover_border if (hovered or pressed) else border,
+                     rect, 4 if (hovered or pressed) else 3, border_radius=10)
     slot_label = game.required_font.render(f"SLOT {index + 1}", True, WHITE)
-    game.screen.blit(slot_label, (rect.x + 14, rect.y + 10))
+    game.screen.blit(slot_label, (rect.x + 14, rect.y + 10 + lift))
     if has and data is not None:
         line1 = game.small_font.render(
             f"Round {data.get('round_index', 0) + 1}/{ROUND_COUNT}  "
@@ -1706,19 +1749,19 @@ def _draw_slot_box(game, index, rect):
             f"Trial: {Trial.name(data['current_trial']) if data.get('current_trial') is not None else 'None'}"
             f"  •  Diff {data.get('difficulty', DEFAULT_DIFFICULTY)}",
             True, (200, 200, 200))
-        game.screen.blit(line1, (rect.x + 14, rect.y + 34))
-        game.screen.blit(line2, (rect.x + 14, rect.y + 54))
-        game.screen.blit(line3, (rect.x + 14, rect.y + 74))
+        game.screen.blit(line1, (rect.x + 14, rect.y + 34 + lift))
+        game.screen.blit(line2, (rect.x + 14, rect.y + 54 + lift))
+        game.screen.blit(line3, (rect.x + 14, rect.y + 74 + lift))
     elif damaged:
         # The file is there but will not parse, so the box must not offer a
         # new game: the slot is left for the player to rescue (see _slot_status).
         hurt = game.tiny_font.render(
             "Save file damaged — click to see it, nothing is deleted",
             True, (230, 160, 160))
-        game.screen.blit(hurt, (rect.x + 14, rect.y + 52))
+        game.screen.blit(hurt, (rect.x + 14, rect.y + 52 + lift))
     else:
         empty = game.tiny_font.render("Empty — click to start a new run", True, (150, 150, 160))
-        game.screen.blit(empty, (rect.x + 14, rect.y + 52))
+        game.screen.blit(empty, (rect.x + 14, rect.y + 52 + lift))
 
 
 def _draw_slot_confirm(game, index):
@@ -1767,18 +1810,13 @@ def _draw_slot_confirm(game, index):
             surf = game.font.render(line, True, (230, 170, 170))
             game.screen.blit(surf, surf.get_rect(midtop=(panel.centerx, y)))
             y += 30
-    load_btn = slot_load_button_rect()
-    pygame.draw.rect(game.screen, (40, 160, 40), load_btn)
-    pygame.draw.rect(game.screen, WHITE, load_btn, 2)
-    load_text = game.font.render("LOAD", True, WHITE)
-    game.screen.blit(load_text, load_text.get_rect(center=load_btn.center))
-    wipe_btn = slot_wipe_button_rect()
-    pygame.draw.rect(game.screen, (180, 40, 40), wipe_btn)
-    pygame.draw.rect(game.screen, WHITE, wipe_btn, 2)
-    wipe_text = game.font.render("WIPE & NEW", True, WHITE)
-    game.screen.blit(wipe_text, wipe_text.get_rect(center=wipe_btn.center))
-    back_btn = slot_back_button_rect()
-    pygame.draw.rect(game.screen, (60, 60, 80), back_btn)
-    pygame.draw.rect(game.screen, WHITE, back_btn, 2)
-    back_text = game.small_font.render("BACK", True, WHITE)
-    game.screen.blit(back_text, back_text.get_rect(center=back_btn.center))
+    import ui as _ui
+    _ui.draw_button(game, slot_load_button_rect(), "LOAD", (40, 160, 40),
+                    (58, 196, 58), (28, 122, 28), border_width=2, radius=0,
+                    label_font=game.font)
+    _ui.draw_button(game, slot_wipe_button_rect(), "WIPE & NEW", (180, 40, 40),
+                    (216, 66, 66), (140, 26, 26), border_width=2, radius=0,
+                    label_font=game.font)
+    _ui.draw_button(game, slot_back_button_rect(), "BACK", (60, 60, 80),
+                    (84, 84, 112), (44, 44, 60), border_width=2, radius=0,
+                    label_font=game.small_font)

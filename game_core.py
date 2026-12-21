@@ -58,7 +58,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -71,7 +70,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -151,6 +149,10 @@ class CoreMixin:
         self.clock = pygame.time.Clock()
         self.running = True
 
+        # ...before reset_game(), which hands the player their first items: an
+        # item that is BORN negative (see rolling.roll_negative_modifier) is a
+        # collection discovery, and a discovery pushes a popup.
+        self.popups = []
         self.reset_game()
         # Every save slot's file exists from the start (empty placeholders);
         # saving a game fills one in, loading reads one back.
@@ -177,6 +179,11 @@ class CoreMixin:
         # True while the COLLECTION tab (the discovered cards, components,
         # packs, marbles and trials) is open from the title screen.
         self.collection_open = False
+        # True while the collection is showing the NEGATIVE version of every
+        # entry that has one (the N key — user request: "when the collection is
+        # open, allow the player to press "n" to show the negative version of
+        # every entry in the collection (if applicable)").
+        self.collection_negative = False
         # The compact bottom-of-screen popups (achievement unlocks, collection
         # discoveries) that slide up from under the screen, hold, then slide
         # back down.
@@ -351,6 +358,18 @@ class CoreMixin:
         self._score_marble = None
         self._base_chips = RUN_BASE_CHIPS
         self._base_mult = RUN_BASE_MULT
+        # A brand-new game carries none of the last one's juice: its bursts, its
+        # screen kick, or the numbers the bar was still rolling up.
+        self.fx_particles = []
+        self.score_particles = []
+        self.trail_particles = []
+        self.shake_kick_pixels = 0.0
+        self.shake_kick_timer = 0.0
+        self.score_display = {}
+        self.dust_time = 0.0
+        self.pack_anim = ui.PACK_ANIM_DONE
+        self._pack_anim_pack = None
+        self.parallax = (0.0, 0.0)
         self.run_active = False
         self.run_complete = False
         self.run_cleared = False
@@ -420,6 +439,17 @@ class CoreMixin:
         # cannot hand the same marble back twice.
         self._roll_undo = None
         self._roll_undo_done = False
+        # ...and the change the marble cannot undo that closed that rewind, if
+        # one has happened since (see Game._block_roll_undo).
+        self.roll_undo_blocked = None
+        # What the roll DESTROYED or HANDED OVER for good — the block a bomb
+        # took with it, the item a satanic block was built from, the structure
+        # the marble opened and the pack that came out of it — logged as each
+        # one happens, so R puts every one of them back (see
+        # Game._undo_roll_changes). The snapshot's own block state cannot carry
+        # these: a destroyed item is out of the inventory by then, and the
+        # rewind is not a resurrection (see Game._restore_hand).
+        self.roll_undone = []
         # True from the moment a run's first roll starts until the run is over:
         # what tells the next roll that the run is already set up (trial applied,
         # per-run counters rolled back, level laid out).
@@ -470,7 +500,7 @@ class CoreMixin:
         self.required_score = REQUIRED_SCORES[0]  # the score target for the current run
         # A fresh game starts with a fresh required-score schedule. The module
         # list is persisted in saves, so loading overwrites it afterward.
-        REQUIRED_SCORES[:] = [100]
+        REQUIRED_SCORES[:] = [REQUIRED_SCORE_START]
         self.run_results = []  # True when the run met its score target
         self.runs_cleared = 0
         self.failed_runs = 0
@@ -517,7 +547,7 @@ class CoreMixin:
         # at the moment of the trigger). Folded into last_run_cash_gained when
         # the run ends.
         self.run_cash_gained = 0
-        # Resource points banked by Shreds/Rubble/Ideas/Picky scorers. They
+        # Resource points banked by Shreds/Rubble/Picky scorers. They
         # persist across runs (and saves) and convert into rewards at their
         # thresholds after a run. (Parts banks whole components instead —
         # granted when the run is continued, see parts_run_gain — and Fresh
@@ -525,7 +555,6 @@ class CoreMixin:
         # immediately, so neither banks any points.)
         self.shred_points = 0
         self.rubble_points = 0
-        self.idea_points = 0
         # Free shop rerolls granted by Fresh hits (one per Fresh trigger).
         # Using the shop's REFRESH button spends one instead of the cash fee.
         # They persist across runs and saves; a roll reset takes back only
@@ -560,7 +589,6 @@ class CoreMixin:
         # rewards — after a run; a roll reset discards them.
         self.shred_run_gain = 0
         self.rubble_run_gain = 0
-        self.idea_run_gain = 0
         self.option_run_gain = 0
         # Bonuses bought with actions (see _action_mass_production,
         # _action_brainstorm and _action_grace).
@@ -601,8 +629,9 @@ class CoreMixin:
                                   Scorer.MULT_MUL: 1.0}
         # Tesseract (the whole card): a permanent, saved xMult bonus that grows
         # by TESSERACT_REROLL_XMULT every time the shop is rerolled while the
-        # card is owned. It applies at the start of every run (like the
-        # Wrecking Ball bonus), so it is an xMult factor starting at 1.0.
+        # card is owned. It is read at the start of every run and BANKED for the
+        # run's end (see cards._apply_tesseract_bonus), so it is an xMult factor
+        # starting at 1.0.
         self.tesseract_bonus = 1.0
         # Spirit tokens: one per Spirit action, each keeping a destroyed
         # block's scorer firing at the start of the runs it still covers.
@@ -770,6 +799,12 @@ class CoreMixin:
         # board, in WORLD pixels (see cell_to_screen / pan_board). At rest it
         # sits so that square (0, 0) is at the window's top-left corner.
         self.camera = (0, 0)
+        # This frame's MOUSE PARALLAX, in world pixels: the world slides by this
+        # much with the pointer, and the HUD by a fraction of it (see
+        # parallax_target / view_camera / hud_parallax and PARALLAX_WORLD_PIXELS).
+        # Derived from the pointer every frame and never saved — a fresh game,
+        # and a frame that has not been ticked, sit at (0, 0).
+        self.parallax = (0.0, 0.0)
         # How big the board is drawn: SCREEN pixels per world pixel (user
         # request: "allow the player to zoom in and out of the board"). 1.0 is
         # the board at its own size, and the mouse wheel moves it continuously
@@ -807,6 +842,12 @@ class CoreMixin:
         # holds the screen until the player has kept everything the size
         # allows (or skipped the rest).
         self.open_pack = None
+        # How long the open pack's overlay has been up, in seconds: the pack
+        # DEALS IN when it opens (see ui.draw_pack_overlay / pack_option_progress)
+        # and the clock restarts for a reroll. ``_pack_anim_pack`` is the pack
+        # the clock belongs to, so a new pack always starts from nothing.
+        self.pack_anim = ui.PACK_ANIM_DONE
+        self._pack_anim_pack = None
         # The SHOP structure's counter (user request: "add a new structure, the
         # 'shop'. when the right tool is used on it, it shows a pop-up with the
         # original shop from before the game restructure: 10 items plus a reroll
@@ -954,6 +995,11 @@ class CoreMixin:
         self.selected_effect = None  # Effect.NONE
         self.selected_scorer = None  # Scorer.CHIPS_ADD
         self.selected_scorer_amount = None  # Scorer.DEFAULT_AMOUNT[Scorer.CHIPS_ADD]
+        # The numbers the block in hand's scorer declares of its OWN besides its
+        # amount (see Scorer.MAGNITUDES: a Lucky block's 20 mult, $40 cash and
+        # 0.33/0.11 chances). They travel with the selection so a block built
+        # from a piece a Strength raised is put down carrying what it promised.
+        self.selected_scorer_magnitudes = {}
         self.current_block_angle = 0
         self.drawing = False
         # The deck overlay (see Game.toggle_deck / ui.draw_deck_overlay) is
@@ -984,6 +1030,26 @@ class CoreMixin:
         # Floating score popups spawned by scoring blocks/cards (see
         # ScoreParticle). They are purely cosmetic and clear on a new game.
         self.score_particles = []
+        # The juice a score (or a destroyed block, or the finish) throws: the
+        # sparks, rings and shards of juice.py, which are drawn UNDER the marble
+        # so nothing ever hides where it is going (see _emit_fx). Purely
+        # cosmetic, and they all die on their own in under half a second.
+        self.fx_particles = []
+        # A scoring hit's own screen shake (see Game._shake_kick): the hardest
+        # kick it has landed, in pixels, and how long it has left to die away.
+        # The third source on ui.shake_offset, beside the fire and a bomb's
+        # bang; a game that has landed no hit shakes not at all.
+        self.shake_kick_pixels = 0.0
+        self.shake_kick_timer = 0.0
+        # The three big score numbers as the bar is DRAWING them on their way up
+        # to what they really are (see Game._tick_score_display and
+        # ui._score_box_text). A display only: the run's own numbers are never
+        # touched — the player just watches them roll up instead of jumping.
+        self.score_display = {}
+        # Seconds of play the board's drifting dust has been drawn for (see
+        # ui._draw_dust). The game's own clock rather than the wall clock, so a
+        # redrawn screen stands still and only a played frame moves the dust.
+        self.dust_time = 0.0
         # Shrinking/fading marble trail dots (see TrailParticle), cleared on
         # each new run. A dot laid while the board's fire is burning carries
         # that fire, so these are also the marble's fire trail: the flames stand
@@ -1264,12 +1330,24 @@ class CoreMixin:
         minus the block's own, positive above the Start and negative below. The
         factor is floored at MIN_HEIGHT_FACTOR, so a block far below the Start is
         weak rather than negative.
+
+        The RATE itself is raised by the Joker whole card while it stands on the
+        board (user request: "make the 'joker' card ... increase the buff per row
+        above the start block that blocks get (which starts at 0.04) by 0.02").
         """
         reference = self.height_reference_row()
         if reference is None:
             return 1.0
         rate = float(getattr(self, "height_magnitude_multiplier",
                              HEIGHT_MAGNITUDE_MULTIPLIER) or 0.0)
+        # The JOKER whole card raises that rate for every block on the board
+        # (user request: "make the 'joker' card have the 'legendary' rarity and
+        # make it increase the buff per row above the start block that blocks get
+        # (which starts at 0.04) by 0.02"): one Joker makes the rate
+        # 0.04 + 0.02 = 0.06, so a block one row above the Start pays x1.06
+        # instead of x1.04. It is read off the cards standing on the board, so
+        # selling or cutting the card takes the bonus back (see _card_live).
+        rate += float(self.card_magnitude(Card.JOKER, "bonus") or 0.0)
         n = reference - int(getattr(block, "y", 0))
         return max(MIN_HEIGHT_FACTOR, 1.0 + n * rate)
 
@@ -1294,11 +1372,12 @@ class CoreMixin:
     def _refresh_height_factors(self):
         """Re-derive every block's height factor (see height_factor).
 
-        Called wherever the START block's row can change or a block arrives on a
-        new square: a new level (its Start moves), a run start (the layout is
-        settled), a placement, and a load. The factor is derived, never saved —
-        it is a reading of the board, and a save that carried it could disagree
-        with the board it is loaded onto.
+        Called wherever the START block's row can change, a block arrives on a
+        new square, or a card that moves the rate comes or goes (the Joker whole
+        card, see height_factor): a new level (its Start moves), a run start (the
+        layout is settled), a placement, a load, a deal and a card's sale. The
+        factor is derived, never saved — it is a reading of the board, and a save
+        that carried it could disagree with the board it is loaded onto.
         """
         for block in self.board_blocks():
             block.height_factor = self.height_factor(block)
@@ -1396,25 +1475,99 @@ class CoreMixin:
 
         Inside the board's own render pass this is the 1:1 position the board is
         drawn at — one render pixel per world pixel (see world_pass).
+
+        The camera read here is ``view_camera`` (the pan plus this frame's mouse
+        parallax), NOT the pan itself: the world slides a few pixels with the
+        pointer, and every square maps through that same slide, so the square
+        the pointer is over is still the square the pointer is over.
         """
+        cam = self.view_camera()
         if self.zoom == 1.0:
             # The unzoomed window: whole pixels, exactly as before there was a
             # zoom at all (a pixel position the tests and the mouse read back).
-            return (MARBLE_BOX_COORDS[0] + gx * GRID_SIZE - self.camera[0],
-                    MARBLE_BOX_COORDS[1] + gy * GRID_SIZE - self.camera[1])
+            return (MARBLE_BOX_COORDS[0] + gx * GRID_SIZE - cam[0],
+                    MARBLE_BOX_COORDS[1] + gy * GRID_SIZE - cam[1])
         return (
             int(round(MARBLE_BOX_COORDS[0]
-                      + (gx * GRID_SIZE - self.camera[0]) * self.zoom)),
+                      + (gx * GRID_SIZE - cam[0]) * self.zoom)),
             int(round(MARBLE_BOX_COORDS[1]
-                      + (gy * GRID_SIZE - self.camera[1]) * self.zoom)))
+                      + (gy * GRID_SIZE - cam[1]) * self.zoom)))
 
     def screen_to_cell(self, pos):
         """The board square under a screen position — any square, near or far."""
+        cam = self.view_camera()
         gx = int(((pos[0] - MARBLE_BOX_COORDS[0]) / self.zoom
-                  + self.camera[0]) // GRID_SIZE)
+                  + cam[0]) // GRID_SIZE)
         gy = int(((pos[1] - MARBLE_BOX_COORDS[1]) / self.zoom
-                  + self.camera[1]) // GRID_SIZE)
+                  + cam[1]) // GRID_SIZE)
         return (gx, gy)
+
+    # ---- Mouse parallax -----------------------------------------------------
+    # The frame's layers shift by different amounts as the pointer moves about
+    # the window: the world the most, the bar and the marble column a little,
+    # and the front layers (an open pack, the shop counter, the info box, the
+    # deck, the game-over screen) not at all (see ui._draw_hud).
+
+    def parallax_target(self):
+        """The parallax the POINTER asks for this frame, in world pixels.
+
+        User request: "add a parallax effect that moves every element on the
+        screen when the player's mouse is in different positions, as if the
+        background, board, and its items are in the far back of the screen, with
+        the top bar and marble area hovers over the background (meaning that
+        they move less than the background as the player moves their mouse)."
+
+        The pointer's offset from the middle of the window as a fraction of half
+        the window (clamped to -1..1), times PARALLAX_WORLD_PIXELS: the pointer
+        in a corner asks for the whole throw, the pointer in the middle asks for
+        none, and the world slides the way the pointer is (the board is pushed a
+        little, rather than the view turning away from it).
+
+        Only a pointer that is actually IN the focused window asks for anything:
+        with the window unfocused, or the pointer outside it, the frame rests at
+        (0, 0), so a game nobody is pointing at (a test's, a screenshot's, the
+        headless driver's) draws exactly as it always did.
+        """
+        pos = pygame.mouse.get_pos()
+        if not pygame.mouse.get_focused():
+            return (0.0, 0.0)
+        if not (0 <= pos[0] < SCREEN_WIDTH and 0 <= pos[1] < SCREEN_HEIGHT):
+            return (0.0, 0.0)
+        half_w = max(1.0, SCREEN_WIDTH / 2.0)
+        half_h = max(1.0, SCREEN_HEIGHT / 2.0)
+        nx = max(-1.0, min(1.0, (pos[0] - half_w) / half_w))
+        ny = max(-1.0, min(1.0, (pos[1] - half_h) / half_h))
+        return (nx * PARALLAX_WORLD_PIXELS, ny * PARALLAX_WORLD_PIXELS)
+
+    def view_camera(self):
+        """The camera the frame is DRAWN with: the pan, plus the parallax.
+
+        Everything the board holds is drawn through this — the background's
+        scroll, the board's squares (via cell_to_screen), the blocks, the
+        shadows, the marbles and the particles — so the whole world moves
+        together, by whole pixels (a rounded camera keeps every rect, every
+        collision shape's art and every pixel probe where the tests expect
+        them). ``self.camera`` is still the PANNING state and is what a save
+        carries; the parallax is derived from the pointer and never saved.
+        """
+        par = getattr(self, "parallax", (0.0, 0.0))
+        return (int(round(self.camera[0] - par[0])),
+                int(round(self.camera[1] - par[1])))
+
+    def hud_parallax(self):
+        """How far the bar and the marble column shift this frame, in pixels.
+
+        A fraction of the world's throw (PARALLAX_HUD_PIXELS against
+        PARALLAX_WORLD_PIXELS), so the HUD reads as hovering over the board:
+        drawn in a layer of its own and blitted a pixel or two off centre (see
+        ui._draw_hud). Zero when the pointer is in the middle of the window, so
+        a game that has not ticked a frame draws exactly as it always did.
+        """
+        par = getattr(self, "parallax", (0.0, 0.0))
+        if not PARALLAX_WORLD_PIXELS:
+            return (0, 0)
+        factor = PARALLAX_HUD_PIXELS / PARALLAX_WORLD_PIXELS
+        return (int(round(par[0] * factor)), int(round(par[1] * factor)))
 
     def visible_cells(self):
         """Every board square the window shows right now, in reading order.
@@ -1713,6 +1866,9 @@ class CoreMixin:
             self.grid.pop((x, y), None)
             self._forget_item(bomb)
             self._release_block_item(bomb)
+            # The bomb goes up in shards as it goes (see juice.burst), drawn
+            # under the marble so the bang never hides where it is going.
+            self._emit_fx("destroy", bomb.rect.centerx, bomb.rect.centery)
         # A bomb going off kicks the screen (user request: "add screen shake
         # when a bomb goes off"): a bang on top of whatever the fire is doing.
         self._shake_burst()
@@ -1965,6 +2121,10 @@ class CoreMixin:
             return
         self.cards.append(item)
         self._on_item_gained(item)
+        # A card that changes a rule the board's own numbers are derived from —
+        # the Joker's height bonus (see height_factor) — has to be read again
+        # now that it is on the board.
+        self._refresh_height_factors()
 
     def _adopt_action(self, item):
         """Take ownership of an action and deal it a square at once.
@@ -2171,6 +2331,48 @@ class CoreMixin:
             block = max(starts, key=lambda b: (b.y, -b.x))
             return (int(block.x), int(block.y))
         return (GRID_WIDTH // 2, GRID_HEIGHT // 2)
+
+    def _start_block_seat(self, claimed=None, moving=None):
+        """The square a spare START block is seated on: beside an existing one.
+
+        User request: "make start blocks that the player obtains be placed either
+        to the left or right of an existing start block." A Start block is where
+        a run is released from (see _layout_origin), so a second one the player
+        buys, wins or builds is not dealt the first free square around the board
+        — it stands next to the Start the board already has, one square to its
+        LEFT or, when that square cannot take it (locked, a block standing there,
+        or already spoken for), one square to its RIGHT.
+
+        The reference is the same Start block the layout centres on (see
+        _layout_origin): the LOWEST one, so a run of spare Starts grows along one
+        row rather than scattering. ``claimed`` is the squares already spoken for
+        (see ensure_board_cells) and ``moving`` is the item being seated, whose
+        own square is never counted against it — buying a Start block that is
+        offered on the square next to the Start leaves it exactly where it lies.
+
+        None when the board holds no Start block to stand beside, or when both
+        neighbours are unusable: the caller then falls back to its usual seating.
+        A kept spot (see _item_home) is not drawn on and so looks like an empty
+        square; it is taken over, exactly as _free_seat takes one over.
+        """
+        starts = [block for block in self.board_blocks()
+                  if getattr(block, "scorer", None) == Scorer.START]
+        if not starts:
+            return None
+        anchor = max(starts, key=lambda b: (b.y, -b.x))
+        x, y = int(anchor.x), int(anchor.y)
+        taken = set(claimed or ()) | set(self.grid)
+        if moving is not None:
+            own = self.item_cell(moving)
+            if own is not None:
+                taken.discard(tuple(own))
+        for cell in ((x - 1, y), (x + 1, y)):
+            if cell in taken or self.is_cell_locked(*cell):
+                continue
+            if self._home_owner(cell, exclude=moving) is not None:
+                self._release_home(cell, exclude=moving)
+            return cell
+        return None
 
     def _level_planned_cells(self):
         """The squares the CURRENT level's own furniture is planned for.
@@ -2432,7 +2634,11 @@ class CoreMixin:
                                    Scorer.START, Scorer.FINISH))
             if not keeps_its_place:
                 continue
-            cell = self._free_seat(claimed)
+            cell = (self._start_block_seat(claimed, moving=item)
+                    if getattr(item, "scorer", None) == Scorer.START
+                    else None)
+            if cell is None:
+                cell = self._free_seat(claimed)
             if cell is None:
                 continue
             self.set_item_cell(item, cell)
@@ -2569,6 +2775,9 @@ class CoreMixin:
         if self.cash < price:
             self._set_shop_message(f"Need ${price} for a Board Unit")
             return
+        # A purchase the marble cannot undo: a roll still in flight gives way
+        # before the cash leaves the wallet (see _player_changed).
+        self._player_changed("a Board Unit was bought")
         self.cash -= price
         self.board_units += 1
         self._set_shop_message(f"Board Unit ready ({self.board_units} in hand)")
@@ -2734,6 +2943,7 @@ class CoreMixin:
         self.marble_selecting = False
         self.upgrades_open = False
         self.collection_open = False
+        self.collection_negative = False
 
     def _request_profile_unlock(self):
         """Swap the edit popup's name field for the unlock-collection confirm."""
@@ -2834,3 +3044,4 @@ class CoreMixin:
         self.marble_selecting = False
         self.upgrades_open = False
         self.collection_open = False
+        self.collection_negative = False

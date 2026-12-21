@@ -34,6 +34,7 @@ run they were made in.
 
 import random
 
+import rolling
 import ui
 from components import (Action, Card, Component, Group, Keyword, Modifier,
                         Scorer, Tool)
@@ -119,6 +120,11 @@ class DeckMixin:
             self.toolbox.stash.remove(item)
             self.toolbox.items.append(item)
         self._forget_item(item)
+        if getattr(item, "kind", None) == "card":
+            # A card off the board stops applying (see _card_live), so a rule it
+            # drove — the Joker's height bonus, see height_factor — is read again
+            # without it.
+            self._refresh_height_factors()
 
     def _on_item_gained(self, item):
         """A new item joined the player's ownership: put it in the hand.
@@ -129,11 +135,30 @@ class DeckMixin:
         exception and goes to the deck instead (see _to_deck). An item the board
         has no room for waits in the toolbox's stash and takes a square as soon as
         one opens up (see _sync_stash).
+
+        An item that has not had its roll for the NEGATIVE modifier yet takes it
+        here (user request: "make all items have a 3% chance to have the
+        "negative" modifier"; see rolling.roll_negative_modifier): the shelf and
+        a pack roll it when they deal the offer, so this is only ever reached by
+        an item that was GRANTED some other way — a conversion, a reward, a
+        purchase of a hand-made item — and an item already rolled is left alone.
         """
-        if item is None or self.item_cell(item) is not None:
+        if item is None:
+            return
+        if rolling.roll_negative_modifier(item):
+            self._discover_modifier(Modifier.NEGATIVE)
+        if self.item_cell(item) is not None:
             return
         claimed = self.ensure_board_cells()
-        cell = self._free_seat(claimed)
+        # A spare Start block stands beside the one the run is released from
+        # (user request: "make start blocks that the player obtains be placed
+        # either to the left or right of an existing start block"); a board with
+        # no Start on it — or one whose two neighbours cannot take it — seats it
+        # the usual way (see _free_seat).
+        cell = (self._start_block_seat(claimed, moving=item)
+                if getattr(item, "scorer", None) == Scorer.START else None)
+        if cell is None:
+            cell = self._free_seat(claimed)
         if cell is not None:
             self.set_item_cell(item, cell)
             return
@@ -141,7 +166,7 @@ class DeckMixin:
             self.toolbox.items.remove(item)
             self.toolbox.stash.append(item)
 
-    def draw_deck_hand(self, size=None):
+    def draw_deck_hand(self, size=None, rng=None):
         """Draw this run's hand of random items from the deck onto the board.
 
         The hand is what the player can lay out this run, so it is drawn fresh
@@ -160,12 +185,23 @@ class DeckMixin:
         only apply when they are on the board"), so the Dealer a hand is holding
         is off the board by the time the draw is dealt (see _cycle_deck /
         _cycle_hand_between_rolls). No size: the hand size right now.
+
+        ``rng`` is the dice the draw rolls on. None draws on the global
+        ``random``, as every other door does; the ROLL boundary hands in its own
+        dice, seeded from the run (see _roll_hand_rng), so the hand a roll ends
+        with is FIXED for that roll — replaying the roll (R) deals the same
+        hand instead of a fresh draw (user request: "make the items that the
+        player draws after the end of a roll be fixed, so that if the player
+        resets the roll and reaches the end of it again, the same items will be
+        drawn, preventing the player from being able to draw any item they
+        want").
         """
         self.ensure_board_cells()
         deck = self.drawable_deck_items()
         if size is None:
             size = self.hand_size
-        drawn = random.sample(deck, min(size, len(deck)))
+        rng = random if rng is None else rng
+        drawn = rng.sample(deck, min(size, len(deck)))
         dealt = []
         for item in drawn:
             claimed = self.ensure_board_cells()
@@ -178,11 +214,15 @@ class DeckMixin:
             dealt.append(item)
         self.ensure_board_cells()
         self.deck_drawn = dealt
+        # A card dealt onto the board starts applying now (see _card_live), so
+        # every rule it drives is read again with it in hand — the Joker's height
+        # bonus included (see height_factor).
+        self._refresh_height_factors()
         # A card that costs something to draw charges it now (Smelly Socks hands
         # a cardmate back to the deck -- see _settle_smelly_socks), and a card
         # that pays on the draw pays it now (Compulsive Gambler -- see
         # _settle_drawn_cards).
-        self._settle_drawn_cards(dealt)
+        self._settle_drawn_cards(dealt, rng=rng)
         return dealt
 
     def _draw_one_item(self, cell=None, pool=None):
@@ -247,7 +287,7 @@ class DeckMixin:
 
     # --- What a DRAW sets off: one hook, one method per card ---------------
 
-    def _settle_drawn_cards(self, drawn):
+    def _settle_drawn_cards(self, drawn, rng=None):
         """Run every "when this card is drawn" rule over what a draw dealt.
 
         Two cards act on the DRAW rather than on a use or a collision: Smelly
@@ -257,8 +297,12 @@ class DeckMixin:
         hand (draw_deck_hand), a mid-run draw (_draw_one_item) and an Eyeball's
         chosen pick (_draw_deck_card) -- calls this one method, so a third such
         card is a line here instead of a third call site in each door.
+
+        ``rng`` is the draw's own dice when it was dealt on a fixed roll (see
+        draw_deck_hand / _roll_hand_rng): what the drawn cards then pick rides on
+        the same dice, so a replayed roll settles its hand the same way.
         """
-        self._settle_smelly_socks(drawn)
+        self._settle_smelly_socks(drawn, rng=rng)
         self._settle_compulsive_gambler(drawn)
         return drawn
 
@@ -294,7 +338,7 @@ class DeckMixin:
 
     # --- Smelly Socks: what a draw costs while it is in the hand ------------
 
-    def _settle_smelly_socks(self, drawn):
+    def _settle_smelly_socks(self, drawn, rng=None):
         """A drawn Smelly Socks sends one of its handmates back to the deck.
 
         User request: "+15 chips and +2 mult at start of run, but discard a
@@ -309,7 +353,12 @@ class DeckMixin:
         it takes is one of those cards. A draw that brought the socks alone (a
         mid-run draw, a Lantern) takes from the hand it joined. With no other
         card in the hand there is nothing to give up, and nothing happens.
+
+        ``rng`` is the draw's own dice when it was dealt on a fixed roll (see
+        draw_deck_hand / _roll_hand_rng), so the socks gives up the same card
+        every time that roll's hand is dealt.
         """
+        rng = random if rng is None else rng
         for item in list(drawn or ()):
             if getattr(item, "kind", None) != "card":
                 continue
@@ -321,7 +370,7 @@ class DeckMixin:
                 self._set_shop_message(
                     f"{self._item_name(item)} had no other card to give up")
                 continue
-            victim = random.choice(victims)
+            victim = rng.choice(victims)
             self._to_deck(victim)
             self._set_shop_message(
                 f"{self._item_name(item)}: {self._item_name(victim)} went back "
@@ -414,6 +463,11 @@ class DeckMixin:
                 "Eyeball draws a CARD — click one of the cards in the deck "
                 "(Esc keeps the card)")
             return False
+        # Drawing the card is the Eyeball being USED — arming the pick changed
+        # nothing (see Game.arm_deck_pick) — so this is where a roll still in
+        # flight gives way, before the card lands on the board (see
+        # Game._player_changed).
+        self._player_changed("an action was used")
         if not self._draw_deck_card(item):
             self._set_shop_message(
                 "There is no free square to draw it onto — kept in the deck")
@@ -626,6 +680,25 @@ class DeckMixin:
             self._to_deck(item)
         return moved
 
+    def _roll_hand_rng(self):
+        """The dice the hand dealt at the END of this roll is drawn with.
+
+        User request: "make the items that the player draws after the end of a
+        roll be fixed, so that if the player resets the roll and reaches the end
+        of it again, the same items will be drawn, preventing the player from
+        being able to draw any item they want." A roll can be replayed at will
+        (R), so what it deals must be a function of the ROLL rather than of how
+        many times the player has rolled it: the seed is the run's own
+        (``run_seed``, drawn once per run — see _choose_trial) mixed with WHICH
+        roll of the run this is (the marbles the run has spent, which a reset
+        hands back — see _spend_roll_marble / reset_roll). So the same roll
+        ended again deals the same hand, and every later roll is a fresh one.
+
+        Nothing is stored: the seed is derived, exactly as the run's own dice
+        are (see Game.run_rng).
+        """
+        return random.Random(f"{self.run_seed}:{len(self.roll_marbles_spent)}")
+
     def _cycle_hand_between_rolls(self):
         """Between two ROLLS: re-deal the hand, and leave the build standing.
 
@@ -634,6 +707,14 @@ class DeckMixin:
         is what separates it from the next one: the roll comes home, the hand's
         cards, actions, tools and parts go back into the deck, and a fresh hand
         is drawn where the player can use it before pressing T again.
+
+        The hand this boundary deals is FIXED for the roll (user request: "make
+        the items that the player draws after the end of a roll be fixed, so
+        that if the player resets the roll and reaches the end of it again, the
+        same items will be drawn, preventing the player from being able to draw
+        any item they want"): it is drawn on the roll's own dice rather than the
+        global ``random``, so R and a second roll home is the same hand (see
+        _roll_hand_rng).
 
         The BUILD stays exactly as the roll left it: a spent trigger stays spent,
         a shattered fragile block stays shattered (a LEVEL reset is what hands
@@ -649,7 +730,7 @@ class DeckMixin:
         self._clear_toolbox_selection()
         self._return_hand_cards_to_deck()
         self.ensure_board_cells()
-        self.draw_deck_hand(size)
+        self.draw_deck_hand(size, rng=self._roll_hand_rng())
 
     def _cycle_deck(self):
         """End of a LEVEL: the board is cleared and a fresh hand drawn.

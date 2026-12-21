@@ -42,7 +42,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     marble_stats,
@@ -56,7 +55,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -173,12 +171,17 @@ class Marble:
         # teleport): the pair that was really used shares one trigger count (see
         # Game._sync_portal_pair_triggers).
         self.last_portal_partner = None
-        # The direction a GRAVITY block last redirected this marble to, or None
-        # while it has never touched one. It is a STATE, not a per-touch push: a
-        # redirected marble keeps the direction after it leaves the block, which
-        # is why it lives on the marble rather than being re-derived each frame
-        # (see PhysicsEngine and Marble.base_gravity_dir).
+        # The direction a GRAVITY block last redirected this marble to, or the
+        # direction the Vertigo trial started it on — None while its gravity is
+        # the plain downward one. It is a STATE, not a per-touch push: the marble
+        # keeps the direction after it leaves the block, which is why it lives on
+        # the marble rather than being re-derived each frame (see
+        # PhysicsEngine.update). The change only lasts gravity_timer seconds
+        # (user request: "make the gravity effect and vertigo trial only their
+        # changes to gravity for 1 second"): the timer counts down in the physics
+        # step and the marble falls straight down again when it runs out.
         self.gravity_dir_override = None
+        self.gravity_timer = 0.0
         self.physics = PhysicsEngine()
         # The marble's last second of motion state, one snapshot per frame:
         # oldest first, and a full deque is exactly PROCRASTINATION_REWIND_FRAMES

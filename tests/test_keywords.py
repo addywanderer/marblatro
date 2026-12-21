@@ -234,19 +234,21 @@ class ItemKeywordTests(GameTestCase):
                           for verb in main.Structure.verbs(structure))
                     + (main.Keyword.PERSISTENT, main.Keyword.TEMPORARY))
 
-    def test_a_block_is_persistent_and_a_card_is_not(self):
+    def test_a_block_and_a_card_are_both_persistent(self):
         # User request: "add a keyword, 'persistent': not discarded after each
         # roll. give all blocks this keyword, because that is how they behave."
         # A block carries that one word whatever else it does (a buff can teach
         # it a verb, see _action_buff), and a CARD carries its own words: a whole
-        # card is unplayable because it pays on its own, and a free action is
-        # spent by its use.
+        # card is unplayable because it pays on its own — and PERSISTENT as well
+        # now (user request: "make all cards with the unplayable keyword also
+        # have the persistent keyword"), so a roll leaves it standing — while a
+        # free action is spent by its use.
         self.assertEqual(main.Keyword.of(main.Block(0, 0)),
                          (main.Keyword.PERSISTENT,))
         self.assertEqual(main.Keyword.line(main.Block(0, 0)), "persistent")
         self.assertEqual(main.Keyword.of(None), ())
         self.assertEqual(main.Keyword.of(main.CardItem(main.Card.JOKER, 24)),
-                         (main.Keyword.UNPLAYABLE,))
+                         (main.Keyword.UNPLAYABLE, main.Keyword.PERSISTENT))
         self.assertEqual(
             main.Keyword.of(main.ActionItem(main.Action.DEATH,
                                             main.Action.PRICES[main.Action.DEATH])),

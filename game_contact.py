@@ -28,7 +28,7 @@ from rolling import *
 RETRIGGER_SCORERS = frozenset({
     Scorer.CHIPS_ADD, Scorer.MULT_ADD, Scorer.MULT_MUL, Scorer.QUICK,
     Scorer.CASH, Scorer.SHARP, Scorer.PARTS, Scorer.SHREDS, Scorer.RUBBLE,
-    Scorer.IDEAS, Scorer.RANDOM, Scorer.EFFECTIVE, Scorer.FRESH, Scorer.PICKY,
+    Scorer.RANDOM, Scorer.EFFECTIVE, Scorer.FRESH, Scorer.PICKY,
     Scorer.VOYAGER, Scorer.SATANIC, Scorer.SUMMIT, Scorer.AIRBALL, Scorer.SEED,
     Scorer.DRILL, Scorer.LUCKY, Scorer.ROOMY, Scorer.RALLY, Scorer.ECHO,
     Scorer.POWERLINE, Scorer.FRONTIER, Scorer.GILDED, Scorer.BOMB,
@@ -547,15 +547,24 @@ class ContactMixin:
                     continue
             # Quick cards armed by an earlier condition (their condition was
             # satisfied) pay now: the reward uses THIS (the next) block's hit
-            # speed, exactly like a Quick block scorer.
+            # speed, exactly like a Quick block scorer — the card's own rate of
+            # mult per px/s, paid into the MULT (user request: "make the 'quick'
+            # scorer pay mult instead of chips, proportional to the speed of the
+            # marble when it hits the block ... Make that proportion (ex. 0.01)
+            # that block's magnitude").
             if self.armed_quick and any(b not in last_contacts for b in contacts):
                 speed = max(np.linalg.norm(marble.velocity),
                             getattr(marble, "recent_speed", 0.0))
-                gained = speed * QUICK_SCALE
                 for card in list(self.armed_quick):
                     self.armed_quick.discard(card)
-                    self.score_chips += gained
-                    self._spawn_card_particle(card, self._particle_amount_text(gained), GREEN)
+                    rate = (getattr(card, "amount", 0)
+                            or Scorer.DEFAULT_AMOUNT.get(Scorer.QUICK, 0))
+                    gained = speed * rate
+                    if gained <= 0:
+                        continue
+                    self.score_mult += gained
+                    self._spawn_card_particle(
+                        card, self._particle_amount_text(gained), BLUE)
             for block in contacts:
                 # Every block the marble touches this run contributes its type
                 # to the end-of-run cash award (unique shapes/effects/scorers).
@@ -643,6 +652,13 @@ class ContactMixin:
                         block.touch_air_streak = marble.air_streak
                     self._apply_cards_on_collision(block, marble)
                 if block.scorer == Scorer.FINISH:
+                    if not getattr(marble, "finished", False):
+                        # The marble reached the finish: a gold burst where it
+                        # landed, once per marble (see juice.BURSTS). It is
+                        # drawn under the marble like every other burst, so the
+                        # ball sitting on the finish stays readable.
+                        self._emit_fx("finish", block.rect.centerx,
+                                      block.rect.centery)
                     marble.finished = True
                     continue
                 # Scoring fires on the edge of a touch (block not touched last
@@ -713,7 +729,8 @@ class ContactMixin:
             # out: the Spirit tokens whose payoff is a MULTIPLIER fire first,
             # then the cards that read a finished run (Explorer's visited
             # units, Astronaut's black-hole mult, Plane's air time, Skater's
-            # slippery blocks, Fountain's pipe streaks, Island's groups), and
+            # slippery blocks, Fountain's pipe streaks, Island's groups,
+            # Stencil's free slots, Connoisseur's rarities), and
             # finally the xMult those cards banked lands at once (see
             # _flush_run_xmult).
             self._apply_end_tokens()
@@ -721,8 +738,9 @@ class ContactMixin:
             self._flush_run_xmult()
             self.score_total = self._compute_total_score()
             # A run may only beat its required score once the xMult its cards
-            # banked lands here (Stencil's x5 at the start of the run, an
-            # end-of-run card's measured factor, a multiplier token): a
+            # banked lands here (Stencil's x5 for the free card slots, an
+            # end-of-run card's measured factor, a multiplier token, Tesseract's
+            # saved reroll bonus): a
             # SCORER's xMult has already landed with the touch that fired it,
             # so the bank's cards are what this step settles. The run stops
             # being active below, so no frame of the run itself could have lit

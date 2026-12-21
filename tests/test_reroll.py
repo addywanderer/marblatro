@@ -417,6 +417,22 @@ class RerollMechanicsTests(GameTestCase):
         # The old bank is untouched: nothing spends a free shop reroll now.
         self.assertEqual(self.game.free_rerolls, 0)
 
+    def test_resetting_the_roll_takes_the_cards_it_dealt_back(self):
+        # User request: "When the player resets the run, make sure to reset
+        # EVERYTHING that the marble affected." A Fresh hit deals its Reroll
+        # cards for the ROLL, so undoing that roll takes the card back off the
+        # board and out of the run's ledger (see Game._undo_roll_changes).
+        before = self._reroll_cards()
+        self.game._roll_undo = self.game._roll_snapshot()
+        self.game._roll_undo_done = False
+        self._fresh_hit()
+        self.assertEqual(len(self._reroll_cards()), len(before) + 1)
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertEqual(self._reroll_cards(), before)
+        self.assertEqual(self.game.reroll_cards_run_gain, [])
+
     def test_a_fresh_card_on_a_matching_collision_deals_one_too(self):
         block = main.Block(2, 2, shape=main.Shape.PIPE,
                            scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)

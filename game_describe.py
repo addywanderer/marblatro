@@ -63,10 +63,12 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     destroys_other_items,
     item_magnitude,
     item_magnitude_slots,
+    item_magnitude_values,
+    magnitude_base,
+    magnitude_calculation,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -80,7 +82,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
     _without_version_clause,
 )
@@ -152,7 +153,7 @@ class DescribeMixin:
         """
         kind = getattr(item, "kind", None)
         if kind == "card":
-            row = self._card_payoff_row(item.value)
+            row = self._card_payoff_row(item.value, item)
         elif kind == "token":
             row = self._scorer_payoff_row(item.block.scorer,
                                           item.block.scorer_amount)
@@ -227,7 +228,7 @@ class DescribeMixin:
                     f"({amount:g} x {units} adjacent block{_s(units)})")
         return None
 
-    def _card_payoff_row(self, value):
+    def _card_payoff_row(self, value, card=None):
         """What a measured card pays with things as they are, or None.
 
         A named card pays for a MEASURE of the game — Stencil for the free card
@@ -236,11 +237,18 @@ class DescribeMixin:
         cards._named_card_units) and turns it into the same payoff the card
         would pay (components.magnitude_payoff), with the measure itself in
         brackets, so the number can be checked against the board.
+
+        ``card`` is the item being described: its ratio is the card's own
+        magnitude now (user request: "randomize the magnitudes of all items
+        using the same distribution as is already implemented"), so the row
+        reads the number THIS copy pays with, not the catalogue's.
         """
         meta = Card.NAMED.get(value)
         if meta is None:
             return None
         phase, scorer, ratio, measure = meta
+        if card is not None:
+            ratio = components.item_magnitude(card, "ratio") or ratio
         # "start" is a card with no measure at all (it simply fires, for a
         # fixed payoff the description already gives) and "fragile_breaks" is a
         # rate the card pays per break, not a total. Both read the same on every
@@ -267,7 +275,7 @@ class DescribeMixin:
         if measure == "fullest_column":
             return f"{units:g} blocks in the fullest column"
         if measure == "cash_held":
-            return f"${units * 10:g} held"
+            return f"${units:g} held"
         if measure == "slippery":
             return f"{units:g} slippery block{'' if units == 1 else 's'} owned"
         if measure == "random":
@@ -297,7 +305,10 @@ class DescribeMixin:
         if measure == "card_sell_total":
             return f"${units:g} of card sell value"
         if measure == "stencil_slots":
-            return f"{units:g} free card slot{'' if units == 1 else 's'}"
+            # The 5-slot area Stencil counts (see cards.stencil_units): the
+            # player's own card area is unlimited, so the line says which area
+            # the number is out of.
+            return (f"{units:g} of {cards.MAX_CARDS} card slots free")
         if measure == "plain_rects":
             return (f"{units:g} plain Rect block"
                     f"{'' if units == 1 else 's'} on the board")
@@ -605,7 +616,7 @@ class DescribeMixin:
             plural = "" if item.points == 1 else "s"
             return [
                 (f"Resource - {Scorer.name(item.scorer)}",
-                 scorer_description(item.scorer, item.amount)),
+                 scorer_description(item.scorer, item.amount, item=item)),
                 ("Option", (f"Banks {points_text(item.points)} "
                             f"{resource_point_label(item.scorer)} point{plural} "
                             f"at once")),
@@ -698,6 +709,8 @@ class DescribeMixin:
                 rows.append(("Magnitude",
                              f"{self._particle_amount_text(item.amount)} "
                              f"{Tool.amount_label(item.value)}"))
+                # ...and the calculation behind that number (see _magnitude_rows).
+                rows += self._magnitude_rows(item)
             if Tool.sweeps(item.value):
                 rows.append(("Sweep", "Opens every structure next to the one "
                                       "it is used on"))
@@ -709,6 +722,7 @@ class DescribeMixin:
             # reads out the chips it really adds.
             return ([(f"Item - {Passive.name(item.value)}",
                       Passive.description(item.value, item.amount))]
+                    + self._magnitude_rows(item)
                     + self._keyword_rows(item))
         if getattr(item, "kind", None) == "token":
             # A token is a whole kept block, so it describes itself the way that
@@ -730,7 +744,11 @@ class DescribeMixin:
                 rows.append((f"Effect - {Effect.name(e)}",
                              effect_description(e, block.effect_magnitude(e))))
             rows.append((f"Scorer - {Scorer.name(block.scorer)}",
-                         scorer_description(block.scorer, block.scorer_amount)))
+                         scorer_description(block.scorer, block.scorer_amount,
+                                            item=block)))
+            # ...and the calculation behind the numbers it keeps (see
+            # _magnitude_rows).
+            rows += self._magnitude_rows(block)
             if live:
                 rows.append(live)
             resonance = self._resonance_row(block)
@@ -742,7 +760,14 @@ class DescribeMixin:
             for e in item.effects:
                 rows.append((f"Effect - {Effect.name(e)}",
                              effect_description(e, item.effect_magnitude(e))))
-            rows.append((f"Scorer - {Scorer.name(item.scorer)}", scorer_description(item.scorer, item.scorer_amount)))
+            rows.append((f"Scorer - {Scorer.name(item.scorer)}",
+                         scorer_description(item.scorer, item.scorer_amount,
+                                            item=item)))
+            # ...and HOW its scorer (and each of its effects) got the numbers it
+            # is holding: the roll, then every modifier since (user request: "in
+            # any item's info pop-up, show each stage of calculation for an
+            # item's magnitude" — see _magnitude_rows).
+            rows += self._magnitude_rows(item)
             # A block higher on the board than the START block pays more, and a
             # lower one pays less (see Game.height_factor). The row states the
             # factor it is actually being paid at, so the number beside it can be
@@ -765,7 +790,7 @@ class DescribeMixin:
             rows += self._destroy_rows(item)
             if item.scorer in (Scorer.CHIPS_ADD, Scorer.MULT_ADD, Scorer.MULT_MUL,
                                Scorer.QUICK, Scorer.CASH, Scorer.SHARP,
-                               Scorer.PARTS, Scorer.SHREDS, Scorer.RUBBLE, Scorer.IDEAS,
+                               Scorer.PARTS, Scorer.SHREDS, Scorer.RUBBLE,
                                Scorer.RANDOM, Scorer.EFFECTIVE, Scorer.FRESH,
                                Scorer.PICKY, Scorer.VOYAGER, Scorer.SATANIC,
                                Scorer.SUMMIT, Scorer.AIRBALL):
@@ -780,7 +805,14 @@ class DescribeMixin:
             for e in item.effects:
                 rows.append((f"Effect - {Effect.name(e)}",
                              effect_description(e, item.effect_magnitude(e))))
-            rows.append((f"Scorer - {Scorer.name(item.scorer)}", scorer_description(item.scorer, item.scorer_amount)))
+            rows.append((f"Scorer - {Scorer.name(item.scorer)}",
+                         scorer_description(item.scorer, item.scorer_amount,
+                                            item=item)))
+            # ...and HOW its scorer (and each of its effects) got the numbers it
+            # is holding: the roll, then every modifier since (user request: "in
+            # any item's info pop-up, show each stage of calculation for an
+            # item's magnitude" — see _magnitude_rows).
+            rows += self._magnitude_rows(item)
             # ...and the words a BUFF gave it: a block has none of its own, so a
             # taught verb is the only thing that can appear here (see Keyword.of).
             rows += self._keyword_rows(item)
@@ -795,7 +827,7 @@ class DescribeMixin:
             rows += self._destroy_rows(item)
             if item.scorer in (Scorer.CHIPS_ADD, Scorer.MULT_ADD, Scorer.MULT_MUL,
                                Scorer.QUICK, Scorer.CASH, Scorer.SHARP,
-                               Scorer.PARTS, Scorer.SHREDS, Scorer.RUBBLE, Scorer.IDEAS,
+                               Scorer.PARTS, Scorer.SHREDS, Scorer.RUBBLE,
                                Scorer.RANDOM, Scorer.EFFECTIVE, Scorer.FRESH,
                                Scorer.PICKY, Scorer.VOYAGER, Scorer.SATANIC,
                                Scorer.SUMMIT, Scorer.AIRBALL):
@@ -812,7 +844,8 @@ class DescribeMixin:
             # components.Trigger, which folded the old Timing row into that
             # pair) — so nothing it does is left to the word "card" to imply.
             rows = [(f"Card - {Card.name(item.value)}",
-                     card_description(item.value, getattr(item, "amount", 0)))]
+                     card_description(item.value, getattr(item, "amount", 0),
+                                      magnitudes=item_magnitude_values(item)))]
             rows += self._magnitude_rows(item)
             rows += self._keyword_rows(item)
             if live:
@@ -888,11 +921,20 @@ class DescribeMixin:
         if item.kind == Component.SHAPE:
             return [(f"Shape - {Shape.name(item.value)}", shape_description(item.value))]
         if item.kind == Component.EFFECT:
-            return [(f"Effect - {Effect.name(item.value)}",
-                     effect_description(item.value, item.effect_magnitude))]
+            return ([(f"Effect - {Effect.name(item.value)}",
+                      effect_description(item.value, item.effect_magnitude))]
+                    + self._magnitude_rows(item))
         if item.kind == Component.SCORER:
             rows = [(f"Scorer - {Scorer.name(item.value)}",
-                     scorer_description(item.value, item.amount))]
+                     scorer_description(item.value, item.amount,
+                                        item=item))]
+            # ...and the numbers the scorer rolls with of its own (see
+            # Scorer.MAGNITUDES) once they have been rolled or raised: a Lucky
+            # piece's two chances and two rewards are the piece's own magnitudes,
+            # and its own line only ever states the catalogue's (user request:
+            # "randomize the magnitudes of all items using the same distribution
+            # as is already implemented").
+            rows += self._magnitude_rows(item)
             if live:
                 rows.append(live)
             return rows
@@ -905,18 +947,46 @@ class DescribeMixin:
         return []
 
     def _magnitude_rows(self, item):
-        """The numbers an item carries that its own line does not state.
+        """The numbers an item carries, and HOW each one got to where it is.
 
-        A slot still reading its catalogue base needs no row: the item's own
-        line already says it (a Joker's "Adds 4 mult", a One Die's "lose 2").
-        A slot a card has CHANGED - a Strength, a Cleansing, a golem's fold -
-        is stated here instead, with its deviation from the base, so a
-        magnified item can never describe itself as the plain one (user
-        request: "Give all cards and scorers a magnitude ... Make the
-        'strength' and 'cleansing' cards affect these magnitudes").
+        User request: "in any item's info pop-up, show each stage of calculation
+        for an item's magnitude: [base], +[rolled magnitude], *[modifiers ex
+        golden/diamond, negative, strength, etc.] so that the process for how
+        that item got the magnitude it has is perfectly clear."
+
+        Every slot the item declares is read through
+        components.magnitude_calculation, which writes the chain itself:
+
+            Mult  20 +1.2 rolled x2 golden x-6 negative = -265.44
+
+        — the catalogue base it was built from, the roll's own deviation, every
+        modifier that has since touched it, and the number it holds now. A slot
+        the item has been CHANGED without a recorded stage (a test's own
+        ``set_magnitude``, an older save) still states its value and deviation,
+        so a magnified item can never describe itself as the plain one (user
+        request: "Give all cards and scorers a magnitude ... Make the 'strength'
+        and 'cleansing' cards affect these magnitudes"), and a slot nothing at
+        all has happened to — no stage, still on its base — needs no row: the
+        item's own line already says it.
+
+        An item with ONE magnitude says its chain alone (no slot name, the row
+        above already names the number); one with several prefixes each chain
+        with the slot it is for.
         """
+        slots = item_magnitude_slots(item)
+        named = len(slots) > 1
         parts = []
-        for slot in item_magnitude_slots(item):
+        for slot in slots:
+            if (not magnitude_base(item, slot)
+                    and not item_magnitude(item, slot.key)):
+                # A slot that is nothing and stays nothing (a Lucky block's
+                # zero scorer amount) has no calculation worth reading out.
+                continue
+            calculation = magnitude_calculation(item, slot)
+            if calculation is not None:
+                prefix = f"{slot.label} " if named else ""
+                parts.append(f"{prefix}{calculation}")
+                continue
             value = item_magnitude(item, slot.key)
             if value == slot.base:
                 continue
@@ -1130,6 +1200,12 @@ class DescribeMixin:
             # it is named by its own kind — a pack deals the same goods the
             # shelf sells — so the player can tell a card from a shape before
             # spending one of the pack's picks on it.
+            if getattr(self.open_pack, "pack_type", None) == SHAPE_PICK_PACK:
+                # The SHAPE pop-up (see Game._open_shape_pick): keeping a shape
+                # BUILDS the plain block with it rather than putting the shape
+                # in the inventory, and its one button cancels the choice.
+                return ("Left-click to build the block with this shape — "
+                        "no effects, no scorer | CANCEL to build nothing")
             kind = getattr(item, "kind", None)
             what = {"card": "this card", "action": "this action",
                     "block": "this block",

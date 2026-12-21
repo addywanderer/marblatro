@@ -24,6 +24,8 @@ that does not vary along a row (the scanlines, the vignette) is built once per
 surface size, so a frame costs one copy plus ~40 scale+blit pairs (~2 ms).
 """
 
+import math
+
 import numpy as np
 import pygame
 
@@ -41,8 +43,23 @@ VIGNETTE = 0.25
 # steps between neighbouring bands under a pixel.
 BAND = 20
 
-# Warp bands and shading overlay, per surface size.
-_CACHE = {"bands": {}, "shading": {}, "frame": {}}
+# --- The ICON filter: one item's icon as a little CRT picture --------------
+# User request: "make negative items have inverted colors, and crt on their
+# icon so that they can be easily differentiated from normal items." The same
+# three ingredients as the screen filter — a bowed tube, scanlines and a
+# vignette — sized for a single icon: a square of 24-28 pixels. The screen's
+# CURVATURE is a whole-window bow (0.02 bends a 26-pixel icon by a quarter of a
+# pixel), so the icon turns the curvature up until the bulge reads at that
+# scale; the scanlines and the vignette go up with it, because at this size
+# anything gentler is lost in the icon's own detail.
+ICON_CURVATURE = 0.12
+ICON_SCANLINE = 0.38
+ICON_VIGNETTE = 0.55
+ICON_BAND = 4             # rows per band of the icon's warp
+
+# Warp bands and shading overlays, per surface size.
+_CACHE = {"bands": {}, "shading": {}, "frame": {},
+          "icon_bands": {}, "icon_shading": {}}
 
 
 def _barrel(height):
@@ -111,14 +128,16 @@ def _warp_bands(size):
     return bands
 
 
-def _shading(size):
-    """The scanline + vignette darkening, as one BLEND_MULT overlay.
+def _shade_overlay(size, scanline, vignette, store):
+    """Bake the scanline + vignette darkening into one BLEND_MULT overlay.
 
-    A multiply blit is the cheapest way to darken a whole frame in pygame
-    (~0.3 ms), so both shades are baked into one greyscale surface: 255 keeps a
-    pixel, 0 blackens it.
+    A multiply blit is the cheapest way to darken a surface in pygame
+    (~0.3 ms for the whole frame), so both shades are baked into one greyscale
+    surface: 255 keeps a pixel, 0 blackens it. The two callers are the screen
+    filter (see _shading) and the icon filter (see _icon_shading), which differ
+    only in how hard each shade is and in the cache they keep their surface in.
     """
-    cached = _CACHE["shading"].get(size)
+    cached = store.get(size)
     if cached is not None:
         return cached
     width, height = size
@@ -128,16 +147,27 @@ def _shading(size):
     u = columns / max(width - 1, 1) * 2.0 - 1.0
     v = rows / max(height - 1, 1) * 2.0 - 1.0
     radius2 = u * u + v * v
-    shade = 1.0 - VIGNETTE * np.clip(radius2 / 2.0, 0.0, 1.0)
+    shade = 1.0 - vignette * np.clip(radius2 / 2.0, 0.0, 1.0)
     # Every other row keeps its colour: the rows between them are the dark gaps
     # between the scanlines.
     shade = np.where(np.arange(height)[None, :] % 2 == 0, shade,
-                     shade * (1.0 - SCANLINE))
+                     shade * (1.0 - scanline))
     overlay = pygame.Surface(size)
     grey = (np.clip(shade, 0.0, 1.0) * 255.0).astype(np.uint8)
     pygame.surfarray.blit_array(overlay, np.repeat(grey[:, :, None], 3, axis=2))
-    _CACHE["shading"][size] = overlay
+    store[size] = overlay
     return overlay
+
+
+def _shading(size):
+    """The screen's scanline + vignette darkening (see _shade_overlay)."""
+    return _shade_overlay(size, SCANLINE, VIGNETTE, _CACHE["shading"])
+
+
+def _icon_shading(size):
+    """An ICON's scanline + vignette darkening (see _shade_overlay)."""
+    return _shade_overlay(size, ICON_SCANLINE, ICON_VIGNETTE,
+                          _CACHE["icon_shading"])
 
 
 def apply(surface):
@@ -163,3 +193,91 @@ def apply(surface):
         surface.blit(pygame.transform.scale(frame.subsurface(source), dest.size),
                      dest.topleft)
     surface.blit(_shading(size), (0, 0), special_flags=pygame.BLEND_MULT)
+
+
+def _icon_bands(size):
+    """(source rect, destination rect) for each band of an icon's tube bulge.
+
+    The screen's warp (see _warp_bands) magnifies the picture towards its edges
+    so a curving glass keeps the screen filled; a small icon cannot be cropped
+    like that — a 26-pixel picture has no rows to spare — so an icon's bulge
+    bends the other way: a row away from the middle samples the picture FURTHER
+    out than it stands (``cy + (y - cy) * bend``), which squeezes the rim and
+    leaves the middle alone, as a tube's glass does. The map is clamped to the
+    picture's own edge — the outermost rows and columns are stretched, never
+    lost — and each band is a strip of the icon scaled into its place: the
+    whole width into a narrower middle, with the rim's own columns smeared over
+    the margins the bulge leaves at either side. Bands tile the icon exactly, so
+    nothing is left unpainted.
+    """
+    cached = _CACHE["icon_bands"].get(size)
+    if cached is not None:
+        return cached
+    width, height = size
+    cy = (height - 1) / 2.0
+
+    def bend(y):
+        """The barrel term for row Y: 1 in the middle, 1 + ICON_CURVATURE at
+        the very top or bottom."""
+        v = (y - cy) / cy if cy else 0.0
+        return 1.0 + ICON_CURVATURE * v * v
+
+    def source_row(y):
+        """Where row Y of the picture is read from (see the docstring)."""
+        return cy + (y - cy) * bend(y)
+
+    bands = []
+    top = 0
+    while top < height:
+        bottom = min(top + ICON_BAND, height)
+        # The source rows this band covers, clamped to the picture and rounded
+        # outwards so neighbouring bands meet (a one-row overlap is invisible;
+        # a one-row gap would be a transparent line across the icon).
+        y0 = min(height - 1, max(0, int(math.floor(source_row(top - 0.5)))))
+        y1 = min(height, max(y0 + 1, int(math.ceil(source_row(bottom - 0.5)))))
+        strip = max(1, int(round(width / bend((top + bottom - 1) / 2.0))))
+        margin = (width - strip) // 2
+        right = width - strip - margin
+        bands.append((pygame.Rect(0, y0, width, y1 - y0),
+                      pygame.Rect(margin, top, strip, bottom - top)))
+        if margin > 0:
+            # The margins the bulge leaves are the rim's own columns, stretched.
+            bands.append((pygame.Rect(0, y0, 1, y1 - y0),
+                          pygame.Rect(0, top, margin, bottom - top)))
+        if right > 0:
+            bands.append((pygame.Rect(width - 1, y0, 1, y1 - y0),
+                          pygame.Rect(margin + strip, top, right,
+                                      bottom - top)))
+        top = bottom
+    _CACHE["icon_bands"][size] = bands
+    return bands
+
+
+def apply_icon(surface, rect=None):
+    """Filter one item ICON — a small square — as a CRT picture, in place.
+
+    User request: "make negative items have inverted colors, and crt on their
+    icon so that they can be easily differentiated from normal items." This is
+    the screen filter of ``apply`` in miniature: the icon's picture is copied
+    aside, its square is cleared, and the picture is blitted back in bowed bands
+    (see _icon_bands) so the tube bulges, then scanlines and a vignette are
+    multiplied over it (see _icon_shading). It keeps the surface's alpha: the
+    bands are scaled copies of the icon's own pixels, so what the icon leaves
+    transparent still shows the tile through it. ``rect`` is the icon's square
+    inside ``surface``; the whole surface when it is None.
+    """
+    if rect is None:
+        rect = surface.get_rect()
+    rect = pygame.Rect(rect).clip(surface.get_rect())
+    if rect.width < 2 or rect.height < 2:
+        return
+    size = rect.size
+    frame = pygame.Surface(size, pygame.SRCALPHA)
+    frame.blit(surface, (0, 0), rect)       # read the picture while bending it
+    surface.fill((0, 0, 0, 0), rect)
+    for source, dest in _icon_bands(size):
+        strip = frame.subsurface(source)
+        if strip.get_size() != dest.size:
+            strip = pygame.transform.scale(strip, dest.size)
+        surface.blit(strip, (rect.x + dest.x, rect.y + dest.y))
+    surface.blit(_icon_shading(size), rect.topleft, special_flags=pygame.BLEND_MULT)

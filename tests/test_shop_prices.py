@@ -203,9 +203,12 @@ class RerollCostTests(ShopPriceTests):
         self.assertEqual(self.game.cash, cash - cost)
 
     def test_two_shops_can_price_their_rerolls_differently(self):
+        # Enough shops that the catalogue price is one of the rolls whatever the
+        # dice happen to be seeded with: the roll is a wide one, so the exact
+        # average comes up rarely.
         random.seed(11)
         costs = []
-        for _ in range(24):
+        for _ in range(48):
             self._open()
             costs.append(self.game.shop_reroll_cost)
             self.game.close_shop()

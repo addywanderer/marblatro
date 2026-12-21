@@ -81,6 +81,15 @@ CONDITIONS_COMMENTED_OUT = ("the condition system is commented out — "
 NAMED_CARDS_GONE = ("the named cards (Joker, Explorer, ...) are not defined — "
                     "see components.Card.NAMED")
 
+# The NEGATIVE modifier (user request: "make all items have a 3% chance to have
+# the "negative" modifier") is a random curse on every item an ordinary test
+# would assert the CATALOGUE numbers of, so the whole suite rolls it NEVER: this
+# module is imported by every test module, so the chance is off for all of them
+# (the plain unittest.TestCase tests included). The tests that are about the
+# modifier put the real chance back for themselves — read it off
+# main.NEGATIVE_CHANCE (components.NEGATIVE_CHANCE), which this does NOT touch.
+main.rolling.NEGATIVE_CHANCE = 0.0
+
 
 def _group_card(group, scorer):
     """The card value for a (match group x scorer) pair."""
@@ -96,7 +105,8 @@ _SHOP_OFFER_SOURCES = {
     main.Component.SCORER: main.Pack.SCORER,
     "block": main.Pack.BLOCK,
     "card": main.Pack.CARD,
-    "action": main.Pack.ACTION_KIND,
+    "action": main.Pack.TOOL_KIND,
+    "tool": main.Pack.TOOL_KIND,
 }
 
 
@@ -228,6 +238,22 @@ class GameTestCase(unittest.TestCase):
         shutil.rmtree(self._ach_tmp, ignore_errors=True)
 
 
+    def assertRolledMagnitude(self, magnitude, average):
+        """A rolled magnitude is finite and written at its own precision.
+
+        User request: "remove the cap on magnitudes and allow them to be
+        negative." A roll is no longer bound to a floor or a cap — it may be
+        negative and may be far above its average — so what a test can ask of
+        one is what is still true of every roll: it is a real number, and it is
+        rounded to the precision a magnitude of its size can mean (see
+        magnitude_precision), so no arithmetic dust reaches a price, a
+        description or a save.
+        """
+        self.assertTrue(math.isfinite(magnitude), magnitude)
+        self.assertEqual(magnitude,
+                         round(magnitude, main.magnitude_precision(average)),
+                         magnitude)
+
     def _add_marble(self, position=(300, 300)):
         marble = main.Marble(*position)
         # A marble a test puts on the board starts worth the game's current
@@ -351,9 +377,11 @@ class GameTestCase(unittest.TestCase):
     def _run_quick_drop(self, effect):
         """Drop a marble onto a Quick block with the given effect and run physics.
 
-        Returns (chips gained, the block). A marble is released above the block
-        and the game is stepped until the block's trigger is used up, so the
-        physics (forces, collisions, effect behavior) all play out for real.
+        Returns (mult gained, the block) — a Quick block pays MULT at a rate of
+        its own magnitude per px/s of the marble's speed. A marble is released
+        above the block and the game is stepped until the block's trigger is used
+        up, so the physics (forces, collisions, effect behavior) all play out for
+        real.
 
         Trials are switched off for this game: a fresh Game DRAWS one (see
         _choose_trial), and a drawn Phantom would let the marble phase through
@@ -365,6 +393,7 @@ class GameTestCase(unittest.TestCase):
         game.title_screen = False
         game.trials_enabled = False
         game.score_chips = 0
+        game.score_mult = 0
         game.run_active = True
         block = main.Block(4, 5, shape=main.Shape.RECT, effect=effect, scorer=main.Scorer.QUICK)
         game.grid[(4, 5)] = block
@@ -376,7 +405,7 @@ class GameTestCase(unittest.TestCase):
             game.update()
             if block.triggers_left == 0:
                 break
-        return game.score_chips, block
+        return game.score_mult, block
 
 
     def _pipe_drop(self, angle=0):
@@ -442,28 +471,29 @@ class GameTestCase(unittest.TestCase):
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
         self.game.run_active = True
-        with mock.patch("main.random.random", return_value=roll):
+        with mock.patch.object(self.game.run_rng, "random", return_value=roll):
             self.game._handle_block_contacts([block])
         return block
 
 
     def _trigger_lucky(self, rolls):
-        """Trigger a Lucky block with the given draws (chips roll, then cash roll)."""
+        """Trigger a Lucky block with the given draws (mult roll, then cash roll)."""
         block = main.Block(0, 0, scorer=main.Scorer.LUCKY)
         self.game.grid[(0, 0)] = block
         marble = self._add_marble()
         marble.collisions_this_tick = [block]
         self.game.run_active = True
-        with mock.patch("main.random.random", side_effect=rolls):
+        with mock.patch.object(self.game.run_rng, "random", side_effect=rolls):
             self.game._handle_block_contacts([block])
         return block
 
 
     def _touch_block(self, block, random_value=0.9):
-        """Touch a block once with random.random patched to a constant.
+        """Touch a block once with the run's dice patched to a constant.
 
         The patch proves a pre-rolled outcome is being reused: if the block
-        rolled now, this value would decide the reward instead.
+        rolled now, this value would decide the reward instead. The dice are the
+        run's own (see Game.run_rng), which is what rolls a random-output scorer.
 
         One marble flies through every touch: the score lives on the marble
         (see Game.score_chips), so reusing it is what lets a second touch add to
@@ -475,7 +505,8 @@ class GameTestCase(unittest.TestCase):
         marble = self.game.marbles[0]
         marble.collisions_this_tick = [block]
         self.game.run_active = True
-        with mock.patch("main.random.random", return_value=random_value):
+        with mock.patch.object(self.game.run_rng, "random",
+                               return_value=random_value):
             self.game._handle_block_contacts([block])
 
 
@@ -767,7 +798,7 @@ class GameTestCase(unittest.TestCase):
     def _new_effects(self):
         return (main.Effect.REPULSOR, main.Effect.CONVEYOR, main.Effect.ZIPPER,
                 main.Effect.PHASE, main.Effect.SPLITTER, main.Effect.GONDOLA,
-                main.Effect.WASTEFUL, main.Effect.MIME)
+                main.Effect.WASTEFUL, main.Effect.MIME, main.Effect.YEETUS)
 
 
     # COMMENTED OUT with the conditions: assigning a condition + scorer in the

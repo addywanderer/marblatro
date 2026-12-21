@@ -29,6 +29,7 @@ from components import (
     PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
+    SHAPE_PICK_PACK,
     Action,
     Card,
     Component,
@@ -54,7 +55,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     item_energy_cost,
     magnitude_precision,
     magnitude_step,
@@ -68,7 +68,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -79,22 +78,26 @@ from rolling import *
 
 
 def make_card_item(value, col=0, row=0, amount=None):
-    """A card item, carrying its scorer's own magnitude.
+    """A card item, carrying its own rolled magnitudes.
 
     A match-group card rolls the SCORER's magnitude when the caller has none —
     the shop rolls one per offer, exactly like a scorer component — so the card
     pays, prices and describes itself at the strength it actually has (see
-    components.card_price_for / card_description). A card that is not built on a
-    match group (Coupon, Showman, Garden, ...) has no scorer, so it carries no
-    magnitude and is unaffected. ``amount`` is passed through by callers that
+    components.card_price_for / card_description). A whole card rolls the
+    numbers its own table declares (user request: "randomize the magnitudes of
+    all items using the same distribution as is already implemented"): a Joker's
+    ratio, a Battery's energy, the One Die's four numbers (see
+    rolling.roll_item_magnitudes). ``amount`` is passed through by callers that
     already know it: a shop item keeps the magnitude it was offered with, and a
-    Recognition copy keeps the original's.
+    Recognition copy keeps the original's (see
+    Game._action_recognition, which copies the whole card's magnitudes over).
     """
     scorer = card_scorer(value)
     if amount is None:
         amount = roll_scorer_amount(scorer) if scorer else 0
-    return CardItem(value, card_price_for(value), col=col, row=row,
-                    amount=amount or 0)
+    return roll_item_magnitudes(
+        CardItem(value, card_price_for(value), col=col, row=row,
+                 amount=amount or 0))
 
 
 class BlockItem(Modifiable):
@@ -660,15 +663,36 @@ def roll_ball_pack(size=None):
     return OfferPack("ball", options, "Ball pack", keep=BALL_PACK_KEEP, size=size)
 
 
+def shape_pick_pack():
+    """The SHAPE pop-up S opens with nothing selected: every shape, one pick.
+
+    User request: "when the player assembles a block with no scorer or effects
+    by just pressing s with nothing selected, create a pop-up using the same
+    code as that of a pack, and allow the player to assemble that block with
+    any shape of their choice and with no effects or scorer." So the pop-up IS a
+    pack (see Game.open_pack and ui.draw_pack_overlay): its options are the
+    shapes themselves — a shape COMPONENT per Shape.ORDER entry, so each cell
+    draws the shape and names it — and keeping one BUILDS the plain block with
+    that shape (see Game._pick_block_shape) instead of putting the shape in the
+    inventory.
+
+    Nothing is dealt at random and nothing is charged: the pack's options are
+    the whole shape list, in the catalogue's order, and its `pack_type` is the
+    SHAPE_PICK_PACK marker rather than a shelf pack's constant.
+    """
+    options = [Component.shape_component(shape) for shape in Shape.ORDER]
+    return OfferPack(SHAPE_PICK_PACK, options, "Block Shape", keep=1)
+
+
 def resource_point_label(scorer):
     """What a resource scorer's points are called (see _resource_display).
 
-    Shred points buy a card, rubble points a block, idea points an action and
-    structure points a permanent structure in every run, so the four are named
-    after the resource rather than after what they convert into.
+    Shred points buy a card, rubble points a block and structure points a
+    permanent structure in every run, so the three are named after the resource
+    rather than after what they convert into.
     """
     return {Scorer.SHREDS: "shred", Scorer.RUBBLE: "rubble",
-            Scorer.IDEAS: "idea", Scorer.PICKY: "structure"}.get(
+            Scorer.PICKY: "structure"}.get(
                 scorer, "resource")
 
 

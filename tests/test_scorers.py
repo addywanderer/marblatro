@@ -60,18 +60,44 @@ class ScorersTests(GameTestCase):
         self.assertEqual(self.game.score_chips, 0)
 
 
-    def test_quick_scorer_adds_chips_based_on_marble_speed(self):
-        block = main.Block(0, 0, scorer=main.Scorer.QUICK)
+    def test_quick_scorer_adds_mult_based_on_marble_speed(self):
+        # User request: "make the 'quick' scorer pay mult instead of chips,
+        # proportional to the speed of the marble when it hits the block (ex.
+        # +0.01 mult per px/s the marble is travelling when the marble hits it).
+        # Make that proportion (ex. 0.01) that block's magnitude."
+        block = main.Block(0, 0, scorer=main.Scorer.QUICK,
+                           scorer_amount=main.Scorer.DEFAULT_AMOUNT[main.Scorer.QUICK])
         marble = self._add_marble()
+        marble.chips = 0
+        marble.mult = 0
         marble.velocity = np.array([2000.0, 0.0])
         marble.collisions_this_tick = [block]
         self.game.run_active = True
-        self.game.score_chips = 0
 
         self.game._handle_block_contacts([block])
 
-        self.assertEqual(self.game.score_chips, int(2000.0 * main.QUICK_SCALE))
+        self.assertEqual(self.game.score_chips, 0)
+        self.assertAlmostEqual(self.game.score_mult, 2000.0 * main.QUICK_SCALE)
         self.assertEqual(block.triggers_left, 0)  # a scoring block, once per run
+
+
+    def test_the_quick_blocks_rate_is_its_magnitude(self):
+        # The proportion is the block's own magnitude, so a strengthened Quick
+        # block pays more for the same speed.
+        self.game.run_active = True
+        gains = []
+        for rate in (0.01, 0.03):
+            block = main.Block(0, 0, scorer=main.Scorer.QUICK, scorer_amount=rate)
+            marble = self._add_marble()
+            marble.chips = 0
+            marble.mult = 0
+            marble.velocity = np.array([1000.0, 0.0])
+            marble.collisions_this_tick = [block]
+            self.game._handle_block_contacts([block])
+            gains.append(self.game.score_mult)
+
+        self.assertAlmostEqual(gains[0], 10.0)
+        self.assertAlmostEqual(gains[1], 30.0)
 
 
     def test_quick_scorer_rewards_faster_marbles_more(self):
@@ -80,11 +106,12 @@ class ScorersTests(GameTestCase):
         for speed in (1000.0, 4000.0):
             block = main.Block(0, 0, scorer=main.Scorer.QUICK)
             marble = self._add_marble()
+            marble.chips = 0
+            marble.mult = 0
             marble.velocity = np.array([speed, 0.0])
             marble.collisions_this_tick = [block]
-            self.game.score_chips = 0
             self.game._handle_block_contacts([block])
-            gains.append(self.game.score_chips)
+            gains.append(self.game.score_mult)
 
         self.assertGreater(gains[1], gains[0])
 
@@ -92,19 +119,19 @@ class ScorersTests(GameTestCase):
     def test_quick_scorer_scores_with_effects_that_pin_marble(self):
         # Effects that hold the marble to rest at the scoring moment (gravity,
         # accelerator, black hole, slippery, fragile) used to read as zero speed
-        # and award 0 chips. Quick now measures the marble's recent peak speed
+        # and award nothing. Quick now measures the marble's recent peak speed
         # at impact, so every effect still scores.
         for eff in (main.Effect.GRAVITY, main.Effect.ACCELERATOR,
                     main.Effect.BLACK_HOLE, main.Effect.SLIPPERY,
                     main.Effect.FRAGILE):
-            chips, block = self._run_quick_drop(eff)
-            self.assertGreater(chips, 0, f"{main.Effect.name(eff)} Quick should score")
+            mult, block = self._run_quick_drop(eff)
+            self.assertGreater(mult, 0, f"{main.Effect.name(eff)} Quick should score")
             self.assertEqual(block.triggers_left, 0)
 
 
     def test_quick_scorer_scores_on_rotating_block(self):
-        chips, block = self._run_quick_drop(main.Effect.ROTATE)
-        self.assertGreater(chips, 0, "Rotate Quick should score")
+        mult, block = self._run_quick_drop(main.Effect.ROTATE)
+        self.assertGreater(mult, 0, "Rotate Quick should score")
         self.assertEqual(block.triggers_left, 0)
 
 
@@ -161,7 +188,8 @@ class ScorersTests(GameTestCase):
         lucky = main.Block(0, 0, scorer=main.Scorer.LUCKY)
         m2 = self._add_marble()
         m2.collisions_this_tick = [lucky]
-        with mock.patch("main.random.random", side_effect=[0.9, 0.0]):
+        with mock.patch.object(self.game.run_rng, "random",
+                               side_effect=[0.9, 0.0]):
             self.game._handle_block_contacts([lucky])
         self.assertEqual(self.game.run_cash_gained, 55)
         self.assertEqual(self.game.cash, 55)
@@ -220,6 +248,65 @@ class ScorersTests(GameTestCase):
                 mock.patch("main.random.random", return_value=0.9):  # no destruction
             self.game._continue_run()
         self.assertIn((1, 1), self.game.grid)
+
+    def test_sharps_break_chance_is_a_magnitude(self):
+        # User request: "for all fractions that an item contains ..., convert that
+        # fraction into a decimal and make that decimal a magnitude". Sharp's 1/4
+        # destruction chance is the scorer's own "chance" magnitude now (0.25),
+        # so a Strength aimed at the block raises the odds it breaks at.
+        self.assertEqual(main.MAGNITUDES.SHARP_BREAK_CHANCE, 0.25)
+        block = main.Block(1, 1, scorer=main.Scorer.SHARP)
+        self.assertIn("chance", [slot.key for slot in block.magnitude_slots()])
+        self.assertAlmostEqual(block.magnitude("chance"), 0.25)
+        self.assertIn("0.25", main.scorer_description(main.Scorer.SHARP))
+        self.game.grid[(1, 1)] = block
+        self.game.run_complete = True
+        self.game.awaiting_after_run = True
+        # A roll of 0.3 survives the catalogue 0.25 ... unless the block has been
+        # scaled to 0.5, when the same roll breaks it.
+        with mock.patch.object(self.game, "_cycle_deck"), \
+                mock.patch("main.random.random", return_value=0.3):
+            self.game._continue_run()
+        self.assertIn((1, 1), self.game.grid)
+        self.game.grid[(1, 1)] = block
+        self.game.scale_item_magnitudes(block, 2.0)
+        self.assertAlmostEqual(block.magnitude("chance"), 0.5)
+        self.game.run_complete = True
+        self.game.awaiting_after_run = True
+        with mock.patch.object(self.game, "_cycle_deck"), \
+                mock.patch("main.random.random", return_value=0.3):
+            self.game._continue_run()
+        self.assertNotIn((1, 1), self.game.grid)
+
+    def test_luckys_two_chances_are_magnitudes(self):
+        # ...and Lucky's 1/3 and 1/9 are its two chance magnitudes (0.33 and
+        # 0.11), read off the block that rolls them: a box scaled to a certainty
+        # wins both whatever the dice say. Its 20 mult and $40 are magnitudes too
+        # (user request: "make the scorer, 'lucky', give 20 mult instead of 130
+        # chips. make its 20 mult, 40 cash, and its 0.33/0.11 chance of each,
+        # respectively, all part of that scorer's magnitude").
+        self.assertEqual(main.MAGNITUDES.LUCKY_MULT_CHANCE, 0.33)
+        self.assertEqual(main.MAGNITUDES.LUCKY_CASH_CHANCE, 0.11)
+        block = main.Block(0, 0, scorer=main.Scorer.LUCKY)
+        self.assertEqual([slot.key for slot in block.magnitude_slots()],
+                         ["amount", "mult", "cash", "chance_mult",
+                          "chance_cash"])
+        self.assertEqual(block.magnitude("mult"), 20)
+        self.assertEqual(block.magnitude("cash"), 40)
+        self.assertAlmostEqual(block.magnitude("chance_mult"), 0.33)
+        self.assertAlmostEqual(block.magnitude("chance_cash"), 0.11)
+        self.game.cash = 0
+        self.game.score_chips = 0
+        self.game.scale_item_magnitudes(block, 10.0)
+        rolled = self.game._roll_random_output(main.Scorer.LUCKY, block)
+        self.assertTrue(rolled["mult"])
+        self.assertTrue(rolled["cash"])
+        # ...and at the catalogue chances a roll of 0.5 wins neither.
+        plain = main.Block(0, 0, scorer=main.Scorer.LUCKY)
+        with mock.patch.object(self.game.run_rng, "random", return_value=0.5):
+            rolled = self.game._roll_random_output(main.Scorer.LUCKY, plain)
+        self.assertFalse(rolled["mult"])
+        self.assertFalse(rolled["cash"])
 
 
     def test_parts_scorer_banks_a_component_per_trigger(self):
@@ -310,6 +397,40 @@ class ScorersTests(GameTestCase):
         self.assertIn("handed over once the run is continued",
                       main.Card.description(card))
 
+    def test_every_resource_scorer_says_its_points_bank_each_level(self):
+        # User request: "in each one's info pop-up, say that its points are
+        # banked each level, not each roll." The four that bank something say it
+        # in every place their text is read: the block/component scorer row, the
+        # card's own description, and the info box the player hovers.
+        note = "Banked each level, not each roll"
+        group = main.match_group_for_shape(main.Shape.PIPE)
+        for scorer in (main.Scorer.SHREDS, main.Scorer.RUBBLE,
+                       main.Scorer.PICKY, main.Scorer.PARTS):
+            with self.subTest(scorer=main.Scorer.name(scorer)):
+                amount = main.Scorer.DEFAULT_AMOUNT[scorer]
+                self.assertIn(note, main.scorer_description(scorer, amount))
+                component = main.Component.scorer_component(scorer,
+                                                            amount=amount)
+                rows = dict(self.game._describe_item(component))
+                self.assertTrue(any(note in row for row in rows.values()),
+                                rows)
+                card = main.match_group_card(group, scorer)
+                self.assertIn(note, main.Card.description(card))
+                self.assertIn(note, main.card_description(card, 1.4))
+                block = main.Block(0, 0, scorer=scorer, scorer_amount=amount)
+                rows = dict(self.game._describe_item(block))
+                self.assertTrue(any(note in row for row in rows.values()),
+                                rows)
+        # ...and nothing else claims to bank anything.
+        for scorer in main.Scorer.ORDER:
+            if scorer in (main.Scorer.SHREDS, main.Scorer.RUBBLE,
+                          main.Scorer.PICKY, main.Scorer.PARTS):
+                continue
+            self.assertEqual(main.resource_bank_note(scorer), "",
+                             main.Scorer.name(scorer))
+            self.assertNotIn("each level",
+                             main.scorer_description(scorer))
+
 
     def test_picky_points_convert_to_a_structure_on_continue(self):
         # Two Picky points earned during a run convert into one PERMANENT
@@ -397,23 +518,15 @@ class ScorersTests(GameTestCase):
         self.assertEqual(len(blocks), 1)
 
 
-    def test_ideas_scorer_points_convert_only_on_continue(self):
-        # A point earned during a run converts into one random action after
-        # the run.
-        self.game.actions.clear()
-        self.game.run_active = True
-        block = main.Block(0, 0, scorer=main.Scorer.IDEAS)
-        marble = self._add_marble()
-        marble.collisions_this_tick = [block]
-        self.game._handle_block_contacts([block])
-        self.assertAlmostEqual(self.game.idea_run_gain, 1.0)
-        self.assertEqual(self.game.actions, [])
-        self.game.run_complete = True
-        self.game.awaiting_after_run = True
-        self.game._continue_run()
-        self.assertEqual(self.game.idea_run_gain, 0)
-        self.assertEqual(self.game.idea_points, 0)
-        self.assertEqual(len(self.game.actions), 1)
+    def test_the_ideas_scorer_is_gone(self):
+        # User request: "remove the "ideas" scorer". Its points bought a random
+        # action, and nothing banks them any more (see Scorer.RESOURCE_RATE).
+        self.assertFalse(hasattr(main.Scorer, "IDEAS"))
+        self.assertNotIn(12, main.Scorer.ORDER)
+        self.assertNotIn(12, main.Scorer.SHOP_ORDER)
+        self.assertNotIn(12, main.Scorer.RESOURCE_RATE)
+        self.assertFalse(hasattr(self.game, "idea_points"))
+        self.assertFalse(hasattr(self.game, "idea_run_gain"))
 
 
     def test_random_scorer_chips_branch_adds_thirty_five(self):
@@ -458,6 +571,46 @@ class ScorersTests(GameTestCase):
         self.assertEqual(colors, {main.GREEN, main.BLUE, main.RED})
 
 
+    def test_random_scorers_three_rewards_are_its_magnitudes(self):
+        # User request: "make the "random" scorer's +35 chips, 5 mult or +0.3
+        # xmult all magnitudes of that scorer": all three are slots of the
+        # scorer, so a strengthened block pays more of whichever one it landed.
+        block = main.Block(0, 0, scorer=main.Scorer.RANDOM)
+        self.assertEqual([slot.key for slot in block.magnitude_slots()],
+                         ["amount", "chips", "mult", "xmult"])
+        self.assertEqual(block.magnitude("chips"),
+                         main.MAGNITUDES.RANDOM_CHIPS)
+        self.assertEqual(block.magnitude("mult"), main.MAGNITUDES.RANDOM_MULT)
+        self.assertAlmostEqual(block.magnitude("xmult"),
+                               main.MAGNITUDES.RANDOM_XMULT)
+
+        def payout(roll, strength):
+            """Trigger a Random block scaled by ``strength`` on ``roll``.
+
+            The marble starts at 0 chips and 1 mult, so a chips reward reads as
+            the chips it paid and a mult one as 1 + the mult it added.
+            """
+            touched = main.Block(0, 0, scorer=main.Scorer.RANDOM)
+            self.game.grid[(0, 0)] = touched
+            self.game.scale_item_magnitudes(touched, strength)
+            marble = self._add_marble()
+            marble.chips, marble.mult = 0, 1
+            marble.collisions_this_tick = [touched]
+            self.game.run_active = True
+            with mock.patch.object(self.game.run_rng, "random",
+                                   return_value=roll):
+                self.game._handle_block_contacts([touched])
+            return self.game.score_chips, self.game.score_mult
+
+        # Doubled: 70 chips, +10 mult, and x1.6 (1 + 0.6).
+        self.assertEqual(payout(0.0, 2.0),
+                         (2 * main.MAGNITUDES.RANDOM_CHIPS, 1))
+        self.assertAlmostEqual(payout(0.5, 2.0)[1],
+                               1 + 2 * main.MAGNITUDES.RANDOM_MULT)
+        self.assertAlmostEqual(payout(0.9, 2.0)[1],
+                               1 + 2 * main.MAGNITUDES.RANDOM_XMULT)
+
+
     def test_seed_scorer_gives_mult_for_each_seed_on_board(self):
         # Seed grants +4 mult (scorer_amount) for EVERY Seed block placed on
         # the board, including the touched block itself.
@@ -498,52 +651,53 @@ class ScorersTests(GameTestCase):
 
 
     def test_lucky_can_land_both_rolls_together(self):
-        self.game.score_chips = 100
+        self.game.score_mult = 100
         self.game.cash = 50
-        self._trigger_lucky([0.0, 0.0])  # chips roll hits AND cash roll hits
-        self.assertEqual(self.game.score_chips, 230)
+        self._trigger_lucky([0.0, 0.0])  # mult roll hits AND cash roll hits
+        self.assertEqual(self.game.score_mult, 120)
         self.assertEqual(self.game.cash, 90)
 
 
     def test_lucky_can_land_neither_roll(self):
-        self.game.score_chips = 100
+        self.game.score_mult = 100
         self.game.cash = 50
         self._trigger_lucky([0.9, 0.9])  # neither roll hits
-        self.assertEqual(self.game.score_chips, 100)
+        self.assertEqual(self.game.score_mult, 100)
         self.assertEqual(self.game.cash, 50)
 
 
-    def test_lucky_can_land_chips_only(self):
-        self.game.score_chips = 100
+    def test_lucky_can_land_mult_only(self):
+        self.game.score_mult = 100
         self.game.cash = 50
-        self._trigger_lucky([0.1, 0.9])  # chips roll hits, cash roll misses
-        self.assertEqual(self.game.score_chips, 230)
+        self._trigger_lucky([0.1, 0.9])  # mult roll hits, cash roll misses
+        self.assertEqual(self.game.score_mult, 120)
         self.assertEqual(self.game.cash, 50)
 
 
     def test_lucky_can_land_cash_only(self):
-        self.game.score_chips = 100
+        self.game.score_mult = 100
         self.game.cash = 50
-        self._trigger_lucky([0.9, 0.0])  # chips roll misses, cash roll hits
-        self.assertEqual(self.game.score_chips, 100)
+        self._trigger_lucky([0.9, 0.0])  # mult roll misses, cash roll hits
+        self.assertEqual(self.game.score_mult, 100)
         self.assertEqual(self.game.cash, 90)
 
 
     def test_lucky_keeps_its_pre_rolled_outcome_for_the_whole_run(self):
-        # The two Lucky rolls are chosen BEFORE the run (1/3 chips hit, 1/9
-        # cash miss here), so the block pays 130 chips on every trigger and
-        # never the $40 — even though these draws would have missed both.
+        # The two Lucky rolls are chosen BEFORE the run (0.33 mult hit, 0.11
+        # cash miss here), so the block pays 20 mult on every trigger and never
+        # the $40 — even though these draws would have missed both.
         block = main.Block(0, 0, scorer=main.Scorer.LUCKY, trigger_limit=2)
         self.game.grid[(0, 0)] = block
-        self.game.score_chips = 0
+        self.game.score_mult = 0
         self.game.cash = 0
-        with mock.patch("main.random.random", side_effect=[0.0, 0.9]):
+        with mock.patch.object(self.game.run_rng, "random",
+                               side_effect=[0.0, 0.9]):
             self.game._roll_run_random_outputs()
         self._touch_block(block, 0.9)
-        self.assertEqual(self.game.score_chips, 130)
+        self.assertEqual(self.game.score_mult, 20)
         self.assertEqual(self.game.cash, 0)
         self._touch_block(block, 0.9)
-        self.assertEqual(self.game.score_chips, 260)
+        self.assertEqual(self.game.score_mult, 40)
         self.assertEqual(self.game.cash, 0)
         self.assertEqual(block.triggers_left, 0)
 
@@ -555,7 +709,8 @@ class ScorersTests(GameTestCase):
         self.game.grid[(0, 0)] = block
         self.game.score_chips = 0
         self.game.cash = 0
-        with mock.patch("main.random.random", side_effect=[0.9, 0.0]):
+        with mock.patch.object(self.game.run_rng, "random",
+                               side_effect=[0.9, 0.0]):
             self.game._roll_run_random_outputs()
         self._touch_block(block, 0.9)
         self._touch_block(block, 0.9)
@@ -574,7 +729,8 @@ class ScorersTests(GameTestCase):
         marble.collisions_this_tick = [block]
         self.game.run_active = True
         self.game._handle_block_contacts([block])
-        self.assertEqual(self.game.score_chips, 2 * 9)
+        # User request: "roomy: 1 instead of 2".
+        self.assertEqual(self.game.score_chips, 1 * 9)
 
 
     def test_rally_pays_mult_for_fresh_touches_before_it(self):
@@ -732,19 +888,23 @@ class ScorersTests(GameTestCase):
                       main.scorer_description(main.Scorer.ECHO, echo.scorer_amount))
 
 
-    def test_the_echo_factor_never_rolls_below_one(self):
-        # The magnitude IS the factor, so a rolled-down echo would pay less than
-        # the block it echoes — a penalty for playing it. Its floor is 1, and
-        # the box states the factor with the number underlined.
+    def test_the_echo_factor_rolls_like_any_other_magnitude(self):
+        # The magnitude IS the factor the echo copies at (1 at the average).
+        # It used to be floored at 1 so a rolled-down echo could not pay less
+        # than the block it copies; user request: "remove the cap on magnitudes
+        # and allow them to be negative", so there is no floor any more — a
+        # rolled-down echo is simply a weak (or negative) one.
         self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.ECHO], 1)
         self.assertIn(main.Scorer.ECHO, main.Scorer.MULTIPLIER_MAGNITUDE)
-        self.assertEqual(main.scorer_magnitude_floor(main.Scorer.ECHO), 1)
         self.assertIn("multiplied by 1",
                       main.scorer_description(main.Scorer.ECHO))
         self.assertIn("multiplied by 1.5",
                       main.scorer_description(main.Scorer.ECHO, 1.5))
         self.assertIn("1", components.magnitude_number_texts(
             main.Block(0, 0, scorer=main.Scorer.ECHO)))
+        rolls = [main.roll_scorer_amount(main.Scorer.ECHO) for _ in range(4000)]
+        self.assertTrue(any(r < 1 for r in rolls), "the factor never rolled under 1")
+        self.assertTrue(any(r < 0 for r in rolls), "the factor never went negative")
 
 
     def test_the_echo_factor_scales_only_magnitudes_not_counts(self):
@@ -984,28 +1144,31 @@ class ScorersTests(GameTestCase):
 
 
 
-    def test_a_resource_scorers_deviation_follows_its_point_count(self):
-        # The modifier after a resource-point count belongs to THAT count, so it
-        # always adds up with the number it sits next to: a Picky block rolled
-        # to 1.4 banks 0.7 points, which is (+0.2) over the 0.5 average — not
-        # the (+0.4) its own magnitude is over 1.
+    def test_a_resource_scorers_line_states_the_points_it_pays(self):
+        # A resource-point scorer states the POINT count its magnitude buys —
+        # the number the player actually reads — and nothing beside it: the
+        # roll's deviation is the info box's Magnitudes row's business now (user
+        # request: "only show an item's FINAL magnitude that it actually gives
+        # when triggered, after all modifiers to the magnitude have been
+        # applied").
         desc = main.scorer_description(main.Scorer.PICKY, 1.4)
-        self.assertIn("Gives 0.7 structure point (+0.2).", desc)
+        self.assertIn("Gives 0.7 structure point.", desc)
+        self.assertNotIn("(+0.2)", desc)
         self.assertNotIn("+0.4", desc)
         # A whole-point scorer's count steps with its own magnitude.
-        self.assertIn("Gives 1.1 shred points (+0.1).",
+        self.assertIn("Gives 1.1 shred points.",
                       main.scorer_description(main.Scorer.SHREDS, 1.1))
-        self.assertIn("Gives 0.9 shred point (-0.1).",
+        self.assertIn("Gives 0.9 shred point.",
                       main.scorer_description(main.Scorer.SHREDS, 0.9))
-        # An average-magnitude item reads its own count as (0)...
-        self.assertIn("Gives 1 rubble point (0).",
+        self.assertIn("Gives 1 rubble point.",
                       main.scorer_description(main.Scorer.RUBBLE, 1))
         # ...and a match-group card with a rolled resource magnitude does too.
         group = main.match_group_for_shape(main.Shape.PIPE)
         card_text = components._match_group_description(group, main.Scorer.PICKY,
                                                         1.4)
-        self.assertIn("Gives 0.7 structure point (+0.2)", card_text)
-        # A catalogue card (no rolled magnitude) states no token at all.
+        self.assertIn("Gives 0.7 structure point", card_text)
+        self.assertNotIn("(+0.2)", card_text)
+        # A catalogue card (no rolled magnitude) states no token either.
         token = re.compile(r"\([+-]?\d+(\.\d+)?\)")
         catalogue = main.Card.description(
             main.match_group_card(group, main.Scorer.RUBBLE))
@@ -1155,6 +1318,79 @@ class ScorersTests(GameTestCase):
         self.assertEqual(self.game.unlocked_cells, rolled)
         self.assertNotIn(opened, self.game.grid)
 
+    def test_resetting_the_roll_rebuilds_the_bomb_and_its_item(self):
+        # User request: "When the player resets the run, make sure to reset
+        # EVERYTHING that the marble affected." Going off takes the bomb AND the
+        # item it was built from with it (see Game._blast_bomb /
+        # _release_block_item), and the rewind is not a resurrection — so the
+        # roll writes the pair down before the bang, and R hands both back (see
+        # Game._undo_roll_changes).
+        save_system.start_new_game_in_slot(self.game, 1)
+        self.game.title_screen = False
+        self.game.trials_enabled = False
+        finish = sorted(self.game.unlocked_cells)[-1]
+        self.game.grid[finish] = main.Block(finish[0], finish[1],
+                                            scorer=main.Scorer.FINISH)
+        item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.BOMB, 0, 20, "Bomb")
+        self.game.toolbox.add(item)
+        self.game.ensure_board_cells()
+        cell = self.game._first_free_cell()
+        block = main.Block(cell[0], cell[1], scorer=main.Scorer.BOMB)
+        block.source_item = item
+        item.placed_cell = cell
+        self.game.grid[cell] = block
+        self.assertTrue(self.game.start_roll())
+
+        marble = self._add_marble()
+        marble.collisions_this_tick = [block]
+        self.game._handle_block_contacts([block])
+        self.assertNotIn(cell, self.game.grid)              # it went off
+        self.assertNotIn(item, self.game.toolbox.every_item())
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertIs(self.game.grid.get(cell), block)      # the bomb is back
+        self.assertIn(item, self.game.toolbox.every_item())  # ...and its item
+        self.assertIs(block.source_item, item)
+        self.assertEqual(item.placed_cell, cell)
+
+    def test_resetting_the_roll_rebuilds_a_satanic_block(self):
+        # The same rule for the other block the marble destroys for good: a
+        # satanic block dies once the marble leaves it, and takes its item with
+        # it (see physics / Game.update).
+        save_system.start_new_game_in_slot(self.game, 1)
+        self.game.title_screen = False
+        self.game.trials_enabled = False
+        finish = sorted(self.game.unlocked_cells)[-1]
+        self.game.grid[finish] = main.Block(finish[0], finish[1],
+                                            scorer=main.Scorer.FINISH)
+        item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.SATANIC, 0, 20, "Satanic")
+        self.game.toolbox.add(item)
+        self.game.ensure_board_cells()
+        cell = self.game._first_free_cell()
+        block = main.Block(cell[0], cell[1], scorer=main.Scorer.SATANIC)
+        block.source_item = item
+        item.placed_cell = cell
+        self.game.grid[cell] = block
+        self.assertTrue(self.game.start_roll())
+        # What physics leaves behind when the marble has come and gone.
+        block.satanic_leave = True
+        self.game.marbles = []
+
+        self.game.update()
+        self.assertNotIn(cell, self.game.grid)
+        self.assertNotIn(item, self.game.toolbox.every_item())
+        self.assertEqual(self.game.run_blocks_destroyed, 1)
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertIs(self.game.grid.get(cell), block)
+        self.assertIn(item, self.game.toolbox.every_item())
+        self.assertIs(block.source_item, item)
+        self.assertEqual(self.game.run_blocks_destroyed, 0)
+
     # ---- Effective pays per EFFECT (user request: "make the 'effective'
     # scorer give +0.4 xmult for each effect its block has") ------------------
 
@@ -1300,34 +1536,39 @@ class ScorersTests(GameTestCase):
 
 
     def test_voyager_magnitude_is_rolled_around_the_average_rate(self):
-        # The rate rolls like every other scalar: 0.01 steps by 0.001, capped
-        # at 8 steps either side and never reaching zero.
+        # The rate rolls like every other scalar: 0.007 steps by 0.0007 (user
+        # request: "voyager: 0.007 instead of 0.01"). It used to be capped and
+        # floored; user request: "remove the cap on magnitudes and allow them to
+        # be negative", so now it may land anywhere, negative included.
+        self.assertAlmostEqual(main.Scorer.DEFAULT_AMOUNT[
+            main.Scorer.VOYAGER], 0.007)
         self.assertAlmostEqual(main.magnitude_step(main.Scorer.DEFAULT_AMOUNT[
-            main.Scorer.VOYAGER]), 0.001)
-        self.assertAlmostEqual(main.scorer_magnitude_floor(main.Scorer.VOYAGER), 0.001)
-        rolls = [main.roll_scorer_amount(main.Scorer.VOYAGER) for _ in range(200)]
+            main.Scorer.VOYAGER]), 0.0007)
+        rolls = [main.roll_scorer_amount(main.Scorer.VOYAGER) for _ in range(4000)]
         # The roll is continuous, so a sample of these tiny rates spreads over
         # far more than the 17 whole-step values the rolled grid used to hold.
-        self.assertGreater(len(set(rolls)), 5, "rolls should vary")
         self.assertGreater(len(set(rolls)), 17)
+        self.assertTrue(any(r < 0 for r in rolls), "the rate never went negative")
         for amount in rolls:
-            self.assertGreaterEqual(amount, 0.002)
-            self.assertLessEqual(amount, 0.018)
-            # A rate is written with five decimals (2% of its own average is
-            # finer than that), so a roll carries no arithmetic dust.
-            self.assertEqual(amount, round(amount, 5))
+            # A rate is written at the precision its own average implies (see
+            # magnitude_precision: six decimals for a 0.007 average), so a roll
+            # carries no arithmetic dust.
+            self.assertRolledMagnitude(amount, 0.007)
         # A piece costs the catalog price whatever rate it rolled (the table
         # price is the average-rate price): the roll is upside, not cost.
         base = main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.VOYAGER)]
-        strong = main.Component.scorer_component(main.Scorer.VOYAGER, amount=0.018)
-        weak = main.Component.scorer_component(main.Scorer.VOYAGER, amount=0.002)
+        strong = main.Component.scorer_component(main.Scorer.VOYAGER, amount=0.0126)
+        weak = main.Component.scorer_component(main.Scorer.VOYAGER, amount=0.0014)
         self.assertEqual(strong.price, base)
         self.assertEqual(weak.price, base)
-        self.assertEqual((strong.amount, weak.amount), (0.018, 0.002))
-        # The description names the rolled rate with its deviation token.
-        desc = main.scorer_description(main.Scorer.VOYAGER, 0.018)
-        self.assertIn("0.018 mult", desc)
-        self.assertIn("(+0.008)", desc)
+        self.assertEqual((strong.amount, weak.amount), (0.0126, 0.0014))
+        # The description names the rolled rate it gives, and nothing beside it
+        # (user request: "only show an item's FINAL magnitude that it actually
+        # gives when triggered, after all modifiers to the magnitude have been
+        # applied").
+        desc = main.scorer_description(main.Scorer.VOYAGER, 0.0126)
+        self.assertIn("0.0126 mult", desc)
+        self.assertNotIn("(+0.0056)", desc)
 
 
     def test_voyager_block_adds_mult_per_pixel_traveled(self):
@@ -1688,13 +1929,15 @@ class ScorersTests(GameTestCase):
         # only ONE version is clamped back to v1 whoever rolls it (see
         # ActionItem).
         def offered(value):
+            wanted = ("action", value)
+
             def choose(pool, weight):
-                return value if value in pool else pool[0]
+                return wanted if wanted in pool else pool[0]
             return mock.patch("rolling.rarity_weighted_choice", side_effect=choose)
 
         with mock.patch("rolling.random_action_version", return_value=2), \
                 offered(main.Action.LANTERN):
-            action = self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0)
+            action = self.game.shop._offer_of(main.Pack.TOOL_KIND, 0, 0)
         self.game.actions.append(action)
         self.game.selected_action = action
         self.game.cash = 1000
@@ -1707,7 +1950,7 @@ class ScorersTests(GameTestCase):
         # ...while a one-version card is offered at v1 whatever the roller said.
         with mock.patch("rolling.random_action_version", return_value=2), \
                 offered(main.Action.DEEPSEEK):
-            single = self.game.shop._offer_of(main.Pack.ACTION_KIND, 1, 1)
+            single = self.game.shop._offer_of(main.Pack.TOOL_KIND, 1, 1)
         self.assertEqual(single.version, 1)
 
     def test_state_dependent_scorers_say_what_they_pay_right_now(self):
@@ -1815,34 +2058,43 @@ class ScorersTests(GameTestCase):
                     self.game._scorer_payoff_row(scorer, 2,
                                                  block=main.Block(1, 1)))
 
-    def test_scorer_descriptions_state_the_deviation_inline(self):
-        # The deviation sits right after the magnitude it belongs to, as a bare
-        # signed token — "Adds +6 mult (+2) when touched" — which the sidebar
-        # colours green/red/grey. No trailing "above the average" sentence.
-        above = main.scorer_description(main.Scorer.CHIPS_ADD, 33)
-        self.assertEqual(above, "Adds 33 chips (+3) when touched")
-        below = main.scorer_description(main.Scorer.MULT_ADD, 3)
-        self.assertEqual(below, "Adds +3 mult (-1) when touched")
-        even = main.scorer_description(main.Scorer.CHIPS_ADD, 30)
-        self.assertEqual(even, "Adds 30 chips (0) when touched")
-        for text in (above, below, even):
-            self.assertNotIn("average", text)
-        # A scorer with no magnitude never mentions a deviation.
+    def test_scorer_descriptions_state_the_final_magnitude_alone(self):
+        # The line states the number the item GIVES — the FINAL magnitude, after
+        # the roll and every modifier — and nothing beside it (user request:
+        # "only show an item's FINAL magnitude that it actually gives when
+        # triggered, after all modifiers to the magnitude have been applied"):
+        # no "(+2)" deviation token, no "(0)", no "above the average" sentence.
+        self.assertEqual(main.scorer_description(main.Scorer.CHIPS_ADD, 33),
+                         "Adds 33 chips when touched")
+        self.assertEqual(main.scorer_description(main.Scorer.MULT_ADD, 3),
+                         "Adds +3 mult when touched")
+        self.assertEqual(main.scorer_description(main.Scorer.CHIPS_ADD, 30),
+                         "Adds 30 chips when touched")
         deviation = re.compile(r"\([+-]?\d+(\.\d+)?\)")
-        for scorer in (main.Scorer.LUCKY, main.Scorer.START, main.Scorer.QUICK):
-            self.assertIsNone(deviation.search(main.scorer_description(scorer)),
-                              f"{main.Scorer.name(scorer)} has no magnitude")
+        for scorer in main.Scorer.SHOP_ORDER:
+            with self.subTest(scorer=main.Scorer.name(scorer)):
+                text = main.scorer_description(scorer, 33)
+                self.assertIsNone(deviation.search(text), text)
+                self.assertNotIn("average", text)
+        # Quick's magnitude is the mult it pays per px/s of the marble's speed
+        # (user request: "make the 'quick' scorer pay mult instead of chips,
+        # proportional to the speed ... Make that proportion (ex. 0.01) that
+        # block's magnitude"), so its line states it.
+        self.assertIn("0.01 mult",
+                      main.scorer_description(main.Scorer.QUICK))
+        self.assertIn("px/s", main.scorer_description(main.Scorer.QUICK))
         # A rolled xMult reads its own factor.
-        self.assertIn("by 4 (+2)", main.scorer_description(main.Scorer.SHARP, 4))
+        self.assertIn("by 4 when touched",
+                      main.scorer_description(main.Scorer.SHARP, 4))
         # Effective's magnitude is the xMult it pays PER effect.
         self.assertIn("+0.4 xMult",
                       main.scorer_description(main.Scorer.EFFECTIVE, 0.4))
         self.assertIn("for each effect",
                       main.scorer_description(main.Scorer.EFFECTIVE, 0.4))
         # The amount-dependent scorers all follow their own magnitude.
-        self.assertIn("Gives 2 components (+1)", main.scorer_description(main.Scorer.PARTS, 2))
-        self.assertIn("Gives 1 component (0)", main.scorer_description(main.Scorer.PARTS, 1))
-        self.assertIn("gives 3 Board Units (+1)",
+        self.assertIn("Gives 2 components", main.scorer_description(main.Scorer.PARTS, 2))
+        self.assertIn("Gives 1 component", main.scorer_description(main.Scorer.PARTS, 1))
+        self.assertIn("gives 3 Board Units",
                       main.scorer_description(main.Scorer.DRILL, 3))
 
 
@@ -1891,7 +2143,7 @@ class ScorersTests(GameTestCase):
 
     def test_parts_and_rubble_grants_roll_magnitudes(self):
         # The reward paths roll magnitudes exactly like the shop does, so a
-        # granted piece is never a flat average and always inside the range.
+        # granted piece is never a flat average.
         random.seed(4242)
         amounts = set()
         self.game.toolbox.items.clear()
@@ -1907,11 +2159,8 @@ class ScorersTests(GameTestCase):
             if not step:
                 continue
             amounts.add(item.amount)
-            self.assertGreaterEqual(item.amount,
-                                    main.scorer_magnitude_floor(item.value))
-            self.assertLessEqual(item.amount,
-                                 main.Scorer.DEFAULT_AMOUNT[item.value]
-                                 + step * main.MAGNITUDE_MAX_STEPS)
+            self.assertRolledMagnitude(item.amount,
+                                       main.Scorer.DEFAULT_AMOUNT[item.value])
             self.assertEqual(item.price,
                              main.scorer_component_price(item.value))
         self.assertGreater(len(amounts), 1)  # 80 grants never all roll alike
@@ -1922,12 +2171,8 @@ class ScorersTests(GameTestCase):
         granted = self.game.toolbox.items[-1]
         for e in granted.effects:
             if e in main.Effect.MAGNITUDE:
-                magnitude = granted.effect_amounts[e]
-                self.assertGreaterEqual(magnitude, main.effect_magnitude_floor(e))
-                self.assertLessEqual(magnitude,
-                                     main.Effect.MAGNITUDE[e]
-                                     + main.magnitude_step(main.Effect.MAGNITUDE[e])
-                                     * main.MAGNITUDE_MAX_STEPS)
+                self.assertRolledMagnitude(granted.effect_amounts[e],
+                                           main.Effect.MAGNITUDE[e])
 
 
     # --- Spirit: tokens that keep a scorer firing -------------------------
@@ -2397,3 +2642,58 @@ class WhistleScorerTests(GameTestCase):
 
         self.assertEqual(neighbour.triggers_left,
                          main.Scorer.DEFAULT_AMOUNT[main.Scorer.WHISTLE])
+
+
+class RandomOutputRollTests(GameTestCase):
+    """Lucky and Random keep the outcome they rolled for the roll they rolled it for.
+
+    User request: "make sure that the randomized rolls of the 'lucky' and
+    'random' scorers stay the same for each roll". Their dice are the run's own
+    (Game.run_rng, seeded from run_seed), like every other random output, so a
+    roll that is replayed rolls the same luck instead of a fresh one — and the
+    global stream cannot decide anything for them.
+    """
+
+    def test_the_rolls_come_from_the_runs_own_dice(self):
+        block = main.Block(0, 0, scorer=main.Scorer.RANDOM)
+        self.game.grid[(0, 0)] = block
+        # A hostile global draw changes nothing: the 0.9 is the run's.
+        with mock.patch("main.random.random", return_value=0.0), \
+                mock.patch.object(self.game.run_rng, "random",
+                                  return_value=0.9):
+            self.game._roll_run_random_outputs()
+        self.assertEqual(block.random_rolls["reward"], 2)   # +0.3 xMult
+
+    def test_the_same_run_lays_its_rolls_out_the_same_way(self):
+        block = main.Block(2, 2, scorer=main.Scorer.RANDOM)
+        self.game.grid[(2, 2)] = block
+        self.game._roll_run_random_outputs()
+        first = block.random_rolls["reward"]
+        block.random_rolls = {}
+        # The run laid out again draws the same outcome: run_rng is re-seeded
+        # from the run's own seed before the rolls are made (see Game.reset_run).
+        self.game.run_rng.seed(self.game.run_seed)
+        self.game._roll_run_random_outputs()
+        self.assertEqual(block.random_rolls["reward"], first)
+
+    def test_a_reset_roll_replays_the_same_lucky_and_random_outcomes(self):
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        self.game.grid[(2, 2)] = main.Block(2, 2, scorer=main.Scorer.LUCKY)
+        self.game.grid[(3, 3)] = main.Block(3, 3, scorer=main.Scorer.RANDOM)
+        self.assertTrue(self.game.start_roll())      # rolls the run's outcomes
+        self.game.required_score = 10 ** 9
+        first = (dict(self.game.grid[(2, 2)].random_rolls),
+                 dict(self.game.grid[(3, 3)].random_rolls))
+
+        for marble in self.game.marbles:
+            marble.finished = True
+        self.game._handle_block_contacts([])         # the roll ends
+        self.assertTrue(self.game.reset_roll())      # R: the same roll again
+
+        self.assertEqual(dict(self.game.grid[(2, 2)].random_rolls), first[0])
+        self.assertEqual(dict(self.game.grid[(3, 3)].random_rolls), first[1])
+        # ...and rolling it again does not redraw them either.
+        self.assertTrue(self.game.start_roll())
+        self.assertEqual(dict(self.game.grid[(2, 2)].random_rolls), first[0])
+        self.assertEqual(dict(self.game.grid[(3, 3)].random_rolls), first[1])

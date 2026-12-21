@@ -1,5 +1,5 @@
 """Money and resources: the shelf's rerolls and held cells, the resource points
-the Shreds/Rubble/Ideas/Picky scorers bank, and the rewards those points buy."""
+the Shreds/Rubble/Picky scorers bank, and the rewards those points buy."""
 
 import math
 import random
@@ -44,6 +44,7 @@ from components import (
     Rarity,
     Scorer,
     Shape,
+    Tool,
     Trial,
     block_price_for,
     card_description,
@@ -51,7 +52,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     match_group_card,
@@ -64,7 +64,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -79,6 +78,7 @@ from items import (
     MarbleItem,
     ResourceOption,
     ScorerToken,
+    ToolItem,
     CashBreakdown,
     _s,
     make_card_item,
@@ -267,6 +267,7 @@ class EconomyMixin:
         try:
             for _ in range(max(0, int(count))):
                 card = ActionItem(Action.REROLL, Action.PRICES[Action.REROLL])
+                roll_item_magnitudes(card)
                 self._adopt_action(card)
                 self._discover_action(Action.REROLL)
                 made.append(card)
@@ -276,6 +277,11 @@ class EconomyMixin:
             return made
         if run_granted:
             self.reroll_cards_run_gain.extend(made)
+            # A card the RUN earned while a roll was in flight is part of that
+            # roll, so R takes it back off the board (see _undo_roll_changes) —
+            # the same rule the rest of the run's gains follow.
+            for card in made:
+                self._note_roll_granted(card)
         plural = "" if len(made) == 1 else "s"
         self._set_shop_message(
             f"{len(made)} Reroll card{plural} — select one and a structure, "
@@ -504,7 +510,7 @@ class EconomyMixin:
                 self.shop.items.remove(item)
 
     def _add_resource_points(self, scorer, amount=1):
-        """Bank resource points for a Shreds/Rubble/Ideas/Picky scorer.
+        """Bank resource points for a Shreds/Rubble/Picky scorer.
 
         A trigger banks a FRACTION of a point (1/3 for Shreds, 1/2 for the
         others at the average magnitude — see components.resource_points_for),
@@ -519,8 +525,6 @@ class EconomyMixin:
             self.shred_run_gain += amount * self.resource_point_multiplier()
         elif scorer == Scorer.RUBBLE:
             self.rubble_run_gain += amount * self.resource_point_multiplier()
-        elif scorer == Scorer.IDEAS:
-            self.idea_run_gain += amount * self.resource_point_multiplier()
         elif scorer == Scorer.PICKY:
             self.option_run_gain += amount * self.resource_point_multiplier()
 
@@ -539,10 +543,14 @@ class EconomyMixin:
 
         Called after a finished run. The run's points join the permanent bank,
         then every whole point converts into that scorer's reward (Shreds ->
-        card, Rubble -> block, Ideas -> action, Picky -> shop slot). A trigger
-        banks a fraction of a point, so the leftover below a point stays banked
-        for a future run; if a grant is refused (a full area), its point stays
-        banked too.
+        card, Rubble -> block, Picky -> a structure). A trigger banks a fraction
+        of a point, so the leftover below a point stays banked for a future run;
+        if a grant is refused (a full area), its point stays banked too.
+
+        (The Ideas scorer banked its own third kind of point for a random
+        action; it is out of the game — user request: "remove the "ideas"
+        scorer and make sure all items that give "actions" instead give
+        tools".)
         """
         self.shred_points += self.shred_run_gain
         self.shred_run_gain = 0
@@ -552,8 +560,6 @@ class EconomyMixin:
         self.resource_gain_mult = 1.0
         self.rubble_points += self.rubble_run_gain
         self.rubble_run_gain = 0
-        self.idea_points += self.idea_run_gain
-        self.idea_run_gain = 0
         self.option_points += self.option_run_gain
         self.option_run_gain = 0
         self._convert_banked_points()
@@ -564,19 +570,16 @@ class EconomyMixin:
         The one conversion loop, run both when a run's points are committed and
         when a resource PACK banks points mid-run (see _grant_resource_points),
         so a pack's points buy exactly what a trigger's points buy. Shreds pay
-        a card, Rubble a block, Ideas an action and Picky a PERMANENT STRUCTURE
-        that every run generates afresh (user request: "make the 'picky' scorer
-        reward a permanent new random structure generated every run instead of a
-        new 'shop slot'"); a refused grant leaves its points banked for next
-        time.
+        a card, Rubble a block and Picky a PERMANENT STRUCTURE that every run
+        generates afresh (user request: "make the 'picky' scorer reward a
+        permanent new random structure generated every run instead of a new
+        'shop slot'"); a refused grant leaves its points banked for next time.
         """
         cost = self._resource_cost()
         while self.shred_points >= cost and self._grant_random_card():
             self.shred_points -= cost
         while self.rubble_points >= cost and self._grant_random_block():
             self.rubble_points -= cost
-        while self.idea_points >= cost and self._grant_random_action():
-            self.idea_points -= cost
         while self.option_points >= cost:
             self.option_points -= cost
             self.bonus_structures += 1
@@ -590,7 +593,7 @@ class EconomyMixin:
         What a resource PACK's option does (see ItemPack): the points go into
         the PERMANENT bank — not this run's pending gains — and are converted at
         once, so keeping the option has its effect on the spot rather than at
-        the end of the run. The four banks are the ones the scorers fill (see
+        the end of the run. The three banks are the ones the scorers fill (see
         _add_resource_points), and the conversion is the same loop a finished
         run uses (see _convert_banked_points).
         """
@@ -598,8 +601,6 @@ class EconomyMixin:
             self.shred_points += points
         elif scorer == Scorer.RUBBLE:
             self.rubble_points += points
-        elif scorer == Scorer.IDEAS:
-            self.idea_points += points
         elif scorer == Scorer.PICKY:
             self.option_points += points
         else:
@@ -613,10 +614,19 @@ class EconomyMixin:
         Factory ("resource conversions halve") needs half a point instead — a
         real half, since points are fractional now, so a 1/2-point Rubble
         trigger converts on its own.
+
+        A Factory whose factor rolled away to nothing (or below) costs the
+        ordinary whole point: a conversion that asked for no points at all would
+        convert the run's points for ever (see _convert_banked_points, which
+        spends the cost in a loop), and a magnitude is rolled now (see
+        rolling.roll_item_magnitudes) so it may land there.
         """
         if not self._has_card(Card.FACTORY):
             return RESOURCE_THRESHOLD
-        return RESOURCE_THRESHOLD * self.card_magnitude(Card.FACTORY, "factor")
+        factor = self.card_magnitude(Card.FACTORY, "factor")
+        if factor <= 0:
+            return RESOURCE_THRESHOLD
+        return RESOURCE_THRESHOLD * factor
 
     def _grant_random_component(self):
         """Grant a random shape/effect/scorer component to the toolbox.
@@ -633,13 +643,16 @@ class EconomyMixin:
             item = Component.shape_component(value)
         elif kind == Component.EFFECT:
             value = component_choice(Component.EFFECT, Effect.ORDER)
-            item = Component.effect_component(value, magnitude=roll_effect_magnitude(value))
+            item = Component.effect_component(value)
         else:
             # Run roles are never handed out as components — the shop sells
             # them as ready-made Rect blocks, and Parts keeps to that rule.
             pool = [s for s in Scorer.SHOP_ORDER if s not in (Scorer.START, Scorer.FINISH)]
             value = component_choice(Component.SCORER, pool)
-            item = Component.scorer_component(value, amount=roll_scorer_amount(value))
+            item = Component.scorer_component(value)
+        # A granted part rolls its magnitudes exactly as a pack's does (see
+        # rolling.roll_item_magnitudes).
+        roll_item_magnitudes(item)
         self.toolbox.add(item)
         # A conversion hands a part over just as a pack does, so it is revealed
         # in the collection here too: without this, a part the player only ever
@@ -668,7 +681,7 @@ class EconomyMixin:
         request: "remove the one-copy rule"), so what is left out is the joke
         card, a card the area has no room for, and anything in ``exclude`` —
         which is how a Cleansweep keeps its OWN cards apart (one sweep never
-        fills two slots with the same card; see _action_cleansweep).
+        sweeps two of the same card; see _action_cleansweep).
         """
         if len(self.cards) >= self.max_cards:
             return None
@@ -697,38 +710,78 @@ class EconomyMixin:
         effects = effect_sample(count)
         scorer = component_choice(Component.SCORER, Scorer.SHOP_ORDER)
         shape, effects = role_block_parts(scorer, shape, effects)
-        amount = roll_scorer_amount(scorer)
-        amounts = roll_effect_amounts(effects)
         name = role_block_name(scorer, shape)
-        item = BlockItem(0, 0, shape, Effect.NONE, scorer, amount,
+        # Built at the catalogue averages and rolled like any block the shop
+        # deals (see rolling.roll_item_magnitudes) — its VERSION included: a
+        # random block is v1, or arrives already retriggerable (see
+        # rolling.random_block_extra_triggers, user request: "the chance that a
+        # random block is v2 [is] 0.2").
+        item = BlockItem(0, 0, shape, Effect.NONE, scorer,
+                         Scorer.DEFAULT_AMOUNT.get(scorer, 0),
                          block_price_for(shape, effects, scorer), name,
-                         effects=effects, effect_amounts=amounts)
+                         trigger_limit=1 + random_block_extra_triggers(),
+                         effects=effects)
+        roll_item_magnitudes(item)
         self.toolbox.add(item)
         self._discover_block(item)
         self._set_shop_message(f"Converted a block: {name}")
         sounds.play_coin()
         return True
 
-    def _grant_random_action(self):
-        """Grant a random action to the action area — which holds any number.
+    def random_tool_pool(self):
+        """Everything a random TOOL grant may hand over: the actions AND the tools.
 
-        The room check stays where it always was, exactly as the card grant's
-        does: ``max_actions`` is SLOTS_UNLIMITED now (user request: "make the
-        player able to have infinitely many actions"), so an action handed over
-        by a conversion or a Brain Loop roll always has room.
+        User request: "make sure all items that give "actions" instead give
+        tools (which is the combined group of the old actions, plus the old
+        tools)". Group.TOOLS is one family (see Group.KINDS: an action and a
+        tool), so a grant that used to draw from Action.ORDER alone now draws
+        from the whole family. The pool itself lives in components (see
+        components.tool_grant_pool, which the SHOP counter's loose shelf draws
+        from too), and the draw is by RARITY like every other one (see
+        rarity_weighted_choice), so a cheap action or a plain Shovel comes up
+        far more often than a Multi-Tool or a Legendary action.
         """
-        if len(self.actions) >= self.max_actions:
-            self._set_shop_message(f"You can only hold {self.max_actions} actions — action withheld")
-            return False
-        value = rarity_weighted_choice(
-            Action.ORDER, lambda a: Rarity.of_kind("action", a))
-        item = ActionItem(value, Action.PRICES.get(value, 60),
-                          version=rolling.random_action_version(value))
-        self._adopt_action(item)
-        self._discover_action(value)
-        self._set_shop_message(f"Converted an action: {self._item_name(item)}")
+        return components.tool_grant_pool()
+
+    def _grant_random_tool(self):
+        """Grant a random TOOL — an old action or an old tool — to the player.
+
+        User request: "make sure all items that give "actions" instead give
+        tools (which is the combined group of the old actions, plus the old
+        tools)". This is the one grant the sources that hand a tool over go
+        through (the 1000-handed card's after-run gift and a Brain Loop roll;
+        the SHOP counter's loose shelf and a RANDOM pack's own offer draw the
+        same pool in Shop._tool_offer — see Game.random_tool_pool), so what it
+        hands over is drawn from the combined family: an ACTION joins
+        the action area through _adopt_action exactly as it always did (and the
+        room check stays where it always was: ``max_actions`` is
+        SLOTS_UNLIMITED, so an action always has room), and a TOOL joins the
+        toolbox the way a Tool Pack's option does (see Toolbox.add), revealed in
+        the collection as the item it is.
+
+        Returns the item it handed over (so a caller can name it), or None when
+        the action it drew had nowhere to go.
+        """
+        kind, value = rarity_weighted_choice(
+            self.random_tool_pool(), lambda entry: Rarity.of_kind(*entry))
+        if kind == "action":
+            if len(self.actions) >= self.max_actions:
+                self._set_shop_message(
+                    f"You can only hold {self.max_actions} actions — action withheld")
+                return None
+            item = ActionItem(value, Action.PRICES.get(value, 60),
+                              version=rolling.random_action_version(value))
+            roll_item_magnitudes(item)
+            self._adopt_action(item)
+            self._discover_action(value)
+        else:
+            item = ToolItem(value, Tool.PRICES.get(value, 12))
+            roll_item_magnitudes(item)
+            self.toolbox.add(item)
+            self._discover_tool_or_passive(item)
+        self._set_shop_message(f"Gained a tool: {self._item_name(item)}")
         sounds.play_coin()
-        return True
+        return item
 
     def _resource_owned(self, scorer):
         """True when the player owns the given resource scorer as a component,
@@ -750,7 +803,7 @@ class EconomyMixin:
 
     def _resource_display(self):
         """Lines to show under cash: (points_to_next, reward label) for each
-        owned point-banked resource scorer (Shreds/Rubble/Ideas/Picky).
+        owned point-banked resource scorer (Shreds/Rubble/Picky).
         Parts banks whole components rather than points — they are granted when
         the run is continued (see _continue_run) — and Fresh grants its reroll
         immediately, so neither shows a points line."""
@@ -758,7 +811,6 @@ class EconomyMixin:
         specs = [
             (Scorer.SHREDS, self.shred_points, self.shred_run_gain, "card"),
             (Scorer.RUBBLE, self.rubble_points, self.rubble_run_gain, "block"),
-            (Scorer.IDEAS, self.idea_points, self.idea_run_gain, "action"),
             (Scorer.PICKY, self.option_points, self.option_run_gain,
              "structure"),
         ]
@@ -845,6 +897,13 @@ class EconomyMixin:
         marked settled so no layout pass deals it again, and the debt only shrinks
         when the rebuilt enemy is destroyed (see Game.spent_enemies /
         enemies_owed).
+
+        Taking a block apart is a BOARD EDIT (user request: "when the player
+        assembles or disassembles a block or sells anything, reset the roll"): the
+        block leaves the board and its parts come onto it, so the roll in flight
+        is reset here, once the block is known to be the player's and the fee is
+        paid — a refused take-apart changes nothing and resets nothing (see
+        _reset_roll_for_edit).
         """
         item = self.selected_toolbox_item
         if item is None or not isinstance(item, (Block, BlockItem)):
@@ -861,6 +920,9 @@ class EconomyMixin:
         if self.cash < cost:
             self._set_shop_message(f"Need ${cost} to disassemble")
             return
+        # The roll in flight is invalidated by the edit below; see
+        # _reset_roll_for_edit (a quiet no-op when nothing is rolling).
+        self._reset_roll_for_edit()
         parts = self._block_parts(item)
         in_toolbox = item in self.toolbox.items
         is_enemy = self.is_enemy_item(item)
@@ -951,6 +1013,9 @@ class EconomyMixin:
         kind = getattr(item, "kind", None)
         if kind == "card" and item in self.cards:
             self.cards.remove(item)
+            # A card destroyed stops applying at once, so the rules it drove are
+            # read again without it (see height_factor).
+            self._refresh_height_factors()
         elif kind == "action" and item in self.actions:
             self.actions.remove(item)
         elif self.toolbox.contains(item):
@@ -1154,6 +1219,12 @@ class EconomyMixin:
         structures, destroy structures, and sell structures"): a structure has no
         purchase price (it is free, see Structure.PRICES), so it sells for half
         of what opening it would have paid (see _sell_price).
+
+        A SALE is a BOARD EDIT (user request: "when the player assembles or
+        disassembles a block or sells anything, reset the roll"): the item leaves
+        the board (and the hand), so the roll in flight is reset the moment the
+        sale is agreed — each sale branch below resets it before the item goes,
+        and a refusal resets nothing (see _reset_roll_for_edit).
         """
         # A selected action is sold first (actions are selected independently).
         if self.selected_action is not None:
@@ -1186,7 +1257,10 @@ class EconomyMixin:
                 self._set_shop_message("Item is not owned")
                 return
             sell_price = self._sell_price(item)
+            self._reset_roll_for_edit()
             self.cards.remove(item)
+            # A card the player sells stops applying at once (see height_factor).
+            self._refresh_height_factors()
             self.cash += sell_price
             self._forget_item(item)
             self._set_shop_message(self._card_sold_message(
@@ -1205,6 +1279,7 @@ class EconomyMixin:
                 return
             sell_price = self._sell_price(item)
             name = self._item_name(item)
+            self._reset_roll_for_edit()
             self._consume_structure(item, discover=False)
             self.cash += sell_price
             self._set_shop_message(f"Sold {name} for ${sell_price}")
@@ -1229,6 +1304,7 @@ class EconomyMixin:
             sell_price = (self._sell_price(item)
                           + getattr(item, "trigger_paid", 0))
             name = self._item_name(item)
+            self._reset_roll_for_edit()
             self.grid.pop((item.x, item.y), None)
             if item.scorer == Scorer.START:
                 self.marbles = [m for m in self.marbles
@@ -1245,6 +1321,7 @@ class EconomyMixin:
             return
         # Resale value includes any cash paid to raise the trigger limit.
         sell_price = self._sell_price(item) + getattr(item, "trigger_paid", 0)
+        self._reset_roll_for_edit()
         self.toolbox.remove(item)
         # COMMENTED OUT with the conditions: selling an assigned condition or
         # scorer used to cancel the pending card build.

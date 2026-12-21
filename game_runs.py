@@ -14,6 +14,7 @@ import cards
 import collection
 import components
 import crt
+import juice
 import metagame
 import profiles
 import rolling
@@ -58,7 +59,6 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
-    effect_magnitude_floor,
     magnitude_precision,
     magnitude_step,
     marble_rarity,
@@ -72,7 +72,6 @@ from components import (
     resource_points_for,
     scorer_component_price,
     scorer_description,
-    scorer_magnitude_floor,
     shape_description,
 )
 from config import *
@@ -128,7 +127,7 @@ ROLL_STATE_FIELDS = (
     "black_hole_time", "inside_block_time", "inside_locked_time",
     "inside_locked_no_phase_time", "pipe_streak_run_units", "run_fresh_touches",
     "card_cash_run_gain", "parts_run_gain", "shred_run_gain", "rubble_run_gain",
-    "idea_run_gain", "option_run_gain", "free_rerolls", "free_rerolls_run_gain",
+    "option_run_gain", "free_rerolls", "free_rerolls_run_gain",
     "next_roll_energy", "roll_energy_paid", "drill_run_units",
     "wrecking_run_gain", "spent_enemies", "enemies_defeated", "bomb_cells",
     "fire_intensity", "run_xmult_bonus", "run_xmult_pending", "visited_cells",
@@ -144,12 +143,13 @@ ROLL_STATE_FIELDS = (
 # WHERE a block stands, kept apart from the rest of a block's state: a rewind
 # puts every block back on the pixel it stood on, and these are the fields that
 # say where that is. A cable car's travel IS its position (see Effect.GONDOLA),
-# and a Coward's own movement reads the float pair rather than the rect. An
+# a Yeetus block's chase is the float pair it travels by (see Effect.YEETUS),
+# and a Coward's own movement reads its own float pair rather than the rect. An
 # ENEMY goes back with everything else, so R undoes the ground a roll gave away
 # as well as its damage (user request: "when the player presses r, reset the
 # positions of all enemies").
 ROLL_PLACE_FIELDS = ("rect", "float_x", "float_y", "gondola_travel",
-                     "gondola_dir")
+                     "gondola_dir", "yeetus_timer", "yeetus_dx", "yeetus_dy")
 
 
 class RunsMixin:
@@ -207,6 +207,8 @@ class RunsMixin:
         self.run_started = False
         self._roll_undo = None
         self._roll_undo_done = False
+        self.roll_undo_blocked = None
+        self.roll_undone = []
         # A run laid out from the top has nothing in the player's hand: a drag
         # that was under way is over (see Game.begin_marble_drag).
         self.marble_drag_slot = None
@@ -271,12 +273,11 @@ class RunsMixin:
         # wallet never goes below $0 (the same rule the Fresh rerolls follow).
         self.cash = max(0, self.cash - self.run_cash_gained)
         self.run_cash_gained = 0
-        # Fresh run: no resource points earned yet (Shreds/Rubble/Ideas/Picky
-        # only become banked rewards after a run; see _continue_run). Cleared
-        # BEFORE the start-of-run cards fire below.
+        # Fresh run: no resource points earned yet (Shreds/Rubble/Picky only
+        # become banked rewards after a run; see _continue_run). Cleared BEFORE
+        # the start-of-run cards fire below.
         self.shred_run_gain = 0
         self.rubble_run_gain = 0
-        self.idea_run_gain = 0
         self.option_run_gain = 0
         # Fresh run: it has not granted any free rerolls yet — and the rerolls
         # THIS run's Fresh hits already banked come back off the bank, for the
@@ -426,6 +427,11 @@ class RunsMixin:
             # its arrow points (see _reset_gondola).
             if block.has_effect(Effect.GONDOLA):
                 self._reset_gondola(block)
+            # ...and so does a Yeetus block: whatever it chased last run is
+            # over, so it waits on its own square to be touched again (see
+            # _reset_yeetus).
+            if block.has_effect(Effect.YEETUS):
+                self._reset_yeetus(block)
             if block.has_effect(Effect.ROTATE):
                 block.spin = 0.0
                 block._refresh_geometry()
@@ -747,6 +753,21 @@ class RunsMixin:
         pressing r, refill all block triggers"), which the snapshot alone would
         not give — its counts are the triggers the roll began with, and the rolls
         before this one may already have spent them (see _refill_block_triggers).
+
+        A roll is only the roll's to put back: once the player has changed
+        something the marble cannot undo — a pack opened, a tool or an action
+        used, a purchase or an upgrade made (see _block_roll_undo) — R refuses,
+        because rewinding the roll would hand back a board the player has since
+        spent its winnings on (user request: "when anything that the marble
+        cannot affect is changed (ex opening a pack, using a tool), then don't
+        allow the player to reset the roll").
+
+        That refusal is for a roll that has ALREADY ENDED. While the marble is
+        still rolling R never refuses (user request: "the player should always be
+        able to reset when the marble is still rolling"): anything the player
+        changes in that state resets the roll before the change lands, so there
+        is never a change left standing over an un-rewound roll (see
+        _player_changed).
         """
         if self.awaiting_after_run:
             # The run is over and its result is COMMITTED (see _continue_run):
@@ -762,6 +783,18 @@ class RunsMixin:
             # marble in the front slot are all left exactly as they are.
             self._set_shop_message(
                 "Nothing to reset — no roll has started yet")
+            return False
+        blocked = getattr(self, "roll_undo_blocked", None)
+        if blocked and not self.run_active:
+            # Something the marble cannot undo has changed since this roll
+            # ended, so there is nothing left for R to put back (see
+            # _block_roll_undo). While the marble is STILL ROLLING this never
+            # refuses: the roll is always the player's to reset (user request:
+            # "the player should always be able to reset when the marble is
+            # still rolling") — a change made in that state already reset the
+            # roll before it landed (see _player_changed).
+            self._set_shop_message(
+                f"Nothing to reset — {blocked}: the marble cannot undo that")
             return False
         if getattr(self, "_roll_undo_done", False):
             self._set_shop_message(
@@ -813,12 +846,16 @@ class RunsMixin:
     def _reset_roll_for_edit(self):
         """A board edit makes the roll in flight invalid, so the ROLL is reset.
 
-        User request: "make moving a block reset the roll." Placing, moving or
-        assembling anything changes the board the marble was rolling over, so
+        User requests: "make moving a block reset the roll" and "when the player
+        assembles or disassembles a block or sells anything, reset the roll."
+        Placing, moving, assembling or disassembling a block, and selling
+        anything at all, changes the board the marble was rolling over, so
         the roll it played is taken back — its damage, its score and its marble,
         which returns to the front slot (see reset_roll) — while the RUN, its trial,
         its earlier rolls and the energy the build phase has already spent all
-        stay. It is called BEFORE the edit lands (see _place_block_at), so the
+        stay. It is called BEFORE the edit lands (see _place_block_at,
+        _assemble_block, _disassemble_block, _sell_selected_item,
+        _sell_selected_action, _action_death), so the
         edit is applied to the board the reset handed back instead of being
         undone with the roll.
 
@@ -1147,6 +1184,25 @@ class RunsMixin:
                 "hits_left": getattr(block, "hits_left", None),
                 "hit_flash": getattr(block, "hit_flash", None),
                 "random_rolls": dict(getattr(block, "random_rolls", None) or {}),
+                # The SHAPE the block stands in, and the shape a fragile one
+                # shattered FROM: a marble that rolls over a fragile block
+                # turns it into a pass-through field (see physics), and a
+                # marble that passes its Key opens every Lock that answers to
+                # it (see _unlock_matching_locks). Both are the marble's doing,
+                # so both come back when the roll does (user request: "When the
+                # player resets the run, make sure to reset EVERYTHING that the
+                # marble affected. fragile blocks broken by the marble should
+                # revert to their unbroken state").
+                "shape": getattr(block, "shape", None),
+                "_fragile_shape": getattr(block, "_fragile_shape", None),
+                "locked": getattr(block, "locked", None),
+                # The ROTATE effect's own turning is the ROLL's doing: a block
+                # it spun has to go back to the angle the roll found it on (user
+                # request: "on resetting a roll, reset all blocks' angles after
+                # they have been rotated by the 'rotate' effect"). The spin is
+                # the spin — the block's base angle is the player's, and an A-key
+                # rotation is a board edit rather than something the marble did.
+                "spin": getattr(block, "spin", None),
                 # WHERE the block stands, not just which cell it belongs to: a
                 # drifter is a foe wearing a cable car (see Effect.GONDOLA), and
                 # the car's travel IS its position, so the rewind has to know it.
@@ -1157,7 +1213,8 @@ class RunsMixin:
                 "rect": (pygame.Rect(block.rect)
                          if getattr(block, "rect", None) is not None else None),
             }
-            for name in ("gondola_travel", "gondola_dir", "float_x", "float_y"):
+            for name in ("gondola_travel", "gondola_dir", "float_x", "float_y",
+                         "yeetus_timer", "yeetus_dx", "yeetus_dy"):
                 if hasattr(block, name):
                     entry[name] = getattr(block, name)
             state[cell] = entry
@@ -1174,6 +1231,12 @@ class RunsMixin:
         the roll can be played again from the same board.
         """
         fields = {}
+        # A snapshot is a roll beginning, so it begins with an empty ledger of
+        # what the roll destroyed or handed over (see roll_undone), and the
+        # rewind it offers is whole again: what the PREVIOUS roll could no
+        # longer undo says nothing about this one (see _block_roll_undo).
+        self.roll_undone = []
+        self.roll_undo_blocked = None
         for name in ROLL_STATE_FIELDS:
             if not hasattr(self, name):
                 continue
@@ -1199,6 +1262,71 @@ class RunsMixin:
             "hand": [(item, self.item_cell(item)) for item in self.owned_items()],
             "drawn": list(getattr(self, "deck_drawn", ())),
         }
+
+    def _player_changed(self, what):
+        """The player is changing something the marble cannot undo.
+
+        User request: "the player should always be able to reset when the marble
+        is still rolling. if the marble is rolling and the player does anything at
+        all to modify the board, then reset the run."
+
+        While the marble is STILL ROLLING the roll is what gives way: it is reset
+        HERE, BEFORE the change lands, so the change is applied to the board the
+        reset handed back instead of being undone with it (see
+        _reset_roll_for_edit) — the same shape every board edit already has. R is
+        never refused in that state, because the roll is already back at its
+        start (see reset_roll).
+
+        Once the roll is OVER there is nothing in flight to give way, so the
+        change only closes the door on R (see _block_roll_undo): a roll already
+        banked is not the player's to take back after they have spent its
+        winnings.
+
+        ``what`` is the phrase R refuses with when the roll has ended. Returns
+        True when a roll in flight was reset.
+        """
+        if self.run_active:
+            return self._reset_roll_for_edit()
+        self._block_roll_undo(what)
+        return False
+
+    def _block_roll_undo(self, what):
+        """Something the marble cannot undo has changed: R can no longer rewind.
+
+        User request: "when anything that the marble cannot affect is changed (ex
+        opening a pack, using a tool), then don't allow the player to reset the
+        roll." The snapshot puts the BOARD back, and a roll that is replayed
+        has to be the last thing that happened to the run for that to mean
+        anything: a pack the player opened, a tool or an action they used, a
+        purchase, an upgrade or a reroll they paid for all change the player's
+        own things — items, packs, the shop, the wallet — which no snapshot
+        carries, so R would hand the roll back while keeping them (and, worse,
+        would take back the cash the roll won after it had been spent).
+
+        This is the ENDED-roll half of the rule only: a change made while the
+        marble is still rolling resets the roll instead of closing it (see
+        _player_changed, user request: "the player should always be able to reset
+        when the marble is still rolling").
+
+        ``what`` says which change it was, and it is the phrase R refuses with
+        (see reset_roll). The first change is kept: it is what closed the door.
+
+        A BOARD EDIT is not one of these — moving, assembling or selling
+        something already resets the roll in flight and is put back by the
+        rewind itself (see _reset_roll_for_edit) — and neither is a square the
+        player BOUGHT with a Board Unit, which is folded into the snapshot (see
+        _keep_open_cell).
+        """
+        if getattr(self, "_roll_undo", None) is None:
+            return
+        if getattr(self, "_roll_undo_done", False):
+            # This roll is already back at its start (a change made it give way,
+            # or R was pressed), so there is no rewind left for a change to
+            # close: R keeps saying the roll is already back where it started.
+            return
+        if getattr(self, "roll_undo_blocked", None):
+            return
+        self.roll_undo_blocked = what
 
     def _keep_open_cell(self, cell):
         """Fold a square the player BOUGHT into the roll R goes back to.
@@ -1242,6 +1370,161 @@ class RunsMixin:
         self.deck_drawn = [item for item in snapshot.get("drawn", ())
                            if self.owns_item(item)]
         self.ensure_board_cells()
+
+    # -----------------------------------------------------------------------
+    # What the roll destroyed for good, so R can hand it back
+    # -----------------------------------------------------------------------
+    def _note_roll_undone_block(self, block):
+        """Remember a block the roll is about to destroy, for the rewind.
+
+        User request: "When the player resets the run, make sure to reset
+        EVERYTHING that the marble affected. fragile blocks broken by the marble
+        should revert to their unbroken state, the 'gallows' structure that was
+        unlocked by the marble and turned into a random pack should turn back
+        into its structure, etc."
+
+        A BOMB goes off the instant the marble touches it and a SATANIC block
+        dies once the marble leaves it, and both take the item they were built
+        from with them (see Game._blast_bomb / _release_block_item). The board
+        comes back from the snapshot on its own, but a DESTROYED item does not:
+        it has left the inventory, and the rewind is not a resurrection (see
+        _restore_hand), so it is written down HERE, before it goes, and
+        _undo_roll_changes hands it back.
+        """
+        if getattr(self, "_roll_undo", None) is None:
+            return
+        self.roll_undone.append({
+            "kind": "block",
+            "block": block,
+            "item": getattr(block, "source_item", None),
+            "cell": (getattr(block, "x", None), getattr(block, "y", None)),
+        })
+
+    def _note_roll_undone_structure(self, structure):
+        """Remember a structure the marble is about to open (see _undo_roll_changes).
+
+        A door the MARBLE opens (the bellows, Structure.MARBLE_OPENS) answers no
+        tool verb, so it can only ever be the roll's doing: opening it spends
+        the structure for the level visit (see _consume_structure) and deals its
+        reward. Everything the rewind has to be able to put back is recorded
+        here — which list it lived in, the shelf slot it held, the record that
+        keeps the layout pass from dealing it again — because all of that is
+        gone the moment the door opens.
+        """
+        if getattr(self, "_roll_undo", None) is None:
+            return
+        cell = self.item_cell(structure)
+        slot = self.hold_key(structure)
+        locked = (self.shop.locked.index(slot)
+                  if slot is not None and slot in self.shop.locked else None)
+        self.roll_undone.append({
+            "kind": "structure",
+            "item": structure,
+            "cell": cell,
+            "in_shop": structure in self.shop.items,
+            "in_toolbox": self.toolbox.contains(structure),
+            "slot": slot,
+            "locked": locked,
+            "spent": self._spent_structure_entry(structure, cell),
+            "bonus": getattr(structure, "bonus_index", None),
+        })
+
+    def _note_roll_granted(self, item):
+        """Remember an item the roll's own doing handed over, for the rewind.
+
+        Two things hand an item over mid-roll: a door the marble opened pays its
+        reward (see _pay_structure_reward), and a Fresh trigger deals Reroll
+        cards (see _spawn_reroll_cards). Neither is the player's to keep once the
+        roll that won them is undone, so each is logged here and taken back by
+        _undo_roll_changes.
+        """
+        if getattr(self, "_roll_undo", None) is None or item is None:
+            return
+        self.roll_undone.append({"kind": "granted", "item": item})
+
+    def _note_roll_undone_count(self):
+        """Remember that the roll counted a block destroyed (see _on_fragile_broken).
+
+        The Undertaker scorer and the Wrecking Ball card both read
+        ``run_blocks_destroyed``, so a break the rewind UNDOES must not go on
+        paying: the count comes back off with it (see _undo_roll_changes).
+        """
+        if getattr(self, "_roll_undo", None) is None:
+            return
+        self.roll_undone.append({"kind": "count"})
+
+    def _undo_roll_changes(self):
+        """Put back everything the discarded roll destroyed, and take back what
+        it handed over for good.
+
+        User request: "When the player resets the run, make sure to reset
+        EVERYTHING that the marble affected." The snapshot covers what the roll
+        did to the BOARD — its blocks, their counters and the shape they stood
+        in — and the ledger here covers what it did to the player's ITEMS, which
+        no snapshot can carry: an item that was destroyed is out of the inventory
+        by the time R comes round, and an item the roll won was never in the
+        snapshot at all.
+
+        The entries are walked in REVERSE, because that is the order they
+        happened in: what a door paid is taken back before the door itself is put
+        back on its square. An item the player has already spent or opened is not
+        there to take back or restore — spending is never un-spent, exactly as
+        the rewind never resurrects (see _restore_hand).
+        """
+        entries = getattr(self, "roll_undone", None)
+        self.roll_undone = []
+        for entry in reversed(entries or ()):
+            kind = entry.get("kind")
+            if kind == "granted":
+                self._take_back_granted_item(entry["item"])
+            elif kind == "block":
+                # The block came back with the board (see _restore_roll); the
+                # item it was built from is what the destruction took.
+                item = entry["item"]
+                if item is None or self.owns_item(item):
+                    continue
+                self.toolbox.add(item)
+                item.placed_cell = entry["cell"]
+                entry["block"].source_item = item
+            elif kind == "structure":
+                structure = entry["item"]
+                if entry["in_shop"]:
+                    if structure not in self.shop.items:
+                        self.shop.items.append(structure)
+                elif entry["in_toolbox"] and not self.toolbox.contains(structure):
+                    self.toolbox.add(structure)
+                if entry["locked"] is not None:
+                    held = min(entry["locked"], len(self.shop.locked))
+                    self.shop.locked.insert(held, entry["slot"])
+                self.spent_structures.discard(entry["spent"])
+                if entry["bonus"] is not None:
+                    self.spent_bonus_structures.discard(entry["bonus"])
+                self.set_item_cell(structure, entry["cell"])
+            elif kind == "count":
+                self.run_blocks_destroyed = max(0, self.run_blocks_destroyed - 1)
+
+    def _take_back_granted_item(self, item):
+        """Take one item the roll handed over back out of the player's items.
+
+        The mirror of _adopt_reward: whatever the marble's own doing gave the
+        player belongs to the roll, so undoing that roll takes it away again —
+        out of whichever list it joined, off the square it took, and out of the
+        ledger of rerolls a run keeps (see _take_back_run_rerolls), so the replay
+        counts the cards it deals once.
+        """
+        ledger = getattr(self, "reroll_cards_run_gain", None)
+        if ledger is not None:
+            ledger[:] = [seen for seen in ledger if seen is not item]
+        if not self.owns_item(item):
+            return
+        self._forget_item(item)
+        self.assigned_toolbox_indexes.pop(item, None)
+        self.set_item_cell(item, None)
+        for group in (self.cards, self.actions, self.tokens, self.shop.items):
+            if item in group:
+                group.remove(item)
+        if self.toolbox.contains(item):
+            self.toolbox.remove(item)
 
     def _restore_roll(self, snapshot):
         """Put the board and the run's bookkeeping back as the snapshot has it.
@@ -1292,6 +1575,16 @@ class RunsMixin:
                             block._refresh_geometry()
                     else:
                         setattr(block, name, value)
+                elif name == "spin":
+                    # A ROTATE block turned by the roll goes back to the angle
+                    # the roll found it on, its geometry rebuilt with it: every
+                    # cached point, hitbox and drawn shape is built from the
+                    # effective angle (user request: "on resetting a roll, reset
+                    # all blocks' angles after they have been rotated by the
+                    # 'rotate' effect").
+                    if value is not None and block.spin != value:
+                        block.spin = float(value)
+                        block._refresh_geometry()
                 elif value is None and not hasattr(block, name):
                     # None means "this block has no such attribute" for the ones
                     # only some blocks carry (a plain block has no hp, no
@@ -1302,6 +1595,12 @@ class RunsMixin:
         for name, value in snapshot["fields"].items():
             setattr(self, name, set(value) if isinstance(value, set)
                     else _copy.deepcopy(value))
+        # ...then what the roll DESTROYED or handed over for good (see
+        # _undo_roll_changes): a bellows the marble opened is a bellows again
+        # and the pack it dealt is gone. That happens BEFORE the hand is put
+        # back, so an item the roll destroyed returns to the player and the
+        # pass below seats it on the square it stood on.
+        self._undo_roll_changes()
         # ...and the HAND the roll was played with (see _restore_hand): an ended
         # roll has already re-dealt it (see _end_roll), so undoing the roll puts
         # the items that were discarded and redrawn back where they were.
@@ -2585,6 +2884,13 @@ class RunsMixin:
                 f"The {was} takes the blow — {strikes}/{needed} this roll")
             return False
         origin = self.item_cell(structure)
+        # A door the marble opens is the ROLL's doing, so what it costs the
+        # player and what it hands over are both written down before either
+        # happens: R puts the door back and takes its reward away (user request:
+        # "the 'gallows' structure that was unlocked by the marble and turned
+        # into a random pack should turn back into its structure"; see
+        # _undo_roll_changes).
+        self._note_roll_undone_structure(structure)
         self._consume_structure(structure)
         made = self._pay_structure_reward(structure, None, None, origin)
         self._set_shop_message(f"The {was} is opened — {made}")
@@ -2612,12 +2918,81 @@ class RunsMixin:
         return f"{amount:.2f}".rstrip("0").rstrip(".")
 
     def _spawn_score_particle(self, x, y, text, color):
-        """Spawn a floating score popup at a screen position."""
+        """Spawn a floating score popup at a screen position.
+
+        Every scoring event in the game comes through here, so this is also
+        where its JUICE is thrown: the popup itself (ScoreParticle), then the
+        burst that belongs to the kind of number it is (see _emit_fx).
+        """
         self.score_particles.append(
             ScoreParticle(x, y, text, color, self.font))
+        self._emit_fx(self._score_fx_kind(color), x, y, color)
+
+    @staticmethod
+    def _score_fx_kind(color):
+        """Which burst a score's colour stands for (see juice.BURSTS).
+
+        The floating numbers have been colour-coded since long before the juice:
+        green is chips, blue mult, red xMult (or a factor), yellow cash and
+        orange anything else a block hands over (a component, a reroll, a
+        bomb's own note). Reading the kind off that colour means every one of
+        the hundreds of places that spawn a score particle throws the right
+        burst without any of them being touched.
+        """
+        if color == YELLOW:
+            return "cash"
+        if color == GREEN:
+            return "chips"
+        if color == BLUE:
+            return "mult"
+        if color == RED:
+            return "xmult"
+        if color == ORANGE:
+            return "points"
+        return "generic"
+
+    def _emit_fx(self, kind, x, y, color=None):
+        """Throw the juice one event is worth at a world point (see juice.py).
+
+        The burst goes on the board UNDER the marble (see
+        ui._draw_world_contents) and the screen kick is bounded (see
+        juice.SHAKE_KICK_MAX_PIXELS), so this never gets between the player and
+        where the marble is going. Past juice.MAX_PARTICLES the oldest bursts
+        are dropped: a board that fires a dozen things at once must not bury
+        the frame.
+        """
+        self.fx_particles.extend(juice.burst(kind, x, y, color))
+        overflow = len(self.fx_particles) - juice.MAX_PARTICLES
+        if overflow > 0:
+            del self.fx_particles[:overflow]
+        self._shake_kick(juice.SHAKE_KICKS.get(kind, 0.0))
+
+    def _shake_kick(self, pixels):
+        """Throw the screen a little for a scoring hit (see juice.SHAKE_KICKS).
+
+        A fourth of the fire's own throw at its very hardest and a sixth of a
+        bomb's bang: the kick is a nudge that says "that one landed", not a
+        shake that moves the board about. The hardest kick wins rather than the
+        last one, so a run of small hits cannot stack into a rumble.
+        """
+        pixels = min(float(pixels), juice.SHAKE_KICK_MAX_PIXELS)
+        if pixels <= 0.0:
+            return
+        current = ui.kick_amount(self.shake_kick_timer, self.shake_kick_pixels)
+        if pixels < current:
+            return
+        self.shake_kick_pixels = pixels
+        self.shake_kick_timer = juice.SHAKE_KICK_SECONDS
 
     def _spawn_block_particle(self, block, text, color):
-        """Spawn a score popup jumping out of the middle of a block."""
+        """Spawn a score popup jumping out of the middle of a block.
+
+        The block it jumped out of also FLASHES (see ui._draw_block_flash), so
+        the player can see WHICH block just fired even with a dozen of them on
+        the board: the flash is an outline that fades in a quarter of a second
+        and never covers the block's face.
+        """
+        block.trigger_flash = juice.BLOCK_FLASH_SECONDS
         self._spawn_score_particle(block.rect.centerx, block.rect.centery, text, color)
 
     def _spawn_card_particle(self, card, text, color, block=None):
@@ -2629,7 +3004,7 @@ class RunsMixin:
         lies on a board square (see Game.ensure_board_cells).
         """
         if block is not None:
-            self._spawn_score_particle(block.rect.centerx, block.rect.centery, text, color)
+            self._spawn_block_particle(block, text, color)
             return
         self.ensure_board_cells()
         cell = self.item_cell(card)
@@ -3130,9 +3505,13 @@ class RunsMixin:
 
         The shattering counts as a block destroyed this run (the Undertaker
         scorer pays for each of them) and fires the Wrecking Ball card, which
-        banks +3 mult a break (see cards.on_fragile_broken).
+        banks +3 mult a break (see cards.on_fragile_broken). Both are the RUN's
+        until it settles, so R un-counts the break it rebuilds (see
+        _note_roll_undone_count / _undo_roll_changes).
         """
         self.run_blocks_destroyed += 1
+        self._note_roll_undone_count()
+        self._emit_fx("destroy", block.rect.centerx, block.rect.centery)
         cards.on_fragile_broken(self, block)
 
     def _unlock_matching_locks(self, key_block):
@@ -3394,8 +3773,9 @@ class RunsMixin:
         self.shake_burst_timer = SHAKE_BURST_SECONDS
 
     def _update_shake(self, dt):
-        """Let a bang's screen shake die away (see _shake_burst)."""
+        """Let the screen's shakes die away (see _shake_burst, _shake_kick)."""
         self.shake_burst_timer = max(0.0, self.shake_burst_timer - dt)
+        self.shake_kick_timer = max(0.0, self.shake_kick_timer - dt)
 
     def _update_fire(self, dt):
         """Move the marble-box fire toward its target, then let it die down.
@@ -3415,16 +3795,19 @@ class RunsMixin:
             self.fire_intensity = 0.0
 
     def _brain_loop_roll(self, block):
-        """Brain Loop: a fresh touch of a Sticky block may hand over an action.
+        """Brain Loop: a fresh touch of a Sticky block may hand over a tool.
 
         A BRAIN_LOOP_ACTION_CHANCE roll per fresh contact with a block carrying
         the Sticky effect, taken from the RUN's own RNG (Game.run_rng) so a
         replayed run makes the same rolls it made before — the rule every other
-        random output follows (see Glitch, the 8 ball's retrigger). The ACTION
-        itself is drawn like any other grant (see _grant_random_action, which
-        also refuses it, with a message, when the action area is full), so a
-        full area never silently swallows the roll. Read through _has_card, so
-        the Card cutter silences the card like any other passive.
+        random output follows (see Glitch, the 8 ball's retrigger). What it
+        hands over is a TOOL from the combined family (see _grant_random_tool:
+        the old actions and the old tools together, per the user request "make
+        sure all items that give "actions" instead give tools"), drawn like any
+        other grant, which also refuses it, with a message, when the action
+        area is full — so a full area never silently swallows the roll. Read
+        through _has_card, so the Card cutter silences the card like any other
+        passive.
         """
         if not self._has_card(Card.BRAIN_LOOP):
             return
@@ -3432,7 +3815,7 @@ class RunsMixin:
             return
         if self.run_rng.random() < self.card_magnitude(Card.BRAIN_LOOP,
                                                        "chance"):
-            self._grant_random_action()
+            self._grant_random_tool()
 
     def _gondola_axis(self, block):
         """The (axis, sign) a cable car slides on, read from its arrow.
@@ -3451,18 +3834,20 @@ class RunsMixin:
         return "y", 1 if dy >= 0 else -1
 
     def _gondola_solids(self, block):
-        """The blocks a cable car must not slide into.
+        """The blocks a cable car — or a chaser — must not slide into.
 
         Every placed block plus, while the board is locked, the solid walls
         covering the locked squares (see _simulation_blocks) — which is what
         makes a locked square turn a gondola around without any extra rule.
         Only the blocks that are physically THERE stop it: a Shape.NONE field
         and an opened Lock are pass-through for the marble, so the car sails
-        through them too. OTHER CABLE CARS ARE NOT SOLIDS: a car's lane, its
+        through them too. OTHER MOVING BLOCKS ARE NOT SOLIDS: a car's lane, its
         turning points and its cables are about the board it was built on, so
         two cars sharing a lane cross straight through each other rather than
-        turning around at one another — the marbles still collide with both of
-        them, since this list is only the effect's own geography.
+        turning around at one another — and a Yeetus block is a chaser, not a
+        wall, so neither a car nor another chaser is stopped by it. The marbles
+        still collide with all of them, since this list is only a moving
+        effect's own geography.
         """
         solids = []
         for other in self._simulation_blocks():
@@ -3470,7 +3855,7 @@ class RunsMixin:
                 continue
             if other.shape == Shape.LOCK and not other.locked:
                 continue
-            if other.has_effect(Effect.GONDOLA):
+            if other.has_effect(Effect.GONDOLA) or other.has_effect(Effect.YEETUS):
                 continue
             solids.append(other)
         return solids
@@ -3622,4 +4007,112 @@ class RunsMixin:
         block.rect = RunsMixin._gondola_home_rect(block)
         block.gondola_travel = 0.0
         block.gondola_dir = None
+        block._refresh_geometry()
+
+    def _update_yeetus(self, dt):
+        """Walk every armed Yeetus block one frame after the marble it touched.
+
+        User request: "add an effect, "yeetus": when touched, moves towards the
+        marble that touched it at 200 px/s for 0.5 seconds, where 200 and 0.5
+        are its magnitudes." A fresh touch arms the block (see
+        PhysicsEngine.update, which stores WHICH marble touched it and the clock
+        it has to catch it), and this runs once a frame — not once per marble,
+        which would make the chase faster the more marbles a run has — before the
+        frame's block list is built, so the marble meets the chaser where it has
+        just got to (see Game.update).
+        """
+        for block in self.board_blocks():
+            if not block.has_effect(Effect.YEETUS):
+                continue
+            if getattr(block, "yeetus_timer", 0.0) <= 0.0:
+                continue
+            self._chase_marble(block, dt)
+
+    def _chase_marble(self, block, dt):
+        """Move one Yeetus block toward the marble it is chasing this frame.
+
+        The chase is a straight line at the effect's own speed (the height bonus
+        included: see Block.effective_effect_magnitude) for as long as the
+        block's own clock allows (see Block.effective_effect_time), and it never
+        overshoots the marble it is heading for. It stops early when the way is
+        shut (see _yeetus_blocked) and when the marble it was after is gone — it
+        came home, was eaten, or is out in the void past the board: a rolling
+        marble is the only thing a chaser follows.
+        """
+        target = getattr(block, "yeetus_target", None)
+        step = min(dt, block.yeetus_timer)
+        # The clock is snapped to zero when it runs out rather than left as the
+        # float's dust: a chase that is over is over, not a hair's breadth long.
+        left = block.yeetus_timer - step
+        block.yeetus_timer = left if left > 1e-9 else 0.0
+        if (target is None or target not in self.marbles
+                or getattr(target, "finished", False)):
+            block.yeetus_timer = 0.0
+            block.yeetus_target = None
+            return
+        offset = (np.asarray(target.position, dtype=float)
+                  - np.array(block.rect.center, dtype=float))
+        distance = float(np.linalg.norm(offset))
+        if distance <= 1e-6:
+            return
+        speed = block.effective_effect_magnitude(Effect.YEETUS)
+        # Never fly PAST the marble it is after: the chase ends on its doorstep.
+        travel = min(speed * step, distance)
+        dx = block.yeetus_dx + offset[0] / distance * travel
+        dy = block.yeetus_dy + offset[1] / distance * travel
+        moved = self._yeetus_rect(block, dx, dy)
+        if self._yeetus_blocked(block, moved):
+            block.yeetus_timer = 0.0
+            return
+        block.yeetus_dx, block.yeetus_dy = dx, dy
+        if moved != block.rect:
+            block.rect = moved
+            # The block's geometry is built from its rect, so it is rebuilt to
+            # move — exactly as a cable car's is (see _slide_gondola).
+            block._refresh_geometry()
+
+    def _yeetus_rect(self, block, dx, dy):
+        """The rect a Yeetus block holds after travelling (dx, dy) from its cell.
+
+        The travel is measured from the block's own cell — its home, the square
+        it is stored under — and floored here into the whole pixels a rect
+        holds, exactly as a cable car's is (see _gondola_rect): a slow chase
+        (the roll can land at a tenth of the average speed) must not have its
+        fraction thrown away every frame.
+        """
+        rect = self._gondola_home_rect(block)
+        rect.x += math.floor(dx)
+        rect.y += math.floor(dy)
+        return rect
+
+    def _yeetus_blocked(self, block, rect):
+        """True when a chaser's next step would shut it in.
+
+        A chase stops at the geography a cable car's lane stops at (see
+        _gondola_solids): a solid block, a locked square's wall, the edge of the
+        unlocked board. It is the board it reads and never the MARBLE — the
+        marble it is after is the one thing it is allowed to reach.
+        """
+        x, y, w, h = self.board_pixel_bounds()
+        if not pygame.Rect(x, y, w, h).contains(rect):
+            return True
+        for other in self._gondola_solids(block):
+            if rect.colliderect(other.rect):
+                return True
+        return False
+
+    @staticmethod
+    def _reset_yeetus(block):
+        """Put a Yeetus block back on its own cell, at rest.
+
+        A run's travel is undone with the rest of the run's state (triggers,
+        locked doors, spin, a cable car's lane), so the build phase shows the
+        board the player built and a block that dashed mid-run is home again for
+        the next one.
+        """
+        block.rect = RunsMixin._gondola_home_rect(block)
+        block.yeetus_timer = 0.0
+        block.yeetus_target = None
+        block.yeetus_dx = 0.0
+        block.yeetus_dy = 0.0
         block._refresh_geometry()

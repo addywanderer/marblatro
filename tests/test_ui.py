@@ -362,9 +362,13 @@ class UiTests(GameTestCase):
 
 
     def test_resource_display_shows_for_grid_block(self):
-        self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.IDEAS)
-        self.game.idea_points = 3
-        self.assertEqual(self.game._resource_display(), [(1, "action")])
+        # Rubble reads as a block reward; the Ideas scorer (its "action" line)
+        # is out of the game now (user request: "remove the "ideas" scorer").
+        self.game.grid[(1, 1)] = main.Block(1, 1, scorer=main.Scorer.RUBBLE)
+        self.game.rubble_points = 3
+        self.assertEqual(self.game._resource_display(), [(1, "block")])
+        self.assertFalse(any(label == "action"
+                             for _points, label in self.game._resource_display()))
 
 
     def test_sidebar_describes_a_key_lock_pair(self):
@@ -401,11 +405,29 @@ class UiTests(GameTestCase):
             self.assertIsNone(main.ui._deviation_color(word), word)
 
 
-    def test_the_info_box_paints_a_deviation_in_its_colour(self):
-        # A rendered block sidebar: the green "(+15)" of a rolled-up +Chips
-        # scorer must actually be painted green in the box.
+    def test_the_info_box_states_the_final_magnitude_with_no_deviation_token(self):
+        # Every description row states the FINAL number the item gives and
+        # nothing beside it (user request: "only show an item's FINAL magnitude
+        # that it actually gives when triggered, after all modifiers to the
+        # magnitude have been applied"): the "(+15)" token the box used to paint
+        # green/red/grey is gone from every row but the Magnitudes chain, which
+        # is where the calculation lives.
+        token = re.compile(r"\([+-]?\d+(\.\d+)?\)")
         block = main.Block(0, 0, shape=main.Shape.RECT,
-                           scorer=main.Scorer.CHIPS_ADD, scorer_amount=45)
+                           scorer=main.Scorer.CHIPS_ADD, scorer_amount=45,
+                           effects=[main.Effect.PISTON],
+                           effect_amounts={main.Effect.PISTON: 1800})
+        rows = self.game._describe_item(block)
+        for label, text in rows:
+            if label == "Magnitudes":
+                continue
+            self.assertIsNone(token.search(text), (label, text))
+        rubble = main.Block(0, 0, scorer=main.Scorer.RUBBLE, scorer_amount=0.6)
+        for label, text in self.game._describe_item(rubble):
+            if label == "Magnitudes":
+                continue
+            self.assertIsNone(token.search(text), (label, text))
+        # ...and the box still renders, with the green labels it always had.
         with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
             self.game.screen.fill(main.BLACK)
             main.ui.draw_item_info(self.game, block, "toolbox", (5, 5))
@@ -413,22 +435,6 @@ class UiTests(GameTestCase):
                   for x in range(self.game.screen.get_width())
                   for y in range(self.game.screen.get_height())}
         self.assertIn(main.GREEN, colors)
-        self.assertNotIn(main.RED, colors)
-
-
-    def test_the_info_box_paints_a_resource_points_deviation(self):
-        # A resource-point row's token is coloured too, even though the sentence
-        # carries on after it: "Gives 0.3 rubble point (-0.2). 1 point converts
-        # into a random block". Nothing else in the box is red (the labels are
-        # green, the body white), so a red pixel proves the token was painted.
-        block = main.Block(0, 0, scorer=main.Scorer.RUBBLE, scorer_amount=0.6)
-        with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
-            self.game.screen.fill(main.BLACK)
-            main.ui.draw_item_info(self.game, block, "toolbox", (5, 5))
-        colors = {self.game.screen.get_at((x, y))[:3]
-                  for x in range(self.game.screen.get_width())
-                  for y in range(self.game.screen.get_height())}
-        self.assertIn(main.RED, colors)
 
 
     def test_sell_overlay_draws_no_sale_for_role_blocks(self):
@@ -465,10 +471,7 @@ class UiTests(GameTestCase):
         self.assertEqual(chips.kind, main.Component.SCORER)
         self.assertEqual(chips.value, main.Scorer.CHIPS_ADD)
         average = main.Scorer.DEFAULT_AMOUNT[main.Scorer.CHIPS_ADD]
-        step = main.magnitude_step(average)
-        self.assertGreaterEqual(chips.amount, main.scorer_magnitude_floor(main.Scorer.CHIPS_ADD))
-        self.assertLessEqual(abs(chips.amount - average),
-                             step * main.MAGNITUDE_MAX_STEPS)
+        self.assertRolledMagnitude(chips.amount, average)
         self.assertEqual(chips.price,
                          main.scorer_component_price(main.Scorer.CHIPS_ADD))
 
@@ -994,7 +997,7 @@ class UiTests(GameTestCase):
         _w, _h, _names, desc_lines, _hint = self.game._info_layout(card, "board")
         body = " ".join(text for text, kind in desc_lines if kind == "body")
         self.assertIn("Pays x", body)
-        self.assertIn("free card slot", body)
+        self.assertIn("of 5 card slots free", body)
         # A fixed scorer has no such row.
         flat = main.Component.scorer_component(main.Scorer.CHIPS_ADD, amount=30,
                                                col=1, row=1)
@@ -1223,10 +1226,10 @@ class UiTests(GameTestCase):
         self.game.cards.clear()
         self.assertEqual(self.game._resource_display(), [])
         value = _group_card(main.match_group_for_shape(main.Shape.PIPE),
-                            main.Scorer.IDEAS)
+                            main.Scorer.RUBBLE)
         self.game.cards.append(main.CardItem(value, 40))
-        self.game.idea_run_gain = 1
-        self.assertEqual(self.game._resource_display(), [(1, "action")])
+        self.game.rubble_run_gain = 1
+        self.assertEqual(self.game._resource_display(), [(1, "block")])
 
 
     def test_shape_effect_cards_draw_their_shape_or_effect_icon(self):
@@ -1308,6 +1311,42 @@ class UiTests(GameTestCase):
                   if surface.get_at((width // 2, y))[:3][0] > 150]
         self.assertTrue(bright)
         self.assertGreater(min(bright), height - 33)
+
+
+    def test_the_icon_crt_filter_scanlines_vignettes_and_bulges_an_icon(self):
+        # The icon filter is the screen filter in miniature (see crt.apply_icon;
+        # it is what a NEGATIVE item's icon wears): the square it is given is
+        # scanlined on every other row, dimmed at the corners (the vignette),
+        # and bulged — its rim is squeezed towards the middle, so a line drawn
+        # near the edge bows inwards at the top and bottom of the icon while the
+        # middle of the picture stays where it was.
+        size = 24
+        flat = pygame.Surface((size, size), pygame.SRCALPHA)
+        flat.fill((200, 200, 200, 255))
+        main.crt.apply_icon(flat)
+        middle = (size // 2, size // 2)
+        rows = [flat.get_at((middle[0], middle[1] + step))[0] for step in (0, 1)]
+        self.assertGreater(max(rows), 150)
+        self.assertLess(min(rows), max(rows) - 20)          # scanlines
+        corner = max(flat.get_at((step, 0))[0] for step in (0, 1))
+        self.assertGreater(corner, 20)
+        self.assertLess(corner, max(rows) - 40)             # vignette
+        # The bands tile the square: not one pixel is left unpainted, and the
+        # icon keeps its alpha (-1 for a small square is not filtered at all).
+        self.assertTrue(all(flat.get_at((x, y))[3] == 255
+                            for x in range(size) for y in range(size)))
+        line = pygame.Surface((size, size), pygame.SRCALPHA)
+        line.fill((0, 0, 0, 255))
+        line.fill((255, 255, 255, 255), pygame.Rect(3, 0, 1, size))
+        main.crt.apply_icon(line)
+
+        def brightest(y):
+            values = [line.get_at((x, y))[0] for x in range(size)]
+            return max(range(size), key=lambda x: values[x])
+
+        self.assertEqual(brightest(size // 2), 3)
+        self.assertGreater(brightest(0), 3)
+        self.assertGreater(brightest(size - 1), 3)
 
 
     def test_f2_toggles_the_crt_filter_and_remembers_it(self):
@@ -1508,24 +1547,33 @@ class UiTests(GameTestCase):
             """The version a rolled 2 really leaves: a one-version card is clamped."""
             return 2 if main.Action.can_upgrade(offer.value) else 1
 
+        def action_offers(count):
+            """Loose tool offers that came up an ACTION (the kind deals both)."""
+            offers = []
+            for _ in range(count):
+                offer = self.game.shop._offer_of(main.Pack.TOOL_KIND, 0, 0)
+                if offer.kind == "action":
+                    offers.append(offer)
+            return offers
+
         with mock.patch("rolling.random_action_version", return_value=2):
-            # Actions come out of action packs now (the shelf sells structures,
-            # see Shop._random_offer), so an action pack's option is the
-            # offer that has to carry the rolled version.
-            offers = [self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0)
-                      for _ in range(20)]
-            self.assertTrue(all(o.kind == "action" for o in offers))
+            # Actions come out of the counter's loose TOOL kind now (the shelf
+            # sells structures, see Shop._random_offer), so that offer is the
+            # one that has to carry the rolled version.
+            offers = action_offers(60)
+            self.assertTrue(offers)
             self.assertEqual([o.version for o in offers],
                              [expected(o) for o in offers])
             self.assertIn(2, {o.version for o in offers})
             self.game.actions.clear()
-            self.assertTrue(self.game._grant_random_action())
-            granted = self.game.actions[-1]
-            self.assertEqual(granted.version, expected(granted))
+            self.assertIsNotNone(self.game._grant_random_tool())
+            granted = self.game.actions[-1] if self.game.actions else None
+            if granted is not None:
+                self.assertEqual(granted.version, expected(granted))
 
         with mock.patch("rolling.random_action_version", return_value=1):
-            versions = [self.game.shop._offer_of(main.Pack.ACTION_KIND, 0, 0).version
-                        for _ in range(20)]
+            versions = [o.version for o in action_offers(60)]
+            self.assertTrue(versions)
             self.assertEqual(versions, [1] * len(versions))
 
 
@@ -1558,15 +1606,18 @@ class UiTests(GameTestCase):
         self.game._apply_cards()
         self.assertEqual(len(self.game.score_particles), 1)
         p = self.game.score_particles[0]
-        self.assertEqual(p.text, "3")
+        # Pillar pays +2 mult a block (user request: "Pillar: +2 mult instead
+        # of +1"), so three blocks pop "+6".
+        self.assertEqual(p.text, "6")
         self.assertEqual(p.color, main.BLUE)
 
 
-    @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
     def test_cards_spawn_one_particle_each_when_affecting_score(self):
         # Each card emits exactly one particle per score-affecting event, so
         # three cards affecting the score yield exactly three particles.
-        self.game.cards.append(main.CardItem(main.Card.JOKER, 20))
+        # (Joker pays no start-of-run total any more: it raises the height bonus
+        # every block gets, so Synthesizer pays the mult here instead.)
+        self.game.cards.append(main.CardItem(main.Card.SYNTHESIZER, 25))
         self._seat_cards()
         self.game.cards.append(main.CardItem(main.Card.BANKER, 25))
         self._seat_cards()
@@ -1617,23 +1668,28 @@ class UiTests(GameTestCase):
         self.assertEqual(p.color, main.RED)
 
 
-    def test_quick_block_spawns_green_particle(self):
+    def test_quick_block_spawns_blue_particle(self):
+        # Quick pays MULT now (user request: "make the 'quick' scorer pay mult
+        # instead of chips, proportional to the speed of the marble when it hits
+        # the block"), so its particle is a blue mult one.
         block = main.Block(0, 0, scorer=main.Scorer.QUICK)
         marble = self._add_marble()
         marble.velocity = np.array([2000.0, 0.0])
         marble.collisions_this_tick = [block]
         self.game.run_active = True
-        self.game.score_chips = 0
+        self.game.score_mult = 0
         self.game._handle_block_contacts([block])
-        gained = int(2000.0 * main.QUICK_SCALE)
         p = self.game.score_particles[0]
-        self.assertEqual(p.text, str(gained))
-        self.assertEqual(p.color, main.GREEN)
+        self.assertEqual(p.text, f"{2000.0 * main.QUICK_SCALE:g}")
+        self.assertEqual(p.color, main.BLUE)
 
 
     @unittest.skipUnless(hasattr(main.Card, "JOKER"), NAMED_CARDS_GONE)
-    def test_joker_card_spawns_blue_particle_at_card_area(self):
-        self.game.cards.append(main.CardItem(main.Card.JOKER, 20))
+    def test_a_start_mult_card_spawns_blue_particle_at_its_board_square(self):
+        # A start-of-run mult card pops its particle on the card's own board
+        # square (Joker pays no start-of-run total any more: see
+        # test_height.JokerHeightTests, so Synthesizer stands in here).
+        self.game.cards.append(main.CardItem(main.Card.SYNTHESIZER, 25))
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
         # The card is only on the BOARD once it is drawn from the deck, so it is
         # dealt a square (see Game._on_item_gained) — after the Start block has
@@ -1641,7 +1697,7 @@ class UiTests(GameTestCase):
         self.game._on_item_gained(self.game.cards[0])
         self.game.reset_run()
         p = self.game.score_particles[0]
-        self.assertEqual(p.text, "4")
+        self.assertEqual(p.text, "3")
         self.assertEqual(p.color, main.BLUE)
         self.game.ensure_board_cells()
         rect = self.game._board_item_rect(*self.game.item_cell(self.game.cards[0]))
@@ -2344,11 +2400,11 @@ class UiTests(GameTestCase):
                            effect_amounts={main.Effect.PISTON: 1800},
                            scorer=main.Scorer.CHIPS_ADD, scorer_amount=45)
         rows = dict(self.game._describe_item(block))
-        self.assertIn("1800 px/s along its surface (+300)", rows["Effect - Piston"])
-        self.assertIn("Adds 45 chips (+15)", rows["Scorer - +Chips"])
+        self.assertIn("1800 px/s along its surface.", rows["Effect - Piston"])
+        self.assertIn("Adds 45 chips when touched", rows["Scorer - +Chips"])
         piece = main.Component.effect_component(main.Effect.PISTON, magnitude=1800)
         rows = dict(self.game._describe_item(piece))
-        self.assertIn("1800 px/s along its surface (+300)", rows["Effect - Piston"])
+        self.assertIn("1800 px/s along its surface.", rows["Effect - Piston"])
 
 
 

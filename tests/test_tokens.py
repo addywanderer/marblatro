@@ -77,7 +77,8 @@ class TokensTests(GameTestCase):
         # ever being redrawn.
         seed = main.Block(3, 4, scorer=main.Scorer.RANDOM, effects=[])
         self.game.grid[(3, 4)] = seed
-        with mock.patch("main.random.random", return_value=0.0):
+        with mock.patch.object(self.game.run_rng, "random",
+                               return_value=0.0):
             self.assertTrue(self.game._action_spirit(
                 main.ActionItem(main.Action.SPIRIT, 36), seed))
         token = self.game.tokens[0]
@@ -91,7 +92,8 @@ class TokensTests(GameTestCase):
         # The run's own starting chips are the game's to set, so they are read
         # from a run with no tokens first (see GameTestCase._start_run_base).
         base_chips, base_mult = self._start_run_base()
-        with mock.patch("main.random.random", return_value=0.9):
+        with mock.patch.object(self.game.run_rng, "random",
+                               return_value=0.9):
             self.assertTrue(self.game.reset_run())
             self.assertEqual(self.game.score_chips, base_chips + 35)
             self.assertEqual(self.game.score_mult, base_mult)

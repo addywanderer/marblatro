@@ -36,7 +36,7 @@ class ModifierCatalogueTests(GameTestCase):
                 self.assertEqual(len(main.Modifier.tile_color(value)), 3)
                 self.assertIn(value, main.Modifier.PRICES)
 
-    def test_the_dealt_grafts_are_the_gift_kinds(self):
+    def test_the_dealt_grafts_are_the_kit_kinds(self):
         # The four CURSES and the two TIERS are not gifts: a pack hands over
         # state the item did not have, and a tier is paid for with an item at a
         # golem or an anvil (see Quality.combines_into).
@@ -45,11 +45,23 @@ class ModifierCatalogueTests(GameTestCase):
             self.assertNotIn(curse, main.Modifier.PACKABLE)
         for tier in (main.Modifier.GOLDEN, main.Modifier.DIAMOND):
             self.assertNotIn(tier, main.Modifier.PACKABLE)
-        # ...and every payoff and every verb IS one.
+        # ...and neither are the nine states a +BUFF card pours: user request
+        # "if there is no difference between the dig gift, reveal gift, fix gift,
+        # break gift, chips buff, +mult buff, xmult buff, reroll buff, cash buff
+        # (which are all modifiers), and the +dig, +reveal, +fix, +break, +chips,
+        # +mult, +xmult, +reroll, +cash (all tools), then remove the modifiers I
+        # mentioned because they are duplicates." They were the same pour, so the
+        # CARD is the one way to write them (see Game._action_buff) and a pack
+        # would only be dealing a second copy of the card.
         for buff in main.Modifier.BUFF_AMOUNTS:
-            self.assertIn(buff, main.Modifier.PACKABLE)
+            self.assertNotIn(buff, main.Modifier.PACKABLE)
         for verb in main.Modifier.VERB_MODIFIERS.values():
-            self.assertIn(verb, main.Modifier.PACKABLE)
+            self.assertNotIn(verb, main.Modifier.PACKABLE)
+        # What is left to a pack is the KIT: the five states no card pours.
+        self.assertEqual(set(main.Modifier.PACKABLE),
+                         {main.Modifier.REUSABLE, main.Modifier.RETRIGGERABLE,
+                          main.Modifier.V2, main.Modifier.EXHAUST,
+                          main.Modifier.DISCOUNT})
 
     def test_a_grafts_rarity_follows_its_price(self):
         # One rarity rule, as everywhere else: the dearer the graft, the rarer.
@@ -57,10 +69,10 @@ class ModifierCatalogueTests(GameTestCase):
             with self.subTest(modifier=main.Modifier.name(value)):
                 self.assertEqual(main.Modifier.rarity(value),
                                  main.Rarity.from_price(main.Modifier.PRICES[value]))
-        self.assertEqual(main.Modifier.rarity(main.Modifier.BUFF_XMULT),
-                         main.Rarity.EPIC)
-        self.assertLess(main.Rarity.WEIGHTS[main.Modifier.rarity(main.Modifier.BUFF_XMULT)],
-                        main.Rarity.WEIGHTS[main.Modifier.rarity(main.Modifier.VERB_BREAK)])
+        self.assertEqual(main.Modifier.rarity(main.Modifier.V2),
+                         main.Rarity.RARE)
+        self.assertLess(main.Rarity.WEIGHTS[main.Modifier.rarity(main.Modifier.V2)],
+                        main.Rarity.WEIGHTS[main.Modifier.rarity(main.Modifier.REUSABLE)])
 
     def test_the_pack_is_a_pack_like_every_other(self):
         # A new pack type joins every roster the rest of the game reads, so the
@@ -116,18 +128,23 @@ class ModifierPackDrawTests(GameTestCase):
                 self.assertGreaterEqual(option.amount, 1)
 
     def test_a_pack_does_not_show_the_same_graft_twice(self):
-        # Giga deals six options out of fourteen grafts, so a pack that repeated
-        # itself would still fit the pool (see Shop._roll_pack's ``used``).
+        # A jumbo pack deals five options and a pack may hand over five grafts,
+        # so a pack that repeated itself would still fit the pool: ``used`` (see
+        # Shop._roll_pack) is what keeps the five options five different grafts.
         for _ in range(20):
-            pack = self.game.shop._roll_pack(main.Pack.MODIFIER, main.Pack.GIGA)
+            pack = self.game.shop._roll_pack(main.Pack.MODIFIER, main.Pack.JUMBO)
             values = [option.value for option in pack.options]
             self.assertEqual(len(values), len(set(values)))
+        # A giga deals six out of five, so it repeats one — the same rule the
+        # resource pack follows (four resources, six options).
+        pack = self.game.shop._roll_pack(main.Pack.MODIFIER, main.Pack.GIGA)
+        self.assertEqual(len(pack.options), main.Pack.options(main.Pack.GIGA))
 
     def test_the_draw_follows_the_grafts_tiers(self):
         # Same rule as every other pack (user requests: "make the frequency of
         # finding an item in a pack higher if it has a lower rarity"): an option
-        # comes up as often as its tier's weight, and the ordinary Break gift is
-        # the most common single graft while the Epic xMult buff is the rarest.
+        # comes up as often as its tier's weight, and the ordinary Reusable is
+        # the most common graft while the Rare Version 2 is the rarest.
         main.random.seed(20250808)
         rolls = 3000
         drawn = [self.game.shop._roll_modifier_option() for _ in range(rolls)]
@@ -140,8 +157,8 @@ class ModifierPackDrawTests(GameTestCase):
                 self.assertAlmostEqual(share, weight / total, delta=0.03)
         counts = {value: sum(1 for option in drawn if option.value == value)
                   for value in pool}
-        self.assertGreater(counts[main.Modifier.VERB_BREAK],
-                           counts[main.Modifier.BUFF_XMULT])
+        self.assertGreater(counts[main.Modifier.REUSABLE],
+                           counts[main.Modifier.V2])
 
     def test_a_random_pack_can_hold_a_graft(self):
         # MODIFIER is one of the Random Pack's sources, so a Rift can hand over a
@@ -425,18 +442,42 @@ class ModifierCodexTests(ModifierKitTests):
     def test_every_modifier_is_a_codex_entry(self):
         entries = [entry for entry in self.game._collection_entries()
                    if entry[0] == "modifier"]
-        self.assertEqual([entry[1] for entry in entries], list(main.Modifier.ORDER))
+        self.assertEqual([entry[1] for entry in entries], list(main.Modifier.CODEX))
         # Every one of them starts hidden...
         self.assertTrue(all(entry[5] is False for entry in entries))
         self.assertTrue(all(entry[2] == "???" for entry in entries))
         # ...and describes itself once it is known.
-        collection.discover_modifier(main.Modifier.BUFF_REROLL)
+        collection.discover_modifier(main.Modifier.V2)
         entries = [entry for entry in self.game._collection_entries()
                    if entry[0] == "modifier"]
         shown = next(entry for entry in entries
-                     if entry[1] == main.Modifier.BUFF_REROLL)
-        self.assertEqual(shown[2], main.Modifier.title(main.Modifier.BUFF_REROLL))
+                     if entry[1] == main.Modifier.V2)
+        self.assertEqual(shown[2], main.Modifier.title(main.Modifier.V2))
         self.assertTrue(shown[5])
+
+    def test_the_nine_gift_states_are_not_codex_entries(self):
+        # User request: "In the collection, remove the duplicate modifiers I
+        # mentioned earlier (fi/break/dig/reveal gift, chips/mult/xmult/reroll/
+        # cash buff)". The nine STATES stay — the +BUFF cards write them, and an
+        # item wearing one still prints it — but they are not entries of their
+        # own: each would only be the card by another name.
+        gifts = (main.Modifier.VERB_FIX, main.Modifier.VERB_BREAK,
+                 main.Modifier.VERB_DIG, main.Modifier.VERB_REVEAL,
+                 main.Modifier.BUFF_CHIPS, main.Modifier.BUFF_MULT,
+                 main.Modifier.BUFF_XMULT, main.Modifier.BUFF_REROLL,
+                 main.Modifier.BUFF_CASH)
+        entries = [entry[1] for entry in self.game._collection_entries()
+                   if entry[0] == "modifier"]
+        for gift in gifts:
+            with self.subTest(modifier=main.Modifier.name(gift)):
+                self.assertIn(gift, main.Modifier.ORDER)   # still a state
+                self.assertNotIn(gift, entries)            # not an entry
+        self.assertEqual(list(main.Modifier.CODEX),
+                         [value for value in main.Modifier.ORDER
+                          if value not in gifts])
+        # ...and the entries left are the ones a pack deals plus the two tiers,
+        # the token and the four curses.
+        self.assertEqual(len(entries), len(main.Modifier.ORDER) - 9)
 
     def test_the_pack_and_the_door_are_codex_entries(self):
         packs = [entry for entry in self.game._collection_entries()
@@ -447,12 +488,12 @@ class ModifierCodexTests(ModifierKitTests):
         self.assertIn(main.Structure.RELIQUARY, [entry[1] for entry in doors])
 
     def test_a_modifier_entry_describes_the_modifier(self):
-        entry = ("modifier", main.Modifier.BUFF_CASH,
-                 main.Modifier.title(main.Modifier.BUFF_CASH),
-                 main.Modifier.description(main.Modifier.BUFF_CASH), True, True)
+        entry = ("modifier", main.Modifier.REUSABLE,
+                 main.Modifier.title(main.Modifier.REUSABLE),
+                 main.Modifier.description(main.Modifier.REUSABLE), True, True)
         item = self.game._collection_entry_item(entry)
         self.assertEqual(item.kind, "modifier")
-        self.assertEqual(item.value, main.Modifier.BUFF_CASH)
+        self.assertEqual(item.value, main.Modifier.REUSABLE)
         self.assertTrue(self.game._describe_item(item))
 
     def test_every_codex_entry_draws(self):

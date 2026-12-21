@@ -774,10 +774,10 @@ class RunsTests(GameTestCase):
         self.game.run_active = True
         self.game._on_fragile_broken(block)
         self.game._on_fragile_broken(block)  # two breaks this run
-        self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 6)
+        self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 20)
         self._complete_run(10000)
         self.game._continue_run()
-        self.assertEqual(self.game.wrecking_bonus[main.Scorer.MULT_ADD], 6)
+        self.assertEqual(self.game.wrecking_bonus[main.Scorer.MULT_ADD], 20)
         self.assertEqual(self.game.wrecking_run_gain[main.Scorer.MULT_ADD], 0)
 
 
@@ -1342,55 +1342,75 @@ class ExplorerCardTests(GameTestCase):
         for scorer in (main.Scorer.MULT_ADD, main.Scorer.SUMMIT,
                        main.Scorer.AIRBALL, main.Scorer.DRILL):
             average = main.Scorer.DEFAULT_AMOUNT[scorer]
-            step = main.magnitude_step(average)
             rolls = [main.roll_scorer_amount(scorer) for _ in range(200)]
             fractional = [r for r in rolls if not float(r).is_integer()]
             self.assertTrue(fractional, main.Scorer.name(scorer))
             for amount in rolls:
-                # Inside the widest deviation, and free of arithmetic noise.
-                self.assertLessEqual(abs(amount - average),
-                                     step * main.MAGNITUDE_MAX_STEPS)
+                # Free of arithmetic noise, and finite: a roll may land
+                # anywhere at all now (see test_rolls_are_uncapped_and_signed).
                 self.assertEqual(amount, round(amount, 9))
+                self.assertTrue(math.isfinite(amount))
         # A whole average with a whole step is no longer pinned to whole values
         # (and far more than the 17 values the stepped roll could produce).
         chips = [main.roll_scorer_amount(main.Scorer.CHIPS_ADD) for _ in range(200)]
         self.assertTrue(any(not float(c).is_integer() for c in chips))
         self.assertGreater(len(set(chips)), 100)
-        # A drill counts whole squares even though its magnitude is fractional.
-        self.assertEqual(main.scorer_magnitude_floor(main.Scorer.DRILL), 0.2)
 
 
-    def test_magnitude_floors_keep_a_roll_useful(self):
-        # A multiplier never rolls below 1 (a factor under 1 would make the
-        # block a penalty); every other magnitude never rolls below one step.
-        self.assertEqual(main.scorer_magnitude_floor(main.Scorer.MULT_MUL), 1.0)
-        self.assertEqual(main.scorer_magnitude_floor(main.Scorer.SHARP), 1.0)
-        self.assertEqual(main.scorer_magnitude_floor(main.Scorer.CHIPS_ADD), 3)
-        self.assertEqual(main.scorer_magnitude_floor(main.Scorer.NONE), 0)
-        self.assertEqual(main.effect_magnitude_floor(main.Effect.PISTON), 150)
+    def test_magnitudes_have_no_floor_and_may_roll_negative(self):
+        # User request: "remove the cap on magnitudes and allow them to be
+        # negative." There is no floor to catch a bad roll any more: the
+        # deviation is a Cauchy draw over the whole real line, so about 6.3% of
+        # them come out below zero — including a multiplier, which used to be
+        # held at 1 and is now allowed under it.
+        for scorer in (main.Scorer.CHIPS_ADD, main.Scorer.MULT_ADD,
+                       main.Scorer.MULT_MUL, main.Scorer.SHARP,
+                       main.Scorer.SATANIC, main.Scorer.VOYAGER):
+            with self.subTest(scorer=main.Scorer.name(scorer)):
+                rolls = [main.roll_scorer_amount(scorer) for _ in range(4000)]
+                self.assertTrue(any(r < 0 for r in rolls),
+                                "no roll came out negative")
+        # ...and an effect's strength rolls the same way.
+        pistons = [main.roll_effect_magnitude(main.Effect.PISTON)
+                   for _ in range(4000)]
+        self.assertTrue(any(p < 0 for p in pistons))
+        # The floor is gone from the catalogue too: a magnitude has no lowest
+        # value to ask for.
+        for name in ("magnitude_floor", "scorer_magnitude_floor",
+                     "effect_magnitude_floor"):
+            self.assertFalse(hasattr(main, name), name)
 
 
-    def test_rolls_never_leave_the_allowed_range(self):
+    def test_rolls_are_uncapped_and_signed(self):
+        # User request: "remove the cap on magnitudes and allow them to be
+        # negative." A magnitude is no longer held inside +/- 80% of its
+        # average: the draw is uncapped, so a roll can be far above it and —
+        # 6.3% of the time — below zero. What survives is the ROUNDING: a
+        # magnitude is still written at the precision a number of its size can
+        # mean (see magnitude_precision).
         scorers = [main.Scorer.CHIPS_ADD, main.Scorer.MULT_ADD, main.Scorer.MULT_MUL,
                    main.Scorer.SHARP, main.Scorer.SUMMIT, main.Scorer.COLOSSUS,
                    main.Scorer.PARTS, main.Scorer.SATANIC]
         for scorer in scorers:
             with self.subTest(scorer=main.Scorer.name(scorer)):
                 average = main.Scorer.DEFAULT_AMOUNT[scorer]
+                precision = main.magnitude_precision(average)
                 step = main.magnitude_step(average)
-                floor = main.scorer_magnitude_floor(scorer)
                 amounts = [main.roll_scorer_amount(scorer) for _ in range(500)]
                 for amount in amounts:
-                    self.assertGreaterEqual(amount, floor)
-                    self.assertLessEqual(amount, average + step * main.MAGNITUDE_MAX_STEPS)
-                    self.assertEqual(amount, round(amount, 9))
+                    self.assertEqual(amount, round(amount, precision))
+                    self.assertTrue(math.isfinite(amount))
+                # ...and the old +/- 80% cap is really gone: a sample this size
+                # certainly holds a roll past it.
+                self.assertTrue(any(abs(a - average)
+                                    > step * main.MAGNITUDE_MAX_STEPS
+                                    for a in amounts),
+                                main.Scorer.name(scorer))
                 # The deviations are continuous: they do not snap to whole
-                # steps of 10% (the floor-clamped rolls are the exception,
-                # which is the floor's whole job).
+                # steps of 10%.
                 off_step = [(a - average) / step for a in amounts
-                            if a != floor
-                            and abs((a - average) / step
-                                    - round((a - average) / step)) > 1e-6]
+                            if abs((a - average) / step
+                                   - round((a - average) / step)) > 1e-6]
                 self.assertTrue(off_step, main.Scorer.name(scorer))
         # A scorer with no magnitude is left exactly alone.
         for scorer in (main.Scorer.NONE, main.Scorer.START, main.Scorer.LUCKY):
@@ -1398,18 +1418,24 @@ class ExplorerCardTests(GameTestCase):
         # An on/off effect has nothing to roll.
         self.assertEqual(main.roll_effect_magnitude(main.Effect.FRAGILE), 0)
         self.assertEqual(main.roll_effect_amounts([main.Effect.FRAGILE]), {})
+        # A PRICE keeps the cap magnitudes lost: it is not a magnitude, and it
+        # can never be negative (see rolling.roll_price).
+        prices = [main.rolling.roll_price(20) for _ in range(2000)]
+        self.assertGreaterEqual(min(prices), 1)
+        self.assertLessEqual(max(prices), 36)
 
 
     def test_rolls_follow_the_inverse_square_distribution(self):
         # The deviation is continuous with density proportional to
-        # 1/(x^2 + MAGNITUDE_SPREAD) over +/- MAGNITUDE_MAX_STEPS steps: a roll
-        # lands right on the average about 0.18 of the time, one step off about
-        # 0.15, two steps off about 0.10. The shape is a Cauchy distribution
-        # truncated to the cap, so the chance of landing in the step-wide
-        # bucket around x is the SCALED arc tangent swept across it, over the
-        # whole range — this asserts the spread really is the one in the
-        # density, which is the dial on how wild rolls get. Sampled generously
-        # so the tolerance never flakes.
+        # 1/(x^2 + MAGNITUDE_SPREAD) over the WHOLE real line (user request:
+        # "remove the cap on magnitudes and allow them to be negative"): a roll
+        # lands right on the average about 0.16 of the time, one step off about
+        # 0.15, two steps off about 0.10. The shape is an untruncated Cauchy
+        # distribution, so the chance of landing in the step-wide bucket around
+        # x is the SCALED arc tangent swept across it, over the whole range —
+        # this asserts the spread really is the one in the density, which is the
+        # dial on how wild rolls get. Sampled generously so the tolerance never
+        # flakes.
         self.assertEqual(components.MAGNITUDE_SPREAD, 4)
         self.assertAlmostEqual(main.MAGNITUDE_SCALE, math.sqrt(components.MAGNITUDE_SPREAD))
         samples = 30000
@@ -1422,7 +1448,7 @@ class ExplorerCardTests(GameTestCase):
             bucket = math.floor(x + 0.5)
             counts[bucket] = counts.get(bucket, 0) + 1
         total = sum(counts.values())
-        span = 2 * main.MAGNITUDE_ATAN_LIMIT
+        span = math.pi      # uncapped: the angle runs the whole way round
         scale = main.MAGNITUDE_SCALE
 
         def density_mass(x):
@@ -1438,14 +1464,20 @@ class ExplorerCardTests(GameTestCase):
         self.assertAlmostEqual(counts[1] / counts[2],
                                (2 ** 2 + components.MAGNITUDE_SPREAD)
                                / (1 ** 2 + components.MAGNITUDE_SPREAD), delta=0.2)
-        # Every deviation stays inside the cap...
-        self.assertTrue(all(abs(x) <= main.MAGNITUDE_MAX_STEPS for x in counts))
-        # ...and the rolls are continuous, not a 17-point grid of whole steps.
+        # The rolls are continuous, not a 17-point grid of whole steps.
         deviations = [round((main.roll_magnitude(average) - average) / step, 3)
                       for _ in range(2000)]
         self.assertTrue(any(d != round(d) for d in deviations))
         self.assertGreater(len(set(deviations)), 200)
-        self.assertTrue(all(abs(d) <= main.MAGNITUDE_MAX_STEPS for d in deviations))
+        # ...and nothing stays inside the old cap: some roll lands past it.
+        self.assertTrue(any(abs(d) > main.MAGNITUDE_MAX_STEPS
+                            for d in deviations))
+        # About 1 roll in 16 comes out below zero: 1/2 - atan(10 / scale) / pi.
+        chance_negative = 0.5 - math.atan(10 / scale) / math.pi
+        self.assertAlmostEqual(chance_negative * 100, 6.28, places=1)
+        negatives = sum(1 for d in deviations
+                        if average + d * step < 0)
+        self.assertLessEqual(abs(negatives / len(deviations) - chance_negative), 0.03)
 
 
     def test_an_old_save_without_magnitudes_reads_the_averages(self):

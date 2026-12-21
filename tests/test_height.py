@@ -162,6 +162,83 @@ class HeightPayoffTests(HeightCase):
         self.assertNotIn("Height", dict(self.game._describe_item(level_block)))
 
 
+class JokerHeightTests(HeightCase):
+    """The Joker whole card raises the rate every block's height is paid at.
+
+    User request: "make the 'joker' card have the 'legendary' rarity and make it
+    increase the buff per row above the start block that blocks get (which starts
+    at 0.04) by 0.02. for example, a block that normally gives +4 mult that is
+    placed 1 row above the start block will give 4 * 1.04 = 4.16 mult, but with 1
+    joker card, it will give 4 * (1 + 0.04 + 0.02) = 4.24 mult instead".
+    """
+
+    def _joker(self, count=1):
+        """Own ``count`` Jokers, standing on the board (they apply there)."""
+        for _ in range(count):
+            self.game._adopt_card(main.CardItem(
+                main.Card.JOKER, main.Card.PRICES[main.Card.JOKER]))
+        return [self.game.item_cell(card) for card in self.game.cards]
+
+    def test_a_joker_is_legendary(self):
+        self.assertEqual(main.Card.rarity(main.Card.JOKER),
+                         main.Rarity.LEGENDARY)
+
+    def test_one_joker_raises_the_rate_by_its_own_magnitude(self):
+        self.assertEqual(main.MAGNITUDES.JOKER_HEIGHT_BONUS, 0.02)
+        block = self._block(self.START_ROW - 1)
+        self.assertAlmostEqual(self.game.height_factor(block), 1.04)
+
+        self._joker()
+
+        self.assertAlmostEqual(self.game.height_factor(block), 1.06)
+        self.assertAlmostEqual(self.game.height_factor(self._block(
+            self.START_ROW - 2)), 1.12)
+
+    def test_the_joker_stacks_per_copy(self):
+        block = self._block(self.START_ROW - 1)
+
+        self._joker(2)
+
+        self.assertAlmostEqual(self.game.height_factor(block), 1.08)
+
+    def test_the_example_block_pays_4_24_mult_with_one_joker(self):
+        block = self._block(self.START_ROW - 1, scorer=main.Scorer.MULT_ADD,
+                            amount=4)
+        marble = self._add_marble()
+        marble.chips, marble.mult = 0, 1
+        self.game.score_mult = 0
+        self.game._apply_block_score_effect(marble, block)
+        self.assertAlmostEqual(self.game.score_mult, 4.16)
+
+        self._joker()
+        block = self._block(self.START_ROW - 1, scorer=main.Scorer.MULT_ADD,
+                            amount=4)
+        self.game.score_mult = 0
+        self.game._apply_block_score_effect(marble, block)
+
+        self.assertAlmostEqual(self.game.score_mult, 4.24)
+
+    def test_a_joker_in_the_deck_changes_nothing(self):
+        block = self._block(self.START_ROW - 1)
+        joker = main.CardItem(main.Card.JOKER,
+                              main.Card.PRICES[main.Card.JOKER])
+        self.game.cards.append(joker)
+        self.game.set_item_cell(joker, None)
+
+        self.assertAlmostEqual(self.game.height_factor(block), 1.04)
+
+    def test_gaining_and_losing_a_joker_refreshes_standing_blocks(self):
+        block = self._block(self.START_ROW - 1)
+        self.assertAlmostEqual(block.height_factor, 1.04)
+
+        self._joker()
+
+        self.assertAlmostEqual(block.height_factor, 1.06)
+        self.game.cards.clear()
+        self.game._refresh_height_factors()
+        self.assertAlmostEqual(block.height_factor, 1.04)
+
+
 class HeightSaveTests(HeightCase):
     """The RATE rides through a save; the per-block FACTORS are re-derived."""
 

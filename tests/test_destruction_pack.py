@@ -167,7 +167,7 @@ class DestructionPackTests(DestructionPackCase):
         self.assertEqual(len(self._packs()) - before, 2)   # the pit's + the pack
 
     def test_a_v2_stormcloud_tears_nothing_down_and_leaves_no_pack(self):
-        opened = self._structure(main.Structure.CRYSTAL_POOL)   # an ACTION
+        opened = self._structure(main.Structure.MIRROR)   # an ACTION
         struck = self._structure(main.Structure.CHEST)
         before = self._packs()
 

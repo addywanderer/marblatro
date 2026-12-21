@@ -196,24 +196,33 @@ class CollisionBehaviorTests(unittest.TestCase):
 
     def test_the_redirect_stays_after_the_marble_leaves_the_block(self):
         # "Redirects gravity" is a state, not a push: the marble keeps the
-        # direction the block gave it for the rest of its life, so it carries on
-        # moving that way once it is clear of the block (see
-        # Marble.gravity_dir_override).
+        # direction the block gave it once it is clear of the block — for
+        # GRAVITY_CHANGE_SECONDS (user request: "make the gravity effect and
+        # vertigo trial only their changes to gravity for 1 second"). After the
+        # window it falls straight down again.
+        self.assertAlmostEqual(main.GRAVITY_CHANGE_SECONDS, 1.0)
         block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.GRAVITY,
                            scorer=main.Scorer.NONE, angle=90)
         marble = main.Marble(block.rect.centerx,
                              block.rect.top - main.MARBLE_RADIUS - 1)
         marble.physics.update(marble, main.DT, [block])
         self.assertAlmostEqual(float(marble.physics.gravity_dir[0]), 1.0)
+        self.assertAlmostEqual(marble.gravity_timer, main.GRAVITY_CHANGE_SECONDS)
 
-        # Long after it has left the block — and with no blocks at all in the
-        # list — its gravity is still the one it was given, and it has carried
-        # on moving that way until the board's edge stopped it.
-        for _ in range(120):
+        # Clear of the block, with no blocks at all in the list, it is still
+        # pulled the way it was given — until the second is up.
+        window = int(round(main.GRAVITY_CHANGE_SECONDS / main.DT)) - 1
+        for _ in range(window):
             marble.physics.update(marble, main.DT, [])
         self.assertAlmostEqual(float(marble.physics.gravity_dir[0]), 1.0)
-        self.assertAlmostEqual(float(marble.physics.gravity_dir[1]), 0.0)
         self.assertGreater(float(marble.position[0]), block.rect.right)
+
+        # ...and once it is spent gravity points straight down again.
+        for _ in range(3):
+            marble.physics.update(marble, main.DT, [])
+        self.assertIsNone(marble.gravity_dir_override)
+        self.assertEqual(float(marble.physics.gravity_dir[1]), 1.0)
+        self.assertEqual(float(marble.physics.gravity_dir[0]), 0.0)
 
         # Touching a gravity block that points elsewhere changes it again.
         other = main.Block(5, 8, shape=main.Shape.RECT,
@@ -669,10 +678,13 @@ class CollisionBehaviorTests(unittest.TestCase):
         self.assertEqual(main.Effect.name(main.Effect.STICKY), "Sticky")
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.EFFECT,
                                                  main.Effect.STICKY)], 0)
-        # The description states the hold time it is rolled with.
-        self.assertIn("holds them for 0.4 s (0)",
+        # The description states the hold time it is rolled with — the FINAL
+        # number alone, with no roll-deviation token beside it (user request:
+        # "only show an item's FINAL magnitude that it actually gives when
+        # triggered, after all modifiers to the magnitude have been applied").
+        self.assertIn("holds them for 0.4 s.",
                       main.effect_description(main.Effect.STICKY))
-        self.assertIn("holds them for 0.6 s (+0.2)",
+        self.assertIn("holds them for 0.6 s.",
                       main.effect_description(main.Effect.STICKY, 0.6))
 
     def test_sticky_damps_more_at_higher_impact(self):
@@ -795,6 +807,37 @@ class CollisionBehaviorTests(unittest.TestCase):
         self.assertEqual(block.spin, 0.0)
         self.assertEqual(block.effective_angle, 0.0)
 
+    def test_reset_roll_puts_a_rotating_block_back_at_its_angle(self):
+        # User request: "on resetting a roll, reset all blocks' angles after they
+        # have been rotated by the 'rotate' effect." The spin a roll turns a
+        # ROTATE block through is the ROLL's doing, so R puts it back on the
+        # angle the roll found it on — geometry and hitbox rebuilt with it.
+        game = main.Game()
+        game.title_screen = False        # a frame is only played off the title
+        game.required_score = 10 ** 9
+        game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.ROTATE,
+                           scorer=main.Scorer.NONE, angle=0)
+        game.grid[(5, 8)] = block
+        self.assertTrue(game.start_roll())
+        self.assertIs(game.grid.get((5, 8)), block)
+        started_on = block.effective_angle
+
+        for _ in range(30):
+            game.update()
+
+        self.assertGreater(block.spin, 0.0)
+        self.assertNotEqual(block.effective_angle, started_on)
+
+        self.assertTrue(game.reset_roll())
+
+        self.assertEqual(block.spin, 0.0)
+        self.assertEqual(block.effective_angle, started_on)
+        # ...and the cached geometry really is that angle's again: a spinning
+        # rect's hitbox is the oriented one, so it is rebuilt with the spin.
+        self.assertEqual(block.effective_angle,
+                         (block.angle + block.spin) % 360)
+
     def test_rotate_block_flings_marble_tangentially(self):
         # A marble dropping onto a rotating rect's top face is flung along the
         # spin (tangential), not just bounced straight back.
@@ -906,6 +949,39 @@ class CollisionBehaviorTests(unittest.TestCase):
 
         self.assertEqual(block.shape, main.Shape.RECT)  # rebuilt
         self.assertIsNone(block._fragile_shape)  # ready to shatter again
+
+    def test_reset_roll_restores_broken_fragile_block(self):
+        # User request: "When the player resets the run, make sure to reset
+        # EVERYTHING that the marble affected. fragile blocks broken by the
+        # marble should revert to their unbroken state." A shattered fragile
+        # block lives on as a pass-through field (see physics), so the ROLL's
+        # snapshot carries the shape it stood in and R rebuilds it there and
+        # then — the break is the marble's doing, so the rewind owes it back.
+        game = main.Game()
+        game.trials_enabled = False
+        game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.FRAGILE,
+                           scorer=main.Scorer.NONE)
+        game.grid[(5, 8)] = block
+        self.assertTrue(game.start_roll())
+        # The marble rolls over the block and off its far edge.
+        marble = main.Marble(block.rect.left - 10, block.rect.top - main.MARBLE_RADIUS)
+        marble.velocity = np.array([400.0, 0.0])
+        for _ in range(40):
+            marble.physics.update(marble, main.DT, [block])
+            if block.shape == main.Shape.NONE:
+                break
+        self.assertEqual(block.shape, main.Shape.NONE)  # shattered
+        game._on_fragile_broken(block)                   # ...and counted
+        self.assertEqual(game.run_blocks_destroyed, 1)
+
+        self.assertTrue(game.reset_roll())
+
+        self.assertEqual(block.shape, main.Shape.RECT)   # solid again
+        self.assertIsNone(block._fragile_shape)
+        # ...and the break the rewind undid no longer counts (see
+        # _note_roll_undone_count).
+        self.assertEqual(game.run_blocks_destroyed, 0)
 
     def test_pipe_shape_is_shop_available_and_priced(self):
         self.assertIn(main.Shape.PIPE, main.Shape.ORDER)

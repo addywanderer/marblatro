@@ -1109,6 +1109,13 @@ class ResetKeysTests(GameTestCase):
         self.assertEqual(self._counted(), self.owned - spent)
 
 
+class _TailDice:
+    """Stand-in for the roll's dice: the hand is dealt from the deck's TAIL."""
+
+    def sample(self, seq, k):
+        return seq[-k:]
+
+
 class MarbleAccountingTests(GameTestCase):
     """The marble COUNT never drifts: one marble leaves the column per roll, once.
 
@@ -1218,14 +1225,24 @@ class MarbleAccountingTests(GameTestCase):
             self.game.toolbox.add(item)
             self.game._to_deck(item)
         self.game.ensure_board_cells()
-        self.game.draw_deck_hand()
+        # The parts are a dozen copies of ONE item, so a random draw could deal
+        # the same hand twice and the re-deal could not be told from none: both
+        # draws are pinned to opposite ends of the deck, the way the suite's
+        # other deterministic draws are (see tests/test_save_profiles.py). The
+        # roll boundary's own hand is dealt on the roll's dice (see
+        # _roll_hand_rng), so those are stubbed to take the deck's tail too.
+        with mock.patch("main.random.sample",
+                        side_effect=lambda seq, k: seq[:k]):
+            self.game.draw_deck_hand()
         before = sorted((self.game._item_name(item), self.game.item_cell(item))
                         for item in self.game.drawn_items())
         self.assertTrue(before)
 
         self.assertTrue(self._roll())
         self.game.required_score = 10 ** 9
-        self._finish()
+        with mock.patch("main.Game._roll_hand_rng",
+                        return_value=_TailDice()):
+            self._finish()
         re_dealt = sorted((self.game._item_name(item), self.game.item_cell(item))
                           for item in self.game.drawn_items())
         self.assertNotEqual(re_dealt, before, "the hand was not re-dealt")
@@ -1247,6 +1264,41 @@ class MarbleAccountingTests(GameTestCase):
         self.assertEqual(len(self.game.hand_items()),
                          len({cell for cell in (self.game.item_cell(item)
                                                 for item in self.game.hand_items())}))
+
+    def test_resetting_a_roll_draws_the_same_hand_again(self):
+        # User request: "make the items that the player draws after the end of a
+        # roll be fixed, so that if the player resets the roll and reaches the end
+        # of it again, the same items will be drawn, preventing the player from
+        # being able to draw any item they want." The roll boundary deals its hand
+        # on the roll's own dice (see Game._roll_hand_rng) — the run's seed mixed
+        # with which roll of the run it is — so R and a second roll home is the
+        # very same hand, not a fresh draw.
+        self.game.trials_enabled = False
+        for _ in range(12):
+            item = main.Component.effect_component(main.Effect.BOUNCY)
+            self.game.toolbox.add(item)
+            self.game._to_deck(item)
+        for _ in range(6):
+            item = main.Component.shape_component(main.Shape.SLOPE)
+            self.game.toolbox.add(item)
+            self.game._to_deck(item)
+        self.game.ensure_board_cells()
+
+        self.assertTrue(self._roll())
+        self._finish()
+        first = [id(item) for item in self.game.drawn_items()]
+        self.assertTrue(first)
+
+        self.assertTrue(self.game.reset_roll())
+        self.assertTrue(self._roll())
+        self._finish()
+
+        self.assertEqual([id(item) for item in self.game.drawn_items()], first)
+        # The dice belong to the ROLL: the run's next roll is a different roll
+        # and draws on different dice.
+        this_roll = self.game._roll_hand_rng().random()
+        self.game.roll_marbles_spent.append(main.MarbleType.VANILLA)
+        self.assertNotEqual(self.game._roll_hand_rng().random(), this_roll)
 
     def test_resetting_a_roll_over_and_over_neither_mints_nor_burns(self):
         for _ in range(5):
@@ -1293,6 +1345,104 @@ class MarbleAccountingTests(GameTestCase):
         self.assertEqual(self.game.hole_marble, spent_before[-1])
         self.assertEqual(self.game.roll_marbles_spent, spent_before[:-1])
 
+    def test_assembling_a_block_resets_the_roll(self):
+        # User request: "when the player assembles or disassembles a block or
+        # sells anything, reset the roll." An assembly takes the parts off the
+        # board and puts a block on it, so it is a board edit like a placement:
+        # the roll in flight comes back with its marble at the front of the
+        # column (see _reset_roll_for_edit).
+        self.assertTrue(self._roll())
+        self.game.selected_toolbox_item = None      # S builds a plain wall
+
+        self.game._assemble_block()
+
+        self.assertFalse(self.game.run_active)
+        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
+        self.assertEqual(self.game.roll_marbles_spent, [])
+        self.assertEqual(self._counted(), self.owned)
+
+    def test_disassembling_a_block_resets_the_roll(self):
+        # User request: "when the player assembles or disassembles a block or
+        # sells anything, reset the roll." The block leaves the board and its
+        # parts come onto it, so the roll in flight is reset here too.
+        self.assertTrue(self._roll())
+        item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                              main.Scorer.CHIPS_ADD, 10, 20, "Block")
+        self.game.toolbox.add(item)
+        self.game.cash = 1000
+        self.game.selected_toolbox_item = item
+
+        self.game._disassemble_block()
+
+        self.assertFalse(self.game.run_active)
+        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
+        self.assertEqual(self.game.roll_marbles_spent, [])
+        self.assertNotIn(item, self.game.toolbox.items)
+        self.assertEqual(self._counted(), self.owned)
+
+    def test_selling_anything_resets_the_roll(self):
+        # User request: "when the player assembles or disassembles a block or
+        # sells anything, reset the roll." Every kind of sale takes an item off
+        # the board (or out of the hand), so the roll in flight is reset whichever
+        # door the sale goes through.
+        placed = main.Block(9, 9, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
+        self.game.grid[(9, 9)] = placed
+        card = main.CardItem(main.Card.COUPON, 40)
+        self.game.cards.append(card)
+        part = main.Component.effect_component(main.Effect.BOUNCY)
+        self.game.toolbox.add(part)
+        action = main.ActionItem(main.Action.DEATH,
+                                 main.Action.PRICES[main.Action.DEATH])
+        self.game.actions.append(action)
+        for label, item, is_action in (("card", card, False),
+                                       ("placed block", placed, False),
+                                       ("component", part, False),
+                                       ("action", action, True)):
+            with self.subTest(sold=label):
+                self.assertTrue(self.game.start_roll())
+                self.game.selected_action = item if is_action else None
+                self.game.selected_toolbox_item = None if is_action else item
+
+                self.game._sell_selected_item()
+
+                self.assertFalse(self.game.run_active)
+                self.assertEqual(self.game.hole_marble,
+                                 main.MarbleType.VANILLA)
+                self.assertEqual(self.game.roll_marbles_spent, [])
+                self.assertEqual(self._counted(), self.owned)
+
+    def test_the_death_action_selling_an_item_resets_the_roll(self):
+        # Death's sale is a sale too (user request: "when the player assembles or
+        # disassembles a block or sells anything, reset the roll"): the block it
+        # sells leaves the board, so the roll in flight is reset exactly as the B
+        # key's sale does.
+        placed = main.Block(9, 9, scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
+        self.game.grid[(9, 9)] = placed
+        action = main.ActionItem(main.Action.DEATH,
+                                 main.Action.PRICES[main.Action.DEATH])
+        self.assertTrue(self._roll())
+
+        self.assertTrue(self.game._action_death(action, placed))
+
+        self.assertFalse(self.game.run_active)
+        self.assertEqual(self.game.hole_marble, main.MarbleType.VANILLA)
+        self.assertEqual(self.game.roll_marbles_spent, [])
+        self.assertNotIn((9, 9), self.game.grid)
+
+    def test_a_refused_sale_does_not_reset_the_roll(self):
+        # Nothing was sold, so nothing changed: a sale the game turns down (a
+        # Start block, an item that is not the player's) leaves the roll alone.
+        self.assertTrue(self._roll())
+        start = self.game.grid[(5, 1)]
+        self.game.selected_toolbox_item = start
+
+        self.game._sell_selected_item()
+
+        self.assertTrue(self.game.run_active)
+        self.assertEqual(self.game.roll_marbles_spent,
+                         [main.MarbleType.VANILLA])
+        self.assertIn("can't be sold", self.game.shop_message)
+
     def test_a_board_edit_after_the_marble_finishes_does_not_reset_the_roll(self):
         # User request: "When I press 't' and the marble reaches the finish, and
         # then I move an item, do not reset the roll." The roll is already over —
@@ -1325,6 +1475,262 @@ class MarbleAccountingTests(GameTestCase):
         # _continue_run), so exactly one leaves the count.
         self.game._continue_run()
         self.assertEqual(self._counted(), self.owned - 1)
+
+
+class RollRewindLockTests(GameTestCase):
+    """Anything the marble cannot undo closes the rewind (R).
+
+    User request: "when anything that the marble cannot affect is changed (ex
+    opening a pack, using a tool), then don't allow the player to reset the
+    roll." The snapshot puts the BOARD back (see Game.reset_roll); a pack the
+    player opened, a tool or an action they used, a purchase they made changes
+    the player's OWN things, which no snapshot carries — so R refuses and says
+    which change closed the door (see Game._block_roll_undo).
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        # The score's target is put out of reach so the roll's own base pair
+        # cannot clear the level and end the run under the test.
+        self.game.required_score = 10 ** 9
+
+    def _roll_to_its_end(self):
+        """A roll played and finished: the build phase that follows it."""
+        self.assertTrue(self.game.start_roll())
+        for marble in self.game.marbles:
+            marble.finished = True
+        self.game._handle_block_contacts([])
+        self.assertFalse(self.game.run_active, "the roll should have ended")
+
+    def _pack(self):
+        """A pack the player owns, lying on the board ready to open."""
+        pack = main.roll_ball_pack(main.BALL_PACK_BASE_SIZE)
+        self.game.toolbox.add(pack)
+        self.game.ensure_board_cells()
+        return pack
+
+    def _door(self, value=main.Structure.CHEST):
+        item = main.StructureItem(value, main.Structure.PRICES[value])
+        item.is_level_structure = True
+        self.game.shop.items.append(item)
+        self.game.set_item_cell(item, self.game._first_free_cell())
+        return item
+
+    def _tool(self, verb=main.Verb.BREAK):
+        tool = main.ToolItem(main.Tool.for_verb(verb))
+        self.game.toolbox.add(tool)
+        self.game.ensure_board_cells()
+        return tool
+
+    def test_opening_a_pack_closes_the_rewind(self):
+        self._roll_to_its_end()
+        spent = list(self.game.roll_marbles_spent)
+        hole = self.game.hole_marble
+        owned = list(self.game.marbles_owned)
+        banked = self.game.score_banked
+
+        self.assertTrue(self.game._open_owned_pack(self._pack()))
+
+        self.assertFalse(self.game.reset_roll())
+        self.assertIn("a pack was opened", self.game.shop_message)
+        # ...and nothing of the roll itself was handed back: its marble is
+        # still spent and its score is still the roll's.
+        self.assertEqual(self.game.roll_marbles_spent, spent)
+        self.assertEqual(self.game.hole_marble, hole)
+        self.assertEqual(self.game.marbles_owned, owned)
+        self.assertEqual(self.game.score_banked, banked)
+
+    def test_using_a_tool_closes_the_rewind(self):
+        self._roll_to_its_end()
+        structure = self._door()
+        tool = self._tool()
+        self.game.energy = main.MAX_ENERGY
+        self.game.selection = [tool, structure]
+        self.game._refresh_actor()
+
+        self.assertTrue(self.game._apply_tool())
+
+        self.assertFalse(self.game.reset_roll())
+        self.assertIn("a tool was used", self.game.shop_message)
+
+    def test_using_an_action_closes_the_rewind(self):
+        self._roll_to_its_end()
+        action = main.ActionItem(main.Action.FORESIGHT, 90)
+        self.game.actions.append(action)
+        self.game.selected_action = action
+        self.game.energy = main.MAX_ENERGY
+
+        self.assertTrue(self.game._apply_action())
+
+        self.assertFalse(self.game.reset_roll())
+        self.assertIn("an action was used", self.game.shop_message)
+
+    def test_a_purchase_closes_the_rewind(self):
+        self._roll_to_its_end()
+        self._stock_shelf(structures=0, packs=1)
+        offer = next(item for item in self.game.shop.items
+                     if getattr(item, "kind", None) == "pack")
+        self.game.cash = 10 ** 6
+
+        self.game._buy_shop_item(offer)
+
+        self.assertTrue(self.game.owns_item(offer))
+        self.assertFalse(self.game.reset_roll())
+        self.assertIn("something was bought", self.game.shop_message)
+
+    def test_a_refused_use_leaves_the_rewind_open(self):
+        # Nothing happened, so nothing closed the rewind: a tool aimed at no
+        # structure at all is refused, and R still takes the roll back.
+        self._roll_to_its_end()
+        tool = self._tool()
+        self.game.energy = main.MAX_ENERGY
+        self.game.selection = [tool]
+        self.game._refresh_actor()
+
+        self.assertFalse(self.game._apply_tool())
+
+        self.assertTrue(self.game.reset_roll())
+
+    def test_the_next_roll_opens_the_rewind_again(self):
+        self._roll_to_its_end()
+        self.assertTrue(self.game._open_owned_pack(self._pack()))
+        self.assertFalse(self.game.reset_roll())
+
+        self.assertTrue(self.game.start_roll())
+
+        self.assertIsNone(self.game.roll_undo_blocked)
+        self.assertTrue(self.game.reset_roll())
+
+
+class RollChangeWhileRollingTests(GameTestCase):
+    """A change made while the marble is STILL ROLLING resets the roll.
+
+    User request: "the player should always be able to reset when the marble is
+    still rolling. if the marble is rolling and the player does anything at all
+    to modify the board, then reset the run." So the door the ended-roll rule
+    above closes is never closed while a marble is in flight: the roll gives way
+    where it stands — its damage and score undone, its marble back at the front
+    of the column — and the change the player made is applied to the board the
+    reset handed back (see Game._player_changed).
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
+        self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        self.game.required_score = 10 ** 9
+
+    def _roll(self):
+        """A roll in flight: the marble is on the board, the run is under way."""
+        self.assertTrue(self.game.start_roll())
+        self.assertTrue(self.game.run_active)
+        self.assertIsNotNone(self.game._roll_undo)
+        return self.game.roll_marble
+
+    def _assert_the_roll_gave_way(self, rolled):
+        self.assertFalse(self.game.run_active)
+        self.assertEqual(self.game.roll_marbles_spent, [])
+        self.assertEqual(self.game.hole_marble, rolled)   # back at the front
+        self.assertTrue(self.game.run_started)            # the RUN is untouched
+
+    def _pack(self):
+        pack = main.roll_ball_pack(main.BALL_PACK_BASE_SIZE)
+        self.game.toolbox.add(pack)
+        self.game.ensure_board_cells()
+        return pack
+
+    def _door(self, value=main.Structure.CHEST):
+        item = main.StructureItem(value, main.Structure.PRICES[value])
+        item.is_level_structure = True
+        self.game.shop.items.append(item)
+        self.game.set_item_cell(item, self.game._first_free_cell())
+        return item
+
+    def _tool(self, verb=main.Verb.BREAK):
+        tool = main.ToolItem(main.Tool.for_verb(verb))
+        self.game.toolbox.add(tool)
+        self.game.ensure_board_cells()
+        return tool
+
+    def test_the_reset_is_never_refused_while_the_marble_is_rolling(self):
+        # ...not even when something the marble cannot undo has been changed:
+        # while a marble rolls, the roll is always the player's to reset.
+        rolled = self._roll()
+        self.game.roll_undo_blocked = "a pack was opened"
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertFalse(self.game.run_active)
+        self.assertEqual(self.game.hole_marble, rolled)
+
+    def test_opening_a_pack_while_rolling_resets_the_roll_and_opens_it(self):
+        rolled = self._roll()
+        pack = self._pack()
+
+        self.assertTrue(self.game._open_owned_pack(pack))
+
+        self._assert_the_roll_gave_way(rolled)
+        self.assertIs(self.game.open_pack, pack)          # ...the pack is open
+        # R is not refused afterwards: the roll is already back at its start.
+        self.assertTrue(self.game.reset_roll())
+        self.assertNotIn("cannot undo", self.game.shop_message)
+
+    def test_using_a_tool_while_rolling_resets_the_roll_and_uses_it(self):
+        self._roll()
+        structure = self._door()
+        tool = self._tool()
+        cell = self.game.item_cell(structure)
+        self.game.energy = main.MAX_ENERGY
+        self.game.selection = [tool, structure]
+        self.game._refresh_actor()
+
+        self.assertTrue(self.game._apply_tool())
+
+        # The door really was opened: it is gone from the board it stood on.
+        self.assertIsNot(self.game.grid.get(cell), structure)
+        self.assertFalse(self.game.run_active)
+        self.assertEqual(self.game.roll_marbles_spent, [])
+
+    def test_using_an_action_while_rolling_resets_the_roll_and_uses_it(self):
+        rolled = self._roll()
+        action = main.ActionItem(main.Action.FORESIGHT, 90)
+        self.game.actions.append(action)
+        self.game.selected_action = action
+        self.game.energy = main.MAX_ENERGY
+
+        self.assertTrue(self.game._apply_action())
+
+        self._assert_the_roll_gave_way(rolled)
+        self.assertNotIn(action, self.game.actions)       # ...and it was spent
+
+    def test_a_purchase_while_rolling_resets_the_roll_and_keeps_the_buy(self):
+        rolled = self._roll()
+        self._stock_shelf(structures=0, packs=1)
+        offer = next(item for item in self.game.shop.items
+                     if getattr(item, "kind", None) == "pack")
+        self.game.cash = 10 ** 6
+
+        self.game._buy_shop_item(offer)
+
+        self._assert_the_roll_gave_way(rolled)
+        self.assertTrue(self.game.owns_item(offer))
+
+    def test_a_refused_action_leaves_the_roll_rolling(self):
+        # Nothing was changed — an action that cannot be used costs nothing — so
+        # the roll is not reset under it.
+        rolled = self._roll()
+        action = main.ActionItem(main.Action.STRENGTH, 90)
+        self.game.actions.append(action)
+        self.game.selected_action = action
+        self.game.energy = main.MAX_ENERGY
+
+        self.assertFalse(self.game._apply_action())
+
+        self.assertTrue(self.game.run_active)
+        self.assertEqual(self.game.hole_marble, None)
+        self.assertEqual(self.game.roll_marbles_spent, [rolled])
 
 
 class MarbleSaveTests(GameTestCase):

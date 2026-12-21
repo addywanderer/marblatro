@@ -1,6 +1,11 @@
 {
   "version": 1,
   "cash": 92,
+  "home_camera": [
+    0,
+    0
+  ],
+  "home_zoom": 1.0,
   "max_cash_held": 92,
   "max_last_run_cash_gained": 32,
   "run_number": 1,
@@ -18,6 +23,7 @@
   "runs_cleared": 1,
   "failed_runs": 0,
   "current_trial": 5,
+  "second_trial": null,
   "trial_decision": {
     "trial": 5
   },
@@ -993,5 +999,5 @@
   "bonus_structure_values": [],
   "spent_bonus_structures": [],
   "structure_rerolls": [],
-  "saved_at": 1797203066.6229444
+  "saved_at": 1797656537.4128573
 }

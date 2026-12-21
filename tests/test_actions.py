@@ -13,8 +13,8 @@ class ActionsTests(GameTestCase):
 
     def test_a_trigger_banks_a_point_per_unit_of_magnitude(self):
         # A trigger banks its own magnitude in points and one point always
-        # converts: a point a unit for Shreds, Rubble and Ideas, half a point a
-        # unit for Picky. The count reads as a decimal, because a rolled
+        # converts: a point a unit for Shreds and Rubble, half a point a unit
+        # for Picky. The count reads as a decimal, because a rolled
         # magnitude lands off any small fraction's grid — a Rubble trigger's
         # 1.4 points would read "1 2/5", and a Picky 1.1 would read "1/2".
         self.assertEqual(main.points_text(0.5), "0.5")
@@ -25,7 +25,6 @@ class ActionsTests(GameTestCase):
         self.assertEqual(self.game._resource_cost(), 1)
         for scorer, rate in ((main.Scorer.SHREDS, 1),
                              (main.Scorer.RUBBLE, 1),
-                             (main.Scorer.IDEAS, 1),
                              (main.Scorer.PICKY, 0.5)):
             with self.subTest(scorer=main.Scorer.name(scorer)):
                 self.assertAlmostEqual(components.resource_points_for(scorer, 1),
@@ -41,9 +40,9 @@ class ActionsTests(GameTestCase):
 
     def test_a_trigger_banks_the_points_the_description_states(self):
         # The description and the bank agree: a 1-magnitude Rubble block says
-        # "1 rubble point (0)" and banks exactly that.
+        # "1 rubble point" and banks exactly that.
         block = main.Block(0, 0, scorer=main.Scorer.RUBBLE)
-        self.assertIn("1 rubble point (0)",
+        self.assertIn("1 rubble point.",
                       main.scorer_description(block.scorer, block.scorer_amount))
         self.game.run_active = True
         marble = self._add_marble()
@@ -95,7 +94,7 @@ class ActionsTests(GameTestCase):
                           main.Action.CLEANSWEEP, main.Action.EXPANSION,
                           main.Action.BRAINSTORM, main.Action.MASS_PRODUCTION,
                           main.Action.GRACE, main.Action.INACTION,
-                          main.Action.FORESIGHT, main.Action.CLEANSING,
+                          main.Action.FORESIGHT,
                           main.Action.LANTERN, main.Action.EYEBALL,
                           main.Action.DEEP_POCKETS, main.Action.NASTY_COCKTAIL,
                           main.Action.REROLL, main.Action.DYNAMITE,
@@ -489,7 +488,8 @@ class ActionsTests(GameTestCase):
     def test_cleansweep_data_lives_in_components(self):
         self.assertEqual(main.Action.name(main.Action.CLEANSWEEP), "Cleansweep")
         self.assertGreater(main.Action.PRICES[main.Action.CLEANSWEEP], 0)
-        self.assertIn("card slot", main.Action.description(main.Action.CLEANSWEEP, 1))
+        self.assertIn("empty unlocked board square",
+                      main.Action.description(main.Action.CLEANSWEEP, 1))
         self.assertIn("cash", main.Action.description(main.Action.CLEANSWEEP, 1))
         # v2 does the same sweep without the cost.
         self.assertIn("without spending your cash",
@@ -515,17 +515,29 @@ class ActionsTests(GameTestCase):
                                 main.Action.name(action))
 
 
-    def test_cleansweep_spends_the_cash_to_fill_every_empty_slot(self):
-        # A Cleansweep is paid for with the whole purse and fills every empty
-        # slot of the FIVE-SLOT AREA its rule was written against (MAX_CARDS —
-        # the player may hold any number of cards now, so sweeping "every empty
-        # slot" would otherwise be every card left in the pool for one price).
-        # Its own cards are drawn without repeats (see _draw_random_card_value),
-        # even though duplicates are allowed everywhere else since the one-copy
-        # rule was removed (user request: "remove the one-copy rule").
+    def _sweep_board(self):
+        """A small unlocked board: the START block and 8 empty squares."""
+        self.game.grid.clear()
+        self.game.toolbox.items.clear()
+        self.game.toolbox.stash.clear()
+        self.game.cards.clear()
+        self.game.actions.clear()
+        self.game.shop.items.clear()
+        self.game.unlocked_cells = {(x, y) for x in range(3) for y in range(3)}
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        return 8
+
+    def test_cleansweep_spends_the_cash_to_fill_every_empty_square(self):
+        # User request: "make the 'cleansweep' tool, instead of creating 5 cards,
+        # fill every empty unlocked board square with a random card (item with
+        # the unplayable keyword)." A Cleansweep is paid for with the whole
+        # purse, and every empty unlocked square gets one card — each of them an
+        # unplayable card item. Its own cards are drawn without repeats (see
+        # _draw_random_card_value), even though duplicates are allowed everywhere
+        # else since the one-copy rule was removed (user request: "remove the
+        # one-copy rule").
+        empty = self._sweep_board()
         self.game.cash = 250
-        owned = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
-        self.game.cards.append(owned)
         action = main.ActionItem(main.Action.CLEANSWEEP, 36)
         self.game.actions.append(action)
         self.game.selected_action = action
@@ -534,18 +546,23 @@ class ActionsTests(GameTestCase):
         self.assertTrue(self.game._apply_action())
 
         self.assertEqual(self.game.cash, 0)
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS)
-        drawn = [c.value for c in self.game.cards if c is not owned]
-        self.assertEqual(len(drawn), main.MAX_CARDS - 1)
-        self.assertEqual(len(set(drawn)), len(drawn))  # all different
-        for value in drawn:
-            self.assertTrue(main.Card.name(value))
+        self.assertEqual(len(self.game.cards), empty)
+        cells = {self.game.item_cell(card) for card in self.game.cards}
+        self.assertEqual(cells,
+                         set(self.game.unlocked_cells) - {(0, 0)})
+        for card in self.game.cards:
+            self.assertEqual(getattr(card, "kind", None), "card")
+            self.assertTrue(main.Card.name(card.value))
+            self.assertIn(main.Keyword.UNPLAYABLE, main.Keyword.of(card))
+        drawn = [card.value for card in self.game.cards]
+        self.assertEqual(len(set(drawn)), len(drawn))  # one sweep: all different
         self.assertIn("$250", self.game.shop_message)
         self.assertNotIn(action, self.game.actions)  # consumed
         self.assertIsNone(self.game.selected_action)
 
 
-    def test_v2_cleansweep_fills_the_slots_without_spending_the_cash(self):
+    def test_v2_cleansweep_fills_the_squares_without_spending_the_cash(self):
+        empty = self._sweep_board()
         self.game.cash = 250
         action = main.ActionItem(main.Action.CLEANSWEEP, 36, version=2)
         self.game.actions.append(action)
@@ -554,8 +571,24 @@ class ActionsTests(GameTestCase):
         self.assertTrue(self.game._apply_action())
 
         self.assertEqual(self.game.cash, 250)
-        self.assertEqual(len(self.game.cards), main.MAX_CARDS)
+        self.assertEqual(len(self.game.cards), empty)
         self.assertNotIn("$", self.game.shop_message)
+
+
+    def test_cleansweep_refuses_when_no_square_is_empty(self):
+        self._sweep_board()
+        self.game.unlocked_cells = {(0, 0)}
+        self.game.cash = 250
+        action = main.ActionItem(main.Action.CLEANSWEEP, 36)
+        self.game.actions.append(action)
+        self.game.selected_action = action
+
+        self.assertFalse(self.game._apply_action())
+
+        self.assertEqual(self.game.cash, 250)   # nothing was spent
+        self.assertEqual(self.game.cards, [])
+        self.assertIn("No empty unlocked board square", self.game.shop_message)
+        self.assertIn(action, self.game.actions)
 
 
     def test_cleansweep_says_it_needs_no_target(self):
@@ -572,23 +605,6 @@ class ActionsTests(GameTestCase):
         self.game._select_action(death)
         self.assertIn("click a target block/card", self.game.shop_message)
         self.assertIn("Click a target", self.game._action_hint(death, "board"))
-
-
-    def test_cleansweep_is_refused_while_the_card_area_is_full(self):
-        # Nothing to sweep: the action is kept and the purse is untouched. "Full"
-        # is the five-slot area the sweep fills, not the unlimited card count.
-        self.game.cash = 250
-        for _ in range(main.MAX_CARDS):
-            self.game.cards.append(main.CardItem(main.Card.GARDEN, 36))
-        action = main.ActionItem(main.Action.CLEANSWEEP, 36)
-        self.game.actions.append(action)
-        self.game.selected_action = action
-
-        self.assertFalse(self.game._apply_action())
-
-        self.assertEqual(self.game.cash, 250)
-        self.assertIn(action, self.game.actions)
-        self.assertIn("only hold", self.game.shop_message)
 
 
     def _use_action(self, value, version=1):
@@ -779,9 +795,7 @@ class ActionsTests(GameTestCase):
                 # Each blessed effect carries its own rolled magnitude.
                 magnitude = block.effect_amounts[e]
                 average = main.Effect.MAGNITUDE[e]
-                step = main.magnitude_step(average)
-                self.assertGreaterEqual(magnitude, main.effect_magnitude_floor(e))
-                self.assertLessEqual(magnitude, average + step * main.MAGNITUDE_MAX_STEPS)
+                self.assertRolledMagnitude(magnitude, average)
 
 
     def test_no_1000_handed_means_no_free_action_after_a_run(self):

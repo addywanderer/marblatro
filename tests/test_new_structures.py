@@ -223,8 +223,13 @@ class CurrencyDoorTests(NewStructureCase):
     def test_the_chests_cash_survives_a_roll_reset(self):
         # The reported bug's other half: a ROLL reset (R) used to put the whole
         # WALLET back the way it was when that roll started, so a chest opened
-        # between two rolls paid its money and then had it taken away again the
-        # moment the player touched the board.
+        # between two rolls paid its money and then had it been taken away again
+        # the moment the player touched the board. The chest is opened with a
+        # TOOL, which is the player's own doing and not the marble's, so R
+        # refuses the roll outright now (user request: "when anything that the
+        # marble cannot affect is changed (ex opening a pack, using a tool), then
+        # don't allow the player to reset the roll") — and the chest's money is
+        # the player's either way.
         # A run needs a Start block to release its marble from.
         self.game.grid[(5, 1)] = main.Block(5, 1, scorer=main.Scorer.START)
         self.game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
@@ -245,9 +250,10 @@ class CurrencyDoorTests(NewStructureCase):
         self.assertFalse(self.game._reset_roll_for_edit())
         self.assertEqual(self.game.cash, start + paid)
 
-        # R still undoes that roll, and the chest's money is not part of it.
-        self.assertTrue(self.game.reset_roll())
-
+        # ...and R refuses: the tool that opened the chest is not the marble's to
+        # undo, and it says which change closed the rewind.
+        self.assertFalse(self.game.reset_roll())
+        self.assertIn("a tool was used", self.game.shop_message)
         self.assertEqual(self.game.cash, start + paid)
 
     def test_a_discarded_roll_hands_back_the_cash_it_paid(self):
@@ -638,6 +644,38 @@ class BellowsDoorTests(NewStructureCase):
         self.assertTrue(self.game.reset_roll())
 
         self.assertEqual(door.strikes, 0)
+
+    def test_restarting_the_roll_puts_the_opened_door_back(self):
+        # User request: "When the player resets the run, make sure to reset
+        # EVERYTHING that the marble affected. ... the 'gallows' structure that
+        # was unlocked by the marble and turned into a random pack should turn
+        # back into its structure." The bellows answers no tool (see
+        # Structure.MARBLE_OPENS), so opening it is the ROLL's doing: R hands the
+        # door back on its own square, takes the pack it dealt away and starts
+        # the count over (see Game._undo_roll_changes).
+        self._begin_run()
+        door = self._door(main.Structure.BELLOWS)
+        cell = self.game.item_cell(door)
+        marble, rect = self._marble_in(door)
+        packs = len(self._packs())
+        for _ in range(main.MAGNITUDES.BELLOWS_STRIKES):
+            self._strike(door, marble, rect)
+        self.assertEqual(len(self._packs()), packs + 1,
+                         "the door should have paid")
+        self.assertNotIn(door, self.game.shop.items)
+
+        self.assertTrue(self.game.reset_roll())
+
+        self.assertIn(door, self.game.shop.items)
+        self.assertTrue(self.game.owns_item(door))
+        self.assertEqual(self.game.item_cell(door), cell)
+        self.assertEqual(len(self._packs()), packs,
+                         "the pack it dealt should be gone")
+        self.assertEqual(door.strikes, 0)
+        # ...and the door is not left marked as spent, so the layout pass may
+        # deal it like any other structure again.
+        self.assertNotIn(self.game._spent_structure_entry(door, cell),
+                         self.game.spent_structures)
 
     def test_a_level_s_first_roll_starts_the_count_too(self):
         # The other door into a roll (see Game.reset_run): a door the player owns

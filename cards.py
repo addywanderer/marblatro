@@ -85,7 +85,8 @@ def apply_cards(game):
 
     A Fragile Breaks (Wrecking Ball) card first applies its permanent, saved
     bonus (the +3 mult a break has banked across the game), then Tesseract's
-    reroll bonus, then every card ON THE BOARD whose effect fires at the START
+    reroll bonus (which, like every xMult a card pays, is BANKED for the run's
+    end), then every card ON THE BOARD whose effect fires at the START
     of a run (Joker's +4 mult, Pillar's fullest column, Banker's cash, Glitch's
     random mult, Ripped Card, Cozy, Painting, Synthesizer, Smelly Socks' two
     currencies) in card-area order,
@@ -113,6 +114,11 @@ def apply_cards(game):
             # ...and so is a card that pays per REROLL held (see _apply_one_die).
             _apply_one_die(game, card)
             continue
+        if value == Card.SWASHBUCKLER:
+            # ...and so is a card that pays a fraction of the card area's worth
+            # (see _apply_swashbuckler).
+            _apply_swashbuckler(game, card)
+            continue
         apply_card_start(game, card, value)
 
 
@@ -132,6 +138,28 @@ def _apply_smelly_socks(game, card):
     game.score_chips += chips
     game.score_mult += mult
     game._spawn_card_particle(card, game._particle_amount_text(chips), GREEN)
+    game._spawn_card_particle(card, game._particle_amount_text(mult), BLUE)
+
+
+def _apply_swashbuckler(game, card):
+    """Swashbuckler pays its own FRACTION of the card area's sell value as mult.
+
+    User request: "for all fractions that an item contains (ex. swashbuckler
+    converts 1/5 of the sum of cards' sell values into mult), convert that
+    fraction into a decimal and make that decimal a magnitude (ex. convert 1/5 to
+    0.2 and make 0.2 swashbuckler's magnitude)". The card used to carry a
+    measured RATIO (1/20 of a +4 mult unit — the same arithmetic: 4 x 0.05 = 0.2
+    a dollar) and its line stated 1/5; the 0.2 it really turns each dollar into
+    is the card's magnitude now (MAGNITUDES.SWASHBUCKLER_FRACTION, its "fraction"
+    slot), so a Strength on the card raises the share it pays with, exactly as
+    Gilded's raised rate does. Read here beside Smelly Socks and the One Die,
+    because one measured row pays one fixed scorer.
+    """
+    fraction = components.item_magnitude(card, "fraction")
+    mult = fraction * card_sell_total(game)
+    if not mult:
+        return
+    game.score_mult += mult
     game._spawn_card_particle(card, game._particle_amount_text(mult), BLUE)
 
 
@@ -172,9 +200,11 @@ def _apply_wrecking_bonus(game):
     """Apply the permanent Fragile Breaks (Wrecking Ball) bonus at run start.
 
     The bonus has grown by +3 mult for every fragile block that broke across the
-    whole game (saved with the game, see Game.wrecking_bonus), and applies to
-    the multiplier once at the start of each run. The chips/xMult keys are still
-    carried in that dict for old saves; a Wrecking Ball card only pays mult now.
+    whole game (saved with the game, see Game.wrecking_bonus), and its chips and
+    mult are added at the start of each run. The chips/xMult keys are still
+    carried in that dict for old saves; a Wrecking Ball card only pays mult now,
+    so the legacy xMult key is banked for the run's end like every other card
+    xMult (see _apply_xmult).
     """
     bonus = getattr(game, "wrecking_bonus", None)
     if not bonus:
@@ -187,7 +217,10 @@ def _apply_wrecking_bonus(game):
     if mult:
         game.score_mult += mult
     if factor != 1.0:
-        game.score_mult *= factor
+        # A card's xMult is a run-end calculation (see Game._apply_xmult): it is
+        # banked and lands when the run settles, exactly as a measured xMult
+        # card's factor does.
+        game._apply_xmult(factor)
 
 
 def _named_card_units(game, measure):
@@ -204,7 +237,7 @@ def _named_card_units(game, measure):
     * distance = 4 x the fraction of the board the marble(s) travelled;
     * black_hole / air_time = seconds pulled by a black hole / spent airborne;
     * fullest_column = the blocks in the fullest column;
-    * cash_held = whole $10 held;  slippery = slippery blocks owned;
+    * cash_held = whole dollars held;  slippery = slippery blocks owned;
     * random = the run RNG's 0..6 (so replaying a run pays the same amount —
       see Game.run_rng, the same rule every random output follows);
     * few_blocks = 1 while the board holds 5 blocks or fewer;
@@ -219,13 +252,14 @@ def _named_card_units(game, measure):
     * inside_time = the seconds the marbles spent INSIDE a block (any part of
       the marble overlapping the block's hitbox — a position only the phase
       effect can put it in, see PhysicsEngine.overlaps_block), with a second
-      inside a locked board unit counting 30 of them: the Intangible card pays
-      +0.5 mult a block second and +15 mult a locked-unit second, and 30 is that
-      rate ratio (15 / 0.5), so one ratio serves both clauses (see
+      inside a locked board unit counting a THIRTIETH of one: the Intangible
+      card pays 15 mult a block second and 0.5 a locked-unit second, and 0.5/15
+      is that rate ratio (MAGNITUDES.INTANGIBLE_LOCKED_MULT /
+      INTANGIBLE_MULT), so one ratio serves both clauses (see
       Card.NAMED[Card.INTANGIBLE] and Game._count_inside_time).
-    * card_sell_total = the total sell price of the player's cards in dollars
-      (see card_sell_total): Swashbuckler pays ratio 1/20 of it as mult, which
-      is the fifth of that total the card asks for.
+      (Swashbuckler's measure — the card area's total sell price, see
+      card_sell_total — is not one of these: the card pays its own magnitude's
+      fraction of it, see _apply_swashbuckler);
     * stencil_slots = the card slots no OTHER card is filling, less the 1 the
       multiplier already has (see stencil_units), so Stencil alone in a
       five-slot area reads 4 and multiplies the multiplier by 5 (ratio 4.0).
@@ -254,7 +288,10 @@ def _named_card_units(game, measure):
     if measure == "fullest_column":
         return fullest_column_count(game)
     if measure == "cash_held":
-        return max(0, game.cash) // 10
+        # Whole DOLLARS held, not blocks of $10: the Banker pays 0.3 chips a
+        # dollar (user request: "Banker: 0.3 chips per $1 held, where 0.3 is its
+        # magnitude"), so the measure it multiplies is the dollars themselves.
+        return max(0, int(game.cash))
     if measure == "slippery":
         return owned_slippery_block_count(game)
     if measure == "random":
@@ -281,12 +318,16 @@ def _named_card_units(game, measure):
         # (see Game.reset_run).
         return getattr(game, "pipe_streak_run_units", 0)
     if measure == "inside_time":
-        # Seconds inside a block, with a locked-unit second worth 30 of them —
-        # the ratio between the Intangible card's two rates (see the docstring).
+        # Seconds inside a block, with a locked-unit second worth a THIRTIETH of
+        # one: the ratio between the Intangible card's two rates — 15 mult a
+        # block second and 0.5 a locked-unit second (user request: "reverse the
+        # intangible card's values: 15 mult per second in a block, 0.5 mult per
+        # second in a locked board unit"), so the locked rate over the block rate
+        # is what a locked second is counted at.
         return (getattr(game, "inside_block_time", 0.0)
-                + 30 * getattr(game, "inside_locked_time", 0.0))
-    if measure == "card_sell_total":
-        return card_sell_total(game)
+                + getattr(game, "inside_locked_time", 0.0)
+                * (MAGNITUDES.INTANGIBLE_LOCKED_MULT
+                   / MAGNITUDES.INTANGIBLE_MULT))
     if measure == "stencil_slots":
         return stencil_units(game)
     if measure == "plain_rects":
@@ -328,7 +369,7 @@ def _apply_named_card(game, card, value, fx=None, fy=None, units=None):
         return False
     _phase, scorer, ratio, measure = meta
     # The RATIO is the card's own magnitude now (see Card.MAGNITUDES): a Joker
-    # reads 1.0 and pays +4 mult, and the same Joker after a Cleansing reads 1.5
+    # reads 1.0 and pays +4 mult, and the same Joker after a Strength reads 1.5
     # and pays +6. ``card`` is the item that fires (a Blueprint copies its
     # neighbour), so a magnified copy is magnified for itself.
     ratio = components.item_magnitude(card, "ratio") or ratio
@@ -337,12 +378,15 @@ def _apply_named_card(game, card, value, fx=None, fy=None, units=None):
     if not units:
         return False
     # The three standard bases, at scale 1.0 (a whole card has no scorer half to
-    # roll) — the same arithmetic _apply_unit_card pays for a unit card. The
-    # per-unit chip count is whole, but a fractional unit count (Plane's air
-    # time, Astronaut's black-hole seconds) keeps its fractional payoff: nothing
-    # is rounded internally, only the particle text.
+    # roll) — the same arithmetic _apply_unit_card pays for a unit card. A
+    # chips card's RATE is not rounded: Painting pays 0.7 chips a dollar of
+    # board and the Banker 0.3 a dollar held (user requests: "make the painting
+    # card give 0.7 chips per 1$ of board sell value instead of 3", "Banker: 0.3
+    # chips per $1 held, where 0.3 is its magnitude"), so rounding the rate
+    # would turn both into a whole chip. The TOTAL is rounded instead, which is
+    # what keeps the whole-chip rates whole (20 a discard is 20 a discard).
     if scorer == Scorer.CHIPS_ADD:
-        gained = int(MAGNITUDES.CHIPS_PER_UNIT * ratio + 0.5) * units
+        gained = round(MAGNITUDES.CHIPS_PER_UNIT * ratio * units, 2)
         text, color = game._particle_amount_text(gained), GREEN
         game.score_chips += gained
     elif scorer == Scorer.MULT_ADD:
@@ -376,18 +420,22 @@ def apply_card_start(game, card, value):
 
 
 def _apply_tesseract_bonus(game):
-    """Apply the permanent Tesseract bonus at the start of a run.
+    """Bank the permanent Tesseract bonus for the end of the run.
 
     The Tesseract whole card permanently gains +0.1 xMult for every shop
     reroll the player makes while owning it (saved with the game, see
-    Game._tesseract_reroll_note). The accumulated factor multiplies the run's
-    multiplier once, at the start of the run, like the Wrecking Ball bonus.
+    Game._tesseract_reroll_note). The accumulated factor is an xMult an
+    unplayable card gives, so it is BANKED and lands when the run settles
+    (user request: "make all unplayable cards that give xmult apply their xmult
+    at the end of the run") — the one door every card xMult goes through (see
+    Game._apply_xmult / _flush_run_xmult) — instead of multiplying the
+    multiplier at the start, where it could only ever scale the base mult.
     """
     if not game._has_card(Card.TESSERACT):
         return
     factor = getattr(game, "tesseract_bonus", 1.0)
     if factor != 1.0:
-        game.score_mult *= factor
+        game._apply_xmult(factor)
 
 
 def _card_effect_source(game, index):
@@ -615,7 +663,7 @@ def _apply_unit_card(game, card, value, scorer, fx, fy, units=None, amount=None)
 def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
     """Fire one trigger of a flat (non +Chips/+Mult/xMult) card scorer.
 
-    Cash pays out, Sharp multiplies the multiplier, Shreds/Rubble/Ideas/Picky
+    Cash pays out, Sharp multiplies the multiplier, Shreds/Rubble/Picky
     bank resource points (converted after a run), Parts banks components (granted
     when the run is continued), Fresh grants free rerolls, and Quick arms a
     payout that resolves at the
@@ -641,14 +689,14 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         # trigger multiplies again.
         text, color = game._particle_amount_text(game._apply_xmult(factor)), RED
     elif scorer == Scorer.QUICK:
-        # Payoff is deferred: chips come from the speed of the NEXT block the
-        # marble hits after this card fired (see cards.py on how the armed card
-        # resolves in _handle_block_contacts).
+        # Payoff is deferred: the MULT comes from the speed of the NEXT block
+        # the marble hits after this card fired (see Game._handle_block_contacts,
+        # which resolves the armed card at the card's own rate per px/s).
         armed = getattr(game, "armed_quick", None)
         if armed is not None:
             armed.add(card)
         return
-    elif scorer in (Scorer.SHREDS, Scorer.RUBBLE, Scorer.IDEAS, Scorer.PICKY):
+    elif scorer in (Scorer.SHREDS, Scorer.RUBBLE, Scorer.PICKY):
         # A resource card banks its own fraction of a point (1/2 for most,
         # 1/3 for Shreds, at the average magnitude).
         points = resource_points_for(scorer, amount)
@@ -766,13 +814,15 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         game.debt_run_triggered = True
         text, color = game._particle_amount_text(gained), GREEN
     elif scorer == Scorer.LUCKY:
-        # Lucky: two independent pre-rolled outcomes (1/3 +130 chips, 1/9 $40),
-        # chosen before the run like a Lucky block's rolls.
+        # Lucky: two independent pre-rolled outcomes (0.33 +20 mult, 0.11 $40),
+        # chosen before the run like a Lucky block's rolls. A composed card
+        # carries no Lucky magnitude slots of its own, so it pays the catalogue
+        # rewards (see Scorer.MAGNITUDES for the block version).
         result = game._run_random_result(card, Scorer.LUCKY)
-        if result["chips"]:
-            game.score_chips += MAGNITUDES.LUCKY_CHIPS
+        if result["mult"]:
+            game.score_mult += MAGNITUDES.LUCKY_MULT
             text, color = game._particle_amount_text(
-                MAGNITUDES.LUCKY_CHIPS), GREEN
+                MAGNITUDES.LUCKY_MULT), BLUE
             if fx is None:
                 game._spawn_card_particle(card, text, color)
             else:
@@ -932,18 +982,20 @@ def _pop(game, card, text, color, block=None, fx=None, fy=None):
 
 
 def _fire_quick_card(game, card, speed, fx=None, fy=None):
-    """A Quick card's payoff: chips from the speed of a block contact.
+    """A Quick card's payoff: mult from the speed of a block contact.
 
     A start/collision Quick card arms for the NEXT block hit (the classic
     behaviour, see _fire_flat_scorer); an end-condition Quick card has no next
     block, so it pays from the speed of the run's LAST block contact (see
-    apply_card_finish).
+    apply_card_finish). The reward is the card's own rate of mult per px/s (see
+    MAGNITUDES.SCORERS), so a rolled-up Quick card pays more for the same speed.
     """
-    gained = max(0.0, speed) * QUICK_SCALE
+    rate = getattr(card, "amount", 0) or Scorer.DEFAULT_AMOUNT.get(Scorer.QUICK, 0)
+    gained = max(0.0, speed) * rate
     if gained <= 0:
         return
-    game.score_chips += gained
-    _pop(game, card, game._particle_amount_text(gained), GREEN, None, fx, fy)
+    game.score_mult += gained
+    _pop(game, card, game._particle_amount_text(gained), BLUE, None, fx, fy)
 
 
 def _fire_effective(game, card, block, fx=None, fy=None, amount=None):
@@ -1123,9 +1175,11 @@ def apply_cards_on_finish(game):
 
     The named cards whose phase is "end" pay here — Astronaut's black-hole mult,
     Plane's air-time chips, Skater's slippery xMult, Fountain's pipe streaks,
-    Island's groups — because their measures are only final once the marbles
-    have stopped (and, for the xMult
-    ones, because a CARD's xMult is a run-end calculation: the finish path
+    Island's groups, Stencil's free card slots and Connoisseur's marble rarities
+    — because their measures are only final once the marbles have stopped (and,
+    for the xMult ones, because a CARD's xMult is a run-end calculation, which
+    is every xMult card there is: user request: "make all unplayable cards that
+    give xmult apply their xmult at the end of the run" — the finish path
     flushes the whole banked product right after this, see
     Game._flush_run_xmult). A Blueprint copies the card to its immediate left;
     a card that is not ON THE BOARD (in the deck) or is cut by the Card cutter
