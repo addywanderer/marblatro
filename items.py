@@ -6,75 +6,37 @@ for it. The rules that use them live on Game.
 """
 
 import copy as _copy
-import math
 import random
-
-import numpy as np
-import pygame
 
 import components
 from components import (
-    Passive,
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
-    MAGNITUDES,
-    MATCH_GROUPS,
-    Modifiable,
-    Modifier,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
     SHAPE_PICK_PACK,
     Action,
     Card,
     Component,
-    Difficulty,
     Effect,
     MarbleType,
+    Modifiable,
+    Modifier,
     Pack,
+    Passive,
     Quality,
     Rarity,
     Scorer,
     Shape,
     Structure,
     Tool,
-    Trial,
-    marble_name,
+    card_price_for,
+    card_scorer,
+    item_energy_cost,
     marble_pack_copies,
     marble_pack_name,
     marble_pack_option_count,
     marble_pool,
-    block_price_for,
-    card_description,
-    card_price_for,
-    card_scorer,
-    effect_component_price,
-    effect_description,
-    item_energy_cost,
-    magnitude_precision,
-    magnitude_step,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
-    paired_shape,
     points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
 )
 from config import *
-import rolling
 from rolling import *
-
-
 
 
 def make_card_item(value, col=0, row=0, amount=None):

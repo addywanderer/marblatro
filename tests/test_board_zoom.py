@@ -12,7 +12,7 @@ ui._draw_world), so the whole board zooms together while the HUD keeps its own
 size.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 # A spread of zooms to test the range with: the two ends and a few values that no
 # ladder would ever have offered (the zoom is continuous).

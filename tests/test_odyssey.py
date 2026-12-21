@@ -9,7 +9,7 @@ These tests cover the card's rule, its cap ("one item per copy"), what happens
 on a retry rather than a continue, and the save round-trip.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class OdysseyCardTests(GameTestCase):
@@ -255,7 +255,7 @@ class OdysseyWiringTests(GameTestCase):
 
     def test_the_column_sits_right_of_the_inventory(self):
         self._own_odyssey()
-        wall = self._select_wall()
+        self._select_wall()
         self.assertTrue(self.game._bank_selected_item())
 
         first = self.game.inaccessible_rect(0)

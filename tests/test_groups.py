@@ -7,7 +7,7 @@ KINDS that make it up — so the sidebar, the deck's reading order and the tests
 all read the same table.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class GroupTableTests(GameTestCase):

@@ -9,7 +9,6 @@ from components import (
     PIPE_GROUP_SHAPES,
     Card,
     Effect,
-    MarbleType,
     Scorer,
     Shape,
     Trial,
@@ -17,7 +16,6 @@ from components import (
 from config import *
 from marble import Marble
 from rolling import *
-
 
 # The scorers a marble's own free retrigger may fire again (see
 # _apply_marble_touch and the retrigger in _handle_block_contacts): the ones that
@@ -165,6 +163,11 @@ class ContactMixin:
                  if cell not in self.visited_cells]
         for cell in fresh:
             self.visited_cells.add(cell)
+        reference = self.height_reference_row()
+        if reference is not None and fresh:
+            reached = max(reference - cell[1] for cell in fresh)
+            if reached > getattr(self, "highest_row_reached", 0):
+                self.highest_row_reached = reached
         self._pay_explorer_visits(fresh)
 
     def _pay_explorer_visits(self, cells):
@@ -380,8 +383,10 @@ class ContactMixin:
         they are about touching a block at all:
 
         * a GUM BALL sticks to the first block it lands on, holds for
-          GUM_STICK_SECONDS and springs off at GUM_STICK_KEEP of its speed — the
-          sticky block's own rule, worn by the marble;
+          GUM_STICK_SECONDS and springs off at GUM_STICK_KEEP of its speed, its
+          own hold-and-spring; a Sticky BLOCK's rule is its own too — it holds
+          the marble for its first magnitude and then throws it back the way it
+          came at its second (see PhysicsEngine.resolve_collision);
         * a SPLITTER BALL halves itself on the first block it hits, the same
           split the Splitter effect performs (see _split_marble), once per roll.
         """
@@ -789,6 +794,7 @@ class ContactMixin:
             if still_rolling:
                 self._end_roll()
                 return
+            self._note_settled_roll()
             self.armed_quick.clear()
             self.run_active = False
             self.run_complete = True

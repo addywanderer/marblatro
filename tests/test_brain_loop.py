@@ -6,7 +6,7 @@ _handle_block_contacts. These tests cover the data, the roll (and which RNG it
 comes from), the sticky requirement, the Card cutter, and the full action area.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class BrainLoopTests(GameTestCase):

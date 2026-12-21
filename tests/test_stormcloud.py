@@ -11,7 +11,7 @@ Game._action_stormcloud). Its v2 gives up the wreckage and just opens the door
 not destroy a structure when used").
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class StormcloudCase(GameTestCase):

@@ -7,7 +7,7 @@ for a card or an action, "Note" for a structure); it is now the first thing unde
 the name, and no catalogue row carries it any more.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class CommentCase(GameTestCase):

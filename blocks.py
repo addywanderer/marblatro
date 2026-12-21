@@ -6,62 +6,20 @@ rolled at; the physics and the scoring both read it. Its drawing lives in ui.py
 """
 
 import math
-import random
 
 import numpy as np
 import pygame
 
 import components
 from components import (
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
-    MAGNITUDES,
-    MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
-    Action,
-    Card,
-    Component,
-    Difficulty,
     Effect,
-    MarbleType,
-    Pack,
-    Quality,
-    Rarity,
-    Scorer,
-    Shape,
-    Trial,
-    block_price_for,
-    card_description,
-    card_price_for,
-    card_scorer,
-    effect_component_price,
-    effect_description,
-    magnitude_precision,
     Modifiable,
     Modifier,
-    magnitude_step,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
-    paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
+    Quality,
+    Scorer,
+    Shape,
 )
 from config import *
-
-
 
 
 class Block(Modifiable):
@@ -368,6 +326,33 @@ class Block(Modifiable):
         height factor the game derived (see Game.height_factor).
         """
         return self.effect_time(effect) * getattr(self, "height_factor", 1.0)
+
+    def effect_eject_fraction(self, effect):
+        """The fraction of its entering speed a STICKY block throws the marble
+        back at (see Effect.MAGNITUDES and components.effect_eject_key).
+
+        User request: "make the 'sticky' effect hold the marble for a certain
+        amount of time (as it already does), and then eject the marble at a
+        certain fraction of its entering velocity in the direction that it came
+        in from, where the marble ejection speed is its second magnitude apart
+        from the amount of time the marble is held." The hold time is the
+        effect's own magnitude (see effect_magnitude); this is the second one,
+        read off the block the way a scorer's odds are (see
+        components.item_magnitude). A block that carries no value of its own
+        reads the catalogue's average, and the height bonus is NOT in this
+        number: see effective_effect_eject_fraction.
+        """
+        return components.item_magnitude(
+            self, components.effect_eject_key(effect))
+
+    def effective_effect_eject_fraction(self, effect):
+        """The fraction an effect really throws the marble back at, height bonus
+        included — the same rule as effective_effect_magnitude and
+        effective_effect_time: every magnitude a block carries is multiplied by
+        the height factor the game derived (see Game.height_factor).
+        """
+        return (self.effect_eject_fraction(effect)
+                * getattr(self, "height_factor", 1.0))
 
     @property
     def amount(self):

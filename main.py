@@ -20,6 +20,8 @@ values (ui.py, physics.py, cards.py, save_system.py) bind them from here at
 import time, which is why the re-exports below are in dependency order.
 """
 
+# ruff: noqa: F401  re-export hub: consumers and tests read these names as main.*
+
 import math
 import random
 from collections import deque
@@ -42,15 +44,12 @@ from components import (
     NEGATIVE_CHANCE,
     NEGATIVE_DOUBLE_FACTOR,
     NEGATIVE_FACTOR,
-    SIGNED_MAGNITUDE_UNITS,
-    magnitude_is_signed,
-    negate_item_magnitudes,
-    PIPE_GROUP_SHAPES,  # noqa: F401  re-exported for ui.py and the tests
+    PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
-    TRIAL_RARITIES,  # noqa: F401  re-exported for the tests
-    Trigger,
-    TRIGGER_ROW_LABEL,  # noqa: F401  re-exported for ui.py and the tests
+    SIGNED_MAGNITUDE_UNITS,
+    TRIAL_RARITIES,
+    TRIGGER_ROW_LABEL,
     Action,
     Card,
     Component,
@@ -65,23 +64,26 @@ from components import (
     Structure,
     Tool,
     Trial,
+    Trigger,
     Verb,
     block_price_for,
     card_description,
-    card_text,
     card_price_for,
     card_scorer,
+    card_text,
+    claim_item_uid,
     effect_component_price,
     effect_description,
+    item_energy_cost,
+    item_uid,
+    magnitude_is_signed,
     magnitude_precision,
     magnitude_step,
     match_group_card,
     match_group_card_meta,
     match_group_label,
     match_group_trigger,
-    item_energy_cost,
-    item_uid,
-    claim_item_uid,
+    negate_item_magnitudes,
     pack_price,
     paired_shape,
     points_text,
@@ -107,11 +109,11 @@ BLOCK_BORDERS_ON = False
 # save_system.py bind them from THIS module at import time), then the rolls and
 # prices, then the classes, then the drawing/state modules, then the Game.
 from config import *  # noqa: I001  the game's tunables (dependency order below)
-import rolling                           # noqa: F401
+import rolling
 from rolling import *
-from rolling import _random_card_scorer  # noqa: F401  the tests roll with it
+from rolling import _random_card_scorer
 from blocks import Block
-from items import (                      # noqa: F401
+from items import (
     CASH_BREAKDOWN,
     ENERGY_READOUT,
     ActionItem,
@@ -136,16 +138,16 @@ from items import (                      # noqa: F401
     roll_marble_pack,
     shape_pick_pack,
 )
-import shop                              # noqa: F401
-from shop import Shop                    # noqa: F401
-import toolbox                           # noqa: F401
-from toolbox import Toolbox              # noqa: F401
-import marble                            # noqa: F401
-from marble import Marble, _configure_marble_type  # noqa: F401
-from marble import display_marble, marble_display_colors  # noqa: F401
-import enemies                            # noqa: F401
-from enemies import Enemy                 # noqa: F401
-from components import (  # noqa: F401
+import shop
+from shop import Shop
+import toolbox
+from toolbox import Toolbox
+import marble
+from marble import Marble, _configure_marble_type
+from marble import display_marble, marble_display_colors
+import enemies
+from enemies import Enemy
+from components import (
     ARMOURED_HITS,
     Ability,
     DEFAULT_MODE,
@@ -160,7 +162,6 @@ from components import (  # noqa: F401
     Modifiable,
     Modifier,
     Mode,
-    Quality,
     STRUCTURES_PER_RUN,
     PROP_PARTS,
     ENEMY_NAMES,
@@ -196,15 +197,15 @@ from components import (  # noqa: F401
 # These modules are imported for their import-time side effects (achievements
 # and collection register their hooks, metagame loads the meta save), and they
 # are re-exported from here, so they are deliberately otherwise unused.
-import achievements  # noqa: F401
-import collection  # noqa: F401
-import metagame  # noqa: F401
-import sounds  # noqa: F401
+import achievements
+import collection
+import metagame
+import sounds
 
 # The physics engine lives in its own module (physics.py) and operates on
 # Marble instances. It imports the enums/constants defined above, so this
 # import must come after them (the tests reach for it through main).
-from physics import UNBOUNDED, PhysicsEngine  # noqa: F401
+from physics import UNBOUNDED, PhysicsEngine
 
 
 # The save system, card effects, profile system, and drawing helpers live in
@@ -212,9 +213,9 @@ from physics import UNBOUNDED, PhysicsEngine  # noqa: F401
 # after them (like the physics import). cards and save_system install their
 # effects/handlers at import time, so they are re-exported but unused here;
 # profiles and ui are used below.
-import cards  # noqa: F401
+import cards
 import profiles
-import save_system  # noqa: F401
+import save_system
 import ui
 from game import Game
 

@@ -14,8 +14,7 @@ one back, so pressing T cannot move the board the player has been building on.
 """
 
 import save_system
-
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class RunStartCase(GameTestCase):

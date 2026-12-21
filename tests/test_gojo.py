@@ -10,7 +10,7 @@ Both are one question each on the game (Game.marble_column_free /
 Game.marble_grant_count), so no marble door can be left out of either.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 def _own(*values):

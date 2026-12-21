@@ -11,10 +11,10 @@ action area to be used when the player wants it (user request: "make action
 packs not need their actions to be used on the spot") — and the save round trip.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
-
 import collections
 import math
+
+from tests.game_test_case import *
 
 
 def _pack(pack_type, size, options):
@@ -853,9 +853,9 @@ class ShopStructureTests(GameTestCase):
         item = main.StructureItem(main.Structure.SHOP, 0)
         self.game.toolbox.add(item)
         self.game.ensure_board_cells()
-        tool = [t for t in self.game.toolbox.items
+        tool = next(t for t in self.game.toolbox.items
                 if getattr(t, "kind", None) == "tool"
-                and main.Tool.verb(t.value) == main.Verb.REVEAL][0]
+                and main.Tool.verb(t.value) == main.Verb.REVEAL)
         self.game.selection = [tool, item]
         self.game.selected_tool = tool
         self.game.energy = 50
@@ -1048,7 +1048,7 @@ class ShopStructureTests(GameTestCase):
             (panel.centerx, panel.y + 38)), (None, None))
         # Once the counter is shut its squares are just board again.
         self.game.close_shop()
-        target, source = self.game._info_target_at(rects[0].center)
+        _target, source = self.game._info_target_at(rects[0].center)
         self.assertNotEqual(source, "counter")
 
     def test_the_counter_is_common(self):
@@ -1591,3 +1591,43 @@ class PackSaveTests(GameTestCase):
         save_system._load_save_data(fresh, save_system._save_data(self.game), 1)
         self.assertEqual([item.value for item in fresh.actions],
                          [main.Action.DEJA_VU])
+
+
+class Err404CardTests(GameTestCase):
+    """An obtained ERR 404 card is replaced by a random card.
+
+    User request: "when the [ERR404: CARDNOTFOUND] card is obtained, replace it
+    with a random card."
+    """
+
+    def _assert_replaced(self, card, before):
+        self.assertIsNotNone(card)
+        self.assertEqual(card.kind, "card")
+        self.assertNotEqual(card.value, main.Card.ERR_404)
+        self.assertEqual(len(self.game.cards), before + 1)
+        self.assertIn(card, self.game.cards)
+
+    def test_adopting_err_404_replaces_it_with_a_random_card(self):
+        before = len(self.game.cards)
+        with mock.patch.object(main.rolling, "rarity_weighted_choice",
+                               return_value=main.Card.GARDEN):
+            adopted = self.game._adopt_card(main.make_card_item(main.Card.ERR_404))
+
+        self._assert_replaced(adopted, before)
+        self.assertEqual(adopted.value, main.Card.GARDEN)
+        self.assertIsNotNone(self.game.item_cell(adopted))
+
+    def test_a_pack_pick_replaces_err_404_with_a_random_card(self):
+        option = main.make_card_item(main.Card.ERR_404)
+        before = len(self.game.cards)
+        with mock.patch.object(main.rolling, "rarity_weighted_choice",
+                               return_value=main.Card.GARDEN):
+            taken, message = self.game._receive_pack_item(option)
+
+        self.assertTrue(taken)
+        self.assertNotIn(option, self.game.cards)
+        kept = self.game.cards[-1]
+        self._assert_replaced(kept, before)
+        self.assertEqual(kept.value, main.Card.GARDEN)
+        self.assertIsNotNone(self.game.item_cell(kept))
+        self.assertIn(kept.name, message)

@@ -6,7 +6,7 @@ card, an action, a Spirit token — stands on a board square, is clicked there a
 selected there. Only the blocks are physical.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class BoardItemTests(GameTestCase):

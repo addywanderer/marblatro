@@ -20,7 +20,7 @@ it spends, and what it does to the reward.
 
 import random
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ToolTableTests(GameTestCase):

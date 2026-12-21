@@ -4,7 +4,7 @@ Split out of the old tests/test_run_scoring.py; the shared imports live in
 tests/game_test_case.py (this class owns its own setUp).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class BoardTests(unittest.TestCase):
@@ -235,7 +235,7 @@ class BoardTests(unittest.TestCase):
         # squares it unlocked"), not one the player PAID for: the unit is spent
         # and is not in the roll's snapshot to be handed back with it.
         g = self._start_locked_game()
-        finish = sorted(g.unlocked_cells)[-1]
+        finish = max(g.unlocked_cells)
         g.grid[finish] = main.Block(finish[0], finish[1],
                                     scorer=main.Scorer.FINISH)
         self.assertTrue(g.start_roll())

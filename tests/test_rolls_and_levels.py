@@ -27,7 +27,7 @@ roll leaves behind take a setup roll first — that is the level's opening, and
 everything after it is a roll's business.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class BoundaryCase(GameTestCase):

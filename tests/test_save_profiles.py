@@ -4,7 +4,7 @@ Split out of the old tests/test_run_scoring.py; the shared imports live in
 tests/game_test_case.py (these three classes own their own setUp).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class SaveSystemTests(unittest.TestCase):
@@ -236,7 +236,7 @@ class SaveSystemTests(unittest.TestCase):
 
     def _play_seconds(self, seconds):
         """Run the game loop for the given number of seconds of play."""
-        for _ in range(int(round(seconds / main.DT))):
+        for _ in range(round(seconds / main.DT)):
             self.game.update()
 
     def _ball_packs(self):

@@ -8,7 +8,7 @@ a still-locked Lock pays nothing, that every pass pays, the Card cutter and the
 card not being owned at all.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class GateTests(GameTestCase):
@@ -96,7 +96,7 @@ class GateTests(GameTestCase):
         # cannot happen in play — a locked Lock has a hitbox — but the rule is
         # "passes through its corresponding OPEN lock", so the gate is pinned.)
         self._own()
-        key, lock = self._pair()
+        _key, lock = self._pair()
         self.assertTrue(lock.locked)
         self.game.score_chips = 0
         self._card_fire(lock)

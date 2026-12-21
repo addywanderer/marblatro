@@ -14,7 +14,7 @@ and the event wiring: right-click BUYS an offer now, so the pin is on the middle
 button.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class HoardCardTests(GameTestCase):

@@ -4,7 +4,7 @@ Split out of the old tests/test_run_scoring.py; the shared Game, helpers and
 imports live in tests/game_test_case.py.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ToolboxTests(GameTestCase):

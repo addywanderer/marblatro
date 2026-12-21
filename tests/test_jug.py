@@ -13,7 +13,7 @@ and the two uses that are all the card gets (see Keyword.exhaust_left /
 Game._spend_exhaust_use).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 def _jug(version=1):

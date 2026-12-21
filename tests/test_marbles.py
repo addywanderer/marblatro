@@ -12,7 +12,7 @@ with the marble that is in the hole. once the roll ends, the marble is consumed.
 pressing r should reset to the last roll, instead of the entire run."
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class MarbleRarityTests(unittest.TestCase):
@@ -802,6 +802,11 @@ class RollLifecycleTests(GameTestCase):
         self.assertTrue(self.game.run_started)
         self.assertEqual(self.game.roll_marbles_spent, [])
 
+    def test_the_gondola_slides_at_twenty_times_its_old_default(self):
+        self.assertEqual(main.MAGNITUDES.EFFECTS[main.Effect.GONDOLA], 2000)
+        self.assertEqual(main.Effect.magnitude(main.Effect.GONDOLA), 2000)
+        self.assertIn("2000 px/s", main.effect_description(main.Effect.GONDOLA))
+
     def test_r_puts_the_foes_back_where_the_roll_found_them(self):
         # User request: "when the player presses r, reset the positions of all
         # enemies." A drifter is a foe wearing a cable car (Effect.GONDOLA), so
@@ -1087,7 +1092,6 @@ class ResetKeysTests(GameTestCase):
     def test_r_after_continuing_does_not_refund_the_finished_runs_marble(self):
         # User report: "when I finish a run, then press y, then press r, the
         # marble I used is refunded and I can roll it again."
-        rolled = None
         self._finish_the_run()
         spent = self.owned - self._counted()
 

@@ -16,7 +16,9 @@ The tier is shown where an item is described — a "Rarity" row in the sidebar
 cell — so every item the player can own, buy or open says how rare it is.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+import itertools
+
+from tests.game_test_case import *
 
 TOLERANCE = 40  # how close a pixel must be to count as the tier's colour
 
@@ -151,7 +153,7 @@ class ItemRarityTests(GameTestCase):
                 by_tier[components.Rarity.of_kind(
                     kind, _value)].append(price)
             tiers = [tier for tier in components.Rarity.ORDER if by_tier[tier]]
-            for lower, higher in zip(tiers, tiers[1:]):
+            for lower, higher in itertools.pairwise(tiers):
                 with self.subTest(kind=kind,
                                   lower=components.Rarity.name(lower),
                                   higher=components.Rarity.name(higher)):

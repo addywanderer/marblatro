@@ -1,111 +1,55 @@
 """The text the info box shows: an item's rows, the payoff it is worth right now,
 and the cash breakdown."""
 
-import math
-import random
-from collections import deque
 
-import numpy as np
-import pygame
 
-import achievements
 import cards
-import collection
 import components
-import crt
-import metagame
-import profiles
-import rolling
-from rolling import *
-import save_system
-import sounds
-import ui
-from ui import Popup, ScoreParticle, TrailParticle
+from blocks import Block
 from components import (
-    Modifier,
+    KEYWORD_ROW_LABEL,
     Ability,
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
-    MAGNITUDES,
-    MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
     Action,
     Card,
     Component,
-    Difficulty,
     Effect,
     Group,
     Keyword,
-    KEYWORD_ROW_LABEL,
-    Passive,
     MarbleType,
+    Modifier,
     Pack,
-    Quality,
+    Passive,
     Rarity,
-    Structure,
-    Tool,
-    Trigger,
-    TRIGGER_ROW_LABEL,
-    Verb,
     Scorer,
     Shape,
-    Trial,
-    block_price_for,
+    Structure,
+    Tool,
+    Verb,
+    _without_version_clause,
     card_description,
-    card_price_for,
-    card_scorer,
-    effect_component_price,
-    effect_description,
     destroys_other_items,
+    effect_description,
     item_magnitude,
     item_magnitude_slots,
     item_magnitude_values,
     magnitude_base,
     magnitude_calculation,
-    magnitude_precision,
-    magnitude_step,
-    match_group_card,
-    match_group_label,
     marble_pack_copies,
     marble_pack_name,
     marble_rarity,
-    pack_price,
     paired_shape,
     points_text,
-    resource_points_for,
-    scorer_component_price,
     scorer_description,
     shape_description,
-    _without_version_clause,
 )
 from config import *
-from blocks import Block
 from items import (
     CASH_BREAKDOWN,
     ENERGY_READOUT,
-    ActionItem,
-    BlockItem,
-    CardItem,
-    ItemPack,
-    ResourceOption,
-    ScorerToken,
-    CashBreakdown,
     _s,
-    make_card_item,
-    offer_key,
     resource_point_label,
 )
-from marble import Marble, _configure_marble_type
-from physics import PhysicsEngine
-from shop import Shop
-from toolbox import Toolbox
+from rolling import *
 
 
 def _hit_points(value):
@@ -120,8 +64,7 @@ def _hit_points(value):
                           (1_000, "k")):
         if value >= limit:
             text = f"{value / limit:.1f}"
-            if text.endswith(".0"):
-                text = text[:-2]
+            text = text.removesuffix(".0")
             return text + suffix
     return str(value)
 
@@ -359,16 +302,6 @@ class DescribeMixin:
         box's corner boxes carry those.
         """
         rows = list(self._describe_item_parts(item))
-        # WHEN it fires and WHAT it does, in one pair at the top of the box (user
-        # request: "organize an item's functionality by when it triggers ... in
-        # each item's info box, format them in the following way: ([trigger] ->
-        # [effect]). for example, flashlight would be (use -> reveal). concrete
-        # would be (start -> +30 chips)."). It leads the rows, right under the
-        # item's own name, because that pair IS the item's functionality: every
-        # row below it details one half of it (see components.Trigger).
-        pair = Trigger.line(item)
-        if pair is not None:
-            rows.insert(min(1, len(rows)), (TRIGGER_ROW_LABEL, pair))
         # What FAMILY it belongs to, and what that family is for (see Group):
         # every item says which group it is in, right after its own text. The
         # info box lifts this row out and draws it as a highlighted box under the
@@ -530,10 +463,10 @@ class DescribeMixin:
                 (f"Enemy - {item.name}", item.description),
                 ("Scorer", f"{Scorer.name(item.scorer)} — {rule}"
                            if rule else Scorer.name(item.scorer)),
-                ("Health", f"{_hit_points(item.hp)} of "
-                           f"{_hit_points(item.max_hp)} left"),
-                ("Damage", "The marble that touches it deals its chips x mult "
-                           "as damage, and both are then halved"),
+                ("Health", (f"{_hit_points(item.hp)} of "
+                           f"{_hit_points(item.max_hp)} left")),
+                ("Damage", ("The marble that touches it deals its chips x mult "
+                           "as damage, and both are then halved")),
             ]
         if getattr(item, "kind", None) == "pack":
             pack_type = getattr(item, "pack_type", None)
@@ -555,8 +488,8 @@ class DescribeMixin:
                 if pack_type == "ball":
                     rows = [
                         ("Pack - Ball pack",
-                         "A choice of one marble pack per rarity, from Common up "
-                         "to Legendary. Press S to open it and keep one."),
+                         ("A choice of one marble pack per rarity, from Common up "
+                         "to Legendary. Press S to open it and keep one.")),
                         ("Deals", f"{count} options, keep 1"),
                     ]
                 else:
@@ -569,8 +502,8 @@ class DescribeMixin:
                     plural = "" if copies == 1 else "s"
                     rows = [
                         (f"Pack - {item.name}",
-                         f"A choice of marbles from the "
-                         f"{Rarity.name(item.rarity)} tier. Press S to open it."),
+                         (f"A choice of marbles from the "
+                         f"{Rarity.name(item.rarity)} tier. Press S to open it.")),
                         ("Deals", f"{count} options, {keeps}"),
                         ("Copies", (f"{copies} marble{plural} of the type you "
                                     f"pick, into the top bar's tray")),
@@ -582,8 +515,8 @@ class DescribeMixin:
                                  if upgrade else "its top size"))))
                 if pack_type == "ball":
                     rows.append(
-                        ("Note", "The marble pack it hands over goes onto the "
-                                 "board — open that one to pick a marble"))
+                        ("Note", ("The marble pack it hands over goes onto the "
+                                 "board — open that one to pick a marble")))
                 return rows
             # A pack describes itself by what it holds and by its size's rule:
             # how many options it deals out and how many of them are kept.
@@ -602,8 +535,8 @@ class DescribeMixin:
             return [
                 (f"Marble - {MarbleType.name(item.value)}",
                  MarbleType.description(item.value)),
-                ("Tier", f"{Rarity.name(rarity)} — from a "
-                         f"{marble_pack_name(rarity)}"),
+                ("Tier", (f"{Rarity.name(rarity)} — from a "
+                         f"{marble_pack_name(rarity)}")),
                 # What one PICK hands over, which is half the tier's figure in an
                 # endless save (see Game.marble_pack_grant).
                 ("Copies", f"{self.marble_pack_grant(item.amount)} per pick"),
@@ -679,8 +612,8 @@ class DescribeMixin:
                              f"${self._sell_price(item)} — press B"))
             if strikes:
                 rows.append(("Strikes",
-                             f"{int(getattr(item, 'strikes', 0))} of {strikes} "
-                             f"on this roll"))
+                             (f"{int(getattr(item, 'strikes', 0))} of {strikes} "
+                             f"on this roll")))
             return rows
         if getattr(item, "kind", None) == "tool":
             # Every item in the Cards family reads as a CARD here (user request:
@@ -690,30 +623,23 @@ class DescribeMixin:
             rows = [(f"Card - {Tool.name(item.value)}",
                      Tool.description(item.value))]
             rows += self._keyword_rows(item)
-            # What a use COSTS is the info box's energy box now (see
-            # ui.info_badges), so this row only says what the bar has left —
-            # the redundant half was what the box already showed a thumb's width
-            # from it (user request: "remove redundant parts of the info pop-up
-            # about the item's energy or targets"). The bar belongs to the ROLL
-            # (see Game._refill_energy), and it can read past the player's max.
-            rows.append(("Energy", f"{self.energy} left this roll"))
             if Tool.draws(item.value):
                 rows.append(("Draw",
-                             f"{Tool.draws(item.value):g} item"
+                             (f"{Tool.draws(item.value):g} item"
                              f"{'' if Tool.draws(item.value) == 1 else 's'}"
-                             f" after it is used"))
+                             f" after it is used")))
             if getattr(item, "amount", 0):
                 # A tool that SHAPES its reward states the number it holds, and
                 # what that number means for this tool (a chisel's pack sizes, a
                 # gilding cloth's tiers), so a golem-doubled one reads 2.
                 rows.append(("Magnitude",
-                             f"{self._particle_amount_text(item.amount)} "
-                             f"{Tool.amount_label(item.value)}"))
+                             (f"{self._particle_amount_text(item.amount)} "
+                             f"{Tool.amount_label(item.value)}")))
                 # ...and the calculation behind that number (see _magnitude_rows).
                 rows += self._magnitude_rows(item)
             if Tool.sweeps(item.value):
-                rows.append(("Sweep", "Opens every structure next to the one "
-                                      "it is used on"))
+                rows.append(("Sweep", ("Opens every structure next to the one "
+                                      "it is used on")))
             return rows
         if getattr(item, "kind", None) == "passive":
             # An UNPLAYABLE item: it is never used, it pays at the start of the
@@ -742,7 +668,8 @@ class DescribeMixin:
                          shape_description(block.shape)))
             for e in block.effects:
                 rows.append((f"Effect - {Effect.name(e)}",
-                             effect_description(e, block.effect_magnitude(e))))
+                             effect_description(e, block.effect_magnitude(e),
+                                                item=block)))
             rows.append((f"Scorer - {Scorer.name(block.scorer)}",
                          scorer_description(block.scorer, block.scorer_amount,
                                             item=block)))
@@ -759,7 +686,8 @@ class DescribeMixin:
             rows = [(f"Shape - {Shape.name(item.shape)}", shape_description(item.shape))]
             for e in item.effects:
                 rows.append((f"Effect - {Effect.name(e)}",
-                             effect_description(e, item.effect_magnitude(e))))
+                             effect_description(e, item.effect_magnitude(e),
+                                                item=item)))
             rows.append((f"Scorer - {Scorer.name(item.scorer)}",
                          scorer_description(item.scorer, item.scorer_amount,
                                             item=item)))
@@ -804,7 +732,8 @@ class DescribeMixin:
             rows = [(f"Shape - {Shape.name(item.shape)}", shape_description(item.shape))]
             for e in item.effects:
                 rows.append((f"Effect - {Effect.name(e)}",
-                             effect_description(e, item.effect_magnitude(e))))
+                             effect_description(e, item.effect_magnitude(e),
+                                                item=item)))
             rows.append((f"Scorer - {Scorer.name(item.scorer)}",
                          scorer_description(item.scorer, item.scorer_amount,
                                             item=item)))
@@ -922,7 +851,8 @@ class DescribeMixin:
             return [(f"Shape - {Shape.name(item.value)}", shape_description(item.value))]
         if item.kind == Component.EFFECT:
             return ([(f"Effect - {Effect.name(item.value)}",
-                      effect_description(item.value, item.effect_magnitude))]
+                      effect_description(item.value, item.effect_magnitude,
+                                         item=item))]
                     + self._magnitude_rows(item))
         if item.kind == Component.SCORER:
             rows = [(f"Scorer - {Scorer.name(item.value)}",

@@ -15,7 +15,7 @@ CONNOISSEUR_XMULT), so these tests read the catalogue's own figures rather than
 typing them again.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 def _own(*values):

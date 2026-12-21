@@ -10,7 +10,7 @@ built from are the ONE pair that shares an existence, so whatever happens to one
 other (user report: glitches with several copies of the same item).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ItemCopyTests(GameTestCase):
@@ -192,7 +192,7 @@ class ItemCopyTests(GameTestCase):
         # A bomb destroys itself after the run it was primed in; the item it was
         # built from goes with it, so the board cannot conjure a second bomb.
         item = self._buy_block()
-        block = self._place(item, 6, 6)
+        self._place(item, 6, 6)
         self.game.bomb_cells = [(6, 6)]
 
         self.game._detonate_bombs()
@@ -237,8 +237,8 @@ class ItemCopyTests(GameTestCase):
         self._place(item, 6, 6)
 
         self.game.toolbox.add(main.Component.effect_component(main.Effect.BOUNCY))
-        piece = [i for i in self.game.toolbox.items
-                 if i.kind == main.Component.EFFECT][0]
+        piece = next(i for i in self.game.toolbox.items
+                 if i.kind == main.Component.EFFECT)
         self.assertNotEqual(self.game.item_cell(piece), home)
 
         self.game._erase_block_at(6, 6)

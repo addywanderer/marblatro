@@ -7,7 +7,7 @@ blocks the deck is holding (see Game.deck_blocks) â€” what a run is built from â
 and its number is its own magnitude, so a golem-folded one draws ten.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class FloorPlansCase(GameTestCase):

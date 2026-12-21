@@ -20,7 +20,7 @@ Everything is table-driven, as everywhere else in this build:
 * ``Structure.RELIQUARY`` is the door (reveal it), ``Pack.MODIFIER`` is the pack.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ModifierCatalogueTests(GameTestCase):

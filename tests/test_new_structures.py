@@ -28,7 +28,7 @@ it, or needed the marble:
   over — Game._refill_marble_strikes). It answers no verb, so a tool is refused.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 NEW_STRUCTURES = (main.Structure.SPRING, main.Structure.DICE_TOWER,
                   main.Structure.CHEST, main.Structure.SURVEY_STONE,
@@ -546,7 +546,7 @@ class BellowsDoorTests(NewStructureCase):
         # DRAWN on is not the square it stands on. A marble passing through
         # where it only APPEARS to be has not reached it.
         door = self._door(main.Structure.BELLOWS)
-        marble, rect = self._marble_in(door)
+        marble, _rect = self._marble_in(door)
         self.game.marbles = [marble]
         self.game.camera = (main.GRID_SIZE * 5, main.GRID_SIZE * 2)
         drawn = self.game._board_item_rect(*self.game.item_cell(door))

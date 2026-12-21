@@ -19,7 +19,7 @@ It is also the first action that is REUSABLE out of the box (see
 Action.REUSABLE): a use never costs the card itself.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class MulticardCase(GameTestCase):

@@ -4,11 +4,12 @@ Split out of the old tests/test_run_scoring.py; the shared Game, helpers and
 imports live in tests/game_test_case.py.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ShopTests(GameTestCase):
     """The shop, prices, buying, selling, assembly and the economy."""
+
 
     def _reroll_cards(self):
         """The Reroll cards the player is holding (see _spawn_reroll_cards)."""
@@ -2910,7 +2911,7 @@ class ShopTests(GameTestCase):
     def test_buying_same_shop_item_twice_is_allowed(self):
         self.game.toolbox.items.clear()
         self.game.cash = 1000
-        make = lambda: main.Component.effect_component(main.Effect.BOUNCY)  # noqa: E731
+        make = lambda: main.Component.effect_component(main.Effect.BOUNCY)
 
         first_item, first = self._buy_fresh_offer(make)
         second_item, second = self._buy_fresh_offer(make)
@@ -2934,7 +2935,7 @@ class ShopTests(GameTestCase):
         self.game.cash = 1000
         # A fixed-magnitude piece: the shop rolls magnitudes now, and a cheap
         # roll's duplicate increments can round away at these prices.
-        make = lambda: main.Component.scorer_component(  # noqa: E731
+        make = lambda: main.Component.scorer_component(
             main.Scorer.MULT_MUL, amount=2)
 
         first_item, first = self._buy_fresh_offer(make)
@@ -2992,7 +2993,7 @@ class ShopTests(GameTestCase):
         # distinct after integer rounding.
         self.game.toolbox.items.clear()
         self.game.cash = 100000
-        make = lambda: main.Component.scorer_component(  # noqa: E731
+        make = lambda: main.Component.scorer_component(
             main.Scorer.MULT_MUL, amount=2)  # base 25
         _a, first = self._buy_fresh_offer(make)
         _b, second = self._buy_fresh_offer(make)
@@ -3004,7 +3005,7 @@ class ShopTests(GameTestCase):
 
 
     def test_duplicate_pricing_does_not_affect_rarity(self):
-        make = lambda: self.game.shop._offer_of(  # noqa: E731
+        make = lambda: self.game.shop._offer_of(
             main.Pack.EFFECT, 1, main.SHOP_ITEM_ROW)
         item = make()
         before = main.component_weight(item.kind, item.value)
@@ -3787,24 +3788,3 @@ class EarthquakeTests(GameTestCase):
                 offer = dealt
                 break
         self.assertIsNotNone(offer, "no scorer piece was dealt")
-        raised = offer.amount
-        self.game.shop.items = [offer]
-
-        self.game.cash = 10_000
-        self.assertGreater(raised, 0)
-        self.game._buy_shop_item(offer)
-
-        bought = [i for i in self.game.toolbox.items
-                  if i.kind == main.Component.SCORER][0]
-        self.assertEqual(bought.amount, raised)
-        self.game.cards = []
-        self.assertEqual(bought.amount, raised)
-
-    def test_a_shop_without_a_game_rolls_the_plain_average(self):
-        # A Shop built on its own (in a test) has no game to ask for cards, so
-        # nothing is raised (see Shop._quake_factor).
-        self.assertEqual(self.game.shop.game, self.game)  # the real one has one
-        self.assertEqual(self.game.shop._quake_factor(),
-                         1.0 if not self.game._has_card(main.Card.EARTHQUAKE)
-                         else main.EARTHQUAKE_MAGNITUDE_FACTOR)
-

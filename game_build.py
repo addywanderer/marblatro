@@ -1,96 +1,34 @@
 """Putting blocks on the board: placing, assembling, unplacing and erasing them."""
 
-import math
-import random
-from collections import deque
 
-import numpy as np
 import pygame
 
-import achievements
-import cards
-import collection
 import components
-import crt
-import metagame
-import profiles
-import rolling
-from rolling import *
-import save_system
 import sounds
-import ui
-from ui import Popup, ScoreParticle, TrailParticle
+from blocks import Block
 from components import (
-    CARD_SCORERS,
     COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
-    MAGNITUDES,
-    MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
     Action,
-    Card,
     Component,
-    Difficulty,
     Effect,
     Keyword,
-    MarbleType,
     Modifier,
-    Pack,
     Quality,
-    Rarity,
     Scorer,
-    Structure,
     Shape,
-    Trial,
-    block_price_for,
-    card_description,
-    card_price_for,
-    card_scorer,
+    Structure,
     effect_component_price,
-    effect_description,
-    magnitude_precision,
-    magnitude_step,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
+    enemy_type_for,
     paired_shape,
-    points_text,
-    resource_points_for,
     scorer_component_price,
-    scorer_description,
-    shape_description,
 )
 from config import *
-from blocks import Block
+from enemies import Enemy
 from items import (
-    CASH_BREAKDOWN,
-    ActionItem,
     BlockItem,
-    CardItem,
-    ItemPack,
-    ResourceOption,
-    ScorerToken,
-    CashBreakdown,
-    _s,
-    make_card_item,
-    offer_key,
-    resource_point_label,
     shape_pick_pack,
 )
-from enemies import Enemy
-from components import enemy_type_for
-from marble import Marble, _configure_marble_type
-from physics import PhysicsEngine
-from shop import Shop
-from toolbox import Toolbox
+from rolling import *
 
 
 def _cell_label(cell):

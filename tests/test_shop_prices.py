@@ -14,7 +14,7 @@ printed under the price they belong to — red dearer, green cheaper, the opposi
 colour rule to a magnitude's (see ui._price_deviation_color).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ShopPriceTests(GameTestCase):

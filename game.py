@@ -8,21 +8,21 @@ creates, so a method in one mixin calls a method in any other freely. main.py
 re-exports the finished class and wires the drawing helpers onto it.
 """
 
-from game_core import CoreMixin
-from game_input import InputMixin
-from game_build import BuildMixin
-from game_store import StoreMixin
-from game_slots import SlotsMixin
 from game_actions import ActionsMixin
-from game_inventory import InventoryMixin
-from game_economy import EconomyMixin
-from game_describe import DescribeMixin
-from game_deck import DeckMixin
-from game_frame import FrameMixin
-from game_runs import RunsMixin
+from game_build import BuildMixin
 from game_contact import ContactMixin
-from game_payoffs import PayoffsMixin
+from game_core import CoreMixin
+from game_deck import DeckMixin
+from game_describe import DescribeMixin
+from game_economy import EconomyMixin
 from game_ending import EndingMixin
+from game_frame import FrameMixin
+from game_input import InputMixin
+from game_inventory import InventoryMixin
+from game_payoffs import PayoffsMixin
+from game_runs import RunsMixin
+from game_slots import SlotsMixin
+from game_store import StoreMixin
 
 
 class Game(CoreMixin, InputMixin, BuildMixin, StoreMixin, SlotsMixin,

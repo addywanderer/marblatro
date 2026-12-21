@@ -20,7 +20,7 @@ PLAY (each new tool, and each modifier's clock).
 
 import pygame
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ModifierTableTests(GameTestCase):

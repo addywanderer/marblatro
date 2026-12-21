@@ -9,7 +9,7 @@ tests cover the split, the draw at the end of a committed run, buying into the
 deck, and the DECK button that shows the whole thing.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class DeckTests(GameTestCase):

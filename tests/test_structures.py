@@ -10,7 +10,9 @@ per verb, and using one spends it: a tool buys one opening unless it carries the
 discarded after use").
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from typing import ClassVar
+
+from tests.game_test_case import *
 
 
 class StructureDataTests(GameTestCase):
@@ -334,8 +336,8 @@ class GolemTests(ToolCase):
 
     def test_a_block_is_combined_the_same_way(self):
         golem = self._structure(main.Structure.GOLEM)
-        build = dict(shape=main.Shape.RECT, scorer=main.Scorer.CHIPS_ADD,
-                     scorer_amount=30)
+        build = {"shape": main.Shape.RECT, "scorer": main.Scorer.CHIPS_ADD,
+                     "scorer_amount": 30}
         first = main.Block(2, 4, **build)
         second = main.Block(3, 4, **build)
         self.game.grid[(2, 4)] = first
@@ -538,8 +540,8 @@ class GoldenTests(GolemTests):
 
     def test_a_combined_block_is_golden_on_the_board_and_back_in_hand(self):
         golem = self._structure(main.Structure.GOLEM)
-        build = dict(shape=main.Shape.RECT, scorer=main.Scorer.CHIPS_ADD,
-                     scorer_amount=30)
+        build = {"shape": main.Shape.RECT, "scorer": main.Scorer.CHIPS_ADD,
+                     "scorer_amount": 30}
         first = main.Block(2, 4, **build)
         second = main.Block(3, 4, **build)
         self.game.grid[(2, 4)] = first
@@ -618,7 +620,7 @@ class PackStructureTests(ToolCase):
     # A SHAPE PACK is absent (user request: "make shapes not obtainable through
     # structures"): a block rolls its own shape when it is created, so no
     # structure hands one over.
-    WARES = {
+    WARES: ClassVar[dict] = {
         main.Pack.EFFECT: (main.Component.EFFECT,),
         main.Pack.SCORER: (main.Component.SCORER, "block"),
         main.Pack.PART: (main.Component.EFFECT, main.Component.SCORER),

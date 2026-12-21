@@ -2384,7 +2384,9 @@ class MAGNITUDES:
         Effect.CONVEYOR: 300,       # px/s the belt carries a marble along at
         Effect.ROTATE: 900,         # deg/s the shape spins at
         Effect.BOUNCY: 100,         # % of the impact speed kept when bouncing
-        Effect.STICKY: 0.4,         # seconds the marble is held against it
+        # Seconds the marble is held against it (its FIRST magnitude: how fast
+        # it is thrown back afterwards is STICKY_EJECT_FRACTION, below).
+        Effect.STICKY: 0.4,
         # Rows apart a portal pair still reaches (user request: "add a
         # restriction to portals: they don't work if they are more than 10 rows
         # apart, where 10 is a magnitude"): a pair further apart than this is
@@ -2392,14 +2394,15 @@ class MAGNITUDES:
         # other, so a pair rolls its own reach and a Strength widens it.
         Effect.PORTAL: 10,
         Effect.PHASE: 0.3,          # seconds of phasing a touch grants
-        Effect.GONDOLA: 100,         # px/s the cable car slides along its lane
+        # px/s the cable car slides along its lane (100 x 20).
+        Effect.GONDOLA: 2000,
         # The speed a Yeetus block chases the marble at, in px/s (user request:
         # "add an effect, "yeetus": when touched, moves towards the marble that
         # touched it at 200 px/s for 0.5 seconds, where 200 and 0.5 are its
-        # magnitudes"). How long it chases for is the effect's SECOND magnitude
-        # (see YEETUS_TIME, and Effect.MAGNITUDES for the slot it is declared
-        # as).
-        Effect.YEETUS: 200,
+        # magnitudes", with the speed later multiplied by 10). How long it
+        # chases for is the effect's SECOND magnitude (see YEETUS_TIME, and
+        # Effect.MAGNITUDES for the slot it is declared as).
+        Effect.YEETUS: 2000,
     }
 
     # The seconds a Yeetus block chases the marble that touched it for (user
@@ -2408,6 +2411,17 @@ class MAGNITUDES:
     # (see Effect.MAGNITUDES) so a Strength aimed at the block moves the clock
     # with the speed.
     YEETUS_TIME = 0.5
+
+    # The fraction of its ENTERING speed a Sticky block throws the marble back
+    # at once the hold ends (user request: "make the 'sticky' effect hold the
+    # marble for a certain amount of time (as it already does), and then eject
+    # the marble at a certain fraction of its entering velocity in the direction
+    # that it came in from, where the marble ejection speed is its second
+    # magnitude apart from the amount of time the marble is held"). The hold
+    # time is the effect's own magnitude (EFFECTS[Effect.STICKY]); this is its
+    # SECOND magnitude, declared as a slot of its own (see Effect.MAGNITUDES and
+    # effect_eject_key), so a Strength raises the hold AND the throw.
+    STICKY_EJECT_FRACTION = 0.5
 
     # --- Scorer magnitudes ---------------------------------------------------
     # The average each item rolls its own amount around (see
@@ -4630,7 +4644,7 @@ MAGNITUDE_ATAN_LIMIT = math.atan(MAGNITUDE_MAX_STEPS / MAGNITUDE_SCALE)
 # against the 480 two positive blocks pay), which is what makes a negative
 # payoff worth committing to at the 3% it is dealt at. The doubling for the
 # numbers that cannot be flipped is unchanged.
-NEGATIVE_CHANCE = 0.2
+NEGATIVE_CHANCE = 0.1
 NEGATIVE_FACTOR = -6.0
 NEGATIVE_DOUBLE_FACTOR = 2.0
 
@@ -4837,7 +4851,7 @@ class ItemMagnitude:
     (see components.item_magnitude), which is what makes one copy of the One Die
     stronger than another.
     """
-    __slots__ = ("key", "label", "base", "unit")
+    __slots__ = ("base", "key", "label", "unit")
 
     def __init__(self, key, label, base, unit="count"):
         self.key = key
@@ -4880,6 +4894,23 @@ def effect_time_key(effect):
     key because one block wears several effects at once.
     """
     return f"effect_time:{effect}"
+
+
+def effect_eject_key(effect):
+    """The magnitude slot an effect's EJECT SPEED lives in (see Effect.MAGNITUDES).
+
+    User request: "make the 'sticky' effect hold the marble for a certain amount
+    of time (as it already does), and then eject the marble at a certain fraction
+    of its entering velocity in the direction that it came in from, where the
+    marble ejection speed is its second magnitude apart from the amount of time
+    the marble is held." A Sticky block's hold time is its own magnitude (the
+    ``effect:<id>`` slot it has always had); the fraction of its entering speed
+    it throws the marble back at is a SECOND slot, so the two can be written and
+    scaled apart (see Block.effect_eject_fraction). The effect's id is in the
+    key because one block wears several effects at once — and because
+    ``effect:<id>`` is already the hold time.
+    """
+    return f"effect_eject:{effect}"
 
 
 def item_magnitude_slots(item):
@@ -5160,8 +5191,8 @@ def magnitude_calculation(item, slot):
             parts.append(f"\u00d7{number} {label}")
             continue
         # ...and a sum keeps ONE sign ("-3.71 rolled", never "+-3.71")
-        parts.append((f"{number} {label}" if number.startswith("-")
-                      else f"+{number} {label}"))
+        parts.append(f"{number} {label}" if number.startswith("-")
+                      else f"+{number} {label}")
     parts.append(f"= {_stage_number(item_magnitude(item, slot.key))}")
     return " ".join(parts)
 
@@ -5245,9 +5276,9 @@ def magnitude_is_signed(item, slot):
             # A passive's whole job is a score payoff — Concrete's 30 chips is
             # the one of them — so its amount is a payoff like any other.
             return True
-    if kind == "card":
-        if (getattr(item, "value", None), key) in Card.NEGATIVE_UNSIGNED:
-            return False
+    if (kind == "card"
+            and (getattr(item, "value", None), key) in Card.NEGATIVE_UNSIGNED):
+        return False
     return slot.unit in SIGNED_MAGNITUDE_UNITS
 
 
@@ -5347,7 +5378,25 @@ def shape_description(shape):
     }.get(shape, "Unknown shape.")
 
 
-def effect_description(effect, magnitude=None):
+def effect_number(item, effect, key, default):
+    """One of an effect's OWN numbers (see Effect.MAGNITUDES) as ITEM holds it.
+
+    The effect twin of scorer_number: a Sticky block carries the fraction of its
+    entering speed it throws a marble back at as a slot of its own (see
+    effect_eject_key), and the item being described states the number it really
+    holds rather than the catalogue's. An item that does not declare the slot (a
+    bare effect COMPONENT, which carries only the effect's own strength, or a
+    description with no item at all) answers the catalogue's number.
+    """
+    if item is None:
+        return default
+    for slot in item_magnitude_slots(item):
+        if slot.key == key:
+            return item_magnitude(item, key)
+    return default
+
+
+def effect_description(effect, magnitude=None, item=None):
     """A one-line description of what an effect does to the marble.
 
     A scalable effect (Piston, Accelerator, Black Hole, ...) also states its own
@@ -5359,10 +5408,19 @@ def effect_description(effect, magnitude=None):
     components.magnitude_calculation). Wasteful and Mime are the effects that
     never touch the marble: they say what the PLAYER does with the block instead
     (see Game._use_wasteful and Game._use_mime).
+
+    ``item`` is the item being described, when there is one: an effect whose
+    SECOND magnitude the item carries (see Effect.MAGNITUDES) states the item's
+    own, so a Sticky block reads the speed it really throws a marble back at
+    rather than the catalogue's (user request: "the marble ejection speed is its
+    second magnitude apart from the amount of time the marble is held").
     """
     average = Effect.MAGNITUDE.get(effect, 0)
     if not magnitude:
         magnitude = average
+    eject = effect_number(item, Effect.STICKY,
+                          effect_eject_key(Effect.STICKY),
+                          MAGNITUDES.STICKY_EJECT_FRACTION)
     # The text states the number the item GIVES and nothing else: how far the
     # roll sat from the catalogue average is the calculation row's business
     # now (user request: "only show an item's FINAL magnitude that it
@@ -5388,8 +5446,9 @@ def effect_description(effect, magnitude=None):
         Effect.FRAGILE: "Shatters into a no-hitbox field after a marble touches it and leaves.",
         Effect.GROWING: "Doubles the marble's radius when touched.",
         Effect.SHRINKING: "Halves the marble's radius when touched.",
-        Effect.STICKY: f"Slows marbles on impact (more at higher speed) and holds them "
-                       f"for {magnitude:g} s",
+        Effect.STICKY: (f"Holds marbles for {magnitude:g} s, then throws them back "
+                        f"the way they came at {eject * 100:g}% of their entering "
+                        f"speed"),
         Effect.REPULSOR: f"Pushes marbles away from it with {magnitude:g} px/s^2 of force"
                          ", harder the closer they get",
         Effect.CONVEYOR: f"Carries marbles along its surface in the direction of its arrow "
@@ -8822,6 +8881,13 @@ AVERAGE_BLOCK_EFFECTS = 0.9
 # 0.04, and so on, with each extra trigger being 0.2x less common than before").
 # See rolling.random_block_extra_triggers, the one roll behind it.
 RANDOM_BLOCK_V2_CHANCE = 0.2
+# The most EXTRA triggers that roll can deal (its geometric tail stops here), so
+# the roll is always bounded: at 0.2 a block reaching the cap is a one-in-ten-
+# million draw, and a stubbed random.random() that never returns >= 0.2 can
+# never spin the loop for ever (the suite hangs in many places on a stubbed
+# random — see test_packs.PackRollTests and random_effect_count, which is capped
+# the same way at the number of real effects).
+RANDOM_BLOCK_MAX_EXTRA_TRIGGERS = 10
 
 
 def shape_pool_prices():
@@ -11172,10 +11238,7 @@ def destroys_other_items(item):
         # request: "for the v2 upgrade of the action 'stormcloud', make it
         # instead not destroy a structure when used"), so its box must not
         # promise a pack for a structure it leaves standing either.
-        if (value == Action.STORMCLOUD
-                and int(getattr(item, "version", 1) or 1) >= 2):
-            return False
-        return True
+        return not (value == Action.STORMCLOUD and int(getattr(item, "version", 1) or 1) >= 2)
     return any(effect in DESTROYING_EFFECTS
                for effect in (getattr(item, "effects", None) or ()))
 
@@ -11232,8 +11295,7 @@ def _card_effect(item):
             # end of the run, 0.5 mult") or at the end ("Adds 4 mult at the start
             # of the run."), so both shapes are taken out.
             text = text.replace("," + clause + ",", " ")
-            if text.endswith(clause + "."):
-                text = text[: -len(clause + ".")]
+            text = text.removesuffix(clause + ".")
             text = text.replace(clause + ",", ",").replace(clause, "")
         text = text.replace(", ,", ",").replace(",,", ",").replace("  ", " ")
     return _sentence_case(text.rstrip(". "))
@@ -11512,6 +11574,14 @@ Action.MAGNITUDES[Action.LIGHTNING_IN_A_BOTTLE] = (
 Effect.MAGNITUDES = {
     Effect.YEETUS: (_slot(effect_time_key(Effect.YEETUS), "Chase time",
                           MAGNITUDES.YEETUS_TIME),),
+    # Sticky's hold time is the effect's own magnitude (Effect.MAGNITUDE), so
+    # the second slot is the speed it throws the marble back at — a FRACTION of
+    # the speed the marble arrived with (user request: "the marble ejection
+    # speed is its second magnitude apart from the amount of time the marble is
+    # held"). The unit is "percent" because that is how the block reads it out:
+    # 0.5 is "50%".
+    Effect.STICKY: (_slot(effect_eject_key(Effect.STICKY), "Eject speed",
+                          MAGNITUDES.STICKY_EJECT_FRACTION, "percent"),),
 }
 
 # The odds a SCORER rolls with besides its amount — the chance its own rule

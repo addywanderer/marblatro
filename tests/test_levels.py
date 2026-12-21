@@ -5,7 +5,7 @@ on the board, not a score target, and every marble carries its own chips and
 mult so a block's scorer only ever pays the marble that touched it.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class LevelCase(GameTestCase):
@@ -96,7 +96,7 @@ class LevelTests(LevelCase):
         cell = sorted(self.game.unlocked_cells)[len(self.game.unlocked_cells) // 2]
         enemy = main.Enemy(cell[0], cell[1], main.EnemyType.DRIFTER)
         self.game.grid[cell] = enemy
-        left, top, width, height = self.game.board_pixel_bounds()
+        left, _top, width, _height = self.game.board_pixel_bounds()
         started = enemy.rect.x
         travelled = 0
         for _ in range(400):
@@ -503,7 +503,7 @@ class LevelPropTests(LevelCase):
 
     def test_a_prop_cannot_be_selected_or_taken_up(self):
         self._start_level(1)
-        cell, prop = self._props()[0]
+        cell, _prop = self._props()[0]
         held = len(self.game.owned_items())
         self._click(self._grid_pos(*cell))
         self.assertFalse(self.game.selection)
@@ -553,7 +553,7 @@ class BuriedEnemyTests(LevelCase):
                   for level in main.LEVELS if self._buried(level)}
         self.assertIn(10, buried)
         self.assertIn(12, buried)
-        for number, spawns in buried.items():
+        for spawns in buried.values():
             for enemy_type, dx, dy in spawns:
                 self.assertIn(enemy_type, main.EnemyType.ORDER)
 

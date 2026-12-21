@@ -6,7 +6,7 @@ the block is the actor, the item selected behind it is what it takes with it, an
 `S` does the rest (see Game._use_wasteful).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class WastefulDataTests(GameTestCase):

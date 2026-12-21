@@ -15,7 +15,7 @@ then WROTE that fallback down, so the player's newer saves came back as another
 profile's older ones (see profiles.activate_saved_profile).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class SaveIntegrityCase(unittest.TestCase):

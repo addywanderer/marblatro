@@ -13,7 +13,7 @@ BATTERY_ENERGY, BULK_ORDER_KEEP), so these tests read the catalogue's own figure
 rather than typing them again.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class CatalogueTests(GameTestCase):

@@ -19,7 +19,7 @@ negative has its score payoffs turned round and everything else doubled).
 
 import random
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class NegativeChanceTests(GameTestCase):
@@ -263,7 +263,7 @@ class NegativeMagnitudeTests(GameTestCase):
         slots = {slot.key: slot for slot in
                  main.components.item_magnitude_slots(piston)}
         self.assertFalse(main.magnitude_is_signed(
-            piston, slots["effect:%d" % main.Effect.PISTON]))
+            piston, slots[f"effect:{main.Effect.PISTON}"]))
 
 
 class NegativePlayTests(GameTestCase):
@@ -574,7 +574,8 @@ class NegativePopupTests(GameTestCase):
         block = self._negative(self._block(main.Scorer.CHIPS_ADD, 30))
         rows = self._rows(block)
         self.assertIn("-180 chips", rows["Scorer - +Chips"])
-        self.assertIn("-180 chips", rows["Triggers"])
+        self.assertNotIn("Triggers", rows)
+        self.assertIn("-180 chips", main.Trigger.line(block))
 
     def test_a_negative_lucky_block_states_the_numbers_it_rolls_with(self):
         # Lucky is the request's own example: its two CHANCES double while both
@@ -586,7 +587,7 @@ class NegativePopupTests(GameTestCase):
         self.assertIn("-120 mult", text)          # 20 x NEGATIVE_FACTOR
         self.assertIn(f"${main.NEGATIVE_FACTOR * main.MAGNITUDES.LUCKY_CASH:g}", text)
         self.assertNotIn("+20 mult", text)
-        self.assertIn("-120 mult", self._rows(block)["Triggers"])
+        self.assertIn("-120 mult", main.Trigger.line(block))
 
     def test_a_negative_random_block_states_the_rewards_it_pays(self):
         block = self._negative(self._block(main.Scorer.RANDOM, 0))
@@ -611,8 +612,9 @@ class NegativePopupTests(GameTestCase):
         rows = self._rows(bounty)
         owed = main.NEGATIVE_FACTOR * main.MAGNITUDES.BOUNTY_CASH
         self.assertIn(f"${owed:g}", rows[f"Card - {main.Card.name(main.Card.BOUNTY)}"])
-        self.assertIn(f"${owed:g}", rows["Triggers"])
-        self.assertNotIn("$12", rows["Triggers"])
+        self.assertNotIn("Triggers", rows)
+        self.assertIn(f"${owed:g}", main.Trigger.line(bounty))
+        self.assertNotIn("$12", main.Trigger.line(bounty))
         # ...and an xMult payoff flips like any other, with its sign kept in the
         # words: "-0.6 xMult", never "+-0.6".
         tesseract = self._negative(main.CardItem(
@@ -663,7 +665,7 @@ class CollectionNegativeViewTests(GameTestCase):
         for entry in self.game._collection_entries():
             if entry[0] == kind and entry[1] == value:
                 return entry
-        self.fail("no %s entry for %r" % (kind, value))
+        self.fail(f"no {kind} entry for {value!r}")
 
     def test_n_swaps_the_page_and_n_swaps_it_back(self):
         self.game.collection_open = True
@@ -715,7 +717,7 @@ class CollectionNegativeViewTests(GameTestCase):
             chips, self.game._collection_negative_item(chips))
         owed = main.NEGATIVE_FACTOR * main.Scorer.DEFAULT_AMOUNT[
             main.Scorer.CHIPS_ADD]
-        self.assertIn("%g chips" % owed, text)
+        self.assertIn(f"{owed:g} chips", text)
         # ...an effect piece doubles its strength instead of flipping it...
         bouncy = self._entry("effect", main.Effect.BOUNCY)
         text = self.game._collection_negative_description(

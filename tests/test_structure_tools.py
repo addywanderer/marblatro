@@ -11,8 +11,7 @@ and the smaller bugs found while fixing them.
 """
 
 import save_system
-
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class StructureCase(GameTestCase):

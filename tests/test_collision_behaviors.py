@@ -211,7 +211,7 @@ class CollisionBehaviorTests(unittest.TestCase):
 
         # Clear of the block, with no blocks at all in the list, it is still
         # pulled the way it was given — until the second is up.
-        window = int(round(main.GRAVITY_CHANGE_SECONDS / main.DT)) - 1
+        window = round(main.GRAVITY_CHANGE_SECONDS / main.DT) - 1
         for _ in range(window):
             marble.physics.update(marble, main.DT, [])
         self.assertAlmostEqual(float(marble.physics.gravity_dir[0]), 1.0)
@@ -632,7 +632,7 @@ class CollisionBehaviorTests(unittest.TestCase):
         block = main.Block(0, 0, shape=main.Shape.HALF_PIPE, scorer=main.Scorer.NONE)
         center = np.array(block.rect.center, dtype=float)
         radius = float(block.rect.width) / 2.0
-        down = np.array([0.0, 1.0])
+        np.array([0.0, 1.0])
 
         def collide(pos_y, pre_y):
             marble = main.Marble(center[0], pos_y)
@@ -681,24 +681,84 @@ class CollisionBehaviorTests(unittest.TestCase):
         # The description states the hold time it is rolled with — the FINAL
         # number alone, with no roll-deviation token beside it (user request:
         # "only show an item's FINAL magnitude that it actually gives when
-        # triggered, after all modifiers to the magnitude have been applied").
-        self.assertIn("holds them for 0.4 s.",
+        # triggered, after all modifiers to the magnitude have been applied") —
+        # and the speed it throws the marble back at, its second magnitude (user
+        # request: "the marble ejection speed is its second magnitude apart from
+        # the amount of time the marble is held").
+        self.assertIn("Holds marbles for 0.4 s, then throws them back the way "
+                      "they came at 50% of their entering speed.",
                       main.effect_description(main.Effect.STICKY))
-        self.assertIn("holds them for 0.6 s.",
+        self.assertIn("Holds marbles for 0.6 s,",
                       main.effect_description(main.Effect.STICKY, 0.6))
+        block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.STICKY,
+                           scorer=main.Scorer.NONE, effects=[main.Effect.STICKY])
+        main.components.set_item_magnitude(
+            block, main.components.effect_eject_key(main.Effect.STICKY), 0.75)
+        self.assertIn("at 75% of their entering speed",
+                      main.effect_description(main.Effect.STICKY,
+                                              block.effect_magnitude(main.Effect.STICKY),
+                                              item=block))
 
-    def test_sticky_damps_more_at_higher_impact(self):
-        # A higher-speed collision keeps a smaller fraction of its speed.
-        def kept(impact):
-            block = main.Block(0, 0, shape=main.Shape.RECT, effect=main.Effect.STICKY)
-            marble = main.Marble(300, 300)
-            marble.velocity = np.array([0.0, float(impact)])
-            marble.physics.resolve_collision(marble, block, np.array([0.0, -1.0]))
-            return abs(float(marble.sticky_velocity[1]))
+    def test_sticky_holds_then_throws_the_marble_back_the_way_it_came(self):
+        # User request: "make the 'sticky' effect hold the marble for a certain
+        # amount of time (as it already does), and then eject the marble at a
+        # certain fraction of its entering velocity in the direction that it
+        # came in from, where the marble ejection speed is its second magnitude
+        # apart from the amount of time the marble is held."
+        block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.STICKY,
+                           scorer=main.Scorer.NONE)
+        marble = main.Marble(block.rect.centerx, block.rect.top - main.MARBLE_RADIUS)
+        entering = np.array([120.0, 300.0])
+        marble.velocity = entering.copy()
 
-        gentle = kept(200.0)
-        fast = kept(4000.0)
-        self.assertGreater(gentle / 200.0, fast / 4000.0 + 0.1)
+        marble.physics.resolve_collision(marble, block, np.array([0.0, -1.0]))
+
+        # The hold is the effect's FIRST magnitude ...
+        self.assertAlmostEqual(marble.sticky_timer, main.STICKY_DURATION)
+        self.assertAlmostEqual(float(np.linalg.norm(marble.velocity)), 0.0, places=3)
+        # ... and the throw is its SECOND: the marble leaves along the reverse of
+        # the way it came, at that fraction of the speed it entered with.
+        self.assertTrue(np.allclose(
+            marble.sticky_velocity,
+            -entering * main.MAGNITUDES.STICKY_EJECT_FRACTION))
+
+        # Held still until the timer runs out ...
+        marble.physics.update(marble, main.DT, [])
+        self.assertAlmostEqual(float(np.linalg.norm(marble.velocity)), 0.0, places=3)
+        # ... and then let go along that very vector, thrown back up the way it
+        # came (gravity pulls it down again the same frame; the sideways speed
+        # gravity cannot touch is the throw itself).
+        for _ in range(int(main.STICKY_DURATION / main.DT) + 1):
+            marble.physics.update(marble, main.DT, [])
+        self.assertEqual(marble.sticky_timer, 0.0)
+        self.assertAlmostEqual(float(marble.velocity[0]),
+                               -entering[0] * main.MAGNITUDES.STICKY_EJECT_FRACTION)
+        self.assertLess(float(marble.velocity[1]), 0.0)   # away from the block
+
+    def test_the_eject_speed_is_the_blocks_own_second_magnitude(self):
+        key = main.components.effect_eject_key(main.Effect.STICKY)
+        block = main.Block(5, 8, shape=main.Shape.RECT, effect=main.Effect.STICKY,
+                           scorer=main.Scorer.NONE, effects=[main.Effect.STICKY])
+        # It is a magnitude of the block's own: listed beside the hold time ...
+        keys = [slot.key for slot in main.components.item_magnitude_slots(block)]
+        self.assertIn(f"effect:{main.Effect.STICKY}", keys)
+        self.assertIn(key, keys)
+        self.assertEqual(block.effect_eject_fraction(main.Effect.STICKY),
+                         main.MAGNITUDES.STICKY_EJECT_FRACTION)
+        # ... the block's own number is what it throws at ...
+        main.components.set_item_magnitude(block, key, 0.25)
+        self.assertEqual(block.effect_eject_fraction(main.Effect.STICKY), 0.25)
+        # ... and the height bonus scales it exactly as it scales the hold time.
+        block.height_factor = 1.5
+        self.assertAlmostEqual(
+            block.effective_effect_eject_fraction(main.Effect.STICKY), 0.375)
+
+        marble = main.Marble(block.rect.centerx, block.rect.top - main.MARBLE_RADIUS)
+        entering = np.array([0.0, 400.0])
+        marble.velocity = entering.copy()
+        marble.physics.resolve_collision(marble, block, np.array([0.0, -1.0]))
+        self.assertTrue(np.allclose(marble.sticky_velocity,
+                                    -entering * 0.375))
 
     def test_sticky_pins_then_releases(self):
         block = main.Block(0, 0, shape=main.Shape.RECT, effect=main.Effect.STICKY)
@@ -709,7 +769,7 @@ class CollisionBehaviorTests(unittest.TestCase):
         # The next physics frame holds the marble still (pinned).
         marble.physics.update(marble, main.DT, [])
         self.assertAlmostEqual(float(np.linalg.norm(marble.velocity)), 0.0, places=3)
-        # Once the stick expires the marble is released with its damped speed.
+        # Once the stick expires the marble is thrown back the way it came.
         for _ in range(int(main.STICKY_DURATION / main.DT) + 2):
             marble.physics.update(marble, main.DT, [])
         self.assertGreater(float(np.linalg.norm(marble.velocity)), 0.0)

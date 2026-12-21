@@ -21,7 +21,7 @@ All three are MODIFIERS, so they ride through a save, print in the item's box an
 carry the same stacks-equal-magnitude rule as the six they join.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 NEW_BUFFS = (main.Action.PLUS_XMULT, main.Action.PLUS_REROLL,
              main.Action.PLUS_CASH)

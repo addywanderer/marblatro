@@ -4,7 +4,7 @@ Split out of the old tests/test_run_scoring.py; the shared Game, helpers and
 imports live in tests/game_test_case.py.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ScorersTests(GameTestCase):
@@ -1297,7 +1297,7 @@ class ScorersTests(GameTestCase):
         save_system.start_new_game_in_slot(self.game, 1)
         self.game.title_screen = False
         self.game.trials_enabled = False
-        finish = sorted(self.game.unlocked_cells)[-1]
+        finish = max(self.game.unlocked_cells)
         self.game.grid[finish] = main.Block(finish[0], finish[1],
                                             scorer=main.Scorer.FINISH)
         self.assertTrue(self.game.start_roll())
@@ -1328,7 +1328,7 @@ class ScorersTests(GameTestCase):
         save_system.start_new_game_in_slot(self.game, 1)
         self.game.title_screen = False
         self.game.trials_enabled = False
-        finish = sorted(self.game.unlocked_cells)[-1]
+        finish = max(self.game.unlocked_cells)
         self.game.grid[finish] = main.Block(finish[0], finish[1],
                                             scorer=main.Scorer.FINISH)
         item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
@@ -1362,7 +1362,7 @@ class ScorersTests(GameTestCase):
         save_system.start_new_game_in_slot(self.game, 1)
         self.game.title_screen = False
         self.game.trials_enabled = False
-        finish = sorted(self.game.unlocked_cells)[-1]
+        finish = max(self.game.unlocked_cells)
         self.game.grid[finish] = main.Block(finish[0], finish[1],
                                             scorer=main.Scorer.FINISH)
         item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,

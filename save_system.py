@@ -893,6 +893,17 @@ def _save_data(game):
         # max_last_run_cash_gained): what the stat boxes' bars measure against.
         "max_cash_held": getattr(game, "max_cash_held", game.cash),
         "max_last_run_cash_gained": getattr(game, "max_last_run_cash_gained", 0),
+        # The game-over screen's run stats (see ui.draw_game_over).
+        "max_roll_score": float(getattr(game, "max_roll_score", 0.0)),
+        "total_rerolls_used": int(getattr(game, "total_rerolls_used", 0)),
+        "max_energy_held": int(getattr(game, "max_energy_held", 0)),
+        "collection_discoveries": int(getattr(game, "collection_discoveries", 0)),
+        "blocks_triggered": int(getattr(game, "blocks_triggered", 0)),
+        "items_obtained": int(getattr(game, "items_obtained", 0)),
+        "items_sold": int(getattr(game, "items_sold", 0)),
+        "total_marbles_spent": int(getattr(game, "total_marbles_spent", 0)),
+        "highest_row_reached": int(getattr(game, "highest_row_reached", 0) or 0),
+        "structures_opened": int(getattr(game, "structures_opened", 0)),
         "run_number": game.run_number,
         "round_index": game.round_index,
         "run_in_round": game.run_in_round,
@@ -1245,6 +1256,16 @@ def _load_save_data(game, data, slot):
                                              data.get("cash", game.cash))))
     game.max_last_run_cash_gained = max(0, int(data.get(
         "max_last_run_cash_gained", data.get("last_run_cash_gained", 0))))
+    game.max_roll_score = max(0.0, float(data.get("max_roll_score", 0.0)))
+    game.total_rerolls_used = max(0, int(data.get("total_rerolls_used", 0)))
+    game.collection_discoveries = max(0, int(data.get(
+        "collection_discoveries", 0)))
+    game.blocks_triggered = max(0, int(data.get("blocks_triggered", 0)))
+    game.items_obtained = max(0, int(data.get("items_obtained", 0)))
+    game.items_sold = max(0, int(data.get("items_sold", 0)))
+    game.total_marbles_spent = max(0, int(data.get("total_marbles_spent", 0)))
+    game.highest_row_reached = max(0, int(data.get("highest_row_reached", 0)))
+    game.structures_opened = max(0, int(data.get("structures_opened", 0)))
     game.cash = data.get("cash", game.cash)
     game.run_number = data.get("run_number", 0)
     game.round_index = data.get("round_index", 0)
@@ -1311,8 +1332,7 @@ def _load_save_data(game, data, slot):
     game.last_run_cash_gained = data.get("last_run_cash_gained", 0)
     # The record follows the number it belongs to (see note_last_run_cash), so a
     # loaded save can never print a run's earnings above its own bar's cap.
-    if game.last_run_cash_gained > game.max_last_run_cash_gained:
-        game.max_last_run_cash_gained = game.last_run_cash_gained
+    game.max_last_run_cash_gained = max(game.max_last_run_cash_gained, game.last_run_cash_gained)
     game.last_run_cash_breakdown = dict(data.get("last_run_cash_breakdown", {}))
     game.current_trial = data.get("current_trial")
     # The second trial of a difficulty-5 run (an older save has none).
@@ -1468,6 +1488,8 @@ def _load_save_data(game, data, slot):
     # player's to keep (user request: "The player can have a higher current
     # energy than their max energy").
     game.energy = max(0, int(data.get("energy", game.max_energy)))
+    game.max_energy_held = max(
+        int(data.get("max_energy_held", game.energy)), int(game.energy))
     # The Tinkerer card's free use is part of the same budget, so a load is not
     # a re-arm either (see Game.reset_run, which refills both together).
     game.tinkerer_used = bool(data.get("tinkerer_used", False))

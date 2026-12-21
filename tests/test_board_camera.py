@@ -7,7 +7,9 @@ view; the game's furniture lives in a bar along the top of the screen and the
 board fills everything under it.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+import itertools
+
+from tests.game_test_case import *
 
 
 class CameraTests(GameTestCase):
@@ -592,7 +594,7 @@ class VoidTests(GameTestCase):
 
     def test_r_is_what_brings_the_roll_back_from_the_void(self):
         self._island()
-        marble = self._drop((5, 5), phase=main.PHASE_DURATION)
+        self._drop((5, 5), phase=main.PHASE_DURATION)
         self.game._roll_undo = self.game._roll_snapshot()
         self.game._roll_undo_done = False
         for _ in range(90):
@@ -894,7 +896,7 @@ class CompactTopBarTests(GameTestCase):
         self.assertEqual(rows[0][0].size, rows[1][0].size)
         self.assertEqual(rows[2][0].size, rows[2][1].size)
         self.assertEqual(rows[2][0].width * 2 + 4, rows[1][0].width)
-        for upper, lower in zip(rows, rows[1:]):
+        for upper, lower in itertools.pairwise(rows):
             self.assertGreaterEqual(lower[0].top, upper[0].bottom)
         # The two halves share their row, one left of the other, with a gap.
         buy, unlock = rows[2]

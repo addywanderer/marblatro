@@ -6,6 +6,8 @@ touches the game state: these are rolls over the enums and the tables in
 components.py.
 """
 
+# ruff: noqa: F401  re-export hub: consumers star-import these names
+
 import math
 import random
 
@@ -13,6 +15,7 @@ import numpy as np
 import pygame
 
 import components
+import rolling
 from components import (
     CARD_SCORERS,
     COMPONENT_PRICES,
@@ -22,8 +25,8 @@ from components import (
     MAGNITUDE_SCALE,
     MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
-    NEGATIVE_CHANCE,
     MATCH_GROUPS,
+    NEGATIVE_CHANCE,
     PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
@@ -61,10 +64,7 @@ from components import (
     shape_description,
 )
 from config import *
-import rolling
 from rolling import *
-
-
 
 
 def random_action_version(value=None):
@@ -122,6 +122,11 @@ def random_block_extra_triggers():
     rolls therefore add up to c + c**2 + ... = c/(1 - c) = 0.25 for ANY upgrade
     at all, and once one lands each further trigger takes another c roll — a
     block that came out v2 is 0.2 as likely again to be v3, exactly as asked.
+
+    The tail is CAPPED at RANDOM_BLOCK_MAX_EXTRA_TRIGGERS so the roll can never
+    spin for ever: a stubbed ``random.random()`` that always answers 0 (which the
+    suite uses, see test_packs.PackRollTests.test_a_dear_block_is_rolled_again_
+    and_a_common_one_kept) would otherwise loop without end.
     """
     chance = components.RANDOM_BLOCK_V2_CHANCE
     if chance <= 0.0:
@@ -131,7 +136,9 @@ def random_block_extra_triggers():
     if random.random() >= any_upgrade:
         return 0
     extra = 1
-    while chance < 1.0 and random.random() < chance:
+    while (chance < 1.0
+           and extra < components.RANDOM_BLOCK_MAX_EXTRA_TRIGGERS
+           and random.random() < chance):
         extra += 1
     return extra
 
@@ -226,8 +233,8 @@ def roll_price(average):
     """
     if not average:
         return 0
-    return max(1, int(round(roll_magnitude(average, floor=1,
-                                           limit=MAGNITUDE_MAX_STEPS))))
+    return max(1, round(roll_magnitude(average, floor=1,
+                                       limit=MAGNITUDE_MAX_STEPS)))
 
 
 def roll_effect_magnitude(effect):

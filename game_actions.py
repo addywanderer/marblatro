@@ -1,106 +1,46 @@
 """The one-shot actions (Death, Recognition, Inaction, Spirit, Anointment, ...)."""
 
-import math
 import random
-from collections import deque
 
-import numpy as np
-import pygame
-
-import achievements
-import cards
-import collection
 import components
-import crt
-import metagame
-import profiles
-import rolling
-from rolling import *
-import save_system
 import sounds
-import ui
-from ui import Popup, ScoreParticle, TrailParticle
+from blocks import Block
 from components import (
-    Ability,
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
-    MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
+    Ability,
     Action,
     Card,
     Component,
-    Difficulty,
     Effect,
     Keyword,
-    MarbleType,
     Modifier,
     Pack,
     Quality,
-    Rarity,
     Scorer,
+    Shape,
     Structure,
     Tool,
     Verb,
-    Shape,
-    Trial,
-    block_price_for,
     buff_payoff_text,
-    card_description,
-    card_price_for,
-    card_scorer,
     can_be_used,
     effect_component_price,
-    effect_description,
     item_energy_cost,
     item_magnitude,
     item_magnitude_slots,
+    item_uid,
     scale_magnitude,
     set_item_magnitude,
-    item_uid,
-    magnitude_precision,
-    magnitude_step,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
-    paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
 )
 from config import *
-from blocks import Block
 from items import (
-    CASH_BREAKDOWN,
     ActionItem,
     BlockItem,
-    CardItem,
-    ItemPack,
-    ResourceOption,
     ScorerToken,
     ToolItem,
-    CashBreakdown,
-    _s,
     make_card_item,
-    offer_key,
-    resource_point_label,
     roll_marble_pack,
 )
-from marble import Marble, _configure_marble_type
-from physics import PhysicsEngine
-from shop import Shop
-from toolbox import Toolbox
+from rolling import *
 
 
 class ActionsMixin:
@@ -556,8 +496,8 @@ class ActionsMixin:
             # a square is not seated again (see Game._on_item_gained), so the
             # sweep fills exactly the squares it counted.
             self.set_item_cell(card, cell)
-            self._adopt_card(card)
-            self._discover_owned_card(value)
+            card = self._adopt_card(card) or card
+            self._discover_owned_card(card.value)
             drawn += 1
         cards_text = f"{drawn} card{'' if drawn == 1 else 's'}"
         if spent:
@@ -886,6 +826,7 @@ class ActionsMixin:
             # A card sold by an action stops applying at once (see height_factor).
             self._refresh_height_factors()
             self.cash += gained
+            self.note_item_sold()
             self._set_shop_message(self._card_sold_message(
                 subject, f"{action.name} sold {subject.name} for ${gained}"))
             sounds.play_coin()
@@ -906,6 +847,7 @@ class ActionsMixin:
             self._release_block_item(subject)
             self._delete_pairing_partners(subject)
             self.cash += gained
+            self.note_item_sold()
             self._set_shop_message(f"{action.name} sold {self._item_name(subject)} for ${gained}")
             sounds.play_coin()
             return True
@@ -925,6 +867,7 @@ class ActionsMixin:
             self._reset_roll_for_edit()
             self._consume_structure(subject, discover=False)
             self.cash += gained
+            self.note_item_sold()
             self._set_shop_message(
                 f"{action.name} sold {name} for ${gained}")
             sounds.play_coin()
@@ -936,6 +879,7 @@ class ActionsMixin:
         self._forget_item(subject)
         self._delete_pairing_partners(subject)
         self.cash += gained
+        self.note_item_sold()
         self._set_shop_message(f"{action.name} sold {self._item_name(subject)} for ${gained}")
         sounds.play_coin()
         return True
@@ -965,9 +909,9 @@ class ActionsMixin:
             # it is the ORIGINAL's numbers it carries.
             components.copy_magnitude_stages(copy, subject)
             copy.quality = Quality.of(subject)
-            self._adopt_card(copy)
+            copy = self._adopt_card(copy) or copy
             self.cash -= subject.price
-            self._set_shop_message(f"Recognized a copy of {subject.name} (${subject.price})")
+            self._set_shop_message(f"Recognized a copy of {copy.name} (${subject.price})")
             sounds.play_coin()
             return True
         # v1: duplicate a block.
@@ -1020,6 +964,7 @@ class ActionsMixin:
             self._set_shop_message(f"Need ${price} to duplicate this block")
             return False
         self.toolbox.add(copy)
+        self.note_item_obtained()
         self.cash -= price
         if getattr(copy, "portal_number", 0):
             self._set_shop_message(
@@ -1288,6 +1233,7 @@ class ActionsMixin:
             return False
         was = self._item_name(subject).lower()
         self._reroll_structure(subject, new_value)
+        self.note_reroll_used()
         note = self._grow_tesseract()
         origin = self.item_cell(action)
         # "discards this card": it leaves for good, and the run counts it as one
@@ -1329,6 +1275,7 @@ class ActionsMixin:
                 f"{action.name} needs a structure to reroll, or an open shop "
                 f"counter or pack to refresh — kept")
             return False
+        self.note_reroll_used()
         note = self._grow_tesseract()
         spent = self._discard_used_card(action)
         used = "it is used up" if spent else "it stays in hand"
@@ -1750,7 +1697,7 @@ class ActionsMixin:
                 f"The {self._item_name(structure).lower()} cannot be "
                 f"{' or '.join(Verb.done(candidate) for candidate in verbs)} — kept")
             return False
-        kind, value = Structure.result(structure.value, verb)
+        kind, _value = Structure.result(structure.value, verb)
         if kind == "merge":
             self._set_shop_message(
                 f"The {self._item_name(structure).lower()} needs a tool and two "
@@ -2799,6 +2746,7 @@ class ActionsMixin:
             item = roll_item_magnitudes(ToolItem(value))
             on_board = can_be_used(item)
             self.toolbox.add(item)  # seats it on a free square (see _on_item_gained)
+            self.note_item_obtained()
             if not on_board:
                 self._to_deck(item)
             self._discover_tool_or_passive(item)
@@ -2911,6 +2859,8 @@ class ActionsMixin:
         # Game._discover_structure): the entry describes what the opening hands
         # over, so a player learns it by opening one.
         if discover:
+            self.structures_opened = getattr(
+                self, "structures_opened", 0) + 1
             self._discover_structure(structure.value)
         self._forget_item(structure)
         if self.toolbox.contains(structure):

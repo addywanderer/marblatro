@@ -8,6 +8,16 @@
   "home_zoom": 1.0,
   "max_cash_held": 140,
   "max_last_run_cash_gained": 34,
+  "max_roll_score": 0.0,
+  "total_rerolls_used": 0,
+  "max_energy_held": 3,
+  "collection_discoveries": 0,
+  "blocks_triggered": 0,
+  "items_obtained": 0,
+  "items_sold": 0,
+  "total_marbles_spent": 0,
+  "highest_row_reached": 0,
+  "structures_opened": 0,
   "run_number": 3,
   "round_index": 1,
   "run_in_round": 0,
@@ -169,8 +179,8 @@
       "col": 0,
       "row": 1,
       "board_cell": [
-        14,
-        13
+        13,
+        12
       ],
       "shape": 0,
       "effects": [
@@ -301,7 +311,7 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        14,
+        19,
         11
       ],
       "shape": 1,
@@ -321,7 +331,10 @@
       "angle": 180,
       "triggers_left": 0,
       "random_rolls": null,
-      "placed_cell": null,
+      "placed_cell": [
+        19,
+        11
+      ],
       "modifiers": [],
       "uid": 33
     },
@@ -570,8 +583,8 @@
       "col": 0,
       "row": 0,
       "board_cell": [
-        15,
-        12
+        17,
+        13
       ],
       "shape": 1,
       "effects": [
@@ -597,8 +610,8 @@
       "triggers_left": null,
       "random_rolls": null,
       "placed_cell": [
-        15,
-        12
+        17,
+        13
       ],
       "modifiers": [
         [
@@ -631,6 +644,125 @@
         ]
       },
       "negative_rolled": true
+    },
+    {
+      "kind": "effect",
+      "value": 12,
+      "amount": 0.7138,
+      "price": 22,
+      "name": "Sticky",
+      "quality": 0,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        16,
+        8
+      ],
+      "modifiers": [
+        [
+          21,
+          1
+        ]
+      ],
+      "uid": 181,
+      "magnitude_steps": {
+        "amount": [
+          [
+            "+",
+            -0.0431,
+            "rolled"
+          ],
+          [
+            "x",
+            2.0,
+            "negative"
+          ]
+        ]
+      },
+      "negative_rolled": true
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        16,
+        12
+      ],
+      "shape": 17,
+      "effects": [
+        21
+      ],
+      "effect_amounts": {
+        "21": 298.4
+      },
+      "scorer": 0,
+      "scorer_amount": 0.0,
+      "price": 33,
+      "name": "Sawtooth None",
+      "quality": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null,
+      "placed_cell": [
+        16,
+        12
+      ],
+      "modifiers": [],
+      "uid": 186,
+      "magnitude_steps": {
+        "effect:21": [
+          [
+            "+",
+            -50.8,
+            "rolled"
+          ],
+          [
+            "x",
+            2.0,
+            "negative"
+          ]
+        ]
+      },
+      "negative_rolled": true
+    },
+    {
+      "kind": "block",
+      "placed": false,
+      "col": 0,
+      "row": 0,
+      "board_cell": [
+        15,
+        11
+      ],
+      "shape": 6,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 0,
+      "scorer_amount": 0.0,
+      "price": 0,
+      "name": "Pipe None",
+      "quality": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "angle": null,
+      "triggers_left": null,
+      "random_rolls": null,
+      "placed_cell": [
+        15,
+        11
+      ],
+      "modifiers": [],
+      "uid": 192
     }
   ],
   "toolbox_stash": [],
@@ -668,9 +800,39 @@
     {
       "kind": "block",
       "placed": true,
-      "x": 15,
+      "x": 13,
       "y": 12,
-      "shape": 3,
+      "shape": 0,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 5,
+      "scorer_amount": 0.0,
+      "quality": 0,
+      "angle": 90,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 53,
+      "random_rolls": null,
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": [],
+      "uid": 178
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 17,
+      "y": 13,
+      "shape": 1,
       "effects": [
         9,
         17,
@@ -689,10 +851,10 @@
       "key_number": 0,
       "trigger_limit": 1,
       "trigger_paid": 0,
-      "spin": 51.840000000000025,
-      "triggers_left": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
       "portal_uses_left": 0,
-      "fragile_shape": 1,
+      "fragile_shape": null,
       "resale_price": 153,
       "random_rolls": null,
       "enemy_type": null,
@@ -704,7 +866,7 @@
           1
         ]
       ],
-      "uid": 177,
+      "uid": 188,
       "magnitude_steps": {
         "amount": [
           [
@@ -732,17 +894,17 @@
     {
       "kind": "block",
       "placed": true,
-      "x": 13,
-      "y": 12,
-      "shape": 0,
+      "x": 19,
+      "y": 11,
+      "shape": 1,
       "effects": [
         0
       ],
       "effect_amounts": {},
-      "scorer": 5,
-      "scorer_amount": 0.0,
+      "scorer": 27,
+      "scorer_amount": 27.28,
       "quality": 0,
-      "angle": 90,
+      "angle": 180,
       "portal_number": 0,
       "key_number": 0,
       "trigger_limit": 1,
@@ -751,202 +913,94 @@
       "triggers_left": 1,
       "portal_uses_left": 0,
       "fragile_shape": null,
-      "resale_price": 53,
+      "resale_price": 16,
       "random_rolls": null,
       "enemy_type": null,
       "enemy_hp": null,
       "enemy_max_hp": null,
       "modifiers": [],
-      "uid": 178
+      "uid": 191
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 15,
+      "y": 11,
+      "shape": 6,
+      "effects": [
+        0
+      ],
+      "effect_amounts": {},
+      "scorer": 0,
+      "scorer_amount": 0.0,
+      "quality": 0,
+      "angle": 0,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 0,
+      "random_rolls": null,
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": [],
+      "uid": 193
+    },
+    {
+      "kind": "block",
+      "placed": true,
+      "x": 16,
+      "y": 12,
+      "shape": 17,
+      "effects": [
+        21
+      ],
+      "effect_amounts": {
+        "21": 298.4
+      },
+      "scorer": 0,
+      "scorer_amount": 0.0,
+      "quality": 0,
+      "angle": 180,
+      "portal_number": 0,
+      "key_number": 0,
+      "trigger_limit": 1,
+      "trigger_paid": 0,
+      "spin": 0.0,
+      "triggers_left": 1,
+      "portal_uses_left": 0,
+      "fragile_shape": null,
+      "resale_price": 33,
+      "random_rolls": null,
+      "enemy_type": null,
+      "enemy_hp": null,
+      "enemy_max_hp": null,
+      "modifiers": [],
+      "uid": 194,
+      "magnitude_steps": {
+        "effect:21": [
+          [
+            "+",
+            -50.8,
+            "rolled"
+          ],
+          [
+            "x",
+            2.0,
+            "negative"
+          ]
+        ]
+      }
     }
   ],
   "level_enemy_hp": {},
   "shop": [],
-  "open_pack": {
-    "kind": "pack",
-    "pack_type": 1,
-    "size": 4,
-    "keep": 2,
-    "kept": 0,
-    "price": 40,
-    "rarity": null,
-    "col": 0,
-    "row": 0,
-    "board_cell": null,
-    "name": "Giga Effect Pack",
-    "options": [
-      {
-        "kind": "effect",
-        "value": 13,
-        "amount": 2898.0,
-        "price": 23,
-        "name": "Repulsor",
-        "quality": 0,
-        "col": 0,
-        "row": 0,
-        "board_cell": null,
-        "modifiers": [
-          [
-            21,
-            1
-          ]
-        ],
-        "uid": 179,
-        "magnitude_steps": {
-          "amount": [
-            [
-              "+",
-              -51.0,
-              "rolled"
-            ],
-            [
-              "x",
-              2.0,
-              "negative"
-            ]
-          ]
-        },
-        "negative_rolled": true
-      },
-      {
-        "kind": "effect",
-        "value": 8,
-        "amount": 0,
-        "price": 12,
-        "name": "Slippery",
-        "quality": 0,
-        "col": 0,
-        "row": 0,
-        "board_cell": null,
-        "modifiers": [],
-        "uid": 180,
-        "magnitude_steps": {
-          "amount": [
-            [
-              "+",
-              0,
-              "rolled"
-            ]
-          ]
-        },
-        "negative_rolled": true
-      },
-      {
-        "kind": "effect",
-        "value": 12,
-        "amount": 0.7138,
-        "price": 22,
-        "name": "Sticky",
-        "quality": 0,
-        "col": 0,
-        "row": 0,
-        "board_cell": null,
-        "modifiers": [
-          [
-            21,
-            1
-          ]
-        ],
-        "uid": 181,
-        "magnitude_steps": {
-          "amount": [
-            [
-              "+",
-              -0.0431,
-              "rolled"
-            ],
-            [
-              "x",
-              2.0,
-              "negative"
-            ]
-          ]
-        },
-        "negative_rolled": true
-      },
-      {
-        "kind": "effect",
-        "value": 21,
-        "amount": 298.4,
-        "price": 44,
-        "name": "Yeetus",
-        "quality": 0,
-        "col": 0,
-        "row": 0,
-        "board_cell": null,
-        "modifiers": [
-          [
-            21,
-            1
-          ]
-        ],
-        "uid": 182,
-        "magnitude_steps": {
-          "amount": [
-            [
-              "+",
-              -50.8,
-              "rolled"
-            ],
-            [
-              "x",
-              2.0,
-              "negative"
-            ]
-          ]
-        },
-        "negative_rolled": true
-      },
-      {
-        "kind": "effect",
-        "value": 4,
-        "amount": 0,
-        "price": 20,
-        "name": "Gravity",
-        "quality": 0,
-        "col": 0,
-        "row": 0,
-        "board_cell": null,
-        "modifiers": [],
-        "uid": 183,
-        "magnitude_steps": {
-          "amount": [
-            [
-              "+",
-              0,
-              "rolled"
-            ]
-          ]
-        },
-        "negative_rolled": true
-      },
-      {
-        "kind": "effect",
-        "value": 15,
-        "amount": 0,
-        "price": 22,
-        "name": "Zipper",
-        "quality": 0,
-        "col": 0,
-        "row": 0,
-        "board_cell": null,
-        "modifiers": [],
-        "uid": 184,
-        "magnitude_steps": {
-          "amount": [
-            [
-              "+",
-              0,
-              "rolled"
-            ]
-          ]
-        },
-        "negative_rolled": true
-      }
-    ],
-    "modifiers": [],
-    "uid": 185
-  },
+  "open_pack": null,
   "shop_locked": [],
   "component_purchases": [
     [
@@ -998,6 +1052,16 @@
       "scorer",
       35,
       1
+    ],
+    [
+      "effect",
+      21,
+      1
+    ],
+    [
+      "effect",
+      12,
+      1
     ]
   ],
   "wrecking_bonus": [
@@ -1040,10 +1104,8 @@
     0
   ],
   "hole_marble": 1,
-  "score_banked": 2430.100553177021,
-  "roll_marbles_spent": [
-    0
-  ],
+  "score_banked": 0.0,
+  "roll_marbles_spent": [],
   "upgrades_enabled": false,
   "mode": 1,
   "height_magnitude_multiplier": 0.04,
@@ -1144,10 +1206,6 @@
       9
     ],
     [
-      18,
-      11
-    ],
-    [
       14,
       9
     ],
@@ -1216,6 +1274,10 @@
       10
     ],
     [
+      15,
+      12
+    ],
+    [
       17,
       13
     ],
@@ -1240,8 +1302,8 @@
       8
     ],
     [
-      15,
-      12
+      18,
+      11
     ],
     [
       16,
@@ -1253,7 +1315,7 @@
     ]
   ],
   "board_units": 0,
-  "energy": 5,
+  "energy": 3,
   "tinkerer_used": false,
   "level_number": 3,
   "enemies_defeated": 0,
@@ -1284,5 +1346,5 @@
   "bonus_structure_values": [],
   "spent_bonus_structures": [],
   "structure_rerolls": [],
-  "saved_at": 1797840730.7014668
+  "saved_at": 1797888119.5542212
 }

@@ -11,7 +11,7 @@ board goes back into the DECK, and the card then deals a hand that many items
 bigger (see Game._action_horseshoe / Game._sweep_board_into_deck).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class HorseshoeCatalogueTests(GameTestCase):

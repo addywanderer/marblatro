@@ -1,93 +1,28 @@
 """The Spirit tokens the player holds, and banking or selling what is selected."""
 
-import math
 import random
-from collections import deque
 
-import numpy as np
 import pygame
 
-import achievements
-import cards
-import collection
 import components
-import crt
-import metagame
-import profiles
-import rolling
-from rolling import *
-import save_system
 import sounds
-import ui
-from ui import Popup, ScoreParticle, TrailParticle
+from blocks import Block
 from components import (
-    Keyword,
-    Modifier,
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
-    MAGNITUDES,
-    MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
     Action,
     Card,
     Component,
-    Difficulty,
-    Effect,
-    MarbleType,
+    Keyword,
+    Modifier,
     Pack,
-    Rarity,
     Scorer,
-    Shape,
     Structure,
-    Trial,
-    block_price_for,
-    card_description,
-    card_price_for,
-    card_scorer,
-    effect_component_price,
-    effect_description,
-    magnitude_precision,
-    magnitude_step,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
-    paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
 )
 from config import *
-from blocks import Block
 from items import (
-    CASH_BREAKDOWN,
-    ActionItem,
-    BlockItem,
-    CardItem,
-    ItemPack,
-    ResourceOption,
-    ScorerToken,
-    CashBreakdown,
-    _s,
-    make_card_item,
     offer_key,
     owned_copy,
-    resource_point_label,
 )
-from marble import Marble, _configure_marble_type
-from physics import PhysicsEngine
-from shop import Shop
-from toolbox import Toolbox
+from rolling import *
 
 
 class InventoryMixin:
@@ -640,5 +575,6 @@ class InventoryMixin:
         self._reset_roll_for_edit()
         self.actions.remove(action)
         self.cash += sell_price
+        self.note_item_sold()
         self._clear_action_selection()
         self._set_shop_message(f"Sold {action.name} for ${sell_price}")

@@ -30,6 +30,7 @@ state and the one behaviour a block has to move itself for (the coward's flight
 
 import math
 
+from blocks import Block
 from components import (
     ARMOURED_HITS,
     ENEMY_COLORS,
@@ -41,8 +42,7 @@ from components import (
     Scorer,
     enemy_parts,
 )
-from config import *  # noqa: F401,F403
-from blocks import Block
+from config import *
 
 FLEE_SPEED = 60.0       # px/s
 
@@ -118,9 +118,7 @@ class Enemy(Block):
         """
         if not self.alive:
             return False
-        if self.hits_left is not None and self.hits_left <= 0:
-            return False
-        return True
+        return not (self.hits_left is not None and self.hits_left <= 0)
 
     # --- behaviour ------------------------------------------------------
 
@@ -179,8 +177,8 @@ class Enemy(Block):
             if self.can_stand(tx, ty, unlocked):
                 self.float_x, self.float_y = tx, ty
                 break
-        self.rect.x = int(round(self.float_x))
-        self.rect.y = int(round(self.float_y))
+        self.rect.x = round(self.float_x)
+        self.rect.y = round(self.float_y)
 
     def reset(self):
         """Put the enemy back on its own cell at full health (a fresh run)."""

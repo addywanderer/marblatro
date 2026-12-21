@@ -18,7 +18,7 @@ discount is components.item_energy_cost — so the badge, the refusal and the sp
 cannot disagree.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class EnergyCardCase(GameTestCase):

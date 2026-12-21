@@ -233,9 +233,9 @@ def _icon_bands(size):
         # The source rows this band covers, clamped to the picture and rounded
         # outwards so neighbouring bands meet (a one-row overlap is invisible;
         # a one-row gap would be a transparent line across the icon).
-        y0 = min(height - 1, max(0, int(math.floor(source_row(top - 0.5)))))
-        y1 = min(height, max(y0 + 1, int(math.ceil(source_row(bottom - 0.5)))))
-        strip = max(1, int(round(width / bend((top + bottom - 1) / 2.0))))
+        y0 = min(height - 1, max(0, math.floor(source_row(top - 0.5))))
+        y1 = min(height, max(y0 + 1, math.ceil(source_row(bottom - 0.5))))
+        strip = max(1, round(width / bend((top + bottom - 1) / 2.0)))
         margin = (width - strip) // 2
         right = width - strip - margin
         bands.append((pygame.Rect(0, y0, width, y1 - y0),

@@ -18,7 +18,7 @@ way ("Card - <name>"), and told apart by their KEYWORDS (see
 components.Keyword.of) rather than by the noun their kind happens to carry.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 def _whole_cards():
@@ -178,7 +178,7 @@ class CardInfoBoxTests(GameTestCase):
                 self.assertIn("Keywords", labels)
                 self.assertEqual(self._rows(item)["Keywords"], words)
 
-    def test_a_whole_card_states_its_keyword_and_when_it_fires(self):
+    def test_a_whole_card_states_its_keyword_and_no_triggers_row(self):
         item = main.CardItem(main.Card.JOKER, 24)
         rows = self._rows(item)
         # A whole card wears both of its words (user request: "make all cards
@@ -191,12 +191,11 @@ class CardInfoBoxTests(GameTestCase):
         self.assertNotIn("Passive", rows)
         self.assertIn("Cannot be used",
                       main.Keyword.description(main.Keyword.UNPLAYABLE))
-        # WHEN it fires and WHAT it does, as one pair (user request: "format them
-        # in the following way: ([trigger] -> [effect])"): the Joker raises the
-        # height bonus while it stands on the board rather than paying at the
-        # start of a run, so it reads "always".
+        # The Triggers header is gone from the pop-up (user request: "remove the
+        # 'triggers' header"), though Trigger.line still builds the pair.
+        self.assertNotIn("Triggers", rows)
         self.assertEqual(
-            rows["Triggers"],
+            main.Trigger.line(item),
             "(always -> blocks get 0.02 more per row above the Start block)")
 
     def test_every_whole_card_says_when_it_acts(self):
@@ -204,13 +203,14 @@ class CardInfoBoxTests(GameTestCase):
         # card wears a (trigger -> effect) pair, its trigger taken from the
         # card's own row — start/end/break for a measured card, collision for a
         # match-group card, always for the rest — and its effect being the card's
-        # own text without that timing clause.
+        # own text without that timing clause. The pair is no longer shown in
+        # the info box.
         for value in _whole_cards():
             with self.subTest(card=main.Card.name(value)):
                 item = main.CardItem(value, main.Card.PRICES.get(value, 20))
                 rows = self._rows(item)
-                self.assertIn("Triggers", rows)
-                pair = rows["Triggers"]
+                self.assertNotIn("Triggers", rows)
+                pair = main.Trigger.line(item)
                 self.assertTrue(pair.startswith("(") and pair.endswith(")"), pair)
                 trigger, effect = pair[1:-1].split(" -> ", 1)
                 self.assertIn(trigger, main.Trigger.NAMES.values())
@@ -219,7 +219,7 @@ class CardInfoBoxTests(GameTestCase):
         # A match-group card fires on a collision, and its pair says so.
         group_card = main.CardItem(
             main.match_group_card(main.MATCH_GROUPS[0], main.CARD_SCORERS[0]), 20)
-        self.assertTrue(self._rows(group_card)["Triggers"].startswith("(collision -> "))
+        self.assertTrue(main.Trigger.line(group_card).startswith("(collision -> "))
 
     def test_an_action_states_what_using_it_costs_it(self):
         # A FREE action says "consume": using it costs nothing and spends the
@@ -252,10 +252,9 @@ class CardInfoBoxTests(GameTestCase):
         # ...and a tool that charges energy says only what it opens.
         self.assertEqual(
             self._rows(main.ToolItem(main.Tool.SHOVEL, 0))["Keywords"], "dig")
-        # The ENERGY row is what the roll has left, not what a use costs: the
-        # cost is the corner box (see ui.info_badges).
-        self.assertIn("Energy", rows)
-        self.assertEqual(rows["Energy"], f"{self.game.energy} left this roll")
+        # The redundant ENERGY header is gone: the cost is the corner box (see
+        # ui.info_badges).
+        self.assertNotIn("Energy", rows)
         self.assertEqual(rows["Ability - Open"],
                          f"{main.Ability.usage(main.Ability.OPEN)}.")
 
@@ -396,9 +395,9 @@ class CodexHoverTests(GameTestCase):
         index = self._index_of("card", main.Card.JOKER)
         cell = self._cell(index)
         self.game.collection_scroll = 0
-        with mock.patch("main.pygame.mouse.get_pos", return_value=cell.center):
-            with mock.patch.object(self.game, "_draw_item_info") as draw:
-                self.game.draw()
+        with (mock.patch("main.pygame.mouse.get_pos", return_value=cell.center),
+              mock.patch.object(self.game, "_draw_item_info") as draw):
+            self.game.draw()
         self.assertEqual(draw.call_count, 1)
         item, source, pos = draw.call_args[0]
         self.assertEqual((source, pos), ("collection", cell.center))
@@ -414,12 +413,12 @@ class CodexHoverTests(GameTestCase):
         entry = self._entries()[index]
         self.assertTrue(entry[5], "the entry is discovered in this game")
         locked = [tuple(entry[:5]) + (False,)]
-        with mock.patch.object(self.game, "_collection_entries",
-                               return_value=locked):
-            with mock.patch("main.pygame.mouse.get_pos",
-                            return_value=cell.center):
-                with mock.patch.object(self.game, "_draw_item_info") as draw:
-                    self.game.draw()
+        with (mock.patch.object(self.game, "_collection_entries",
+                                return_value=locked),
+              mock.patch("main.pygame.mouse.get_pos",
+                         return_value=cell.center),
+              mock.patch.object(self.game, "_draw_item_info") as draw):
+            self.game.draw()
         self.assertEqual(draw.call_count, 0)
 
     def test_the_codex_hint_says_what_the_page_is(self):

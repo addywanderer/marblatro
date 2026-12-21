@@ -24,9 +24,9 @@ inside it for any of that to be readable, which is the PIN these tests also
 cover (see ui.draw_sidebar).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
-
 from unittest import mock
+
+from tests.game_test_case import *
 
 
 class InfoBoxCase(GameTestCase):
@@ -152,7 +152,7 @@ class KeywordChipTests(InfoBoxCase):
         tool = self._tool()
         rect = self._box(tool)
         chips = main.ui.keyword_chip_rects(self.game, tool, rect, "board")
-        keyword, word, chip = chips[0]
+        keyword, _word, chip = chips[0]
         tooltip, _title, lines = main.ui.keyword_tooltip_layout(
             self.game, keyword, chip)
         self.assertTrue(lines)
@@ -647,7 +647,7 @@ class InfoBoxPinTests(InfoBoxCase):
             self.game.draw_sidebar()
         pinned = self.game.info_box_pinned
         self.assertIsNotNone(pinned)
-        item, source, rect = pinned
+        item, _source, rect = pinned
         self.assertIs(item, tool)
 
         # The pointer moves ONTO the box, off any chip: it is still that item's
@@ -721,32 +721,19 @@ class InfoBoxPinTests(InfoBoxCase):
 
         self.assertEqual(self.game.info_box_pinned[2], rect)
         self.assertIs(self.game.info_box_pinned[0], tool)
-    def test_a_drawn_box_notes_where_it_was(self):
-        tool = self._tool()
-        rect = self._box(tool)
-
-        self._draw(tool, (5, 5), rect)
-
-        self.assertEqual(self.game.info_box_pinned[2], rect)
-        self.assertIs(self.game.info_box_pinned[0], tool)
 
 
 class TriggerPairTests(InfoBoxCase):
-    """The (trigger -> effect) pair that leads an item's info box.
+    """The (trigger -> effect) pair is no longer a row in an item's info box.
 
-    User request: "organize an item's functionality by when it triggers: blocks
-    are triggered on 'collision', actions and tools are triggered on 'use', etc.
-    in each item's info box, format them in the following way: ([trigger] ->
-    [effect]). for example, flashlight would be (use -> reveal). concrete would be
-    (start -> +30 chips)." So the WHEN comes from the item's KIND (a block can
-    only fire on a collision, a tool only when it is used) and the WHAT from the
-    item's own tables, and the box prints the two as one parenthesised pair.
+    User request: "remove the 'triggers' header". The WHEN/WHAT pair is still
+    built by components.Trigger, but the box shows no Triggers row any more.
     """
 
     def _pair(self, item):
         rows = dict(self.game._describe_item(item))
-        self.assertIn(main.TRIGGER_ROW_LABEL, rows)
-        return rows[main.TRIGGER_ROW_LABEL]
+        self.assertNotIn(main.TRIGGER_ROW_LABEL, rows)
+        return main.Trigger.line(item)
 
     def _parsed(self, item):
         pair = self._pair(item)
@@ -842,16 +829,14 @@ class TriggerPairTests(InfoBoxCase):
                 self.assertNotIn("  ", effect)
                 self.assertFalse(effect.endswith((",", ".")), effect)
 
-    def test_the_pair_leads_the_box(self):
-        # It is the item's functionality in one line, so it sits under the name:
-        # row 0 names the item, row 1 is the pair.
+    def test_the_pair_no_longer_leads_the_box(self):
         for item in (self._tool(main.Tool.FLASHLIGHT),
                      self._action(main.Action.STRENGTH),
                      main.CardItem(main.Card.JOKER, 24),
                      self._seat(main.PassiveItem(main.Passive.CONCRETE, 16))):
             with self.subTest(item=self.game._item_name(item)):
                 labels = [label for label, _ in self.game._describe_item(item)]
-                self.assertEqual(labels[1], main.TRIGGER_ROW_LABEL)
+                self.assertNotIn(main.TRIGGER_ROW_LABEL, labels)
 
     def test_a_readout_has_no_pair(self):
         # The bar's readouts and resource points are not items (see
@@ -859,7 +844,7 @@ class TriggerPairTests(InfoBoxCase):
         self.assertIsNone(main.Trigger.of(main.ENERGY_READOUT))
         self.assertIsNone(main.Trigger.of(None))
 
-    def test_the_pair_is_drawn_in_the_box(self):
+    def test_the_pair_is_no_longer_drawn_in_the_box(self):
         tool = self._tool(main.Tool.FLASHLIGHT)
         rect = self._box(tool)
         pair = self._pair(tool)
@@ -867,6 +852,7 @@ class TriggerPairTests(InfoBoxCase):
         self._draw(tool, (5, 5), rect)
 
         rows = dict(self.game._describe_item(tool))
-        self.assertEqual(rows[main.TRIGGER_ROW_LABEL], pair)
+        self.assertNotIn(main.TRIGGER_ROW_LABEL, rows)
+        self.assertNotIn(pair, rows.values())
         self.assertGreater(main.ui.info_layout(self.game, tool, "board")[1],
                            main.ui.INFO_BOX_INSET)

@@ -23,8 +23,10 @@ The last class is the guard against a second odds table creeping back in: a kind
 that "has a rarity" must read Rarity.WEIGHTS like everything else.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
 import collections
+import itertools
+
+from tests.game_test_case import *
 
 # How many draws a distribution check makes, and how far a share may sit from
 # its theoretical value. 12000 draws put every tested share within ~0.01 of the
@@ -69,7 +71,7 @@ class RarityFrequencyRuleTests(GameTestCase):
     def test_a_dearer_tier_is_always_weighted_lower(self):
         weights = [main.Rarity.weight(tier) for tier in main.Rarity.ORDER]
         self.assertEqual(weights[0], 1.0)
-        for commoner, rarer in zip(weights, weights[1:]):
+        for commoner, rarer in itertools.pairwise(weights):
             self.assertLess(rarer, commoner)
         self.assertEqual(main.Rarity.weight(main.Rarity.LEGENDARY),
                          main.Rarity.WEIGHTS[main.Rarity.LEGENDARY])

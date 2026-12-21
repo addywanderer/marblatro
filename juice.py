@@ -105,7 +105,7 @@ _RNG = random.Random()
 def _blend(a, b, t):
     """Colour ``a`` mixed ``t`` of the way to ``b``."""
     t = max(0.0, min(1.0, float(t)))
-    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
+    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
 class Spark:
@@ -149,13 +149,13 @@ class Spark:
         radius = self.radius * (1.0 - 0.55 * t)
         if radius < 0.5:
             return
-        ix = int(round(self.x - camera[0]))
-        iy = int(round(self.y - camera[1]))
+        ix = round(self.x - camera[0])
+        iy = round(self.y - camera[1])
         pygame.draw.circle(screen, self.color, (ix, iy),
-                           max(1, int(round(radius))))
+                           max(1, round(radius)))
         if radius >= 1.6:
             pygame.draw.circle(screen, self.core, (ix, iy),
-                               max(1, int(round(radius * 0.5))))
+                               max(1, round(radius * 0.5)))
 
 
 class Ring:
@@ -189,7 +189,7 @@ class Ring:
 
     def draw(self, screen, camera=(0, 0)):
         t = min(self.age / self.life, 1.0)
-        radius = int(round(self.radius()))
+        radius = round(self.radius())
         if radius < 1:
             return
         size = radius * 2 + 4
@@ -198,7 +198,7 @@ class Ring:
                            radius, RING_WIDTH)
         surf.set_alpha(int(255 * (1.0 - t) ** 1.5))
         screen.blit(surf, surf.get_rect(center=(
-            int(round(self.x - camera[0])), int(round(self.y - camera[1])))))
+            round(self.x - camera[0]), round(self.y - camera[1]))))
 
 
 class Shard:

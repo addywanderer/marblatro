@@ -10,7 +10,7 @@ Card.DRAWN) and every door that deals items runs one "drawn" hook
 (Game._settle_drawn_cards, which also holds Smelly Socks).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 def _card(value):

@@ -15,9 +15,8 @@ what the player already holds: those tests live where the duplicates do (see
 test_shop / test_packs / test_cards).
 """
 
-import collections
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ShowmanCase(GameTestCase):

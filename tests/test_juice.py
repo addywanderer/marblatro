@@ -13,7 +13,7 @@ tests below pin both halves of the request: that the juice is THERE, and that
 it stays out of the way — drawn under the marble, bounded, and brief.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ScoreBurstTests(GameTestCase):
@@ -869,9 +869,9 @@ class ParallaxTests(GameTestCase):
     def test_the_bar_moves_less_than_the_world(self):
         game = self.game
         game.parallax = (main.PARALLAX_WORLD_PIXELS, 0.0)
-        self.assertEqual(game.view_camera(), (0 - int(round(main.PARALLAX_WORLD_PIXELS)), 0))
+        self.assertEqual(game.view_camera(), (0 - round(main.PARALLAX_WORLD_PIXELS), 0))
         self.assertEqual(game.hud_parallax(),
-                         (int(round(main.PARALLAX_HUD_PIXELS)), 0))
+                         (round(main.PARALLAX_HUD_PIXELS), 0))
         self.assertLess(abs(game.hud_parallax()[0]),
                         abs(game.view_camera()[0] - game.camera[0]))
 

@@ -1,39 +1,22 @@
 """Finishing a run: the cash award, continuing to the next run, the end of the
 profile, and the main loop."""
 
-import math
 import random
-from collections import deque
 
 import numpy as np
 import pygame
 
-import achievements
-import cards
 import collection
 import components
 import crt
 import metagame
-import profiles
-import rolling
-from rolling import *
 import save_system
-import sounds
 import ui
-from ui import Popup, ScoreParticle, TrailParticle
 from components import (
     CARD_SCORERS,
     COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
     MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
     Action,
     Card,
     Component,
@@ -43,61 +26,38 @@ from components import (
     Modifier,
     Pack,
     Passive,
-    Rarity,
     Scorer,
     Shape,
     Structure,
     Tool,
     Trial,
-    block_price_for,
     card_description,
-    card_price_for,
     card_scorer,
-    effect_component_price,
     effect_description,
     item_magnitude_values,
-    magnitude_precision,
-    magnitude_step,
     marble_pack_copies,
     marble_rarity,
     match_group_card,
-    match_group_card_meta,
     match_group_label,
     match_group_trigger,
     negate_item_magnitudes,
     pack_price,
-    paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
     scorer_description,
     shape_description,
 )
 from config import *
-from blocks import Block
 from items import (
-    CASH_BREAKDOWN,
     ActionItem,
-    BlockItem,
     CardItem,
     ItemPack,
     MarbleItem,
     ModifierItem,
     PassiveItem,
-    ResourceOption,
-    ScorerToken,
     StructureItem,
     ToolItem,
-    CashBreakdown,
-    _s,
-    make_card_item,
-    offer_key,
-    resource_point_label,
 )
 from marble import display_marble
-from physics import PhysicsEngine
-from shop import Shop
-from toolbox import Toolbox
+from rolling import *
 
 
 class EndingMixin:

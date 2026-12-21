@@ -11,7 +11,7 @@ reroll door can be left out of either rule, and it pays at the start of a run
 where every other start-of-run card pays (cards.apply_cards).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class OneDieCatalogueTests(GameTestCase):
@@ -364,8 +364,8 @@ class OneDieRunStartTests(GameTestCase):
         base = self._start_run()
         self._own_die()
         self._hold(2)
-        card = [item for item in self.game.actions
-                if item.value == main.Action.REROLL][0]
+        card = next(item for item in self.game.actions
+                if item.value == main.Action.REROLL)
         self.game._to_deck(card)
         self.assertIsNone(self.game.item_cell(card))
         self.assertEqual(self.game.reroll_card_count(), 2)

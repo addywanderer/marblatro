@@ -11,7 +11,9 @@ every structure material. Which verbs a door answers is Structure.verbs, so the
 chips can never disagree with the info box's "Opened by" row.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+import itertools
+
+from tests.game_test_case import *
 
 
 class VerbBadgeLayoutTests(GameTestCase):
@@ -47,7 +49,7 @@ class VerbBadgeLayoutTests(GameTestCase):
         self.assertEqual(len(plates), 4)        # the Golem answers every verb
         self.assertEqual((plates[0].left, plates[0].top),
                          (main.ui.VERB_BADGE_INSET, main.ui.VERB_BADGE_INSET))
-        for left, right in zip(plates, plates[1:]):
+        for left, right in itertools.pairwise(plates):
             self.assertLessEqual(left.right, right.left)
         for plate in plates:
             self.assertLessEqual(plate.right, main.GRID_SIZE)

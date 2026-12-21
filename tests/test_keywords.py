@@ -11,7 +11,7 @@ tests pin the words themselves and the items the request added alongside them:
 the passive Concrete, and the one-shot tools' text.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class KeywordTests(GameTestCase):
@@ -269,8 +269,8 @@ class ItemKeywordTests(GameTestCase):
         self.assertEqual(rows["Keywords"], "break, dig, consume")
         # The numbers live in the info box's corner boxes, not in the rows (user
         # request: "remove redundant parts of the info pop-up about the item's
-        # energy or targets"): the ENERGY row says what the roll has left.
-        self.assertEqual(rows["Energy"], f"{self.game.energy} left this roll")
+        # energy or targets"): there is no ENERGY header.
+        self.assertNotIn("Energy", rows)
         self.assertEqual(rows["Ability - Open"],
                          f"{main.Ability.usage(main.Ability.OPEN)}.")
         self.assertEqual(dict(main.ui.info_badges(self.game, brick))["energy"],

@@ -10,7 +10,7 @@ What pays for the card is the card itself (it is spent like every other action)
 and nothing else: no energy, no lost item.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class RecyclingCatalogueTests(GameTestCase):

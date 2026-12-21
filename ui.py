@@ -139,8 +139,6 @@ MARBLE_COLUMN_PAD = _ui_source.MARBLE_COLUMN_PAD
 MARBLE_TRAY_COLOR = _ui_source.MARBLE_TRAY_COLOR
 MARBLE_COLUMN_COLOR = _ui_source.MARBLE_COLUMN_COLOR
 MARBLE_LOADED_COLOR = _ui_source.MARBLE_LOADED_COLOR
-Modifier = _ui_source.Modifier
-Quality = _ui_source.Quality
 achievements = _ui_source.achievements
 collection = _ui_source.collection
 crt = _ui_source.crt
@@ -188,33 +186,33 @@ def block_borders_on():
     return _ui_source.BLOCK_BORDERS_ON
 
 from components import (
+    KEYWORD_ROW_LABEL,
     MATCH_GROUPS,
     SHAPE_PICK_PACK,
-    Action,
     Ability,
+    Action,
     Card,
     Component,
     Effect,
     Group,
-    KEYWORD_ROW_LABEL,
     Keyword,
     Modifier,
     Pack,
+    Passive,
     Quality,
     Rarity,
-    Structure,
-    Tool,
-    Passive,
     Scorer,
     Shape,
+    Structure,
+    Tool,
     Trial,
     Verb,
-    match_group_card_meta,
-    match_group_label,
-    marble_pack_copies,
-    marble_rarity,
     item_energy_cost,
     magnitude_number_texts,
+    marble_pack_copies,
+    marble_rarity,
+    match_group_card_meta,
+    match_group_label,
     shade,
 )
 
@@ -511,16 +509,16 @@ def _draw_grid_lines(game, view):
     for gy in rows:
         for first, last in edge_runs(
                 columns,
-                lambda gx: (not game.is_cell_locked(gx, gy - 1)
-                            or not game.is_cell_locked(gx, gy))):
+                lambda gx, gy=gy: (not game.is_cell_locked(gx, gy - 1)
+                                   or not game.is_cell_locked(gx, gy))):
             x, y = game.cell_to_screen(first, gy)
             pygame.draw.line(game.screen, color, (x, y),
                              (x + (last - first + 1) * GRID_SIZE - 1, y), 1)
     for gx in columns:
         for first, last in edge_runs(
                 rows,
-                lambda gy: (not game.is_cell_locked(gx - 1, gy)
-                            or not game.is_cell_locked(gx, gy))):
+                lambda gy, gx=gx: (not game.is_cell_locked(gx - 1, gy)
+                                   or not game.is_cell_locked(gx, gy))):
             x, y = game.cell_to_screen(gx, first)
             pygame.draw.line(game.screen, color, (x, y),
                              (x, y + (last - first + 1) * GRID_SIZE - 1), 1)
@@ -703,7 +701,7 @@ def _silhouette_key(item):
         if item.shape == Shape.NONE:
             return None
         angle = getattr(item, "effective_angle", getattr(item, "angle", 0))
-        return ("block", item.shape, int(round(angle / 15.0)) % 24,
+        return ("block", item.shape, round(angle / 15.0) % 24,
                 block_borders_on())
     kind = getattr(item, "kind", None)
     if kind is None:
@@ -1606,7 +1604,7 @@ def button_state(rect, mouse_pos=None):
         return False, False
     try:
         held = bool(pygame.mouse.get_pressed()[0])
-    except Exception:                      # pragma: no cover - a bare dummy video
+    except pygame.error:                   # pragma: no cover - a bare dummy video
         held = False
     return True, held
 
@@ -1805,8 +1803,8 @@ def pack_rule_text(game, pack):
         return (f"{count} options, keep 1 — {copies} marble{plural} of the type "
                 f"you pick")
     if pack_type == SHAPE_PICK_PACK:
-        return (f"Pick the shape of the block you build — no effects, "
-                f"no scorer")
+        return ("Pick the shape of the block you build — no effects, "
+                "no scorer")
     return f"{Pack.options(pack.size)} options, {Pack.size_description(pack.size)}"
 
 
@@ -3631,8 +3629,9 @@ def _draw_dust(game):
     view = game.render_rect()
     base = panel_fill(game)
     now = float(getattr(game, "dust_time", 0.0))
-    for x, y, radius, shade in _dust_motes(view, now, game.view_camera()):
-        pygame.draw.circle(game.screen, _shade(base, shade),
+    for x, y, radius, shade_amount in _dust_motes(
+            view, now, game.view_camera()):
+        pygame.draw.circle(game.screen, _shade(base, shade_amount),
                            (int(x), int(y)), radius)
 
 
@@ -4290,7 +4289,7 @@ def _build_tool_art(tool):
     draw_tool).
     """
     art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
-    c, r, rr, l, p, _arc = _icon_art_drawers(art, WHITE)
+    c, r, _rr, l, p, _arc = _icon_art_drawers(art, WHITE)
 
     def punch(x, y, w, h):
         pygame.draw.rect(art, (0, 0, 0, 0), (x, y, w, h))
@@ -4402,7 +4401,7 @@ def _build_passive_art(passive):
     draw_passive).
     """
     art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
-    c, r, rr, l, p, _arc = _icon_art_drawers(art)
+    c, _r, rr, l, _p, _arc = _icon_art_drawers(art)
     if passive == Passive.CONCRETE:
         rr(4, 9, 32, 22, 3)                   # the slab
         c(12, 17, 2)                          # the aggregate
@@ -4433,7 +4432,7 @@ def _build_marker_pack_art(pack_type):
     a choice of five marble packs — drawn as a fan of them.
     """
     art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
-    c, r, rr, l, p, _arc = _icon_art_drawers(art, WHITE)
+    c, _r, rr, l, _p, _arc = _icon_art_drawers(art, WHITE)
     if pack_type == "ball":
         for index, cx in enumerate((10, 20, 30)):
             c(cx, 12 if index != 1 else 8, 5, 2)
@@ -6817,7 +6816,7 @@ def shake_offset(game):
     now = pygame.time.get_ticks() / 1000.0
     dx = math.sin(now * SHAKE_RATE) * amount
     dy = math.cos(now * SHAKE_RATE * 1.7) * amount
-    return (int(round(dx)), int(round(dy)))
+    return (round(dx), round(dy))
 
 
 def draw_top_bar(game):
@@ -7665,7 +7664,7 @@ def deck_overlay_rect(game=None):
 
 def deck_item_rect(index):
     """The screen rect of the deck overlay's ``index``th item."""
-    columns, rows, size = deck_grid()
+    columns, _rows, size = deck_grid()
     panel = deck_panel_rect()
     column = index % columns
     row = index // columns
@@ -8358,8 +8357,7 @@ def info_box_rect(game, item, source):
                        height + 2 * INFO_BOX_INSET)
     rect.left = INFO_BOX_MARGIN
     rect.bottom = SCREEN_HEIGHT - INFO_BOX_MARGIN
-    if rect.top < INFO_BOX_MARGIN:
-        rect.top = INFO_BOX_MARGIN
+    rect.top = max(rect.top, INFO_BOX_MARGIN)
     return rect
 
 
@@ -9706,19 +9704,46 @@ def draw_game_over(game):
     title_surf = game.total_font.render(title, True, color)
     game.screen.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 160)))
 
-    stats = [
+    left_stats = [
         f"Runs met: {game.runs_cleared} / {min(game.run_number, TOTAL_RUNS)}",
         f"Runs failed: {game.failed_runs}",
         f"Best total: {_fmt_tenth(game.score_total)}",
         f"Cash: {game.cash}",
+        (f"Highest score for one roll: "
+        f"{_fmt_tenth(getattr(game, 'max_roll_score', 0.0))}"),
+        f"Total rerolls used: {getattr(game, 'total_rerolls_used', 0)}",
+        f"Most cash owned: ${getattr(game, 'max_cash_held', 0)}",
+        (f"Most last run cash gained: "
+        f"${getattr(game, 'max_last_run_cash_gained', 0)}"),
+        f"Most energy: {getattr(game, 'max_energy_held', 0)}",
+    ]
+    right_stats = [
+        (f"New collection discoveries: "
+        f"{getattr(game, 'collection_discoveries', 0)}"),
+        f"Blocks triggered: {getattr(game, 'blocks_triggered', 0)}",
+        f"Items obtained: {getattr(game, 'items_obtained', 0)}",
+        f"Items sold: {getattr(game, 'items_sold', 0)}",
+        f"Marbles spent: {getattr(game, 'total_marbles_spent', 0)}",
+        (f"Highest row above Start: "
+        f"{getattr(game, 'highest_row_reached', 0)}"),
+        f"Board squares unlocked: {len(game.unlocked_cells)}",
+        f"Structures opened: {getattr(game, 'structures_opened', 0)}",
     ]
     if not game.game_won and game.game_over_dice_gained:
-        stats.append(f"Dice earned: {game.game_over_dice_gained}")
-    y = 270
-    for line in stats:
-        surf = game.font.render(line, True, WHITE)
-        game.screen.blit(surf, surf.get_rect(center=(SCREEN_WIDTH // 2, y)))
-        y += 36
+        right_stats.append(f"Dice earned: {game.game_over_dice_gained}")
+    left_x = SCREEN_WIDTH // 2 - 280
+    right_x = SCREEN_WIDTH // 2 + 280
+    y = 210
+    for index in range(max(len(left_stats), len(right_stats))):
+        if index < len(left_stats):
+            surf = game.font.render(left_stats[index], True, WHITE)
+            game.screen.blit(
+                surf, surf.get_rect(center=(left_x, y)))
+        if index < len(right_stats):
+            surf = game.font.render(right_stats[index], True, WHITE)
+            game.screen.blit(
+                surf, surf.get_rect(center=(right_x, y)))
+        y += 32
 
     for rect, label, color in (
         (GAME_OVER_MENU_BUTTON_RECT, "MAIN MENU", (70, 70, 90)),

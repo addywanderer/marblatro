@@ -23,7 +23,7 @@ So this module checks three things, in the order the request sets them out:
    level is only cleared by a marble's killing blow (EnemyHandlingTests).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class EnemyScorerModelTests(GameTestCase):
@@ -668,7 +668,7 @@ class EnemyHandlingTests(GameTestCase):
         # Two foes: one killed as the level dealt it (so it comes back), one taken
         # apart and rebuilt (its kill stands — the parts it was built from went
         # with it, so there would be nothing to rebuild from a second time).
-        level = self._start_level(7)             # level 8: a cast of two
+        self._start_level(7)             # level 8: a cast of two
         foes = self.game.live_enemies()
         self.assertEqual(len(foes), 2)
         victim, rebuilt_from = foes[0], foes[1]

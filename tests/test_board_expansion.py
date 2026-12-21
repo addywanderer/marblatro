@@ -18,7 +18,7 @@ User requests in this file:
   reveal. costs 2 energy."
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class DrillScorerTests(GameTestCase):
@@ -294,7 +294,6 @@ class DynamiteTests(GameTestCase):
 
         self.assertTrue(self._use(action))
 
-        frontier = self.game._locked_adjacent_cells
         gained = self.game.unlocked_cells - before
         self.assertTrue(gained)
         for cell in gained:

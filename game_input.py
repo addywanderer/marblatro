@@ -1,91 +1,23 @@
 """The event loop: what a click, a key or the wheel does to the game."""
 
-import math
-import random
-from collections import deque
 
-import numpy as np
 import pygame
 
-import achievements
-import cards
-import collection
-import components
-import crt
 import metagame
 import profiles
-import rolling
-from rolling import *
 import save_system
 import sounds
 import ui
-from ui import Popup, ScoreParticle, TrailParticle
+from blocks import Block
 from components import (
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
-    MAGNITUDES,
-    MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
-    Action,
-    Card,
-    Component,
-    Difficulty,
-    Effect,
     Keyword,
-    MarbleType,
     Mode,
-    Pack,
-    Rarity,
-    Scorer,
-    Shape,
-    Trial,
-    block_price_for,
-    card_description,
-    card_price_for,
-    card_scorer,
-    effect_component_price,
-    effect_description,
-    magnitude_precision,
-    magnitude_step,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
-    paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
 )
 from config import *
-from blocks import Block
 from items import (
-    CASH_BREAKDOWN,
-    ActionItem,
     BlockItem,
-    CardItem,
-    ItemPack,
-    ResourceOption,
-    ScorerToken,
-    CashBreakdown,
-    _s,
-    make_card_item,
-    offer_key,
-    resource_point_label,
 )
-from marble import Marble, _configure_marble_type
-from physics import PhysicsEngine
-from shop import Shop
-from toolbox import Toolbox
+from rolling import *
 
 
 class InputMixin:
@@ -405,11 +337,10 @@ class InputMixin:
                     # and a player who wants to move on must not have to roll
                     # another marble just to make Y wake up (user report: "I
                     # can't press y to continue to the next run").
-                    if not self.game_over:
-                        if self.awaiting_after_run:
-                            self._continue_run()
-                        elif self._give_up_level():
-                            self._continue_run()
+                    if (not self.game_over
+                            and (self.awaiting_after_run
+                                 or self._give_up_level())):
+                        self._continue_run()
                 elif event.key == pygame.K_p:
                     # Save the current game to the active save slot.
                     self._settle_finished_run()
@@ -639,22 +570,21 @@ class InputMixin:
                         self.pan_from = mouse_pos
                         self.drawing = False
 
-            elif event.type == pygame.MOUSEBUTTONUP:
-                if event.button == 1:
-                    self.drawing = False
-                    self.panning = False
-                    # Letting a marble go ends its reorder: inside the column it
-                    # stays where it was dropped, anywhere else it goes back
-                    # where it was picked up from (see Game.end_marble_drag).
-                    if self.marble_drag_slot is not None:
-                        self.end_marble_drag(mouse_pos)
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                self.drawing = False
+                self.panning = False
+                # Letting a marble go ends its reorder: inside the column it
+                # stays where it was dropped, anywhere else it goes back
+                # where it was picked up from (see Game.end_marble_drag).
+                if self.marble_drag_slot is not None:
+                    self.end_marble_drag(mouse_pos)
 
-        if inside_grid and not self.pan_moved:
+        if (inside_grid and not self.pan_moved and self.drawing
+                and self.in_hand
+                and not self.is_cell_locked(grid_x, grid_y)):
             # Blocks can only be built on unlocked squares (see
             # _place_block_at); any other item simply moves to the square the
             # player dropped it on. The placement is a board edit, so IT resets
             # the roll (before it lands — see _reset_roll_for_edit); a release
             # that puts nothing down edits nothing either.
-            if (self.drawing and self.in_hand
-                    and not self.is_cell_locked(grid_x, grid_y)):
-                self._place_block_at(grid_x, grid_y)
+            self._place_block_at(grid_x, grid_y)

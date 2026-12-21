@@ -1,45 +1,19 @@
 """Money and resources: the shelf's rerolls and held cells, the resource points
 the Shreds/Rubble/Picky scorers bank, and the rewards those points buy."""
 
-import math
 import random
-from collections import deque
 
-import numpy as np
-import pygame
-
-import achievements
-import cards
-import collection
 import components
-import crt
-import metagame
-import profiles
 import rolling
-from rolling import *
-import save_system
 import sounds
 import ui
-from ui import Popup, ScoreParticle, TrailParticle
+from blocks import Block
 from components import (
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
-    MAGNITUDES,
-    MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
     Action,
     Card,
     Component,
-    Difficulty,
     Effect,
-    MarbleType,
     Pack,
     Rarity,
     Scorer,
@@ -47,48 +21,19 @@ from components import (
     Tool,
     Trial,
     block_price_for,
-    card_description,
-    card_price_for,
     card_scorer,
-    effect_component_price,
-    effect_description,
-    magnitude_precision,
-    magnitude_step,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
-    paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
 )
 from config import *
-from blocks import Block
 from items import (
     CASH_BREAKDOWN,
     ENERGY_READOUT,
     ActionItem,
     BlockItem,
-    CardItem,
-    ItemPack,
     MarbleItem,
-    ResourceOption,
-    ScorerToken,
     ToolItem,
-    CashBreakdown,
-    _s,
     make_card_item,
-    offer_key,
-    resource_point_label,
 )
-from marble import Marble, _configure_marble_type
-from physics import PhysicsEngine
-from shop import Shop
-from toolbox import Toolbox
+from rolling import *
 
 
 class EconomyMixin:
@@ -654,6 +599,7 @@ class EconomyMixin:
         # rolling.roll_item_magnitudes).
         roll_item_magnitudes(item)
         self.toolbox.add(item)
+        self.note_item_obtained()
         # A conversion hands a part over just as a pack does, so it is revealed
         # in the collection here too: without this, a part the player only ever
         # got from Shreds/Rubble/Ideas stayed "???" for good.
@@ -668,9 +614,12 @@ class EconomyMixin:
         if value is None:
             self._set_shop_message(f"You can only hold {self.max_cards} cards — card withheld")
             return False
-        self._adopt_card(make_card_item(value))
-        self._discover_owned_card(value)
-        self._set_shop_message(f"Converted a card: {Card.name(value)}")
+        card = self._adopt_card(make_card_item(value))
+        if card is None:
+            self._set_shop_message(f"You can only hold {self.max_cards} cards — card withheld")
+            return False
+        self._discover_owned_card(card.value)
+        self._set_shop_message(f"Converted a card: {card.name}")
         sounds.play_coin()
         return True
 
@@ -723,6 +672,7 @@ class EconomyMixin:
                          effects=effects)
         roll_item_magnitudes(item)
         self.toolbox.add(item)
+        self.note_item_obtained()
         self._discover_block(item)
         self._set_shop_message(f"Converted a block: {name}")
         sounds.play_coin()
@@ -778,6 +728,7 @@ class EconomyMixin:
             item = ToolItem(value, Tool.PRICES.get(value, 12))
             roll_item_magnitudes(item)
             self.toolbox.add(item)
+            self.note_item_obtained()
             self._discover_tool_or_passive(item)
         self._set_shop_message(f"Gained a tool: {self._item_name(item)}")
         sounds.play_coin()
@@ -1263,6 +1214,7 @@ class EconomyMixin:
             self._refresh_height_factors()
             self.cash += sell_price
             self._forget_item(item)
+            self.note_item_sold()
             self._set_shop_message(self._card_sold_message(
                 item, f"Sold {item.name} for ${sell_price}"))
             return
@@ -1282,6 +1234,7 @@ class EconomyMixin:
             self._reset_roll_for_edit()
             self._consume_structure(item, discover=False)
             self.cash += sell_price
+            self.note_item_sold()
             self._set_shop_message(f"Sold {name} for ${sell_price}")
             sounds.play_coin()
             return
@@ -1315,6 +1268,7 @@ class EconomyMixin:
             self._forget_item(item)
             self._release_block_item(item)
             self.cash += sell_price
+            self.note_item_sold()
             self.ensure_board_cells()
             self._set_shop_message(f"Sold {name} for ${sell_price}")
             sounds.play_coin()
@@ -1338,6 +1292,7 @@ class EconomyMixin:
         if getattr(item, "kind", None) == "block":
             self._delete_pairing_partners(item)
         self.cash += sell_price
+        self.note_item_sold()
         # The sold item is gone, so its switch goes off — and only its own.
         self._forget_item(item)
         self._set_shop_message(f"Sold {item.name} for ${sell_price}")

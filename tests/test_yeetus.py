@@ -13,7 +13,7 @@ frame (see Game._update_yeetus). The speed is the effect's ordinary magnitude
 a Strength aimed at the block moves both.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class YeetusCatalogueTests(GameTestCase):
@@ -35,7 +35,7 @@ class YeetusCatalogueTests(GameTestCase):
         self.assertEqual(main.Effect.name(main.Effect.YEETUS), "Yeetus")
         text = main.effect_description(main.Effect.YEETUS)
         self.assertIn("Chases", text)
-        self.assertIn("200 px/s", text)
+        self.assertIn("2000 px/s", text)
         self.assertIn("0.5 second", text)
         self.assertGreater(
             main.COMPONENT_PRICES[(main.Component.EFFECT, main.Effect.YEETUS)], 0)
@@ -44,12 +44,12 @@ class YeetusCatalogueTests(GameTestCase):
         # "where 200 and 0.5 are its magnitudes": the speed is the effect's own
         # magnitude (rolled per block like every other scaleable effect) and the
         # seconds are a second slot of the block's (see Effect.MAGNITUDES).
-        self.assertEqual(main.MAGNITUDES.EFFECTS[main.Effect.YEETUS], 200)
-        self.assertEqual(main.Effect.magnitude(main.Effect.YEETUS), 200)
+        self.assertEqual(main.MAGNITUDES.EFFECTS[main.Effect.YEETUS], 2000)
+        self.assertEqual(main.Effect.magnitude(main.Effect.YEETUS), 2000)
         self.assertEqual(main.Effect.MAGNITUDE_UNIT[main.Effect.YEETUS], "px/s")
         self.assertEqual(main.MAGNITUDES.YEETUS_TIME, 0.5)
         block = self._yeetus(4, 7)
-        self.assertEqual(block.effect_magnitude(main.Effect.YEETUS), 200)
+        self.assertEqual(block.effect_magnitude(main.Effect.YEETUS), 2000)
         self.assertEqual(block.effect_time(main.Effect.YEETUS), 0.5)
         keys = [slot.key for slot in main.components.item_magnitude_slots(block)]
         self.assertIn(main.components.effect_time_key(main.Effect.YEETUS), keys)

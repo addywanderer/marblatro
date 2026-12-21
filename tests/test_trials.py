@@ -4,7 +4,7 @@ Split out of the old tests/test_run_scoring.py; the shared Game, helpers and
 imports live in tests/game_test_case.py.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class NewTrialTests(GameTestCase):
@@ -80,7 +80,7 @@ class NewTrialTests(GameTestCase):
         throw()
         # 0.3 seconds of frames is the whole window: the marble is through the
         # wall by the time it is spent, and the timer is then back to zero.
-        window = int(round(main.PHANTOM_PHASE_SECONDS / main.DT))
+        window = round(main.PHANTOM_PHASE_SECONDS / main.DT)
         self.assertEqual(window, 18)
         for _ in range(window):
             marble.physics.update(marble, main.DT, [wall])
@@ -133,7 +133,7 @@ class NewTrialTests(GameTestCase):
         marble = self._run_under(main.Trial.VERTIGO)
         self.assertNotEqual(tuple(self.game.trial_gravity_dir), (0.0, 1.0))
 
-        frames = int(round(main.GRAVITY_CHANGE_SECONDS / main.DT)) + 2
+        frames = round(main.GRAVITY_CHANGE_SECONDS / main.DT) + 2
         for _ in range(frames):
             marble.physics.update(marble, main.DT, [])
 

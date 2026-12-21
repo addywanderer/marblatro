@@ -16,9 +16,9 @@ Everything else — the trial, the score target, the three-loss defeat and the
 win at the last run — plays exactly as it does in adventure.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
-
 import json
+
+from tests.game_test_case import *
 
 
 class ModeDataTests(GameTestCase):

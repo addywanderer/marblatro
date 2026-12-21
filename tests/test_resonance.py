@@ -20,7 +20,7 @@ one component and a Fresh block still deals one card however strong its effects
 are.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ResonanceFactorTests(GameTestCase):

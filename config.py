@@ -5,6 +5,8 @@ module-level values, read by name (the drawing code binds them at import time â€
 see ui.py), so retuning the game or moving a panel is an edit to this file alone.
 """
 
+# ruff: noqa: F401  re-export hub: consumers star-import these names
+
 import math
 
 import numpy as np
@@ -20,16 +22,14 @@ from components import (
     MAGNITUDE_SCALE,
     MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
+    MATCH_GROUPS,
     NEGATIVE_CHANCE,
     NEGATIVE_DOUBLE_FACTOR,
     NEGATIVE_FACTOR,
-    SIGNED_MAGNITUDE_UNITS,
-    magnitude_is_signed,
-    negate_item_magnitudes,
-    MATCH_GROUPS,
     PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
+    SIGNED_MAGNITUDE_UNITS,
     Action,
     Card,
     Component,
@@ -47,12 +47,14 @@ from components import (
     card_scorer,
     effect_component_price,
     effect_description,
+    magnitude_is_signed,
     magnitude_precision,
     magnitude_step,
     match_group_card,
     match_group_card_meta,
     match_group_label,
     match_group_trigger,
+    negate_item_magnitudes,
     pack_price,
     paired_shape,
     points_text,
@@ -61,8 +63,6 @@ from components import (
     scorer_description,
     shape_description,
 )
-
-
 
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
@@ -800,10 +800,14 @@ RESTITUTION = 0  # Bounciness factor for walls
 # not once per block (see PhysicsEngine._resolve_block_overlaps).
 SAME_SURFACE_DOT = 0.996
 BOUNCY_RESTITUTION = Effect.MAGNITUDE[Effect.BOUNCY] / 100.0  # the AVERAGE: every bouncy block rolls its own % (see roll_effect_magnitude)
-# A sticky block slows the marble on impact and holds it in place for a short
-# time before releasing it. The slowdown grows with the impact speed: the kept
-# fraction is 1 / (1 + speed / STICKY_SPEED_REF), so STICKY_SPEED_REF is the
-# impact speed that keeps ~half the speed.
+# A sticky block holds the marble in place for this long (its own magnitude,
+# rolled per block) and then throws it back the way it came at its SECOND
+# magnitude â€” the fraction STICKY_EJECT_FRACTION averages (see
+# components.Effect.MAGNITUDES and PhysicsEngine.resolve_collision). The two
+# numbers below are the damping the GUM BALL marble springs off with (see
+# Game._apply_marble_touch): the kept fraction is 1 / (1 + speed /
+# STICKY_SPEED_REF), so STICKY_SPEED_REF is the impact speed that keeps ~half
+# the speed.
 STICKY_DURATION = Effect.MAGNITUDE[Effect.STICKY]  # seconds the marble is held against a sticky block (the AVERAGE; each sticky block rolls its own)
 STICKY_SPEED_REF = 1200.0  # px/s impact at which about half the speed is kept
 STICKY_MIN_KEEP = 0.05  # never keep less than this fraction of the speed
@@ -862,7 +866,7 @@ MARBLE_PALETTE: dict[int, tuple] = {
 MARBLE_DISPLAY_TURN_SECONDS = 6.0
 # The Gum Ball sticks where it first lands and then springs off (user request:
 # "gumball (rare)"): how long it is held, and the fraction of its speed it keeps
-# when it lets go (the same damping a sticky block uses, see STICKY_SPEED_REF).
+# when it lets go (the speed-dependent damping STICKY_SPEED_REF describes).
 GUM_STICK_SECONDS = 0.35
 GUM_STICK_KEEP = 0.45
 # The Ghost Ball re-phases for this long after every blow it lands (its first

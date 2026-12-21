@@ -22,7 +22,7 @@ The same request also takes the "consume" word off the Sheer Luck tool (see
 where a use leaves it.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class FreeItemCase(GameTestCase):

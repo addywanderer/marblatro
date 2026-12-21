@@ -15,7 +15,7 @@ The second request puts the same rule in the box: "for all items that can
 destroy other items, add this to their info pop-ups."
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class DestructionPackCase(GameTestCase):

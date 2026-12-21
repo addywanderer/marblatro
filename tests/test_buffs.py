@@ -12,7 +12,7 @@ of item it is, a block included (see Verb.of / Ability.of / Game._apply_tool).
 Both halves are MODIFIERS, so a buff saves with the item and shows in its box.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 BUFF_CARDS = (main.Action.PLUS_CHIPS, main.Action.PLUS_MULT,
               main.Action.PLUS_BREAK, main.Action.PLUS_FIX,

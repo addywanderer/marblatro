@@ -16,7 +16,7 @@ tests/test_levels.py); what is here is what the halving CHANGES from a wipe — 
 second blow, a marble that was worth nothing, and the row that says so.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class EnemyHalvingTests(GameTestCase):

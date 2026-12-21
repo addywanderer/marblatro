@@ -2,99 +2,51 @@
 the meta-game buttons and the profile menu."""
 
 import contextlib
-import math
 import random
-from collections import deque
 
-import numpy as np
 import pygame
 
 import achievements
-import cards
 import collection
-import components
-import crt
 import metagame
 import profiles
 import rolling
-from rolling import *
 import save_system
 import sounds
 import ui
-from ui import Popup, ScoreParticle, TrailParticle, make_icon
+from blocks import Block
 from components import (
-    CARD_SCORERS,
-    COMPONENT_PRICES,
     DEFAULT_DIFFICULTY,
     DEFAULT_MODE,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
-    MATCH_GROUPS,
     MARBLE_START_COUNT,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
+    MATCH_GROUPS,
     Action,
     Card,
     Component,
-    Difficulty,
     Effect,
     MarbleType,
     Modifier,
     Pack,
     Passive,
-    Rarity,
-    Structure,
-    Tool,
     Scorer,
     Shape,
+    Structure,
+    Tool,
     Trial,
     block_price_for,
-    card_description,
-    card_price_for,
-    card_scorer,
-    effect_component_price,
-    effect_description,
-    magnitude_precision,
-    magnitude_step,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
-    paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
 )
 from config import *
-from blocks import Block
 from items import (
-    CASH_BREAKDOWN,
-    ActionItem,
     BlockItem,
-    CardItem,
-    ItemPack,
-    ResourceOption,
-    ScorerToken,
-    StructureItem,
     ToolItem,
-    CashBreakdown,
-    _s,
     make_card_item,
-    offer_key,
-    resource_point_label,
 )
-from marble import Marble, MarbleColumn, _configure_marble_type
-import physics
-from physics import PhysicsEngine
+from marble import MarbleColumn
+from rolling import *
 from shop import Shop
 from toolbox import Toolbox
+from ui import make_icon
 
 
 class CoreMixin:
@@ -249,6 +201,36 @@ class CoreMixin:
         self.last_run_cash_gained = gained
         if gained > getattr(self, "max_last_run_cash_gained", 0):
             self.max_last_run_cash_gained = gained
+
+    @property
+    def energy(self):
+        """The player's current energy (see the setter, which keeps the record)."""
+        return self._energy
+
+    @energy.setter
+    def energy(self, value):
+        """Set the energy bar, remembering the most this save has ever held."""
+        self._energy = value
+        if (isinstance(value, (int, float))
+                and value > getattr(self, "max_energy_held", 0)):
+            self.max_energy_held = value
+
+    def note_item_obtained(self, count=1):
+        """Note items gained for the game-over stats (see ui.draw_game_over)."""
+        self.items_obtained = getattr(self, "items_obtained", 0) + int(count)
+
+    def note_item_sold(self):
+        """Note an item sold for the game-over stats."""
+        self.items_sold = getattr(self, "items_sold", 0) + 1
+
+    def note_reroll_used(self):
+        """Note a reroll used for the game-over stats."""
+        self.total_rerolls_used = getattr(self, "total_rerolls_used", 0) + 1
+
+    def note_collection_discovery(self):
+        """Note a new collection discovery for the game-over stats."""
+        self.collection_discoveries = (
+            getattr(self, "collection_discoveries", 0) + 1)
 
     # --- the round's ENERGY BUDGET ------------------------------------------
     # User request: a card that raises the run's energy. MAX_ENERGY is the base
@@ -521,6 +503,19 @@ class CoreMixin:
         # lowered (see Game.cash / Game.note_last_run_cash).
         self.max_cash_held = 0
         self.max_last_run_cash_gained = 0
+        # The game-over screen's stats for this save (see ui.draw_game_over).
+        # Like the two cash records above, these run for the whole game and are
+        # never lowered.
+        self.max_roll_score = 0.0
+        self.total_rerolls_used = 0
+        self.max_energy_held = 0
+        self.collection_discoveries = 0
+        self.blocks_triggered = 0
+        self.items_obtained = 0
+        self.items_sold = 0
+        self.total_marbles_spent = 0
+        self.highest_row_reached = 0
+        self.structures_opened = 0
         self.cash = 60  # Start with finite cash for gameplay
         # The marble type chosen for this save (see MarbleType); a fresh game
         # starts vanilla until the player picks one on the selection screen.
@@ -1488,10 +1483,10 @@ class CoreMixin:
             return (MARBLE_BOX_COORDS[0] + gx * GRID_SIZE - cam[0],
                     MARBLE_BOX_COORDS[1] + gy * GRID_SIZE - cam[1])
         return (
-            int(round(MARBLE_BOX_COORDS[0]
-                      + (gx * GRID_SIZE - cam[0]) * self.zoom)),
-            int(round(MARBLE_BOX_COORDS[1]
-                      + (gy * GRID_SIZE - cam[1]) * self.zoom)))
+            round(MARBLE_BOX_COORDS[0]
+                      + (gx * GRID_SIZE - cam[0]) * self.zoom),
+            round(MARBLE_BOX_COORDS[1]
+                      + (gy * GRID_SIZE - cam[1]) * self.zoom))
 
     def screen_to_cell(self, pos):
         """The board square under a screen position — any square, near or far."""
@@ -1551,8 +1546,8 @@ class CoreMixin:
         carries; the parallax is derived from the pointer and never saved.
         """
         par = getattr(self, "parallax", (0.0, 0.0))
-        return (int(round(self.camera[0] - par[0])),
-                int(round(self.camera[1] - par[1])))
+        return (round(self.camera[0] - par[0]),
+                round(self.camera[1] - par[1]))
 
     def hud_parallax(self):
         """How far the bar and the marble column shift this frame, in pixels.
@@ -1567,7 +1562,7 @@ class CoreMixin:
         if not PARALLAX_WORLD_PIXELS:
             return (0, 0)
         factor = PARALLAX_HUD_PIXELS / PARALLAX_WORLD_PIXELS
-        return (int(round(par[0] * factor)), int(round(par[1] * factor)))
+        return (round(par[0] * factor), round(par[1] * factor))
 
     def visible_cells(self):
         """Every board square the window shows right now, in reading order.
@@ -2116,15 +2111,50 @@ class CoreMixin:
         Game.owns_item): a second reference would share the first one's board
         square and its switch. A purchase returns it to the deck instead (see
         Game._to_deck).
+
+        An ERR 404 card is replaced by a random card when obtained (user request:
+        "when the [ERR404: CARDNOTFOUND] card is obtained, replace it with a
+        random card"), and this returns the card actually owned.
         """
+        if item is None:
+            return None
         if self.owns_item(item):
-            return
+            return item
+        if (getattr(item, "kind", None) == "card"
+                and getattr(item, "value", None) == Card.ERR_404):
+            replacement = self._err_404_replacement(item)
+            if replacement is None:
+                return None
+            item = replacement
         self.cards.append(item)
+        self.note_item_obtained()
         self._on_item_gained(item)
         # A card that changes a rule the board's own numbers are derived from —
         # the Joker's height bonus (see height_factor) — has to be read again
         # now that it is on the board.
         self._refresh_height_factors()
+        return item
+
+    def _err_404_replacement(self, item):
+        """The random card that replaces an obtained ERR 404 card.
+
+        Drawn by rarity, like a card pack's deal, from the cards the area can
+        hold (see _card_capacity_for). A card that already has a board square
+        hands it to its replacement.
+        """
+        pool = [value for value in rolling.prebuilt_card_pool()
+                if value != Card.ERR_404
+                and len(self.cards) < self._card_capacity_for(value)]
+        if not pool:
+            return None
+        value = rolling.rarity_weighted_choice(pool, Card.rarity)
+        replacement = make_card_item(value)
+        home = self.item_cell(item)
+        if home is not None:
+            self.set_item_cell(item, None)
+            if self.item_at_cell(home) is None:
+                self.set_item_cell(replacement, home)
+        return replacement
 
     def _adopt_action(self, item):
         """Take ownership of an action and deal it a square at once.
@@ -2138,6 +2168,7 @@ class CoreMixin:
         if self.owns_item(item):
             return
         self.actions.append(item)
+        self.note_item_obtained()
         self._on_item_gained(item)
         if getattr(item, "value", None) == Action.REROLL:
             self._settle_one_die_gain(1)
@@ -2157,6 +2188,7 @@ class CoreMixin:
         if self.owns_item(pack):
             return
         self.toolbox.add(pack)
+        self.note_item_obtained()
         # A ball or marble pack is not one of the SHELF's packs (see
         # items.OfferPack): it has no codex entry, so it is not revealed here.
         if isinstance(getattr(pack, "pack_type", None), int):

@@ -13,7 +13,7 @@ deliberate one, which is what these tests pin: the square takes what the player
 puts on it, and the block's item trades its spot for the square that was left.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class KeptSpotCase(GameTestCase):
@@ -97,7 +97,7 @@ class TheEmptySquareIsUsableTests(KeptSpotCase):
     def test_the_last_empty_square_is_a_kept_spot(self):
         # The premise of the report, made explicit: the square the player sees as
         # empty is the spot a placed block's item keeps.
-        item, home = self._one_kept_spot_left()
+        _item, home = self._one_kept_spot_left()
 
         self.assertIsNone(self.game.item_at_cell(home),
                           "nothing is drawn on a kept spot")
@@ -155,7 +155,7 @@ class TheEmptySquareIsUsableTests(KeptSpotCase):
         # takes the empty-looking one rather than staying in the deck. The first
         # item dealt is the one that needs the square, so it is the one that must
         # be standing there.
-        item, home = self._one_kept_spot_left()
+        _item, home = self._one_kept_spot_left()
         waiting = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                  main.Scorer.CHIPS_ADD, 5, 10, "Waiting")
         self.game.toolbox.add(waiting)
@@ -186,7 +186,7 @@ class KeptSpotsAreStillPreferredTests(KeptSpotCase):
                          "a real square is no reason to give the spot up")
 
     def test_a_kept_spot_is_taken_only_when_nothing_else_is_left(self):
-        item, home = self._one_kept_spot_left()
+        _item, home = self._one_kept_spot_left()
 
         self.assertEqual(self.game._first_free_cell(), home)
         self.assertIsNone(self.game._home_owner(home))
@@ -218,7 +218,7 @@ class SeatAsideTests(KeptSpotCase):
     def test_an_item_is_never_made_to_vanish(self):
         # Whatever happens, the item stays owned and on a square the player can
         # click — a kept spot included.
-        item, home = self._one_kept_spot_left()
+        item, _home = self._one_kept_spot_left()
         other = self._board_item(exclude=(item,))
 
         self.assertTrue(self.game._seat_aside(other, self.game.item_cell(other)))

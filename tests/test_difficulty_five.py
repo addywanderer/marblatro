@@ -12,7 +12,7 @@ them rule the run (see Game._has_trial / _apply_trial) and the screen wears one
 merged tile (see ui._build_combined_tile).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class TwoTrialRunTests(GameTestCase):

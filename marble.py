@@ -11,58 +11,13 @@ from collections import deque
 import numpy as np
 import pygame
 
-import components
 from components import (
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
-    MAGNITUDES,
-    MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
-    Action,
-    Card,
-    Component,
-    Difficulty,
-    Effect,
     MarbleType,
-    Pack,
-    Rarity,
-    Scorer,
-    Shape,
-    Trial,
-    block_price_for,
-    card_description,
-    card_price_for,
-    card_scorer,
-    effect_component_price,
-    effect_description,
-    magnitude_precision,
-    magnitude_step,
     marble_stats,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
-    paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
 )
 from config import *
 from physics import PhysicsEngine
-import rolling
 from rolling import *
-
-
 
 
 class Marble:

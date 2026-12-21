@@ -7,7 +7,7 @@ This module covers that layout and the rules around it; the drawing and the
 selection itself are covered by test_board_items / test_toolbox / test_ui.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class BoardInventoryTests(GameTestCase):

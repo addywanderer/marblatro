@@ -12,7 +12,7 @@ board with nothing standing on it (see ui.draw_item_shadows), and it is five fla
 steps rather than a gradient.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ShadowGeometryTests(GameTestCase):
@@ -298,8 +298,8 @@ class ShadowOnTheBoardTests(GameTestCase):
         # The locked squares just outside the window cast inwards, and a shadow
         # may not paint over the board's own border: the frame stays one flat
         # colour all the way round (see the clip in draw_item_shadows).
-        self.game.unlocked_cells = {(gx, gy) for gx in range(0, 4)
-                                    for gy in range(0, 4)}
+        self.game.unlocked_cells = {(gx, gy) for gx in range(4)
+                                    for gy in range(4)}
         self._draw()
 
         frame_x = main.MARBLE_BOX_COORDS[0] + main.BORD_WIDTH // 2

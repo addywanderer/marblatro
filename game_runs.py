@@ -4,103 +4,45 @@ and the gondolas that slide across the board."""
 import copy as _copy
 import math
 import random
-from collections import deque
 
 import numpy as np
 import pygame
 
-import achievements
 import cards
-import collection
-import components
-import crt
 import juice
 import metagame
-import profiles
-import rolling
-from rolling import *
-import save_system
 import sounds
 import ui
-from ui import Popup, ScoreParticle, TrailParticle
+from blocks import Block
 from components import (
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
     MAGNITUDES,
-    MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
-    Action,
+    PROP_PARTS,
+    STRUCTURES_PER_RUN,
     Card,
-    Component,
     Difficulty,
     Effect,
     EndlessLevel,
     MarbleType,
     Mode,
-    Pack,
     Rarity,
     Scorer,
     Shape,
-    PROP_PARTS,
-    STRUCTURES_PER_RUN,
     Structure,
     Trial,
-    block_price_for,
-    level_for,
-    card_description,
-    card_price_for,
-    card_scorer,
-    effect_component_price,
-    effect_description,
-    magnitude_precision,
-    magnitude_step,
-    marble_rarity,
-    match_group_card,
-    match_group_card_meta,
-    match_group_label,
-    match_group_trigger,
-    pack_price,
-    paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
-)
-from config import *
-from blocks import Block
-from items import (
-    CASH_BREAKDOWN,
-    ActionItem,
-    BlockItem,
-    CardItem,
-    ItemPack,
-    ResourceOption,
-    ScorerToken,
-    CashBreakdown,
-    _s,
-    make_card_item,
-    offer_key,
-    resource_point_label,
-    roll_ball_pack,
-)
-from enemies import Enemy
-from components import (
     enemy_scorer,
+    level_for,
+    marble_rarity,
     split_enemy_health,
 )
-from items import StructureItem
-from marble import Marble, MarbleColumn, _configure_marble_type
-from physics import PhysicsEngine
-from shop import Shop
-from toolbox import Toolbox
+from config import *
+from enemies import Enemy
+from items import (
+    StructureItem,
+    roll_ball_pack,
+)
+from marble import MarbleColumn
+from rolling import *
+from ui import ScoreParticle
 
 # Everything a ROLL can change about the run, by attribute name: R resets a
 # roll to exactly this (see Game._roll_snapshot / _restore_roll). The board
@@ -621,6 +563,16 @@ class RunsMixin:
         """
         return bool(self.marbles_owned) or self.hole_marble is not None
 
+    def _note_settled_roll(self):
+        """Record a settled roll's own score and the marble it spent."""
+        roll_score = max(0.0, float(self.score_total)
+                         - float(getattr(self, "score_banked", 0.0) or 0.0))
+        if roll_score > getattr(self, "max_roll_score", 0.0):
+            self.max_roll_score = roll_score
+        if getattr(self, "roll_marbles_spent", None):
+            self.total_marbles_spent = getattr(
+                self, "total_marbles_spent", 0) + 1
+
     def _end_roll(self):
         """The roll in flight is over: spend its marble, keep the level going.
 
@@ -645,6 +597,7 @@ class RunsMixin:
         squares AND their spent triggers — nothing about the build is reset here,
         because a roll is not a level (see _cycle_hand_between_rolls).
         """
+        self._note_settled_roll()
         # The roll's own payoff joins the run's: each roll scores on its own
         # (its marble starts at the run's base pair again), so the run's total is
         # what its rolls added up to (see _compute_total_score).
@@ -3982,11 +3935,18 @@ class RunsMixin:
         speed = block.effect_magnitude(Effect.GONDOLA)
         low, high = self._gondola_lane(block)
         travel = block.gondola_travel + speed * dt * block.gondola_dir
-        if travel < low or travel > high:
-            # Blocked: turn around and use the rest of this frame going back.
-            block.gondola_dir = -block.gondola_dir
-            travel = block.gondola_travel + speed * dt * block.gondola_dir
-        block.gondola_travel = min(high, max(low, travel))
+        span = high - low
+        if span <= 0:
+            block.gondola_travel = low
+        else:
+            # Blocked: turn around and use the rest of the frame going back.
+            # A fast car can cross a short lane more than once in a frame, so
+            # fold the travel back into the lane by its full round trips.
+            _cycles, remainder = divmod(travel - low, 2 * span)
+            if remainder > span:
+                block.gondola_dir = -block.gondola_dir
+                remainder = 2 * span - remainder
+            block.gondola_travel = low + remainder
         moved = self._gondola_rect(block, block.gondola_travel)
         if moved != block.rect:
             block.rect = moved

@@ -7,7 +7,7 @@ kind. These tests pin the table's own shape, the derivation from an item, the
 dispatcher, and the sidebar row the same table generates.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class AbilityTableTests(GameTestCase):

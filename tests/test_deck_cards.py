@@ -17,7 +17,7 @@ goes back into the deck and is not destroyed. The player could draw it again
 using cards that draw more cards"), so the deck is where a discarded card goes.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class EyeballTests(GameTestCase):

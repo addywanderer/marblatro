@@ -180,8 +180,7 @@ class CardRarityTests(GameTestCase):
                           components.Rarity.color(components.Rarity.LEGENDARY)))
         labels = [label for label, _ in self.game._describe_item(legendary)]
         self.assertEqual(labels, [f"Card - {main.Card.name(main.Card.INFERNO)}",
-                                  "Triggers", "Keywords",
-                                  "Group - Cards"])
+                                  "Keywords", "Group - Cards"])
         # The comment is no longer a row: it is the italic, quoted line drawn
         # directly under the item's name (user request: "in an item's info box,
         # put its comment italicized in quotes directly under its name" — and

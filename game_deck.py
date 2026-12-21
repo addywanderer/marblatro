@@ -36,10 +36,8 @@ import random
 
 import rolling
 import ui
-from components import (Action, Card, Component, Group, Keyword, Modifier,
-                        Scorer, Tool)
+from components import Action, Card, Group, Keyword, Modifier, Scorer
 from config import *
-from blocks import Block
 from items import ScorerToken
 
 

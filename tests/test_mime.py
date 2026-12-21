@@ -8,7 +8,7 @@ S draws a tool for one energy (see Game._use_mime, and components.Ability's
 ENERGY, the only energy a block ever asks for).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class MimeCatalogueTests(GameTestCase):
@@ -75,7 +75,7 @@ class MimeCatalogueTests(GameTestCase):
         self.assertEqual(main.Ability.energy(main.Ability.DRAW_TOOL), 1)
         self.assertEqual(main.Ability.handler(main.Ability.DRAW_TOOL),
                          "_use_mime")
-        self.assertTrue(callable(getattr(self.game, "_use_mime")))
+        self.assertTrue(callable(self.game._use_mime))
 
     # --- the items these tests use ---------------------------------------
 

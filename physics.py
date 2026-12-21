@@ -106,8 +106,9 @@ class PhysicsEngine:
         # Which cells are solid this frame, for the corner-normal test (see
         # _unbury_normal). Set before anything can ask for a collision normal.
         self.solid_cells = self._solid_cells(blocks)
-        # A marble stuck to a sticky block is pinned in place until its stick
-        # expires, then released at its damped impact velocity.
+        # A marble caught by a sticky block is pinned in place until its stick
+        # expires, then thrown back the way it came at the block's own fraction
+        # of the speed it entered with (see resolve_collision).
         if getattr(marble, "sticky_timer", 0.0) > 0:
             marble.sticky_timer = max(0.0, marble.sticky_timer - dt)
             if marble.sticky_timer <= 0:
@@ -1770,13 +1771,23 @@ class PhysicsEngine:
             mass_boost = self._mass_boost(marble)
             drive = self._drive_boost(marble)
             if block.has_effect(Effect.STICKY):
-                # Sticky blocks damp the marble by its impact speed (a faster
-                # hit keeps less of its speed) and pin it in place for the
-                # block's own rolled hold time (see the pin/release at the top
-                # of update).
-                speed = float(np.linalg.norm(marble.velocity))
-                keep = max(STICKY_MIN_KEEP, 1.0 / (1.0 + speed / STICKY_SPEED_REF))
-                marble.sticky_velocity = marble.velocity * keep
+                # A Sticky block CATCHES the marble: it pins it in place for the
+                # block's own rolled hold time and then THROWS IT BACK the way
+                # it came, at the block's own fraction of the speed it entered
+                # with (user request: "make the 'sticky' effect hold the marble
+                # for a certain amount of time (as it already does), and then
+                # eject the marble at a certain fraction of its entering
+                # velocity in the direction that it came in from, where the
+                # marble ejection speed is its second magnitude apart from the
+                # amount of time the marble is held"). The hold is the effect's
+                # own magnitude and the ejection speed is its second (see
+                # Effect.MAGNITUDES); both take the block's height bonus.
+                # A negative fraction cannot throw a marble back at all — it
+                # would drive it into the block to be caught again for ever — so
+                # the throw is floored at nothing: the marble drops off instead.
+                fraction = max(0.0, block.effective_effect_eject_fraction(
+                    Effect.STICKY))
+                marble.sticky_velocity = -marble.velocity * fraction
                 marble.sticky_timer = block.effective_effect_magnitude(Effect.STICKY)
                 marble.velocity *= 0.0
             else:

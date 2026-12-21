@@ -15,7 +15,7 @@ Game._apply_item_buffs), and it is DERIVED from the board rather than stored on 
 save.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class HeightCase(GameTestCase):

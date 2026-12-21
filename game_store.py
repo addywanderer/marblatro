@@ -1,42 +1,16 @@
 """The shop's counter: what a purchase costs, and what a pack hands over."""
 
 import math
-import random
-from collections import deque
 
-import numpy as np
-import pygame
-
-import achievements
-import cards
 import collection
-import components
-import crt
-import metagame
-import profiles
 import rolling
-from rolling import *
-import save_system
 import sounds
 import ui
-from ui import Popup, ScoreParticle, TrailParticle
 from components import (
-    CARD_SCORERS,
-    COMPONENT_PRICES,
-    DEFAULT_DIFFICULTY,
-    MAGNITUDE_ATAN_LIMIT,
-    MAGNITUDE_MAX_STEPS,
-    MAGNITUDE_SCALE,
-    MAGNITUDE_STEP_DIVISOR,
-    MAGNITUDES,
     MATCH_GROUPS,
-    PIPE_GROUP_SHAPES,
-    RESOURCE_PACK_FACTOR,
-    RESOURCE_THRESHOLD,
     Action,
     Card,
     Component,
-    Difficulty,
     Effect,
     MarbleType,
     Modifier,
@@ -48,50 +22,21 @@ from components import (
     Structure,
     Tool,
     Trial,
-    block_price_for,
-    card_description,
-    card_price_for,
-    card_scorer,
-    effect_component_price,
-    effect_description,
     magnitude_deviation,
-    magnitude_precision,
-    magnitude_step,
     marble_rarity,
-    match_group_card,
     match_group_card_meta,
     match_group_label,
-    match_group_trigger,
     pack_price,
     paired_shape,
-    points_text,
-    resource_points_for,
-    scorer_component_price,
-    scorer_description,
-    shape_description,
 )
 from config import *
-from blocks import Block
 from items import (
-    CASH_BREAKDOWN,
-    ActionItem,
     BlockItem,
-    CardItem,
-    ItemPack,
-    ResourceOption,
-    ScorerToken,
-    CashBreakdown,
-    _s,
     make_card_item,
-    offer_key,
-    resource_point_label,
     roll_ball_pack,
     roll_marble_pack,
 )
-from marble import Marble, _configure_marble_type
-from physics import PhysicsEngine
-from shop import Shop
-from toolbox import Toolbox
+from rolling import *
 
 
 class StoreMixin:
@@ -378,15 +323,17 @@ class StoreMixin:
         self._consume_shop_offer(item, keep_cell=True)
         kind = getattr(item, "kind", None)
         if kind == "card":
-            self._adopt_card(item)
+            item = self._adopt_card(item) or item
         elif kind == "action":
             self._adopt_action(item)
         elif self.item_cell(item) is None:
             self.toolbox.add(item)
+            self.note_item_obtained()
         else:
             # It already stands on the square the player bought it on, so it only
             # has to join the inventory.
             self.toolbox.items.append(item)
+            self.note_item_obtained()
         if getattr(item, "scorer", None) == Scorer.START:
             # A bought spare Start block stands BESIDE a Start block, not on the
             # shelf square it was offered on (user request: "make start blocks
@@ -407,6 +354,7 @@ class StoreMixin:
         Game._on_item_gained).
         """
         self.toolbox.add(item)
+        self.note_item_obtained()
         return item
 
     def _open_owned_pack(self, pack):
@@ -912,6 +860,7 @@ class StoreMixin:
             # flight gives way before the credit is spent (see _player_changed).
             self._player_changed("a reroll was paid for")
             self.free_rerolls -= 1
+            self.note_reroll_used()
             self._set_shop_message(
                 f"Rerolled {what}{self._tesseract_reroll_note()}")
             sounds.play_coin()
@@ -922,6 +871,7 @@ class StoreMixin:
             return False
         self._player_changed("a reroll was paid for")   # see _player_changed
         self.cash -= cost
+        self.note_reroll_used()
         self._set_shop_message(
             f"Rerolled {what} (${cost}){self._tesseract_reroll_note()}")
         sounds.play_coin()
@@ -946,6 +896,7 @@ class StoreMixin:
         self._player_changed("a Reroll card was spent")
         refresh()
         spent = self._discard_used_card(card)
+        self.note_reroll_used()
         used = "it is used up" if spent else "it stays in hand"
         self._set_shop_message(
             f"Rerolled {what} for free — {used}{note}")
@@ -1054,9 +1005,11 @@ class StoreMixin:
         if kind == "card":
             if len(self.cards) >= self._card_capacity_for(option.value):
                 return False, f"You can only hold {self.max_cards} cards — kept as an option"
-            self._adopt_card(option)
-            self._discover_owned_card(option.value)
-            return True, f"Kept card: {option.name}"
+            card = self._adopt_card(option)
+            if card is None:
+                return False, f"You can only hold {self.max_cards} cards — kept as an option"
+            self._discover_owned_card(card.value)
+            return True, f"Kept card: {card.name}"
         if kind == "action":
             # An action from ANY pack joins the action area, exactly as one
             # bought (user request: "make action packs not need their actions to
@@ -1086,6 +1039,7 @@ class StoreMixin:
                                   trigger_limit=getattr(option, "trigger_limit", 1),
                                   effects=option.effects,
                                   effect_amounts=getattr(option, "effect_amounts", None)))
+                self.note_item_obtained(2)
                 self._discover_block(option)
                 # The pair's OTHER half carries a shape of its own (a Key/Lock
                 # pair is two shapes), so it is revealed exactly as buying the
@@ -1095,6 +1049,7 @@ class StoreMixin:
             # The inventory is unbounded: a kept block always has a place (the
             # panel if there is a free cell, else the stash — see Toolbox).
             self.toolbox.add(option)
+            self.note_item_obtained()
             self._discover_block(option)
             return True, f"Kept {option.name}"
         if kind in ("tool", "passive"):
@@ -1102,6 +1057,7 @@ class StoreMixin:
             # ordinary items, so they join the inventory where the player can
             # pick them up -- and both are collection entries of their own.
             self.toolbox.add(option)
+            self.note_item_obtained()
             self._discover_tool_or_passive(option)
             return True, f"Kept {option.name}"
         if kind == "modifier":
@@ -1110,6 +1066,7 @@ class StoreMixin:
             # it should change, press S (see Game._apply_modifier_item). Its own
             # codex entry is the MODIFIER, not the pack it came out of.
             self.toolbox.add(option)
+            self.note_item_obtained()
             self._discover_modifier(option.value)
             return True, (f"Kept {option.name} — select it and the item it should "
                           f"change, then press S")
@@ -1157,6 +1114,7 @@ class StoreMixin:
                           f"column — press T to roll it")
         # A component part (shape, effect or scorer): into the inventory.
         self.toolbox.add(option)
+        self.note_item_obtained()
         self._record_component_purchases(option)
         self._discover_component(option.kind, option.value)
         return True, f"Kept {option.name}"
@@ -1170,12 +1128,13 @@ class StoreMixin:
         kind = getattr(item, "kind", None)
         if kind == "tool":
             if collection.discover_tool(item.value):
+                self.note_collection_discovery()
                 self._push_popup("New tool", Tool.name(item.value),
                                  (116, 208, 196))
-        elif kind == "passive":
-            if collection.discover_passive(item.value):
-                self._push_popup("New item", Passive.name(item.value),
-                                 (152, 152, 152))
+        elif kind == "passive" and collection.discover_passive(item.value):
+            self.note_collection_discovery()
+            self._push_popup("New item", Passive.name(item.value),
+                             (152, 152, 152))
 
     def _discover_modifier(self, value):
         """Discover a graft kept from a Modifier Pack; pop it up if it is new.
@@ -1186,6 +1145,7 @@ class StoreMixin:
         collection.discover_pack).
         """
         if collection.discover_modifier(value):
+            self.note_collection_discovery()
             self._push_popup("New modifier", Modifier.title(value),
                              Modifier.tile_color(value))
 
@@ -1196,6 +1156,7 @@ class StoreMixin:
         opening hands over, so it is news the first time a tool goes into one.
         """
         if collection.discover_structure(value):
+            self.note_collection_discovery()
             self._push_popup("New structure", Structure.name(value),
                              (170, 148, 126))
 
@@ -1211,6 +1172,7 @@ class StoreMixin:
         for value in list(self.marbles_owned) + [self.hole_marble]:
             if value is None or not collection.discover_marble(value):
                 continue
+            self.note_collection_discovery()
             self._push_popup("New marble", MarbleType.name(value),
                              Rarity.COLORS[marble_rarity(value)])
 
@@ -1218,6 +1180,7 @@ class StoreMixin:
         """Discover a component in the collection; pop it up if it's new."""
         if not collection.discover_component(kind, value):
             return
+        self.note_collection_discovery()
         if kind == Component.SHAPE:
             name, category = Shape.name(value), "shape"
         elif kind == Component.EFFECT:
@@ -1236,6 +1199,7 @@ class StoreMixin:
         """
         index = MATCH_GROUPS.index(group)
         if collection.discover_match_group(index):
+            self.note_collection_discovery()
             self._push_popup("New match group", match_group_label(group),
                              (140, 190, 190))
 
@@ -1264,11 +1228,13 @@ class StoreMixin:
     def _discover_card(self, value):
         """Discover a bought card in the collection; pop it up if new."""
         if collection.discover_card(value):
+            self.note_collection_discovery()
             self._push_popup("New card", Card.name(value), (255, 200, 80))
 
     def _discover_action(self, value):
         """Discover a bought action in the collection; pop it up if new."""
         if collection.discover_action(value):
+            self.note_collection_discovery()
             self._push_popup("New action", Action.name(value), (200, 120, 255))
 
     def _discover_pack(self, pack_type):
@@ -1278,9 +1244,11 @@ class StoreMixin:
         buying a big card pack reveals the one Card Pack entry.
         """
         if collection.discover_pack(pack_type):
+            self.note_collection_discovery()
             self._push_popup("New pack", Pack.name(pack_type), (150, 200, 160))
 
     def _discover_trial(self, trial):
         """Discover a beaten trial in the collection; pop it up if new."""
         if collection.discover_trial(trial):
+            self.note_collection_discovery()
             self._push_popup("New trial", Trial.name(trial), (180, 120, 255))

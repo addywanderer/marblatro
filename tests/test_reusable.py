@@ -20,7 +20,7 @@ So there are two halves:
   `components.Modifier.REUSABLE` reads "reusable" instead and is kept.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class ReusableKeywordTests(GameTestCase):
@@ -366,7 +366,7 @@ class UsedCardTests(GameTestCase):
 
     def test_a_reusable_card_survives_a_save_and_a_load(self):
         self.game.save_slot = 1
-        action = self._action(main.Action.DEEP_POCKETS, reusable=True)
+        self._action(main.Action.DEEP_POCKETS, reusable=True)
         save_system.save_game(self.game, announce=False)
 
         fresh = main.Game()

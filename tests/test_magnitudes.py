@@ -16,7 +16,7 @@ bases in Card.MAGNITUDES / Action.MAGNITUDES), one READER
 (Strength and Cleansing, which differ only in their factor and their word).
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class MagnitudeStoreTests(GameTestCase):
@@ -112,14 +112,14 @@ class MagnitudeReadTests(GameTestCase):
                          main.MAX_ENERGY + 2 * main.MAGNITUDES.BATTERY_ENERGY)
 
     def test_a_silenced_copy_contributes_nothing(self):
-        first, second = self._own(main.Card.BATTERY, main.Card.BATTERY)
+        first, _second = self._own(main.Card.BATTERY, main.Card.BATTERY)
         self.game.disabled_card = first
 
         self.assertEqual(self.game.card_magnitude(main.Card.BATTERY, "energy"),
                          main.MAGNITUDES.BATTERY_ENERGY)
 
     def test_each_copy_carries_its_own_value(self):
-        first, second = self._own(main.Card.BATTERY, main.Card.BATTERY)
+        first, _second = self._own(main.Card.BATTERY, main.Card.BATTERY)
         first.set_magnitude("energy", 3)
 
         self.assertEqual(self.game.card_magnitude(main.Card.BATTERY, "energy"),
@@ -474,7 +474,7 @@ class LuckyMagnitudeTests(GameTestCase):
             self.game._apply_block_score_effect(marble, block)
         # 20 mult and $40, both at x1.08.
         self.assertAlmostEqual(self.game.score_mult, 20 * 1.08)
-        self.assertEqual(self.game.cash, int(round(40 * 1.08)))
+        self.assertEqual(self.game.cash, round(40 * 1.08))
 
     def test_the_height_raises_the_two_chances(self):
         self.game.grid[(0, 5)] = main.Block(0, 5, scorer=main.Scorer.START)
@@ -1043,7 +1043,8 @@ class FinalMagnitudeTextTests(GameTestCase):
                          f"Adds {final:g} chips when touched")
         self.assertEqual(rows["Effect - Piston"],
                          f"Launches marbles at {piston:g} px/s along its surface.")
-        self.assertEqual(rows[main.TRIGGER_ROW_LABEL],
+        self.assertNotIn(main.TRIGGER_ROW_LABEL, rows)
+        self.assertEqual(main.Trigger.line(block),
                          f"(collision -> {final:+g} chips, piston)")
         # ...and the calculation is still right there, one row below.
         self.assertIn("Strength", rows["Magnitudes"])

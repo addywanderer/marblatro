@@ -18,7 +18,7 @@ Game.structure_rerolls), so no later layout pass — an R, a board edit, a run
 start, a load — can quietly deal the structure the level authored again.
 """
 
-from tests.game_test_case import *  # noqa: F401,F403
+from tests.game_test_case import *
 
 
 class RerollCardTests(GameTestCase):
