@@ -326,11 +326,10 @@ class PackRollTests(GameTestCase):
 
     def test_a_random_pack_deals_anything_another_pack_might(self):
         kinds = set()
-        # Seeded: every kind has to turn up, and an unseeded 360-draw sample can
-        # miss the rarest one by chance (this is a distribution test, not a
-        # random one).
+        # Seeded: every kind has to turn up, and an unseeded sample can miss a
+        # kind by chance (this is a distribution test, not a random one).
         random.seed(7)
-        for _ in range(60):
+        for _ in range(200):
             pack = self.game.shop._roll_pack(main.Pack.RANDOM, main.Pack.GIGA)
             kinds |= {option.kind for option in pack.options}
         # Everything but a pack itself: components (incl. a part pack's mix),

@@ -187,7 +187,7 @@ class EconomyMixin:
         sounds.play_mech()
         return True
 
-    def _spawn_reroll_cards(self, count=1, run_granted=False):
+    def _spawn_reroll_cards(self, count=1, run_granted=False, negative=False):
         """Put Reroll cards on the board: what every reroll mechanic hands over.
 
         User request: "make all reroll mechanics spawn this card on the board
@@ -202,6 +202,12 @@ class EconomyMixin:
         it (see _take_back_run_rerolls). A card bought with cash (Brainstorm)
         is the player's whatever happens to the run.
 
+        ``negative`` makes every card dealt wear the NEGATIVE modifier from the
+        start, which is what a negative Dice Tower hands over (user request: "a
+        negative dice tower would give negative rerolls"): the card is cursed
+        by the ordinary negative-item door before it is adopted, so the normal
+        negative roll never touches it a second time.
+
         The deal is ONE gain, however many cards it is: The One Die answers it
         once (see _settle_one_die_gain — the flag keeps the per-card door in
         _adopt_action quiet while the cards are being dealt).
@@ -213,6 +219,8 @@ class EconomyMixin:
             for _ in range(max(0, int(count))):
                 card = ActionItem(Action.REROLL, Action.PRICES[Action.REROLL])
                 roll_item_magnitudes(card)
+                if negative:
+                    self._make_negative(card)
                 self._adopt_action(card)
                 self._discover_action(Action.REROLL)
                 made.append(card)
@@ -228,9 +236,10 @@ class EconomyMixin:
             for card in made:
                 self._note_roll_granted(card)
         plural = "" if len(made) == 1 else "s"
+        prefix = "negative " if negative else ""
         self._set_shop_message(
-            f"{len(made)} Reroll card{plural} — select one and a structure, "
-            "then press S")
+            f"{len(made)} {prefix}Reroll card{plural} — select one and a "
+            "structure, then press S")
         sounds.play_coin()
         self._settle_one_die_gain(len(made))
         return made
@@ -594,7 +603,11 @@ class EconomyMixin:
             # them as ready-made Rect blocks, and Parts keeps to that rule.
             pool = [s for s in Scorer.SHOP_ORDER if s not in (Scorer.START, Scorer.FINISH)]
             value = component_choice(Component.SCORER, pool)
-            item = Component.scorer_component(value)
+            # A conversion's scorer piece rolls its version exactly as a dealt
+            # one does (see rolling.random_scorer_extra_triggers).
+            item = Component.scorer_component(
+                value,
+                trigger_limit=1 + rolling.random_scorer_extra_triggers())
         # A granted part rolls its magnitudes exactly as a pack's does (see
         # rolling.roll_item_magnitudes).
         roll_item_magnitudes(item)
@@ -783,7 +796,9 @@ class EconomyMixin:
         made from rather than a set of average-strength parts.
         """
         parts = [Component.shape_component(block.shape),
-                 Component.scorer_component(block.scorer, amount=block.scorer_amount)]
+                 Component.scorer_component(
+                     block.scorer, amount=block.scorer_amount,
+                     trigger_limit=getattr(block, "trigger_limit", 1))]
         for e in block.effects:
             parts.append(Component.effect_component(
                 e, magnitude=block.effect_magnitude(e)))

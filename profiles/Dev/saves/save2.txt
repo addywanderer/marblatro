@@ -18,6 +18,7 @@
   "total_marbles_spent": 0,
   "highest_row_reached": 0,
   "structures_opened": 0,
+  "kept_for_next_game": [],
   "run_number": 3,
   "round_index": 1,
   "run_in_round": 0,
@@ -1206,6 +1207,10 @@
       9
     ],
     [
+      18,
+      11
+    ],
+    [
       14,
       9
     ],
@@ -1274,10 +1279,6 @@
       10
     ],
     [
-      15,
-      12
-    ],
-    [
       17,
       13
     ],
@@ -1302,8 +1303,8 @@
       8
     ],
     [
-      18,
-      11
+      15,
+      12
     ],
     [
       16,
@@ -1346,5 +1347,5 @@
   "bonus_structure_values": [],
   "spent_bonus_structures": [],
   "structure_rerolls": [],
-  "saved_at": 1797888119.5542212
+  "saved_at": 1797899826.0862238
 }

@@ -351,24 +351,37 @@ class ConcreteTests(GameTestCase):
 
 
 class ToolPackTests(GameTestCase):
-    """Where the one-shot tools and the passives are found."""
+    """Where the actions, one-shot tools and passives are found."""
 
-    def test_a_tool_pack_deals_tools_and_passives(self):
+    def test_a_tool_pack_deals_actions_tools_and_passives(self):
         self.assertEqual(main.Pack.name(main.Pack.TOOL), "Tool Pack")
-        # The pack deals every tool that is not starting kit, plus the passives,
-        # so nothing in the game is out of reach (see Tool.PACK_ORDER).
+        # The pack deals every action, every tool that is not starting kit, and
+        # the passives, so nothing in the game is out of reach.
         self.assertEqual(
             sorted(main.tool_pack_options()),
-            sorted([("tool", value) for value in main.Tool.PACK_ORDER]
+            sorted([("action", value) for value in main.Action.ORDER]
+                   + [("tool", value) for value in main.Tool.PACK_ORDER]
                    + [("passive", value) for value in main.Passive.ORDER]))
+        kinds = {kind for kind, _value in main.tool_pack_options()}
+        self.assertIn("action", kinds)
+        self.assertIn("tool", kinds)
 
         pack = self.game.shop._roll_pack(main.Pack.TOOL, main.Pack.NORMAL)
 
         self.assertEqual(pack.pack_type, main.Pack.TOOL)
         self.assertGreaterEqual(len(pack.options), 1)
         for option in pack.options:
-            self.assertIn(option.kind, ("tool", "passive"))
+            self.assertIn(option.kind, ("action", "tool", "passive"))
             self.assertGreater(option.price, 0)
+
+    def test_a_tool_pack_can_roll_actions_and_tools(self):
+        random.seed(12)
+        kinds = set()
+        for _ in range(40):
+            pack = self.game.shop._roll_pack(main.Pack.TOOL, main.Pack.GIGA)
+            kinds |= {option.kind for option in pack.options}
+        self.assertIn("action", kinds)
+        self.assertIn("tool", kinds)
 
     def test_a_kept_option_joins_the_inventory(self):
         pack = self.game.shop._roll_pack(main.Pack.TOOL, main.Pack.GIGA)
@@ -379,4 +392,7 @@ class ToolPackTests(GameTestCase):
         self.game._receive_pack_item(option)
 
         self.assertTrue(self.game.owns_item(option))
-        self.assertIn(option, self.game.toolbox.items)
+        if option.kind == "action":
+            self.assertIn(option, self.game.actions)
+        else:
+            self.assertIn(option, self.game.toolbox.items)

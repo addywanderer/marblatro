@@ -27,6 +27,9 @@ from components import (
     MAGNITUDES,
     MATCH_GROUPS,
     NEGATIVE_CHANCE,
+    PACK_STRUCTURE_DIAMOND_CHANCE,
+    PACK_STRUCTURE_GOLDEN_CHANCE,
+    PACK_STRUCTURE_NEGATIVE_CHANCE,
     PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
@@ -141,6 +144,19 @@ def random_block_extra_triggers():
            and random.random() < chance):
         extra += 1
     return extra
+
+
+def random_scorer_extra_triggers():
+    """How many EXTRA triggers a dealt SCORER component arrives with.
+
+    User request: "Allow scorers to also be v2/v3/v4 and so on using the same
+    probability function as blocks ... when a scorer (with v3, for example) is
+    assembled, the daughter block should have the same tier (ex. also v3)."
+    A scorer piece's VERSION is its trigger limit exactly as a block's is, so
+    the roll is the block roll itself (see random_block_extra_triggers): 20% of
+    scored pieces are v2, 4% v3, 0.8% v4, and so on, with the rest v1.
+    """
+    return random_block_extra_triggers()
 
 
 def roll_magnitude_deviation(limit=None):
@@ -361,6 +377,35 @@ def roll_negative_modifier(item):
     return True
 
 
+def roll_pack_structure_modifiers(item):
+    """Roll the modifiers a freshly dealt PACK or STRUCTURE is born with.
+
+    User request: "make packs and structures able to be negative, golden, and
+    diamond ... there is a 3% chance for a pack/structure to be negative, 3% for
+    golden, and 1% for diamond." Packs and structures declare no magnitude, so
+    they cannot go through roll_negative_modifier; they take the same one-time
+    roll here instead. NEGATIVE is rolled independently and may ride with either
+    tier; GOLDEN and DIAMOND share one roll so the two can never both be on the
+    item. Returns True when a modifier landed.
+    """
+    if item is None or getattr(item, "negative_rolled", False):
+        return False
+    item.negative_rolled = True
+    changed = False
+    if random.random() < PACK_STRUCTURE_NEGATIVE_CHANCE:
+        components.Modifier.add(item, components.Modifier.NEGATIVE, 1)
+        changed = True
+    quality_roll = random.random()
+    if quality_roll < PACK_STRUCTURE_DIAMOND_CHANCE:
+        item.quality = components.Quality.DIAMOND
+        changed = True
+    elif quality_roll < (PACK_STRUCTURE_DIAMOND_CHANCE
+                         + PACK_STRUCTURE_GOLDEN_CHANCE):
+        item.quality = components.Quality.GOLDEN
+        changed = True
+    return changed
+
+
 def role_block_parts(scorer, shape, effects):
     """The shape and effects a randomly built block gets for its scorer.
 
@@ -501,18 +546,24 @@ def weighted_sample_without_replacement(options, weights, k):
     return result
 
 
-def infinity_factor(value, scale):
+def infinity_factor(value, scale, anchor=None):
     """The Infinity whole card's straight-line form of a score factor.
 
     A measure the game scores by is normally read as ``atan(value / scale) * 2 /
     pi``, which creeps up toward 1 and so has a soft ceiling — past a point, more
     distance (or more unique types) buys almost nothing. Infinity replaces that
-    curve with the straight line through the point where the curve reads
-    INFINITY_ANCHOR: ``anchor * value / (scale * tan(anchor * pi / 2))``. The two
-    agree at exactly that value — 0.75, i.e. 12071 px of travel or 48.3 touched
-    types — and the line keeps climbing where the curve would have flattened out.
+    curve with the straight line through the point where the curve reads its
+    anchor magnitude (MAGNITUDES.INFINITY_ANCHOR, 0.75 by default): ``anchor *
+    value / (scale * tan(anchor * pi / 2))``. The two agree at exactly that
+    value and the line keeps climbing where the curve would have flattened out.
+    A smaller anchor makes the line steeper (a better card), which is why the
+    slot is inverse (see ItemMagnitude.inverse). The anchor is kept strictly
+    inside (0, 1) so an extreme rolled value can never divide by a zero or
+    negative tangent.
     """
-    return INFINITY_ANCHOR * value / (scale * INFINITY_ANCHOR_TANGENT)
+    anchor = INFINITY_ANCHOR if anchor is None else float(anchor)
+    anchor = min(max(anchor, 1e-6), 1.0 - 1e-6)
+    return anchor * value / (scale * math.tan(anchor * math.pi / 2))
 
 
 def block_resale_price(block):

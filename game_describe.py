@@ -858,6 +858,15 @@ class DescribeMixin:
             rows = [(f"Scorer - {Scorer.name(item.value)}",
                      scorer_description(item.value, item.amount,
                                         item=item))]
+            # ...and its VERSION: a scorer piece can be v2/v3/... like a block,
+            # and a block assembled from it has the same trigger limit (see
+            # _assemble_block / random_scorer_extra_triggers).
+            limit = getattr(item, "trigger_limit", 1)
+            if limit > 1:
+                rows.append(
+                    ("Trigger",
+                     (f"v{limit} — blocks assembled with it score {limit} "
+                      f"times per run")))
             # ...and the numbers the scorer rolls with of its own (see
             # Scorer.MAGNITUDES) once they have been rolled or raised: a Lucky
             # piece's two chances and two rewards are the piece's own magnitudes,

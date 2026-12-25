@@ -371,6 +371,7 @@ class FrameMixin:
         here so every marble a run releases is configured identically.
         """
         marble = Marble(start_block.rect.centerx, start_block.rect.centery)
+        marble.set_history_frames(self._procrastination_history_frames())
         marble.velocity = np.array([vx, 0.0])
         marble.start_block = start_block
         # The marble starts worth the run's base score; every block it touches

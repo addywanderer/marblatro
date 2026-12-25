@@ -627,7 +627,7 @@ class PackStructureTests(ToolCase):
         main.Pack.BLOCK: ("block",),
         main.Pack.CARD: ("card",),
         main.Pack.RESOURCE: ("resource",),
-        main.Pack.TOOL: ("tool", "passive"),
+        main.Pack.TOOL: ("action", "tool", "passive"),
         main.Pack.MODIFIER: ("modifier",),
     }
 
@@ -727,7 +727,7 @@ class PackStructureTests(ToolCase):
         pack = self._packs()[0]
         self.assertEqual(pack.pack_type, main.Pack.TOOL)
         self.assertTrue({option.kind for option in pack.options}
-                        <= {"tool", "passive"})
+                        <= {"action", "tool", "passive"})
         self.assertEqual(main.Pack.name(main.Pack.TOOL), "Tool Pack")
 
 
@@ -884,7 +884,7 @@ class OneShotToolTests(ToolCase):
         options = packs[0].options
         self.assertTrue(options)
         for option in options:
-            self.assertIn(option.kind, ("tool", "passive"))
+            self.assertIn(option.kind, ("action", "tool", "passive"))
 
 
 class StructureToolTests(ToolCase):

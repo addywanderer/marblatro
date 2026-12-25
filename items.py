@@ -9,6 +9,7 @@ import copy as _copy
 import random
 
 import components
+import rolling
 from components import (
     SHAPE_PICK_PACK,
     Action,
@@ -595,8 +596,10 @@ def roll_marble_pack(rarity, options=None, keep=None):
         chosen = pool + [random.choice(pool) for _ in range(count - len(pool))]
         random.shuffle(chosen)
     options = [MarbleItem(value, copies) for value in chosen]
-    return OfferPack("marble", options, marble_pack_name(rarity), rarity=rarity,
+    pack = OfferPack("marble", options, marble_pack_name(rarity), rarity=rarity,
                      keep=picks, size=count)
+    rolling.roll_pack_structure_modifiers(pack)
+    return pack
 
 
 def roll_ball_pack(size=None):
@@ -622,7 +625,9 @@ def roll_ball_pack(size=None):
     # "ball packs give 1 of 5 options, where each option is a pack that contains
     # marbles of a different rarity"). The SECOND marble is a pick from the
     # marble pack, which is what the top of the ladder gives (see picks above).
-    return OfferPack("ball", options, "Ball pack", keep=BALL_PACK_KEEP, size=size)
+    pack = OfferPack("ball", options, "Ball pack", keep=BALL_PACK_KEEP, size=size)
+    rolling.roll_pack_structure_modifiers(pack)
+    return pack
 
 
 def shape_pick_pack():

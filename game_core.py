@@ -495,6 +495,9 @@ class CoreMixin:
         # Dice earned when this game over was a defeat (shown on the game-over
         # screen; 0 for a victory/perfect win).
         self.game_over_dice_gained = 0
+        # The items the player picked on the game-over screen to keep for the
+        # next game in this save slot (see Game.toggle_kept_item).
+        self.kept_for_next_game = []
         # The purse, and the two RECORDS the bar's stat boxes measure against
         # (user requests: "... a bar that represents the current fraction of
         # that box's number ... divided by ... most cash ever held in this save,
@@ -1010,6 +1013,9 @@ class CoreMixin:
         # armed, the deck overlay is a picker rather than a look.
         self.deck_pick_action = None
         self.deck_pick_left = 0
+        # True while the game-over deck overlay is picking items to keep for
+        # the next game (see Game.open_gameover_keep_picker).
+        self.deck_keep_picking = False
         # The pan gesture: a press on board space with no item under it starts
         # one (see InputMixin.handle_events), and a drag from there scrolls the
         # board (see Game.pan_board).

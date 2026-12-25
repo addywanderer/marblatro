@@ -530,8 +530,9 @@ def _serialize_item_as_item(item):
     # A Component (shape/effect/scorer piece). EVERY item carries an `amount`
     # (see items: a block's is its scorer magnitude, a passive's is what it
     # pays, a structure's or a tool's is 0), so the shape below can read it
-    # without asking whether it is there.
-    return {
+    # without asking whether it is there. A scorer piece's version is its
+    # trigger limit (stored with the modifiers too; written here for old builds).
+    data = {
         "kind": item.kind,
         "value": int(item.value),
         "amount": float(item.amount) if item.amount else 0,
@@ -541,6 +542,9 @@ def _serialize_item_as_item(item):
         "col": item.col, "row": item.row,
         "board_cell": _serialize_board_cell(item),
     }
+    if getattr(item, "kind", None) == Component.SCORER:
+        data["trigger_limit"] = int(getattr(item, "trigger_limit", 1))
+    return data
 
 
 def _serialize_board_cell(item):
@@ -752,7 +756,7 @@ def _deserialize_item_kind(data):
         if data.get("placed_cell"):
             item.placed_cell = tuple(data["placed_cell"])
         return _restore_random_rolls(_restore_board_cell(item, data), data)
-    return _restore_board_cell(Component(
+    item = Component(
         data["kind"], data["value"],
         amount=data.get("amount", 0),
         price=data.get("price", 0),
@@ -760,7 +764,11 @@ def _deserialize_item_kind(data):
         col=data.get("col", 0),
         row=data.get("row", 0),
         quality=data.get("quality", Quality.NORMAL),
-    ), data)
+    )
+    if (data["kind"] == Component.SCORER
+            and int(data.get("trigger_limit", 1)) > 1):
+        item.trigger_limit = int(data["trigger_limit"])
+    return _restore_board_cell(item, data)
 
 
 def ensure_saves():
@@ -904,6 +912,14 @@ def _save_data(game):
         "total_marbles_spent": int(getattr(game, "total_marbles_spent", 0)),
         "highest_row_reached": int(getattr(game, "highest_row_reached", 0) or 0),
         "structures_opened": int(getattr(game, "structures_opened", 0)),
+        # The items picked on the game-over screen to keep for this slot's next
+        # game (see Game.toggle_kept_item). Stored as whole item dicts so a wipe
+        # from the title screen can still recover the choice.
+        "kept_for_next_game": [
+            _serialize_item(item)
+            for item in (getattr(game, "kept_for_next_game", None) or [])
+            if game.owns_item(item)
+        ],
         "run_number": game.run_number,
         "round_index": game.round_index,
         "run_in_round": game.run_in_round,
@@ -1481,6 +1497,17 @@ def _load_save_data(game, data, slot):
                        if d.get("kind") != "unit"]
     game.cards = [_deserialize_item(d) for d in data.get("cards", [])]
     game.actions = [_deserialize_item(d) for d in data.get("actions", [])]
+    # The game-over screen's kept-for-next-game picks point at the same owned
+    # items the deck overlay shows, matched back by their saved uid.
+    kept_entries = data.get("kept_for_next_game") or []
+    if kept_entries:
+        owned_by_uid = {item_uid(item): item for item in game.owned_items()}
+        game.kept_for_next_game = [
+            owned_by_uid[entry["uid"]]
+            for entry in kept_entries
+            if (isinstance(entry, dict)
+                and entry.get("uid") in owned_by_uid)
+        ]
     # The energy a save holds is read again now that the Battery cards are back:
     # the budget is derived (see Game.max_energy), so a save from before energy
     # existed deserves the bar it now has rather than the base 3. The count is
@@ -1622,12 +1649,17 @@ def start_new_game_in_slot(game, slot):
     difficulty 5 has 1 trial, not 2 so fix that"), and a difficulty-3 one on the
     clean run a round opens with (see Game._choose_trial / Game.trials_per_run).
     """
+    kept = list(getattr(game, "kept_for_next_game", None) or [])
+    if kept:
+        game._prepare_kept_items(kept)
     mode = getattr(game, "mode", DEFAULT_MODE)
     difficulty = getattr(game, "difficulty", DEFAULT_DIFFICULTY)
     game.reset_game(difficulty=difficulty)
     game.mode = mode
     game.endless_plan = None
     game._endless_level_cache = None
+    if kept:
+        game._restore_kept_items(kept)
     # Every new game begins with the board locked to its starting centered
     # region; buying Board Units unlocks squares. (Starting a NEW game always
     # resets the board to this start — an existing game's unlocked state is
@@ -1646,6 +1678,17 @@ def begin_new_game_selection(game, slot):
     """Start a brand-new save in ``slot``: clear any existing save and open the
     new-save screen, where the player picks the save's mode and difficulty and
     marble type and whether permanent upgrade effects apply (on by default)."""
+    # Wiping a slot from the title screen still honours any items that slot's
+    # finished game picked to keep for its next game.
+    if (getattr(game, "title_screen", False)
+            and not getattr(game, "kept_for_next_game", None)):
+        data = _read_slot(slot)
+        if isinstance(data, dict):
+            game.kept_for_next_game = [
+                _deserialize_item(entry)
+                for entry in data.get("kept_for_next_game") or ()
+                if isinstance(entry, dict)
+            ]
     _delete_slot_files(slot)
     game.save_slot = slot
     game.slot_confirm_index = None

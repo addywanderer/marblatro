@@ -108,6 +108,16 @@ class GamblerDrawTests(GameTestCase):
         self.assertIn(card, self.game.drawn_items())
         self.assertEqual(len(self._rerolls()), self.game.max_energy)
 
+    def test_its_magnitude_sets_the_rerolls_per_energy(self):
+        card = self._own_gambler()
+        self.assertEqual(main.components.item_magnitude(card, "rerolls"),
+                         main.MAGNITUDES.COMPULSIVE_GAMBLER_REROLLS)
+        card.set_magnitude("rerolls", 2)
+        self.game._to_deck(card)
+        self.game.draw_deck_hand()
+
+        self.assertEqual(len(self._rerolls()), 2 * self.game.max_energy)
+
     def test_the_energy_bar_sets_the_count(self):
         # The bar, not the leftovers: a Battery bought in a shop raises it, so
         # the same card deals one more Reroll.

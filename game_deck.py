@@ -36,7 +36,7 @@ import random
 
 import rolling
 import ui
-from components import Action, Card, Group, Keyword, Modifier, Scorer
+from components import Action, Card, Group, Keyword, Modifier, Scorer, item_magnitude
 from config import *
 from items import ScorerToken
 
@@ -320,13 +320,21 @@ class DeckMixin:
         draw's
         cards back with it instead of dealing a second helping (see
         _take_back_run_rerolls).
+
+        How many cards a point of energy buys is the card's own magnitude
+        (MAGNITUDES.COMPULSIVE_GAMBLER_REROLLS, 1 — user request: "make
+        compulsive gambler give 1 reroll per point of energy you have, where 1
+        is its magnitude"), read per drawn copy so a strengthened card deals
+        more.
         """
         for item in list(drawn or ()):
             if getattr(item, "kind", None) != "card":
                 continue
             if getattr(item, "value", None) != Card.COMPULSIVE_GAMBLER:
                 continue
-            self._spawn_reroll_cards(self.max_energy, run_granted=True)
+            per_energy = item_magnitude(item, "rerolls")
+            count = max(0, int(self.max_energy * per_energy + 0.5))
+            self._spawn_reroll_cards(count, run_granted=True)
             # The deal has already said what it dealt (and The One Die, if it is
             # owned, what it took back — see Game._settle_one_die_gain), so the
             # card only says that it is the one that dealt it.

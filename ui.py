@@ -105,6 +105,7 @@ COLLECTION_BACK_BUTTON_RECT = _ui_source.COLLECTION_BACK_BUTTON_RECT
 COLLECTION_BUTTON_RECT = _ui_source.COLLECTION_BUTTON_RECT
 PROFILE_BUTTON_RECT = _ui_source.PROFILE_BUTTON_RECT
 GAME_OVER_CONTINUE_BUTTON_RECT = _ui_source.GAME_OVER_CONTINUE_BUTTON_RECT
+GAME_OVER_KEEP_BUTTON_RECT = _ui_source.GAME_OVER_KEEP_BUTTON_RECT
 GAME_OVER_MENU_BUTTON_RECT = _ui_source.GAME_OVER_MENU_BUTTON_RECT
 GAME_OVER_NEW_BUTTON_RECT = _ui_source.GAME_OVER_NEW_BUTTON_RECT
 MARBLE_BACK_BUTTON_RECT = _ui_source.MARBLE_BACK_BUTTON_RECT
@@ -960,6 +961,16 @@ def block_icon_rect(rect):
     return icon_square(rect, min(rect.width, rect.height) * 0.66)
 
 
+def pack_icon_rect(rect):
+    """Where a pack's bundle art sits (see draw_pack_bundle)."""
+    return icon_square(rect, min(rect.width, rect.height) * 0.62)
+
+
+def structure_icon_rect(rect):
+    """Where a structure's own icon sits (see _draw_structure_icon)."""
+    return icon_square(rect, min(rect.width, rect.height) * 0.66)
+
+
 def draw_item_tile(screen, item, rect, face, icon_of=None):
     """Draw an item's tile through the NEGATIVE gate (see the block above).
 
@@ -995,6 +1006,13 @@ def _draw_scorer_component(screen, item, rect):
     # WHICH scorer it is and not only which colour it is.
     icon = scorer_icon_rect(rect)
     _blit_icon_art(screen, _scorer_art(item.value), icon.center, icon.width)
+    # A scorer piece's version (v2, v3, ...) shows in the top-right corner,
+    # exactly as an upgraded action's does (see _draw_version_tag).
+    version = int(getattr(item, "version", 1) or 1)
+    if version >= 2:
+        badge = font("mini").render(f"v{version}", True, (255, 215, 0))
+        screen.blit(badge, (rect.right - badge.get_width() - 3,
+                            rect.top + 2))
 
 
 def draw_shop_item(screen, item, rect):
@@ -1015,7 +1033,10 @@ def draw_shop_item(screen, item, rect):
                 block.set_modifier_stacks(modifier, stacks)
         draw_block(block, screen)
     elif item.kind == Component.SHAPE:
-        draw_block_shape_only(Block(0, 0, shape=item.value, origin=rect.topleft), screen)
+        draw_item_tile(
+            screen, item, rect,
+            lambda surface, box: draw_block_shape_only(
+                Block(0, 0, shape=item.value, origin=box.topleft), surface))
     elif item.kind == Component.EFFECT:
         draw_item_tile(screen, item, rect,
                        lambda surface, box: _draw_effect_component(surface, item, box),
@@ -1040,11 +1061,17 @@ def draw_shop_item(screen, item, rect):
     elif getattr(item, "kind", None) == "resource":
         draw_resource_option(screen, item, rect)
     elif getattr(item, "kind", None) == "pack":
-        draw_pack(screen, item, rect)
+        draw_item_tile(screen, item, rect,
+                       lambda surface, box: draw_pack(surface, item, box),
+                       pack_icon_rect)
     elif getattr(item, "kind", None) == "marble":
-        draw_marble_icon(screen, item.value, rect)
+        draw_item_tile(screen, item, rect,
+                       lambda surface, box: draw_marble_icon(
+                           surface, item.value, box))
     elif getattr(item, "kind", None) == "structure":
-        draw_structure(screen, item, rect)
+        draw_item_tile(screen, item, rect,
+                       lambda surface, box: draw_structure(surface, item, box),
+                       structure_icon_rect)
     elif getattr(item, "kind", None) == "tool":
         draw_tool(screen, item, rect)
     elif getattr(item, "kind", None) == "passive":
@@ -1823,9 +1850,9 @@ def draw_pack_bundle(screen, pack_type, rect):
     # What the pack HOLDS, drawn on the box itself (see _build_pack_art): the
     # type's letter used to sit here. It goes UNDER the band, so the band still
     # runs across the bundle as a strap and the pips still land on it.
-    icon_size = int(min(rect.width, rect.height) * 0.62)
+    icon = pack_icon_rect(rect)
     if not _blit_icon_art(screen, _pack_art(pack_type),
-                          (rect.centerx, rect.centery), icon_size):
+                          icon.center, icon.width):
         glyph = font("tile").render(pack_glyph(pack_type), True, WHITE)
         screen.blit(glyph, glyph.get_rect(center=(rect.centerx, rect.top + 11)))
     band = pygame.Rect(rect.x + 2, rect.centery - 3, rect.width - 4, 7)
@@ -2153,7 +2180,7 @@ def draw_pack_overlay(game):
     pygame.draw.rect(game.screen, (28, 28, 34), panel, border_radius=10)
     pygame.draw.rect(game.screen, pack_color(pack.pack_type), panel, 3,
                      border_radius=10)
-    title = font("small").render(pack.name, True,
+    title = font("small").render(game._item_name(pack), True,
                                  pack_color(pack.pack_type))
     game.screen.blit(title, title.get_rect(midtop=(panel.centerx, panel.y + 8)))
     # The SHAPE pop-up (see Game._open_shape_pick) is one shape and one block,
@@ -4201,6 +4228,13 @@ def _build_whole_card_art(card):
         c(24, 16, 3.5)                  # the one
         c(9, 29, 2)                     # ...the roll before it...
         c(4, 34, 1)                     # ...and the one before that
+    elif card == Card.TIME_MACHINE:           # an hourglass, keeping another item
+        r(7, 4, 26, 4)                  # top frame
+        r(7, 32, 26, 4)                 # bottom frame
+        p([(11, 8), (29, 8), (20, 18)])  # upper glass
+        p([(11, 32), (29, 32), (20, 22)])  # lower glass
+        r(19, 17, 2, 6)                 # falling sand
+        p([(13, 31), (27, 31), (20, 25)])  # sand pile
     return art
 
 
@@ -6671,9 +6705,10 @@ def _draw_hud_front(game):
     draw_sidebar(game)
     draw_game_over(game)
     # The DECK overlay is a look at everything the player owns: it covers the
-    # play screen (and the pack overlay's own panel) until it is closed, and the
-    # game-over screen draws over it, so a finished game still reads clearly.
-    if game.deck_open() and not game.game_over:
+    # play screen (and the pack overlay's own panel) until it is closed. At game
+    # over it is only drawn as the KEEP picker (see Game.open_gameover_keep_picker),
+    # over the game-over screen so the player can choose items to carry forward.
+    if game.deck_open() and (not game.game_over or game.gameover_keep_picking()):
         draw_deck_overlay(game)
     # The bottom popups (achievement unlocks, collection discoveries) draw
     # last so they sit on top of the HUD.
@@ -7693,8 +7728,17 @@ def draw_deck_overlay(game):
     # While an EYEBALL pick is armed the overlay is a PICKER: the hint says what
     # to click and how to back out, and every card the action could draw is
     # framed so the choice is visible without hovering each tile (see
-    # Game.arm_deck_pick).
-    if game.deck_pick_armed():
+    # Game.arm_deck_pick). The game-over keep picker reuses this same overlay.
+    keep_picking = game.gameover_keep_picking()
+    chosen_ids = set()
+    if keep_picking:
+        limit = game.gameover_keep_limit()
+        chosen = list(getattr(game, "kept_for_next_game", []) or [])
+        chosen_ids = {id(item) for item in chosen}
+        hint_text = (f"Click up to {limit} item{'' if limit == 1 else 's'} "
+                     f"to keep for the next game — Esc closes")
+        pickable = []
+    elif game.deck_pick_armed():
         left = game.deck_pick_left
         hint_text = (f"{game.deck_pick_action.name}: click a card to draw it "
                      f"({left} pick{'' if left == 1 else 's'} left) — Esc keeps "
@@ -7711,7 +7755,20 @@ def draw_deck_overlay(game):
         if not panel.collidepoint(rect.topleft) or not rect.colliderect(panel):
             break                      # more items than the overlay has slots
         draw_shop_item(screen, item, rect)
-        if id(item) in drawn:
+        if keep_picking:
+            if not game.keepable_for_next_game(item):
+                wash = pygame.Surface(rect.size, pygame.SRCALPHA)
+                wash.fill((0, 0, 0, 150))
+                screen.blit(wash, rect.topleft)
+                pygame.draw.rect(screen, (90, 90, 100), rect, 1)
+            elif id(item) in chosen_ids:
+                highlight = pygame.Surface(rect.size, pygame.SRCALPHA)
+                highlight.fill((255, 215, 0, 80))
+                screen.blit(highlight, rect.topleft)
+                pygame.draw.rect(screen, YELLOW, rect.inflate(4, 4), 4)
+            else:
+                pygame.draw.rect(screen, (80, 140, 170), rect, 1)
+        elif id(item) in drawn:
             pygame.draw.rect(screen, GREEN, rect, 2)
         else:
             wash = pygame.Surface(rect.size, pygame.SRCALPHA)
@@ -8814,13 +8871,19 @@ def _is_magnitude_word(word, magnitudes):
     if not magnitudes or word.startswith("("):
         return False
     token = word.strip(".,;:!?()[]").lstrip("+$")
+    # A multiplier may be written with its x before or after the number: a
+    # Tesseract's x1.5, a Rigged Casino's 3x more often.
+    if token[:1] in ("x", "X", "\u00d7"):
+        token = token[1:]
+    while len(token) > 1 and token[-1] in ("x", "X", "\u00d7"):
+        token = token[:-1]
     if token in magnitudes:
         return True
     return token.endswith("%") and token in magnitudes
 
 
 def _draw_difficulty_picker(game):
-    """Draw the new-save screen's difficulty picker (a column of five levels).
+    """Draw the new-save screen's difficulty picker (a centred row of five).
 
     The chosen level is outlined in gold and its own rules are spelled out
     underneath, so the player can see what each level changes: how many trials
@@ -8828,7 +8891,9 @@ def _draw_difficulty_picker(game):
     Difficulty).
     """
     label = game.tiny_font.render("DIFFICULTY", True, WHITE)
-    game.screen.blit(label, label.get_rect(midtop=(170, 252)))
+    first = game.difficulty_button_rect(0)
+    game.screen.blit(label, label.get_rect(
+        center=(SCREEN_WIDTH // 2, first.top - 16)))
     for i, level in enumerate(Difficulty.ORDER):
         rect = game.difficulty_button_rect(i)
         chosen = level == game.difficulty
@@ -8839,12 +8904,13 @@ def _draw_difficulty_picker(game):
         name = game.font.render(Difficulty.name(level), True,
                                 (255, 215, 0) if chosen else WHITE)
         game.screen.blit(name, name.get_rect(center=rect.center))
-    y = game.difficulty_button_rect(len(Difficulty.ORDER) - 1).bottom + 12
+    y = game.difficulty_button_rect(len(Difficulty.ORDER) - 1).bottom + 10
     for line in game._wrap_text(Difficulty.description(game.difficulty),
-                                game.tiny_font, 280):
+                                game.tiny_font, 900):
         surf = game.tiny_font.render(line, True, (220, 220, 220))
-        game.screen.blit(surf, (30, y))
-        y += 14
+        game.screen.blit(surf, surf.get_rect(
+            midtop=(SCREEN_WIDTH // 2, y)))
+        y += 16
 
 
 def _draw_marble_camera(game, marble):
@@ -8872,11 +8938,8 @@ def draw_marble_select(game):
     The player picks this save's MODE (Adventure's authored levels or the
     level-less Endless) and its difficulty (how many trials a round is played
     under and how fast the required score grows — see Difficulty); both are
-    persisted with the save. The screen used to ask for ONE marble type as well,
-    and a save kept it for the whole game — the tray replaced that (user request:
-    "instead of the player choosing one marble and sticking with it for the
-    entire game"). What is left is the reference the packs are read against: the
-    four marbles and the tier whose pack deals each of them.
+    persisted with the save. No marble display is shown here: the tray and the
+    ball pack every run deals have replaced a fixed marble for the whole game.
     """
     game.screen.fill(BG_COLOR)
     heading = game.main_title_font.render("NEW SAVE", True, (255, 215, 0))
@@ -8884,9 +8947,8 @@ def draw_marble_select(game):
     sub = game.font.render("Pick a mode and a difficulty, then press START",
                            True, WHITE)
     game.screen.blit(sub, sub.get_rect(center=(SCREEN_WIDTH // 2, 150)))
-    _draw_difficulty_picker(game)
     _draw_mode_picker(game)
-    _draw_marble_ladder(game)
+    _draw_difficulty_picker(game)
     start = MARBLE_START_BUTTON_RECT
     start_color = ((40, 130, 65) if start.collidepoint(pygame.mouse.get_pos())
                    else (30, 96, 52))
@@ -8909,62 +8971,19 @@ def draw_marble_select(game):
     game.screen.blit(label, label.get_rect(center=toggle.center))
 
 
-def _draw_marble_ladder(game):
-    """Draw every marble type and the tier whose pack deals it.
-
-    The reference the new save is played with: every run deals a BALL PACK whose
-    options are marble packs, one per rarity (see components.MARBLE_POOLS), so
-    the screen that used to ask for one marble now says what those packs can hand
-    over instead. It is a GRID rather than a row, because the pools grew to
-    fifteen types (user request: the ten new marbles plus the antigravity ball) —
-    one row of fifteen would not fit on the screen.
-    """
-    marbles = list(MarbleType.ORDER)
-    per_row = 5
-    cell_w, cell_h, gap = 216, 74, 8
-    rows = (len(marbles) + per_row - 1) // per_row
-    total_w = per_row * cell_w + (per_row - 1) * gap
-    x0 = (SCREEN_WIDTH - total_w) // 2
-    bottom = MARBLE_START_BUTTON_RECT.top - 24
-    top = bottom - rows * (cell_h + gap) + gap
-    caption = game.small_font.render(
-        "Each run deals a ball pack: pick a rarity, then a marble from its pack",
-        True, (215, 215, 215))
-    game.screen.blit(caption, caption.get_rect(center=(SCREEN_WIDTH // 2,
-                                                       top - 12)))
-    for index, marble_type in enumerate(marbles):
-        row, column = divmod(index, per_row)
-        rect = pygame.Rect(x0 + column * (cell_w + gap),
-                           top + row * (cell_h + gap), cell_w, cell_h)
-        pygame.draw.rect(game.screen, (30, 32, 46), rect, border_radius=10)
-        pygame.draw.rect(game.screen, Rarity.color(marble_rarity(marble_type)),
-                         rect, 2, border_radius=10)
-        preview = game._marble_preview(marble_type)
-        preview.radius = 18.0
-        preview.position = np.array([rect.x + 34, rect.centery], dtype=float)
-        draw_marble(preview, game.screen)
-        name = game.small_font.render(MarbleType.name(marble_type), True, WHITE)
-        game.screen.blit(name, (rect.x + 62, rect.y + 10))
-        tier = game.tiny_font.render(
-            Rarity.name(marble_rarity(marble_type)), True,
-            Rarity.color(marble_rarity(marble_type)))
-        game.screen.blit(tier, (rect.x + 62, rect.y + 32))
-        copies = game.tiny_font.render(
-            f"{game.marble_pack_grant(marble_pack_copies(marble_rarity(marble_type)))}"
-            f" per pick", True, (190, 190, 200))
-        game.screen.blit(copies, (rect.x + 62, rect.y + 48))
-
-
 def _draw_mode_picker(game):
     """Draw the new-save screen's GAME MODE picker (see components.Mode).
 
-    Two buttons under the upgrade toggle: Adventure (the authored levels) and
-    Endless (no levels — the board the player unlocked is the board every run,
-    with random structures and random enemies). The chosen one is filled gold and
-    spells its rule out underneath, the way the difficulty picker does, so the
-    choice is legible before the save exists (user request: "make saves have 2
-    different modes").
+    Two centred buttons above the difficulty row: Adventure (the authored
+    levels) and Endless (no levels — the board the player unlocked is the board
+    every run, with random structures and random enemies). The chosen one is
+    filled gold and spells its rule out underneath, the way the difficulty
+    picker does, so the choice is legible before the save exists (user request:
+    "make saves have 2 different modes").
     """
+    label = game.tiny_font.render("GAME MODE", True, WHITE)
+    game.screen.blit(label, label.get_rect(
+        center=(SCREEN_WIDTH // 2, MARBLE_MODE_ADVENTURE_RECT.top - 16)))
     chosen = getattr(game, "mode", Mode.ADVENTURE)
     for value, rect in ((Mode.ADVENTURE, MARBLE_MODE_ADVENTURE_RECT),
                         (Mode.ENDLESS, MARBLE_MODE_ENDLESS_RECT)):
@@ -8977,10 +8996,12 @@ def _draw_mode_picker(game):
         name = game.font.render(Mode.name(value).upper(), True,
                                 (30, 30, 30) if picked else WHITE)
         game.screen.blit(name, name.get_rect(center=rect.center))
-    caption = game.tiny_font.render(Mode.description(chosen), True,
-                                    (200, 200, 200))
-    game.screen.blit(caption, caption.get_rect(
-        midtop=(SCREEN_WIDTH // 2, MARBLE_MODE_ADVENTURE_RECT.bottom + 4)))
+    y = MARBLE_MODE_ADVENTURE_RECT.bottom + 8
+    for line in game._wrap_text(Mode.description(chosen), game.tiny_font, 780):
+        caption = game.tiny_font.render(line, True, (200, 200, 200))
+        game.screen.blit(caption, caption.get_rect(
+            midtop=(SCREEN_WIDTH // 2, y)))
+        y += 16
 def draw_upgrades(game):
     """Draw the UPGRADES tab: the dice balance and the three permanent
     run-start upgrades the player can spend dice on (click a card to buy)."""
@@ -9035,7 +9056,13 @@ def draw_collection_icon(game, kind, value, rect, item=None):
         # A pack's icon is its sealed bundle, in its type's colour with the
         # type's glyph: the codex entry is about the TYPE, so no size is drawn
         # (see draw_pack_bundle).
-        draw_pack_bundle(game.screen, value, rect)
+        if item is not None:
+            draw_item_tile(
+                game.screen, item, rect,
+                lambda surface, box: draw_pack_bundle(surface, value, box),
+                pack_icon_rect)
+        else:
+            draw_pack_bundle(game.screen, value, rect)
         return
     if kind == "marble":
         # A marble's icon is the sphere the board and the top bar's box draw
@@ -9064,7 +9091,14 @@ def draw_collection_icon(game, kind, value, rect, item=None):
         draw_modifier(game.screen, ModifierItem(value), rect, label=False)
         return
     if kind == "structure":
-        draw_structure(game.screen, StructureItem(value, 0), rect)
+        shown = item or StructureItem(value, 0)
+        if is_negative(shown):
+            draw_item_tile(
+                game.screen, shown, rect,
+                lambda surface, box: draw_structure(surface, shown, box),
+                structure_icon_rect)
+        else:
+            draw_structure(game.screen, shown, rect)
         return
     if kind == "match_group":
         # A match group's icon: the mini shape (its first member) or effect its
@@ -9239,8 +9273,8 @@ def draw_collection(game):
     # applicable)"): every unlocked entry that HAS a negative version is shown
     # as that copy — its tile through the NEGATIVE look (see draw_item_tile) and
     # its sentence at the numbers the curse leaves it with. An entry with no
-    # magnitude at all (a shape, a pack, a marble, a structure, a trial, a
-    # modifier) is left exactly as it was.
+    # magnitude at all (a shape, a marble, a trial, a modifier) is left exactly
+    # as it was.
     negative_view = getattr(game, "collection_negative", False)
     for i, entry in enumerate(entries):
         kind, value, name, desc, has_icon, discovered = entry
@@ -9683,9 +9717,10 @@ def draw_popup(game, popup, y):
 
 
 def draw_game_over(game):
-    """Draw the game-over overlay with the player's stats and three options:
-    return to the main menu, start a new game, or keep playing. The run-24 end
-    reads "VICTORY!" / "PERFECT WIN!"; a defeat reads "GAME OVER"."""
+    """Draw the game-over overlay with the player's stats and four options:
+    keep items for the next game, return to the main menu, start a new game, or
+    keep playing. The run-24 end reads "VICTORY!" / "PERFECT WIN!"; a defeat
+    reads "GAME OVER"."""
     if not game.game_over:
         return
     overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
@@ -9745,7 +9780,12 @@ def draw_game_over(game):
                 surf, surf.get_rect(center=(right_x, y)))
         y += 32
 
+    kept = list(getattr(game, "kept_for_next_game", []) or [])
+    keep_limit = game.gameover_keep_limit()
     for rect, label, color in (
+        (GAME_OVER_KEEP_BUTTON_RECT,
+         f"KEEP FOR NEXT GAME ({len(kept)}/{keep_limit})",
+         (120, 90, 40) if kept else (80, 70, 50)),
         (GAME_OVER_MENU_BUTTON_RECT, "MAIN MENU", (70, 70, 90)),
         (GAME_OVER_NEW_BUTTON_RECT, "NEW GAME", (40, 160, 40)),
         (GAME_OVER_CONTINUE_BUTTON_RECT, "CONTINUE", (60, 90, 170)),

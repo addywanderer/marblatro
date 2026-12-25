@@ -339,9 +339,9 @@ class NewMarbleTests(GameTestCase):
         self.game._damage_enemy(vanilla, enemy)
         self.assertEqual((vanilla.chips, vanilla.mult), (5.0, 1.0))
 
-    def test_blunt_instrument_still_spares_the_blunt_ball_entirely(self):
-        # The card buys a marble out of the blow's cost altogether, so the Blunt
-        # Ball's own 0.9 does not apply on top of it.
+    def test_blunt_instrument_also_leaves_the_blunt_ball_at_ninety_percent(self):
+        # The card's own loss is 0.1x too, so a Blunt Ball holding it still
+        # keeps 90% of its chips and mult rather than all of them.
         self.game.cards.append(main.CardItem(
             main.Card.BLUNT_INSTRUMENT,
             main.Card.PRICES[main.Card.BLUNT_INSTRUMENT]))
@@ -352,8 +352,8 @@ class NewMarbleTests(GameTestCase):
 
         self.game._damage_enemy(marble, enemy)
 
-        self.assertAlmostEqual(marble.chips, 10.0)
-        self.assertAlmostEqual(marble.mult, 2.0)
+        self.assertAlmostEqual(marble.chips, 9.0)
+        self.assertAlmostEqual(marble.mult, 1.8)
 
     def test_the_loaded_ball_pays_twice_every_third_block(self):
         marble = self._marble(main.MarbleType.LOADED_BALL)
@@ -494,9 +494,8 @@ class DisplayedMarbleTests(GameTestCase):
                 self.assertNotEqual(pygame.image.tostring(first, "RGB"),
                                     pygame.image.tostring(later, "RGB"))
 
-    def test_the_ladders_preview_is_the_same_body(self):
-        # The new-save screen's reference list draws the shared display body too,
-        # so it cannot flicker either.
+    def test_a_marble_preview_uses_the_shared_display_body(self):
+        # A preview draws the shared display body, so it cannot flicker either.
         value = main.MarbleType.GUM_BALL
         self.assertIs(self.game._marble_preview(value),
                       main.display_marble(value))

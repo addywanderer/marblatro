@@ -364,6 +364,51 @@ class MagnitudeUnderlineTests(GameTestCase):
         die.set_magnitude("cap", 15)
         self.assertIn("15", main.components.magnitude_number_texts(die))
 
+    def test_multiplier_and_percent_words_are_underlined(self):
+        self.assertTrue(main.ui._is_magnitude_word("3x", {"3"}))
+        self.assertTrue(main.ui._is_magnitude_word("x1.5", {"1.5"}))
+        bouncy = main.BlockItem(
+            0, 0, main.Shape.RECT, main.Effect.BOUNCY, main.Scorer.NONE, 0,
+            10, "Bouncy")
+        texts = main.components.magnitude_number_texts(bouncy)
+        self.assertIn("100%", texts)
+        self.assertTrue(main.ui._is_magnitude_word("100%", texts))
+        # A Bouncy piece's own amount carries the same percent unit.
+        piece = main.Component.effect_component(main.Effect.BOUNCY,
+                                                magnitude=100)
+        self.assertEqual(main.components.item_magnitude_slots(piece)[0].text(100),
+                         "100%")
+        self.assertIn("100%", main.components.magnitude_number_texts(piece))
+
+    def test_ratio_cards_write_the_number_their_line_shows(self):
+        glitch = main.CardItem(main.Card.GLITCH,
+                               main.Card.PRICES[main.Card.GLITCH])
+        self.assertIn("24", main.components.magnitude_number_texts(glitch))
+        skater = main.CardItem(main.Card.SKATER,
+                               main.Card.PRICES[main.Card.SKATER])
+        self.assertIn("1.2", main.components.magnitude_number_texts(skater))
+
+    def test_word_written_card_magnitudes_also_state_an_underlined_number(self):
+        cards = (main.Card.GARDEN, main.Card.FACTORY, main.Card.HOARD,
+                 main.Card.THOUSAND_HANDED, main.Card.CHALLENGER,
+                 main.Card.ODYSSEY, main.Card.PROSPECTOR, main.Card.TINKERER,
+                 main.Card.SHOPKEEPER)
+        for value in cards:
+            with self.subTest(card=main.Card.name(value)):
+                item = main.CardItem(value, 10)
+                slots = main.components.item_magnitude_slots(item)
+                texts = main.components.magnitude_number_texts(item)
+                words = [word for _label, line in
+                         self.game._describe_item_rows(item)[1]
+                         for word in line.split()]
+                for slot in slots:
+                    self.assertTrue(
+                        any(main.ui._is_magnitude_word(word,
+                                                       {slot.text(item.magnitude(slot.key))})
+                            for word in words),
+                        (main.Card.name(value), slot.key, slot.text(item.magnitude(slot.key)), words))
+                    self.assertTrue(texts)
+
 
 class LuckyMagnitudeTests(GameTestCase):
     """The Lucky scorer's four numbers are magnitudes wherever they are listed.
@@ -847,8 +892,12 @@ class MagnitudeCalculationTests(GameTestCase):
         slot = piece.magnitude_slots()[0]
         total = main.components.magnitude_base(piece, slot)
         for op, value, _label in main.magnitude_stages(piece, slot.key):
-            total = (total + value) if op == main.components.MAGNITUDE_STAGE_ADD \
-                else main.components.scale_magnitude(total, value)
+            if op == main.components.MAGNITUDE_STAGE_ADD:
+                total = total + value
+            elif op == main.components.MAGNITUDE_STAGE_DIVIDE:
+                total = main.components.scale_magnitude(total, 1.0 / value)
+            else:
+                total = main.components.scale_magnitude(total, value)
         self.assertAlmostEqual(total, piece.amount, places=2)
 
     def _printed_total(self, text):
@@ -860,6 +909,8 @@ class MagnitudeCalculationTests(GameTestCase):
         for operand, _label in zip(tokens[1::2], tokens[2::2]):
             if operand.startswith("\u00d7"):
                 total *= float(operand[1:])
+            elif operand.startswith("\u00f7"):
+                total /= float(operand[1:])
             else:
                 total += float(operand)
         return total, float(printed)
@@ -1163,3 +1214,164 @@ class StackedDoublingTests(GameTestCase):
         self.assertLess(row.index("golden"), row.index("diamond"))
         self.assertTrue(row.endswith(
             f"= {main.components._stage_number(card.magnitude('bonus'))}"))
+
+
+class NewCardMagnitudeTests(GameTestCase):
+    """The cards given magnitudes on request: Explorer, Showman,
+    Procrastination, Compulsive Gambler, Watch and Infinity.
+    """
+
+    def _card(self, value):
+        card = main.CardItem(value, main.Card.PRICES[value])
+        self.game.cards.append(card)
+        self._seat_cards()
+        return card
+
+    def test_explorer_pays_its_magnitude_for_each_new_unit(self):
+        card = self._card(main.Card.EXPLORER)
+        self.assertEqual(card.magnitude("mult"),
+                         main.MAGNITUDES.EXPLORER_MULT)
+        self.game.score_mult = 0
+        with mock.patch.object(self.game, "_spawn_score_particle"):
+            self.game._pay_explorer_visits([(0, 0)])
+        self.assertAlmostEqual(self.game.score_mult, 0.2)
+        self.game.scale_item_magnitudes(card, 1.5, label="Strength")
+        with mock.patch.object(self.game, "_spawn_score_particle"):
+            self.game._pay_explorer_visits([(1, 0)])
+        self.assertAlmostEqual(self.game.score_mult, 0.2 + 0.3)
+
+    def test_procrastination_rewinds_its_magnitude_in_seconds(self):
+        card = self._card(main.Card.PROCRASTINATION)
+        self.assertEqual(card.magnitude("seconds"),
+                         main.MAGNITUDES.PROCRASTINATION_REWIND_SECONDS)
+        self.assertIn("1 second", main.Card.description(main.Card.PROCRASTINATION))
+        self.assertEqual(self.game._procrastination_history_frames(),
+                         main.PROCRASTINATION_REWIND_FRAMES)
+        card.set_magnitude("seconds", 2)
+        frames = round(2 / main.DT)
+        self.assertEqual(self.game._procrastination_history_frames(), frames)
+
+        marble = main.Marble(0, 0)
+        marble.set_history_frames(frames)
+        for step in range(frames + 1):
+            marble.position = np.array([float(step), 0.0])
+            marble.history.append(marble.motion_state())
+        marble.position = np.array([999.0, 0.0])
+        self.game.marbles = [marble]
+        self.game.procrastination_rewinds = 0
+        with mock.patch.object(self.game, "_spawn_card_particle"):
+            self.assertTrue(self.game._procrastination_rewind())
+        self.assertAlmostEqual(marble.position[0], 0.0)
+        self.assertIn("rewound 2 seconds", self.game.shop_message)
+
+    def test_compulsive_gambler_deals_its_magnitude_per_energy(self):
+        card = main.CardItem(main.Card.COMPULSIVE_GAMBLER,
+                             main.Card.PRICES[main.Card.COMPULSIVE_GAMBLER])
+        self.assertEqual(card.magnitude("rerolls"),
+                         main.MAGNITUDES.COMPULSIVE_GAMBLER_REROLLS)
+        card.set_magnitude("rerolls", 2)
+        self.game.cards.append(card)
+        self.game._to_deck(card)
+        self.game.draw_deck_hand()
+        rerolls = [item for item in self.game.actions
+                   if getattr(item, "value", None) == main.Action.REROLL]
+        self.assertEqual(len(rerolls), 2 * self.game.max_energy)
+
+    def test_watch_multiplies_the_time_penalty_by_its_magnitude(self):
+        card = self._card(main.Card.WATCH)
+        self.assertEqual(card.magnitude("penalty"),
+                         main.MAGNITUDES.WATCH_TIME_PENALTY)
+        self.game.marbles = []
+        self.game.run_time = main.TIME_IDEAL + 5
+        penalty = main.TIME_PENALTY_SHARE * 25 / main.TIME_SCALE
+        self.assertAlmostEqual(
+            self.game._score_factors()[0],
+            main.TIME_GOOD_MAX - penalty * 0.2)
+        self.game.scale_item_magnitudes(card, 1.5, label="Strength")
+        self.assertAlmostEqual(card.magnitude("penalty"), 0.2 / 1.5, places=6)
+        self.assertAlmostEqual(
+            self.game._score_factors()[0],
+            main.TIME_GOOD_MAX - penalty * card.magnitude("penalty"))
+
+    def test_infinity_anchor_is_its_magnitude(self):
+        card = self._card(main.Card.INFINITY)
+        self.assertEqual(card.magnitude("anchor"),
+                         main.MAGNITUDES.INFINITY_ANCHOR)
+        self.game.scale_item_magnitudes(card, 1.5, label="Strength")
+        self.assertAlmostEqual(card.magnitude("anchor"), 0.5)
+        marble = main.Marble(0, 0)
+        marble.distance = 10000.0
+        self.game.marbles = [marble]
+        self.game.run_time = 0.0
+        _time, dist_good, _uniq, _types = self.game._score_factors()
+        self.assertAlmostEqual(
+            dist_good,
+            main.infinity_factor(10000.0, main.DISTANCE_SCALE, 0.5))
+
+
+class InverseMagnitudeTests(GameTestCase):
+    """A smaller value is the better card: improving modifiers DIVIDE these.
+
+    User request: "for items with magnitudes restricted to be above 0 such as
+    watch, blunt instrument, and infinity, make magnitude modifiers improve the
+    magnitude without making it cross the threshold: ... 0.2/1.5 = 0.1333 ...
+    0.75/1.5 = 0.5, instead of 0.75*1.5 = 1.125 which would make it a worse
+    card."
+    """
+
+    INVERSE_CARDS = (main.Card.WATCH, main.Card.BLUNT_INSTRUMENT,
+                     main.Card.INFINITY, main.Card.FACTORY,
+                     main.Card.CHALLENGER)
+
+    def _card(self, value):
+        card = main.CardItem(value, main.Card.PRICES[value])
+        self.game.cards.append(card)
+        self._seat_cards()
+        return card
+
+    def test_each_card_declares_an_inverse_slot(self):
+        for value in self.INVERSE_CARDS:
+            with self.subTest(card=main.Card.name(value)):
+                slots = main.Card.MAGNITUDES[value]
+                self.assertTrue(slots)
+                self.assertTrue(any(slot.inverse for slot in slots))
+
+    def test_strength_divides_watch_and_infinity(self):
+        watch = self._card(main.Card.WATCH)
+        self.game.scale_item_magnitudes(watch, 1.5, label="Strength")
+        self.assertAlmostEqual(watch.magnitude("penalty"), 0.2 / 1.5, places=6)
+        row = dict(self.game._describe_item(watch))["Magnitudes"]
+        self.assertIn("\u00f71.5 Strength", row)
+
+        infinity = self._card(main.Card.INFINITY)
+        self.game.scale_item_magnitudes(infinity, 1.5, label="Strength")
+        self.assertAlmostEqual(infinity.magnitude("anchor"), 0.5)
+
+    def test_a_golden_fold_divides_instead_of_doubling(self):
+        bases = ((main.Card.WATCH, "penalty", 0.2),
+                 (main.Card.BLUNT_INSTRUMENT, "loss", 0.1),
+                 (main.Card.INFINITY, "anchor", 0.75),
+                 (main.Card.FACTORY, "factor", 0.5),
+                 (main.Card.CHALLENGER, "factor", 0.5))
+        for value, key, base in bases:
+            with self.subTest(card=main.Card.name(value)):
+                card = main.CardItem(value, main.Card.PRICES[value])
+                self.assertAlmostEqual(card.magnitude(key), base)
+                self.game._add_item_magnitudes(
+                    card, self.game._item_magnitudes(card), label="golden")
+                self.assertAlmostEqual(card.magnitude(key), base / 2)
+                self.assertIn(
+                    "\u00f72 golden",
+                    dict(self.game._describe_item(card))["Magnitudes"])
+
+    def test_a_second_copy_does_not_make_an_inverse_card_worse(self):
+        first = self._card(main.Card.WATCH)
+        second = main.CardItem(main.Card.WATCH,
+                               main.Card.PRICES[main.Card.WATCH])
+        self.game.cards.append(second)
+        self._seat_cards()
+        self.assertAlmostEqual(
+            self.game.card_magnitude(main.Card.WATCH, "penalty"), 0.2)
+        first.set_magnitude("penalty", 0.1)
+        self.assertAlmostEqual(
+            self.game.card_magnitude(main.Card.WATCH, "penalty"), 0.1)

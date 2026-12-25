@@ -39,7 +39,9 @@ class CatalogueTests(GameTestCase):
                       main.Card.description(main.Card.BATTERY))
         self.assertIn(f"{main.MAGNITUDES.BULK_ORDER_KEEP:g} more option",
                       main.Card.description(main.Card.BULK_ORDER))
-        self.assertIn("not halved",
+        self.assertIn(f"{main.MAGNITUDES.BLUNT_INSTRUMENT_LOSS:g}x",
+                      main.Card.description(main.Card.BLUNT_INSTRUMENT))
+        self.assertIn("chips and mult",
                       main.Card.description(main.Card.BLUNT_INSTRUMENT))
 
     def test_the_lacquer_is_a_one_energy_action_with_no_upgrade(self):
@@ -127,7 +129,7 @@ class BountyTests(GameTestCase):
 
 
 class BluntInstrumentTests(GameTestCase):
-    """Blunt Instrument stops a blow on a foe from halving the marble."""
+    """Blunt Instrument costs a blow a tenth of the marble instead of half."""
 
     def _level(self):
         self.game.unlocked_cells = set()
@@ -144,7 +146,7 @@ class BluntInstrumentTests(GameTestCase):
         self.game._handle_block_contacts([enemy])
         return marble
 
-    def test_the_blow_is_not_halved(self):
+    def test_the_blow_loses_a_tenth_of_each(self):
         self._level()
         self.game.cards.append(
             main.CardItem(main.Card.BLUNT_INSTRUMENT,
@@ -155,8 +157,34 @@ class BluntInstrumentTests(GameTestCase):
 
         marble = self._hit(enemy)
 
-        self.assertEqual((marble.chips, marble.mult), (40, 2))
+        loss = main.MAGNITUDES.BLUNT_INSTRUMENT_LOSS
+        self.assertAlmostEqual(marble.chips, 40 * (1 - loss))
+        self.assertAlmostEqual(marble.mult, 2 * (1 - loss))
         self.assertEqual(enemy.hp, enemy.max_hp - 80)
+
+    def test_the_card_carries_its_loss_as_a_magnitude(self):
+        card = main.CardItem(main.Card.BLUNT_INSTRUMENT,
+                             main.Card.PRICES[main.Card.BLUNT_INSTRUMENT])
+        self.assertEqual(main.components.item_magnitude(card, "loss"),
+                         main.MAGNITUDES.BLUNT_INSTRUMENT_LOSS)
+
+    def test_a_strengthened_card_loses_the_divided_share(self):
+        self._level()
+        card = main.CardItem(main.Card.BLUNT_INSTRUMENT,
+                             main.Card.PRICES[main.Card.BLUNT_INSTRUMENT])
+        self.game.cards.append(card)
+        self._seat_cards()
+        self.game.scale_item_magnitudes(card, 1.5, label="Strength")
+        loss = main.components.item_magnitude(card, "loss")
+        self.assertAlmostEqual(loss, main.MAGNITUDES.BLUNT_INSTRUMENT_LOSS / 1.5,
+                               places=6)
+        enemy = main.Enemy(0, 0, main.EnemyType.SLIME)
+        self.game.grid[(0, 0)] = enemy
+
+        marble = self._hit(enemy)
+
+        self.assertAlmostEqual(marble.chips, 40 * (1 - loss))
+        self.assertAlmostEqual(marble.mult, 2 * (1 - loss))
 
     def test_without_it_the_blow_halves_as_before(self):
         self._level()

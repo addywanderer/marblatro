@@ -236,8 +236,9 @@ class SlotsMixin:
             return "Energy"
         if getattr(item, "kind", None) == "pack":
             # A pack is named for its size AND its type: "Jumbo Shape Pack" is
-            # exactly what it holds (see ItemPack.name).
-            return item.name
+            # exactly what it holds (see ItemPack.name), and its tier rides in
+            # front like any other item's.
+            return f"{Quality.title(item)}{item.name}"
         if getattr(item, "kind", None) == "resource":
             return f"{item.name} ({Scorer.name(item.scorer)})"
         if getattr(item, "is_enemy", False):
@@ -254,6 +255,9 @@ class SlotsMixin:
             return f"{tier}{' '.join(parts)} v{limit}"
         name = getattr(item, "name", "")
         if getattr(item, "kind", None) == "action" and name:
+            version = getattr(item, "version", 1)
+            return f"{tier}{name} v{version}" if version >= 2 else f"{tier}{name}"
+        if getattr(item, "kind", None) == Component.SCORER and name:
             version = getattr(item, "version", 1)
             return f"{tier}{name} v{version}" if version >= 2 else f"{tier}{name}"
         if name:
@@ -376,12 +380,23 @@ class SlotsMixin:
           request: "make the effects of unplayable cards only apply when they
           are on the board" — see _card_live).
 
+        An INVERSE slot (see ItemMagnitude.inverse) answers the BEST (smallest)
+        copy instead of the sum: adding Watch's 0.2 to a second Watch's 0.2
+        would make the pair worse, and Infinity's anchor must stay below 1.
+
         A card the player does not own answers 0, which is what a payoff site
         wants when it asks "how much does this pay me?" rather than "is it on?"
         (for that, ask _has_card).
         """
-        return sum(item_magnitude(card, key) for card in self.cards
-                   if card.value == value and self._card_live(card))
+        live = [card for card in self.cards
+                if card.value == value and self._card_live(card)]
+        if not live:
+            return 0
+        inverse = any(slot.key == key and slot.inverse
+                      for slot in Card.MAGNITUDES.get(value, ()))
+        if inverse:
+            return min(item_magnitude(card, key) for card in live)
+        return sum(item_magnitude(card, key) for card in live)
 
     def _card_activations(self, value):
         """The card-area indexes at which a card of ``value`` ACTIVATES, in order.

@@ -49,9 +49,12 @@ class ShowmanDataTests(GameTestCase):
     def test_the_chance_is_a_magnitude_and_the_line_reads_it_back(self):
         self.assertEqual(main.MAGNITUDES.SHOWMAN_CHANCE, 0.1)
         line = main.Card.description(main.Card.SHOWMAN)
-        self.assertIn(f"1 in {round(1 / main.MAGNITUDES.SHOWMAN_CHANCE)}", line)
-        self.assertIn("shop or pack options", line)
+        self.assertIn(f"{main.MAGNITUDES.SHOWMAN_CHANCE:g} shop or pack options",
+                      line)
         self.assertIn("a copy of a random item you own", line)
+        card = main.CardItem(main.Card.SHOWMAN,
+                             main.Card.PRICES[main.Card.SHOWMAN])
+        self.assertEqual(main.components.item_magnitude(card, "chance"), 0.1)
 
     def test_it_is_a_legendary_whole_card(self):
         self.assertEqual(main.Card.rarity_name(main.Card.SHOWMAN), "Legendary")
@@ -76,12 +79,21 @@ class ShowmanSwapTests(ShowmanCase):
     def test_the_roll_hits_one_time_in_ten(self):
         self._showman()
         # The chance is the boundary: below it the swap fires, at it the option
-        # is dealt as usual. That pins "1 in 10" to the magnitude.
+        # is dealt as usual. That pins the card's 0.1 magnitude to the roll.
         with mock.patch("main.random.random",
                         return_value=main.MAGNITUDES.SHOWMAN_CHANCE - 1e-9):
             self.assertIsNotNone(self.game.shop._showman_option())
         with mock.patch("main.random.random",
                         return_value=main.MAGNITUDES.SHOWMAN_CHANCE):
+            self.assertIsNone(self.game.shop._showman_option())
+
+    def test_a_strengthened_showman_uses_its_new_chance(self):
+        card = self._showman()
+        self.game.scale_item_magnitudes(card, 1.5, label="Strength")
+        self.assertAlmostEqual(card.magnitude("chance"), 0.15)
+        with mock.patch("main.random.random", return_value=0.12):
+            self.assertIsNotNone(self.game.shop._showman_option())
+        with mock.patch("main.random.random", return_value=0.16):
             self.assertIsNone(self.game.shop._showman_option())
 
     def test_a_hit_deals_a_copy_of_an_item_the_player_owns(self):

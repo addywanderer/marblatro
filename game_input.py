@@ -46,7 +46,7 @@ class InputMixin:
                 # branches so it never also counts as a "post-run" keypress.
                 self._toggle_crt_filter()
             elif (self.deck_open() and not self.title_screen
-                    and not self.game_over):
+                    and (not self.game_over or self.gameover_keep_picking())):
                 # The DECK overlay is modal: any click closes it (its CLOSE
                 # button, the DECK button again, or anywhere on the panel) and so
                 # does Esc. Nothing underneath it takes the click (user request:
@@ -56,13 +56,17 @@ class InputMixin:
                 # Game.arm_deck_pick): then the overlay is a picker, a click on a
                 # card draws it, and Esc keeps the action for later.
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    if self.deck_pick_armed():
+                    if self.gameover_keep_picking():
+                        self._click_deck_keep(event.pos)
+                    elif self.deck_pick_armed():
                         self._click_deck_pick(event.pos)
                     else:
                         self.deck_shown = False
                 elif (event.type == pygame.KEYDOWN
                         and event.key in (pygame.K_ESCAPE, pygame.K_d)):
-                    if self.deck_pick_armed():
+                    if self.gameover_keep_picking():
+                        self.close_gameover_keep_picker()
+                    elif self.deck_pick_armed():
                         self.cancel_deck_pick()
                     else:
                         self.deck_shown = False
@@ -366,12 +370,16 @@ class InputMixin:
                     if self.game_over:
                         if GAME_OVER_MENU_BUTTON_RECT.collidepoint(mouse_pos):
                             self._return_to_main_menu()
+                        elif GAME_OVER_KEEP_BUTTON_RECT.collidepoint(mouse_pos):
+                            self.open_gameover_keep_picker()
                         elif GAME_OVER_NEW_BUTTON_RECT.collidepoint(mouse_pos):
                             # New game acts like wiping the save: clear it and
                             # let the player pick a marble (and upgrade toggle).
                             self.game_over = False
                             self.game_won = False
                             self.game_perfect = False
+                            self.deck_keep_picking = False
+                            self.deck_shown = False
                             slot = self.save_slot if self.save_slot is not None else 1
                             save_system.begin_new_game_selection(self, slot)
                         elif GAME_OVER_CONTINUE_BUTTON_RECT.collidepoint(mouse_pos):

@@ -316,16 +316,39 @@ class PayoffsMixin:
                     and getattr(card, "random_rolls", {}).get("run") != self.run_number):
                 self._set_run_random_result(card, card_scorer_value)
 
+    def _procrastination_history_frames(self):
+        """Frames of motion history each marble keeps for Procrastination.
+
+        Its magnitude is the seconds a rewind reaches back (1.0 by default), so
+        every activation that applies right now is read and the marble's
+        history is sized for the longest (see Marble.set_history_frames). A run
+        with no Procrastination keeps the catalogue's one second.
+        """
+        frames = PROCRASTINATION_REWIND_FRAMES
+        for index in self._card_activations(Card.PROCRASTINATION):
+            source = cards._card_effect_source(self, index)
+            seconds = (components.item_magnitude(source, "seconds")
+                       if source is not None
+                       else MAGNITUDES.PROCRASTINATION_REWIND_SECONDS)
+            if seconds > 0:
+                frames = max(frames, round(seconds / DT))
+        return frames
+
     def _procrastination_rewind(self):
         """Procrastination: hand the run back its last second (once per copy).
 
         Called when every marble has just finished. Instead of ending, the run
         rewinds: each marble returns to the motion state it had one second ago
-        (the oldest snapshot in its history) and flies again, and every block
-        gets its full trigger count back, so the second that just ended is
-        played again with the blocks able to score. The score, the measurements
-        (distance travelled, air time) and the run clock keep their values: the
-        run is simply one second longer.
+        and flies again, and every block gets its full trigger count back, so
+        the second that just ended is played again with the blocks able to
+        score. The score, the measurements (distance travelled, air time) and
+        the run clock keep their values: the run is simply one second longer.
+
+        How far back a rewind reaches is the paying card's own magnitude
+        (MAGNITUDES.PROCRASTINATION_REWIND_SECONDS, 1 — user request: "make
+        procrastination's magnitude 1 (for 1 second rewinded)"), and the
+        marble's history is sized for it when the marble is made (see
+        _procrastination_history_frames / Marble.set_history_frames).
 
         EVERY copy of the card rewinds once, because a card activates once per
         copy the player owns: a second Procrastination, or a Blueprint that
@@ -334,7 +357,7 @@ class PayoffsMixin:
         out. Without that cap a rewound run could never end — the marbles would
         reach the finish again about a second later and rewind forever — so a
         copy the Card cutter has cut takes its rewind with it. A marble that
-        finished more than a second before the run did was already resting on
+        finished further back than the rewind reaches was already resting on
         its finish back then, so it starts the replay there and finishes again
         immediately; the marble that ended the run replays its whole approach.
 
@@ -349,7 +372,14 @@ class PayoffsMixin:
         payers = self._card_activations(Card.PROCRASTINATION)
         if self.procrastination_rewinds >= len(payers):
             return False
+        index = payers[self.procrastination_rewinds]
+        source = cards._card_effect_source(self, index)
+        seconds = (components.item_magnitude(source, "seconds")
+                   if source is not None
+                   else MAGNITUDES.PROCRASTINATION_REWIND_SECONDS)
+        seconds = max(0.0, float(seconds))
         self.procrastination_rewinds += 1
+        frames = max(1, round(seconds / DT))
         # Every block can score its trigger limit again — the Concert card's
         # bonus and the Hands tied trial's cap included, exactly as a fresh run
         # would set it (see _trigger_limit).
@@ -357,8 +387,10 @@ class PayoffsMixin:
             block.triggers_left = self._trigger_limit(block)
         for marble in self.marbles:
             if marble.history:
-                marble.restore_motion_state(marble.history[0])
-            # The second just rewound never happened, so its snapshots go too
+                snapshot = marble.history[
+                    max(0, len(marble.history) - 1 - frames)]
+                marble.restore_motion_state(snapshot)
+            # The stretch just rewound never happened, so its snapshots go too
             # (they are the future now) — and the marbles are flying again, so
             # the run is not over.
             marble.history.clear()
@@ -370,10 +402,9 @@ class PayoffsMixin:
         if len(payers) > 1:
             spent = f" ({self.procrastination_rewinds} of {len(payers)})"
         self._set_shop_message(
-            f"Procrastination{spent}: rewound 1 second — every block's triggers"
-            " are back")
-        self._spawn_card_particle(self.cards[payers[self.procrastination_rewinds - 1]],
-                                  "-1s", BLUE)
+            f"Procrastination{spent}: rewound {seconds:g} second{_plural(seconds)}"
+            " — every block's triggers are back")
+        self._spawn_card_particle(self.cards[index], f"-{seconds:g}s", BLUE)
         return True
 
     def _deal_breaker_gags(self):

@@ -684,12 +684,13 @@ class CollectionNegativeViewTests(GameTestCase):
         self.assertFalse(self.game.collection_negative)
 
     def test_an_entry_with_no_magnitude_has_no_negative_version(self):
-        # A shape, a structure, a pack, a marble, a trial, a modifier and a
-        # match group declare no number to turn round, so the curse has nothing
-        # to do on them (see components.negate_item_magnitudes).
+        # A shape, a marble, a trial, a modifier and a match group declare no
+        # number to turn round, so the curse has nothing to do on them (see
+        # components.negate_item_magnitudes). Packs and structures are negative
+        # now — their curse rides on what they hand over (see
+        # Game._apply_pack_modifiers).
         self.game._unlock_entire_collection()
-        for kind in ("shape", "structure", "pack", "marble", "trial",
-                     "modifier", "match_group"):
+        for kind in ("shape", "marble", "trial", "modifier", "match_group"):
             entries = [entry for entry in self.game._collection_entries()
                        if entry[0] == kind]
             self.assertTrue(entries, kind)
@@ -814,7 +815,8 @@ class CollectionNegativeViewTests(GameTestCase):
     def test_an_entry_with_no_negative_version_is_drawn_the_same(self):
         self.game._unlock_entire_collection()
         entries = self.game._collection_entries()
-        for kind, value in (("shape", main.Shape.RECT), ("pack", 3)):
+        for kind, value in (("shape", main.Shape.RECT),
+                            ("marble", main.MarbleType.VANILLA)):
             with self.subTest(kind=kind):
                 index = next(i for i, entry in enumerate(entries)
                              if entry[0] == kind and entry[1] == value)
@@ -949,6 +951,9 @@ class StackedModifierTests(GameTestCase):
         # right way round and quietly un-curse the item.
         piece = main.Component.scorer_component(main.Scorer.CHIPS_ADD)
         main.roll_item_magnitudes(piece)
+        # Keep the base positive so the curse has something to flip: an
+        # unfettered roll may land below zero and the curse would flip it back.
+        piece.amount = 30
         self.assertTrue(self._roll_curse(piece))
         cursed = piece.amount
         self.assertLess(cursed, 0)

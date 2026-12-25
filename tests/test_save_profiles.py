@@ -1269,14 +1269,27 @@ class SaveSystemTests(unittest.TestCase):
         self.assertEqual(fresh.marble_type, main.MarbleType.PING_PONG)
 
     def test_new_save_screen_buttons_do_not_overlap(self):
-        # The screen now ends in a START button above the BACK / upgrade / mode
-        # rows, and the marble ladder sits above START (the marble cards the
-        # screen used to stack are gone).
+        # The screen is reorganised around its preference pickers: mode first,
+        # then difficulty, the upgrade toggle, START and BACK.
         start = main.MARBLE_START_BUTTON_RECT
-        self.assertGreater(start.top, 0)
+        difficulties = [self.game.difficulty_button_rect(i)
+                        for i in range(len(main.Difficulty.ORDER))]
+        rects = [main.MARBLE_MODE_ADVENTURE_RECT,
+                 main.MARBLE_MODE_ENDLESS_RECT,
+                 *difficulties,
+                 main.MARBLE_UPGRADES_TOGGLE_RECT,
+                 start,
+                 main.MARBLE_BACK_BUTTON_RECT]
+        for index, rect in enumerate(rects):
+            self.assertGreater(rect.top, 0)
+            for other in rects[index + 1:]:
+                self.assertFalse(rect.colliderect(other), (rect, other))
+        self.assertLess(main.MARBLE_MODE_ADVENTURE_RECT.bottom,
+                        difficulties[0].top)
+        self.assertLess(difficulties[-1].bottom,
+                        main.MARBLE_UPGRADES_TOGGLE_RECT.top)
+        self.assertLess(main.MARBLE_UPGRADES_TOGGLE_RECT.bottom, start.top)
         self.assertLess(start.bottom, main.MARBLE_BACK_BUTTON_RECT.top)
-        self.assertLess(start.bottom, main.MARBLE_UPGRADES_TOGGLE_RECT.top)
-        self.assertLess(start.bottom, main.MARBLE_MODE_ADVENTURE_RECT.top)
 
     def test_title_screen_draws_without_raising(self):
         self.game.save_slot = 1

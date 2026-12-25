@@ -16,6 +16,7 @@ from components import (
     Modifier,
     Pack,
     Passive,
+    Quality,
     Rarity,
     Scorer,
     Shape,
@@ -387,11 +388,12 @@ class StoreMixin:
         self.set_item_cell(pack, None)
         if self.toolbox.contains(pack):
             self.toolbox.remove(pack)
+        self._apply_pack_modifiers(pack)
         self.open_pack = pack
         sounds.play_mech()
         self._set_shop_message(
-            f"{pack.name} — keep {pack.remaining} of {len(pack.options)}"
-            f"  •  click SKIP to leave the rest")
+            f"{self._item_name(pack)} — keep {pack.remaining} of "
+            f"{len(pack.options)}  •  click SKIP to leave the rest")
         return True
 
     def _open_pack(self, pack, price):
@@ -406,10 +408,11 @@ class StoreMixin:
         self._player_changed("a pack was opened")   # see _player_changed
         self.cash -= price
         self._consume_shop_offer(pack)
+        self._apply_pack_modifiers(pack)
         self.open_pack = pack
         sounds.play_coin()
         self._set_shop_message(
-            f"{pack.name} (${price}) — keep {pack.remaining} of "
+            f"{self._item_name(pack)} (${price}) — keep {pack.remaining} of "
             f"{len(pack.options)}  •  click SKIP to leave the rest")
 
     def pack_option_at(self, pos):
@@ -628,6 +631,7 @@ class StoreMixin:
         chosen and closes the pop-up (see _pick_block_shape).
         """
         pack = self.open_pack
+        self._apply_pack_modifiers(pack)
         option = pack.options[index]
         if getattr(pack, "pack_type", None) == SHAPE_PICK_PACK:
             self._pick_block_shape(option)
@@ -936,6 +940,7 @@ class StoreMixin:
             dealt = self.shop._roll_pack(pack.pack_type,
                                          getattr(pack, "size", Pack.NORMAL))
             pack.options = dealt.options
+        self._apply_pack_modifiers(pack)
         # The new options deal in again, exactly as the pack did when it opened
         # (see ui.pack_option_progress): the next frame restarts the clock.
         self._pack_anim_pack = None
@@ -1031,14 +1036,22 @@ class StoreMixin:
                 second = (option.shape if option.has_effect(Effect.PORTAL)
                           else pair_shape)
                 for shape in (option.shape, second):
-                    self.toolbox.add(
-                        BlockItem(0, 0, shape, Effect.NONE, option.scorer,
-                                  option.scorer_amount, option.price, option.name,
-                                  portal_number=number if option.has_effect(Effect.PORTAL) else 0,
-                                  key_number=0 if option.has_effect(Effect.PORTAL) else number,
-                                  trigger_limit=getattr(option, "trigger_limit", 1),
-                                  effects=option.effects,
-                                  effect_amounts=getattr(option, "effect_amounts", None)))
+                    half = BlockItem(
+                        0, 0, shape, Effect.NONE, option.scorer,
+                        option.scorer_amount, option.price, option.name,
+                        portal_number=number if option.has_effect(Effect.PORTAL) else 0,
+                        key_number=0 if option.has_effect(Effect.PORTAL) else number,
+                        trigger_limit=getattr(option, "trigger_limit", 1),
+                        effects=option.effects,
+                        effect_amounts=getattr(option, "effect_amounts", None))
+                    # A pair kept from a modified pack keeps its tier and marks
+                    # on both halves, exactly as the single option wore them.
+                    half.quality = Quality.of(option)
+                    for modifier in Modifier.BLOCK_TRANSFER:
+                        stacks = Modifier.stacks(option, modifier)
+                        if stacks:
+                            half.set_modifier_stacks(modifier, stacks)
+                    self.toolbox.add(half)
                 self.note_item_obtained(2)
                 self._discover_block(option)
                 # The pair's OTHER half carries a shape of its own (a Key/Lock

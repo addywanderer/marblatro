@@ -1244,6 +1244,10 @@ class BuildMixin:
         pair_shape = paired_shape(shape)
         scorer = scorer_piece.value if scorer_piece is not None else Scorer.NONE
         amount = scorer_piece.amount if scorer_piece is not None else 0
+        # A scorer piece's VERSION is its trigger limit (v2, v3, ...), so a block
+        # assembled from a v3 piece arrives at the same tier.
+        trigger_limit = (getattr(scorer_piece, "trigger_limit", 1)
+                         if scorer_piece is not None else 1)
         # The numbers the scorer piece declares of its OWN (see
         # Scorer.MAGNITUDES: the Lucky scorer's 20 mult, $40 cash and 0.33/0.11
         # chances, Random's three rewards) ride onto the block it is assembled
@@ -1287,12 +1291,14 @@ class BuildMixin:
             number = next_portal_number()
             item = built(BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
                                    portal_number=number, effects=effects,
-                                   effect_amounts=amounts))
+                                   effect_amounts=amounts,
+                                   trigger_limit=trigger_limit))
             self.toolbox.add(item)
             self.toolbox.add(built(BlockItem(
                 0, 0, shape, Effect.NONE, scorer, amount, price, name,
                 portal_number=number, effects=effects,
-                effect_amounts=amounts)))
+                effect_amounts=amounts,
+                trigger_limit=trigger_limit)))
             self._finish_assembly(item, anchor)
             self._set_shop_message(f"Assembled {name} (portal pair #{number})")
             sounds.play_mech()
@@ -1304,20 +1310,23 @@ class BuildMixin:
             number = next_key_number()
             item = built(BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
                                    key_number=number, effects=effects,
-                                   effect_amounts=amounts))
+                                   effect_amounts=amounts,
+                                   trigger_limit=trigger_limit))
             self.toolbox.add(item)
             self.toolbox.add(built(BlockItem(
                 0, 0, pair_shape, Effect.NONE, scorer, amount, price,
                 f"{Shape.name(pair_shape)} {Scorer.name(scorer)}",
                 key_number=number, effects=effects,
-                effect_amounts=amounts)))
+                effect_amounts=amounts,
+                trigger_limit=trigger_limit)))
             self._discover_component(Component.SHAPE, pair_shape)
             self._finish_assembly(item, anchor)
             self._set_shop_message(f"Assembled {name} (key/lock pair #{number})")
             sounds.play_mech()
             return
         item = built(BlockItem(0, 0, shape, Effect.NONE, scorer, amount, price, name,
-                               effects=effects, effect_amounts=amounts))
+                               effects=effects, effect_amounts=amounts,
+                               trigger_limit=trigger_limit))
         self.toolbox.add(item)
         self._finish_assembly(item, anchor)
         self._set_shop_message(f"Assembled {name}")

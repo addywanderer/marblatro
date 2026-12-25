@@ -11,11 +11,11 @@ import pygame
 import cards
 import juice
 import metagame
+import rolling
 import sounds
 import ui
 from blocks import Block
 from components import (
-    MAGNITUDES,
     PROP_PARTS,
     STRUCTURES_PER_RUN,
     Card,
@@ -2224,6 +2224,7 @@ class RunsMixin:
                 if self.item_cell(other) == cell:
                     self._seat_aside(other, cell)
             item = StructureItem(value, Structure.PRICES[value])
+            rolling.roll_pack_structure_modifiers(item)
             item.is_level_structure = True
             # Which entry of the level's plan this is: a reroll (see
             # Game._action_reroll) rewrites that entry rather than moving the
@@ -2376,6 +2377,7 @@ class RunsMixin:
                 if self.item_cell(other) == cell:
                     self._seat_aside(other, cell)
             item = StructureItem(value, Structure.PRICES[value])
+            rolling.roll_pack_structure_modifiers(item)
             item.is_level_structure = True
             item.is_bonus_structure = True
             item.bonus_index = index
@@ -3585,9 +3587,9 @@ class RunsMixin:
         zero-length one, is best) and a quadratic penalty past it; distance and
         uniqueness grow with their value. The three are the whole of the total
         score's exponent (see _compute_total_score), so the cards that rewrite
-        them are rewriting the run's final payoff: Watch slows time's decay
-        (MAGNITUDES.WATCH_TIME_PENALTY_CUT), Infinity un-caps distance and
-        uniqueness.
+        them are rewriting the run's final payoff: Watch multiplies time's
+        penalty by its magnitude (MAGNITUDES.WATCH_TIME_PENALTY), Infinity
+        un-caps distance and uniqueness at its anchor magnitude.
         """
         total_distance = sum(getattr(m, "distance", 0.0) for m in self.marbles)
         # The uniqueness score counts every distinct type touched — EXCEPT under
@@ -3621,21 +3623,22 @@ class RunsMixin:
         else:
             penalty = (TIME_PENALTY_SHARE
                        * (self.run_time - ideal_time) ** 2 / TIME_SCALE)
-            # The Watch whole card slows the time score's DECAY by 80%: a long
-            # run pays MAGNITUDES.WATCH_TIME_PENALTY_CUT less of the penalty it
-            # would (user request: "make the 'watch' card decrease the amount
-            # that the time score goes down by 80%"). It used to pin the factor
-            # at its ceiling; now a slow run still loses some score, just a
+            # The Watch whole card multiplies the time penalty by its own
+            # magnitude (MAGNITUDES.WATCH_TIME_PENALTY, 0.2 by default — user
+            # request: "make watch's magnitude 0.2 (that is, time penalties are
+            # multiplied by 0.2)"), so a slow run still loses some score, just a
             # fifth as fast.
             if self._has_card(Card.WATCH):
-                penalty *= 1 - MAGNITUDES.WATCH_TIME_PENALTY_CUT
+                penalty *= self.card_magnitude(Card.WATCH, "penalty")
             time_good = TIME_GOOD_MAX - penalty
         # The Infinity whole card swaps the two saturating curves for straight
-        # lines pinned to them at INFINITY_ANCHOR — traded for a slower start in
-        # exchange for never levelling off (see infinity_factor).
+        # lines pinned to them at its own anchor magnitude (0.75 by default) —
+        # traded for a slower start in exchange for never levelling off (see
+        # infinity_factor).
         if self._has_card(Card.INFINITY):
-            dist_good = infinity_factor(total_distance, DISTANCE_SCALE)
-            uniq_good = infinity_factor(unique_types, UNIQUE_SCALE)
+            anchor = self.card_magnitude(Card.INFINITY, "anchor")
+            dist_good = infinity_factor(total_distance, DISTANCE_SCALE, anchor)
+            uniq_good = infinity_factor(unique_types, UNIQUE_SCALE, anchor)
         else:
             dist_good = np.atan(total_distance / DISTANCE_SCALE) * 2 / np.pi
             uniq_good = np.atan(unique_types / UNIQUE_SCALE) * 2 / np.pi

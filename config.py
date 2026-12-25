@@ -26,6 +26,9 @@ from components import (
     NEGATIVE_CHANCE,
     NEGATIVE_DOUBLE_FACTOR,
     NEGATIVE_FACTOR,
+    PACK_STRUCTURE_DIAMOND_CHANCE,
+    PACK_STRUCTURE_GOLDEN_CHANCE,
+    PACK_STRUCTURE_NEGATIVE_CHANCE,
     PIPE_GROUP_SHAPES,
     RESOURCE_PACK_FACTOR,
     RESOURCE_THRESHOLD,
@@ -283,16 +286,17 @@ CASH_SCALE = 25
 # The time factor's ceiling: the value a run at or under the ideal time earns
 # (see Game._score_factors). Nothing can earn more than it, however fast the run;
 # the Watch whole card is what slows the DECAY below it (see
-# MAGNITUDES.WATCH_TIME_PENALTY_CUT), so a long run pays a fifth of the time
+# MAGNITUDES.WATCH_TIME_PENALTY), so a long run pays a fifth of the time
 # penalty it otherwise would.
 TIME_GOOD_MAX = 1.0
 # The Infinity whole card swaps the DISTANCE and UNIQUENESS factors — both
 # saturating curves, `atan(value / scale) * 2 / pi` — for straight lines. Each
-# line is pinned to its curve at INFINITY_ANCHOR: the factor value where the
-# line and the curve agree, so the card changes the curve's SHAPE and not its
-# scale. Below the anchor the line pays LESS than the curve did, above it more,
-# and it never levels off (see infinity_factor / Game._score_factors).
-INFINITY_ANCHOR = 0.75
+# line is pinned to its curve at the card's anchor magnitude (MAGNITUDES.
+# INFINITY_ANCHOR, 0.75 by default): the factor value where the line and the
+# curve agree, so the card changes the curve's SHAPE and not its scale. Below
+# the anchor the line pays LESS than the curve did, above it more, and it never
+# levels off (see infinity_factor / Game._score_factors).
+INFINITY_ANCHOR = MAGNITUDES.INFINITY_ANCHOR
 # tan() of the angle the anchor sits at, so the pinned point is exact: the
 # saturating curve reads INFINITY_ANCHOR at SCALE * tan(INFINITY_ANCHOR * pi/2)
 # — 12071 px of travel, or 48.3 types, for the game's own two scales.
@@ -622,6 +626,7 @@ MARBLE_LOADED_COLOR = (255, 215, 0)   # the front slot: the marble T rolls
 GAME_OVER_MENU_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 320, 560, 200, 48)
 GAME_OVER_NEW_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 100, 560, 200, 48)
 GAME_OVER_CONTINUE_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 120, 560, 200, 48)
+GAME_OVER_KEEP_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 160, 496, 320, 48)
 ACHIEVEMENTS_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 100, 580, 200, 48)
 UPGRADES_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 320, 580, 200, 48)
 COLLECTION_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 120, 580, 200, 48)
@@ -631,19 +636,20 @@ PROFILE_BUTTON_RECT = pygame.Rect(12, SCREEN_HEIGHT - 52, 220, 42)
 COLLECTION_BACK_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 110, SCREEN_HEIGHT - 80, 220, 48)
 UPGRADES_BACK_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 110, SCREEN_HEIGHT - 80, 220, 48)
 ACHIEVEMENTS_RETURN_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 110, SCREEN_HEIGHT - 80, 220, 48)
-MARBLE_BACK_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 90, 620, 180, 40)
+MARBLE_BACK_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 100, 658, 200, 44)
 # The new-save screen's START button: everything the screen asks for is a
 # preference (mode, difficulty, upgrades), so one button begins the game. There
 # is no marble to pick — a save is dealt a COLUMN of them and a ball pack every
 # run (see config.MARBLE_COLUMN_RECT and Game._place_ball_pack).
-MARBLE_START_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 130, 500, 260, 56)
-MARBLE_UPGRADES_TOGGLE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 180, 668, 360, 44)
+MARBLE_START_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 160, 568, 320, 60)
+MARBLE_UPGRADES_TOGGLE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 190, 492, 380, 46)
 # The new-save screen's GAME MODE picker (user request: "make saves have 2
-# different modes: endless and adventure"): two buttons under the upgrade
-# toggle, one per components.Mode. The chosen one is filled gold, so the save
-# being started reads as Adventure or Endless before its first marble is picked.
-MARBLE_MODE_ADVENTURE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 185, 722, 180, 38)
-MARBLE_MODE_ENDLESS_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 5, 722, 180, 38)
+# different modes: endless and adventure"): two centred buttons above the
+# difficulty row, one per components.Mode. The chosen one is filled gold, so
+# the save being started reads as Adventure or Endless before its first marble
+# is picked.
+MARBLE_MODE_ADVENTURE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 232, 214, 220, 44)
+MARBLE_MODE_ENDLESS_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 12, 214, 220, 44)
 # Action-upgrade button: a tile drawn over the board just under the bar's right
 # panel while an action is selected, upgrading it from v1 to v2 for
 # ACTION_UPGRADE_COST. It sits left of the HOME button, which took the column
@@ -763,11 +769,12 @@ FPS = 60
 DT = 1.0 / FPS
 # The Procrastination whole card sends a finished run back in time: when every
 # marble has finished, each one returns to the motion state it had this many
-# seconds ago and flies again with every block trigger refilled (see
-# Game._procrastination_rewind). One snapshot is kept per frame, so this also
-# sets how much history a run carries: a marble's oldest snapshot is exactly
-# this far back.
-PROCRASTINATION_REWIND_SECONDS = 1.0
+# seconds ago (its own magnitude, MAGNITUDES.PROCRASTINATION_REWIND_SECONDS)
+# and flies again with every block trigger refilled (see
+# Game._procrastination_rewind). One snapshot is kept per frame; a marble's
+# history is sized for the furthest rewind its player's cards carry, with this
+# many seconds as the floor.
+PROCRASTINATION_REWIND_SECONDS = MAGNITUDES.PROCRASTINATION_REWIND_SECONDS
 PROCRASTINATION_REWIND_FRAMES = max(1, round(PROCRASTINATION_REWIND_SECONDS / DT))
 
 # Physics constants

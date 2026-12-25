@@ -141,7 +141,24 @@ class Marble:
         # The marble's last second of motion state, one snapshot per frame:
         # oldest first, and a full deque is exactly PROCRASTINATION_REWIND_FRAMES
         # frames — one second — deep (see motion_state / Game._procrastination_rewind).
+        # Game._release_start_marble grows it when a Procrastination's magnitude
+        # rewinds further than that (see set_history_frames).
         self.history = deque(maxlen=PROCRASTINATION_REWIND_FRAMES + 1)
+
+    def set_history_frames(self, frames):
+        """Keep the last ``frames`` snapshots (plus the current one) of motion.
+
+        Procrastination's magnitude is the seconds it rewinds, so a strengthened
+        card needs a longer history than the catalogue's one second: the game
+        resizes each marble to the furthest rewind its cards carry when the
+        marble is made (see Game._procrastination_history_frames). Whatever the
+        deque already holds is kept, dropping the oldest if it shrinks.
+        """
+        maxlen = max(1, int(frames)) + 1
+        if self.history.maxlen == maxlen:
+            return
+        kept = list(self.history)[-maxlen:]
+        self.history = deque(kept, maxlen=maxlen)
 
     def motion_state(self):
         """The marble's motion state, as one Procrastination snapshot.

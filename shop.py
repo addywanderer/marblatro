@@ -10,7 +10,6 @@ import pygame
 
 import rolling
 from components import (
-    MAGNITUDES,
     RESOURCE_PACK_FACTOR,
     Action,
     Card,
@@ -231,11 +230,13 @@ class Shop:
         TRANSFORMATION of what the shelf and the packs deal rather than a
         discount or a payoff: every option a shop counter rolls (see
         roll_shelf_offer) and every option a pack deals (see _roll_pack_option)
-        asks here first, and with the chance MAGNITUDES.SHOWMAN_CHANCE (1 in 10)
-        the option is not rolled at all — it becomes a COPY of one of the
-        player's own items, so the card turns their build into the shelf's
-        stock. The roll MISSES far more often than it hits, so the option it
-        replaces is simply dealt as usual.
+        asks here first, and with the chance the card's own magnitude carries
+        (MAGNITUDES.SHOWMAN_CHANCE, 0.1 — user request: "for showman, instead of
+        1 in 10, make it 0.1 and make 0.1 its magnitude") the option is not
+        rolled at all — it becomes a COPY of one of the player's own items, so
+        the card turns their build into the shelf's stock. The roll MISSES far
+        more often than it hits, so the option it replaces is simply dealt as
+        usual.
 
         None when there is nothing to swap: no game to ask (a shop built on its
         own in a test), no Showman card in play (see Game._has_card, so a card
@@ -247,7 +248,8 @@ class Shop:
             return None
         if not game._has_card(Card.SHOWMAN):
             return None
-        if random.random() >= MAGNITUDES.SHOWMAN_CHANCE:
+        chance = game.card_magnitude(Card.SHOWMAN, "chance")
+        if chance <= 0 or random.random() >= chance:
             return None
         swap = game._showman_copy()
         if swap is not None:
@@ -310,8 +312,12 @@ class Shop:
                              effects=effects)
         # The piece is built at the catalogue average and rolled by the door the
         # offer comes through (see _offer_of), which is what raises it for
-        # Earthquake too.
-        return Component.scorer_component(scorer, col=col, row=row)
+        # Earthquake too. Its VERSION is rolled here, the same way a random
+        # block's is (see rolling.random_scorer_extra_triggers): a v3 piece
+        # assembles into a v3 block.
+        return Component.scorer_component(
+            scorer, col=col, row=row,
+            trigger_limit=1 + rolling.random_scorer_extra_triggers())
 
     def _random_block_offer(self, col, row):
         """A ready-made block, rolled the way the shelf rolls one.
@@ -402,7 +408,9 @@ class Shop:
                                        Structure.frequency)
         if used is not None:
             used.add(value)
-        return StructureItem(value, Structure.PRICES[value], col=col, row=row)
+        item = StructureItem(value, Structure.PRICES[value], col=col, row=row)
+        rolling.roll_pack_structure_modifiers(item)
+        return item
 
     def _level_structures(self):
         """The structures the level being played may deal (None = any of them).
@@ -532,16 +540,18 @@ class Shop:
         return rolling.roll_item_magnitudes(item, self._quake_factor())
 
     def _roll_tool_option(self, used=None):
-        """One option of a TOOL pack: a one-shot tool or a passive item.
+        """One option of a TOOL pack: an action, a tool or a passive item.
 
         User request: "add an item, 'concrete' ... add an item, 'brick' ... add an
-        item, 'match'". These are the items a TOOL pack deals (see
+        item, 'match'", then "make sure tool packs contain both actions and
+        tools." These are the items a TOOL pack deals (see
         components.tool_pack_options), so the level's structures can hand over
-        something to use up: a brick to open a structure for free, a match to
-        reveal one and draw for it, or a passive that simply pays. ``used`` keeps
-        an option off the ones already dealt, exactly as every other pack does,
-        and the draw is by RARITY, item for item (see rarity_weighted_choice): a
-        cheap brick comes up far more often than the multi-tool.
+        something to use up: an action, a brick to open a structure for free, a
+        match to reveal one and draw for it, or a passive that simply pays.
+        ``used`` keeps an option off the ones already dealt, exactly as every
+        other pack does, and the draw is by RARITY, item for item (see
+        rarity_weighted_choice): a cheap brick comes up far more often than the
+        multi-tool.
         """
         pool = [entry for entry in tool_pack_options()
                 if entry not in (used or ())]
@@ -549,12 +559,16 @@ class Shop:
             pool = list(tool_pack_options())
         kind, value = rolling.rarity_weighted_choice(
             pool, lambda entry: Rarity.of_kind(*entry))
-        if kind == "passive":
+        if kind == "action":
+            item = ActionItem(value, Action.PRICES.get(value, 60),
+                              version=rolling.random_action_version(value))
+        elif kind == "passive":
             item = PassiveItem(value, Passive.PRICES.get(value, 16))
         else:
             item = ToolItem(value, Tool.PRICES.get(value, 12))
-        # A passive or a tool is not dealt through _offer_of, so its magnitude
-        # is rolled here, at the shop's roll (see rolling.roll_item_magnitudes).
+        # An action, passive or tool is not dealt through _offer_of, so its
+        # magnitude is rolled here, at the shop's roll (see
+        # rolling.roll_item_magnitudes).
         return rolling.roll_item_magnitudes(item, self._quake_factor())
 
     def _roll_resource_option(self, used=None):
@@ -623,8 +637,10 @@ class Shop:
             key = offer_key(option)
             if key is not None:
                 used.add(key)
-        return ItemPack(pack_type, size, options, pack_price(pack_type, size),
+        pack = ItemPack(pack_type, size, options, pack_price(pack_type, size),
                         col=col, row=row)
+        rolling.roll_pack_structure_modifiers(pack)
+        return pack
 
     def _roll_pack_option(self, pack_type, used):
         """One option of a pack: a PART or RANDOM pack deals a mixed bundle.

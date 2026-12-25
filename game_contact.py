@@ -5,7 +5,6 @@ import numpy as np
 
 import sounds
 from components import (
-    MAGNITUDES,
     PIPE_GROUP_SHAPES,
     Card,
     Effect,
@@ -171,12 +170,14 @@ class ContactMixin:
         self._pay_explorer_visits(fresh)
 
     def _pay_explorer_visits(self, cells):
-        """Explorer: +EXPLORER_MULT mult for each unit the roll has just reached.
+        """Explorer: +Mult per unit the roll has just reached, at its magnitude.
 
         User request: "Make the 'explorer' card give +0.2 mult when any marble
         visits a board unit that no marble has been in for that roll, where 0.2
-        is a magnitude." The card is a LIVE payoff — the mult lands the moment
-        the unit is entered, mid-roll, exactly as a MULT_ADD block's does (see
+        is a magnitude" — and now 0.2 is the card's own magnitude slot (see
+        Card.MAGNITUDES), so a Strength or a second copy changes what each unit
+        pays. The card is a LIVE payoff — the mult lands the moment the unit is
+        entered, mid-roll, exactly as a MULT_ADD block's does (see
         Game._apply_block_score_effect) — because a run's score is the roll's: a
         roll is scored by the time it finishes, so a total paid at the run's end
         could never reach it.
@@ -187,14 +188,18 @@ class ContactMixin:
         nothing, the same rule ui.draw_board follows when it decides whether to
         paint the trail.
         """
-        if not cells or not self._has_card(Card.EXPLORER):
+        if not cells:
             return
+        amount = self.card_magnitude(Card.EXPLORER, "mult")
+        if not amount:
+            return
+        sign = "+" if amount >= 0 else ""
         for cell in cells:
-            self.score_mult += MAGNITUDES.EXPLORER_MULT
+            self.score_mult += amount
             rect = self._board_item_rect(*cell)
             self._spawn_score_particle(
                 rect.centerx, rect.centery,
-                f"+{self._particle_amount_text(MAGNITUDES.EXPLORER_MULT)}", BLUE)
+                f"{sign}{self._particle_amount_text(amount)}", BLUE)
 
     def _count_inside_time(self, marble):
         """Accumulate the time a marble spends inside a block, and in a lock.
@@ -345,6 +350,7 @@ class ContactMixin:
             dtype=float)
         reflected = incoming - 2.0 * float(np.dot(incoming, normal)) * normal
         copy = Marble(float(marble.position[0]), float(marble.position[1]))
+        copy.set_history_frames(self._procrastination_history_frames())
         # The copy inherits the marble's look and behavior (type, colors, mass,
         # bounciness, radius, size changes) and this run's trial state, so the
         # two halves stay identical apart from their velocity.
@@ -424,13 +430,14 @@ class ContactMixin:
         score on collision with an enemy instead of setting both to 0"), so a
         marble keeps half of what it had built — and the next blow lands for a
         quarter of this one, since both factors are halved. The BLUNT INSTRUMENT
-        whole card buys the marble out of that rule (the blow still counts for
-        everything it was worth, and nothing is taken off). An ARMOURED enemy
-        ignores damage once its hits are used up, and a MUNCHER swallows the
-        marble that touched it either way. Both of those are the enemy's SCORER
-        (user request: "behaviors that are integral to an enemy's behavior ...
-        should be incorporated into the enemy scorer"), so a player can never
-        take them off the block by disassembling it.
+        whole card replaces that half with its own loss magnitude (0.1x of each
+        by default: the marble keeps 90%), so the blow still counts for
+        everything it was worth while costing the marble far less. An ARMOURED
+        enemy ignores damage once its hits are used up, and a MUNCHER swallows
+        the marble that touched it either way. Both of those are the enemy's
+        SCORER (user request: "behaviors that are integral to an enemy's
+        behavior ... should be incorporated into the enemy scorer"), so a player
+        can never take them off the block by disassembling it.
         """
         damage = max(float(marble.chips) * float(marble.mult), 0.0)
         # The Glass Ball's ONE big blow: it pays GLASS_BALL_DAMAGE_FACTOR times
@@ -441,13 +448,18 @@ class ContactMixin:
             marble.shattered = True
             damage *= GLASS_BALL_DAMAGE_FACTOR
         # The blow costs the marble most of what it is worth — it HALVES its
-        # chips and mult — unless Blunt Instrument is in the card area (the blow
-        # costs nothing at all), or the marble is itself a BLUNT BALL, which
-        # shaves only a tenth off each (user request: "Make the 'blunt' marble
-        # multiply the chips and mult by 0.9 instead of 1"). See
-        # Card.BLUNT_INSTRUMENT / MARBLE_STATS "keeps".
+        # chips and mult — unless Blunt Instrument is in the card area, which
+        # makes it lose its own magnitude (0.1x of each: kept x0.9; user
+        # request: "instead of blunt instrument making marbles keep all of their
+        # chips and mult after collision, make it lose 0.1x of each (that is,
+        # multiply each chips and mult by 0.9), where 0.1 is its magnitude"),
+        # or the marble is itself a BLUNT BALL, which shaves only a tenth off
+        # each (user request: "Make the 'blunt' marble multiply the chips and
+        # mult by 0.9 instead of 1"). See Card.BLUNT_INSTRUMENT /
+        # MARBLE_STATS "keeps".
         if self._has_card(Card.BLUNT_INSTRUMENT):
-            keep = 1.0
+            loss = self.card_magnitude(Card.BLUNT_INSTRUMENT, "loss")
+            keep = max(0.0, 1.0 - loss)
         elif getattr(marble, "keeps_value", False):
             keep = float(marble.keeps_value)     # the Blunt Ball: 0.9
         else:

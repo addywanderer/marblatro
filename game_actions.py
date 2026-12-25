@@ -28,7 +28,6 @@ from components import (
     item_magnitude,
     item_magnitude_slots,
     item_uid,
-    scale_magnitude,
     set_item_magnitude,
 )
 from config import *
@@ -1359,7 +1358,7 @@ class ActionsMixin:
             return False
         was = self._item_name(subject).lower()
         origin = self.item_cell(subject)
-        rewards = self._structure_rewards(kind, value)
+        rewards = self._structure_rewards(kind, value, structure=subject)
         self._consume_structure(subject)
         self._adopt_rewards(rewards, origin)
         made = Pack.name(value) if kind == "pack" else Action.name(value)
@@ -1500,7 +1499,7 @@ class ActionsMixin:
             return False
         was = self._item_name(subject).lower()
         origin = self.item_cell(subject)
-        rewards = self._structure_rewards(kind, value)
+        rewards = self._structure_rewards(kind, value, structure=subject)
         self._consume_structure(subject)
         self._adopt_rewards(rewards, origin)
         made = Pack.name(value) if kind == "pack" else Action.name(value)
@@ -1925,7 +1924,7 @@ class ActionsMixin:
             return False
         was = self._item_name(subject).lower()
         origin = self.item_cell(subject)
-        rewards = self._structure_rewards(kind, value)
+        rewards = self._structure_rewards(kind, value, structure=subject)
         self._consume_structure(subject)
         self._adopt_rewards(rewards, origin)
         made = Pack.name(value) if kind == "pack" else Action.name(value)
@@ -2162,7 +2161,7 @@ class ActionsMixin:
         changed = []
         for slot in item_magnitude_slots(item):
             before = item_magnitude(item, slot.key)
-            after = scale_magnitude(before, factor)
+            after, op = components.scale_slot_magnitude(slot, before, factor)
             if after == before:
                 continue
             set_item_magnitude(item, slot.key, after)
@@ -2170,7 +2169,7 @@ class ActionsMixin:
             # how the item got the number it holds (user request: "show each
             # stage of calculation for an item's magnitude").
             components.record_magnitude_stage(
-                item, slot.key, components.MAGNITUDE_STAGE_SCALE, factor,
+                item, slot.key, op, factor,
                 label or components.MAGNITUDE_MODIFIER_LABEL)
             changed.append((slot, before, after))
         return changed
@@ -2921,6 +2920,7 @@ class ActionsMixin:
                            ActionItem(value, Action.PRICES.get(value, 24)))
                        for _ in range(copies)]
         for reward in rewards:
+            self._apply_container_modifier(structure, reward)
             self._shape_reward_quality(reward, tool)
         return rewards
 
@@ -3040,6 +3040,7 @@ class ActionsMixin:
             # A marble pack the player opens like any other: the run's fuel, and
             # the one reward no pack door could reach (see Pack.RANDOM_SOURCES).
             pack = roll_marble_pack(value)
+            self._apply_container_modifier(structure, pack)
             self._adopt_rewards([pack], origin)
             if verb is None:
                 self._note_roll_granted(pack)
@@ -3047,11 +3048,21 @@ class ActionsMixin:
         if kind == "rerolls":
             count = random.randint(MAGNITUDES.DICE_TOWER_REROLLS_MIN,
                                    MAGNITUDES.DICE_TOWER_REROLLS_MAX)
-            self._spawn_reroll_cards(count)
-            return f"{count} Reroll card{'' if count == 1 else 's'}"
+            negative = Modifier.has(structure, Modifier.NEGATIVE)
+            if negative:
+                self._spawn_reroll_cards(count, negative=True)
+            else:
+                self._spawn_reroll_cards(count)
+            prefix = "negative " if negative else ""
+            return f"{count} {prefix}Reroll card{'' if count == 1 else 's'}"
         if kind == "cash":
             amount = random.randint(MAGNITUDES.CHEST_CASH_MIN,
                                     MAGNITUDES.CHEST_CASH_MAX)
+            if Modifier.has(structure, Modifier.NEGATIVE):
+                # A negative Chest doubles its payout, exactly as the negative
+                # modifier doubles a magnitude that cannot be paid backwards
+                # (user request: "a negative chest would give 2 x 30$ = 60$").
+                amount *= 2
             # The chest's money is the PLAYER's the moment the door opens, and it
             # is NOT the run's earnings (user report: "after I opened a chest, I
             # gained $20. then, after moving on to a different roll, my cash reset
@@ -3073,6 +3084,11 @@ class ActionsMixin:
             # own message names what it did.
             count = random.randint(MAGNITUDES.SURVEY_STONE_SQUARES_MIN,
                                    MAGNITUDES.SURVEY_STONE_SQUARES_MAX)
+            if Modifier.has(structure, Modifier.NEGATIVE):
+                # Board squares cannot be handed over negative, so a negative
+                # Survey Stone doubles what it opens instead (user request: "or
+                # 2x what they normally give").
+                count *= 2
             granted = self._grant_locked_units(count, announce=False)
             return f"{granted} board square{'' if granted == 1 else 's'}"
         if kind == "trade" and subject is not None:
@@ -3344,11 +3360,16 @@ class ActionsMixin:
         for key, amount in extra.items():
             if not amount:
                 continue
-            after = self._clean_amount(item_magnitude(item, key) + amount, 1.0)
+            slot = next((one for one in item_magnitude_slots(item)
+                         if one.key == key), None)
+            before = item_magnitude(item, key)
+            after, op, operand = components.combine_slot_magnitude(
+                slot, before, amount)
+            after = self._clean_amount(after, 1.0)
             set_item_magnitude(item, key, after)
             if label is not None:
                 components.record_magnitude_stage(
-                    item, key, components.MAGNITUDE_STAGE_ADD, amount, label)
+                    item, key, op, operand, label)
 
     def _combine_items(self, keep, absorb):
         """Fold other items' magnitudes into one, then throw the others away.
@@ -3435,6 +3456,99 @@ class ActionsMixin:
             block = self.grid.get(cell)
             if block is not None and getattr(block, "source_item", None) is item:
                 block.quality = quality
+
+    def _make_negative(self, item):
+        """Make ITEM negative, turning its magnitudes over unless it already is.
+
+        A pack or structure's NEGATIVE makes everything it hands over negative
+        (see _apply_pack_modifiers / _apply_container_modifier), and those
+        contents can be items with no magnitude at all (a shape, another pack):
+        they still wear the modifier, so the mark and the next opening agree.
+        """
+        if item is None:
+            return False
+        if Modifier.has(item, Modifier.NEGATIVE):
+            item.negative_rolled = True
+            return False
+        negate_item_magnitudes(item)
+        Modifier.add(item, Modifier.NEGATIVE, 1)
+        item.negative_rolled = True
+        return True
+
+    def _raise_item_quality(self, item, quality):
+        """Raise ITEM to QUALITY, never lowering it, scaling its magnitudes.
+
+        A golden or diamond pack makes every option it hands over that tier; a
+        tier already on the option is kept if it is higher. One step up doubles
+        the numbers and the second quadruples them, exactly as a golem fold or
+        the anvil does (see _combine_items / _add_item_magnitudes).
+        """
+        if item is None or quality == Quality.NORMAL:
+            return False
+        rank = {Quality.NORMAL: 0, Quality.GOLDEN: 1, Quality.DIAMOND: 2}
+        current = Quality.of(item)
+        if rank.get(quality, 0) <= rank.get(current, 0):
+            return False
+        factor = Quality.multiplier(quality) / Quality.multiplier(current)
+        extra = {key: self._clean_amount(value, factor - 1)
+                 for key, value in self._item_magnitudes(item).items()}
+        if extra:
+            self._add_item_magnitudes(item, extra,
+                                      label=Quality.name(quality).lower())
+        if getattr(item, "kind", None) == "resource":
+            # A resource option's points are what it banks; its rolled amount
+            # and its points move together, so a tier scales both.
+            points = getattr(item, "points", None)
+            if points is not None:
+                item.points = self._clean_amount(points, factor)
+        self._set_quality(item, quality)
+        return True
+
+    def _apply_container_modifier(self, source, target):
+        """Give TARGET (a reward) the tier and curse SOURCE carries.
+
+        A modified source does not simply share its modifier with its reward: a
+        reward pack IS the same modifier (so a golden structure makes a golden
+        pack, not a golden-plus-random-roll one), while a source with no
+        modifier leaves the reward pack's own born roll alone.
+        """
+        if source is None or target is None:
+            return
+        quality = Quality.of(source)
+        negative = Modifier.has(source, Modifier.NEGATIVE)
+        if getattr(target, "kind", None) == "pack":
+            if quality != Quality.NORMAL or negative:
+                target.quality = quality
+                Modifier.set_stacks(target, Modifier.NEGATIVE,
+                                    1 if negative else 0)
+                target.negative_rolled = True
+            return
+        if quality != Quality.NORMAL:
+            self._raise_item_quality(target, quality)
+        if negative:
+            self._make_negative(target)
+
+    def _apply_pack_modifiers(self, pack):
+        """Opening PACK makes every option inherit the pack's own modifiers.
+
+        A negative pack makes all of its contents negative, a golden pack makes
+        them golden and a diamond one diamond (user request). Options picked
+        from a mega pack keep the mark, and a golden/diamond option that is
+        itself a pack propagates it again when that pack is opened.
+        """
+        if pack is None:
+            return
+        quality = Quality.of(pack)
+        negative = Modifier.has(pack, Modifier.NEGATIVE)
+        if quality == Quality.NORMAL and not negative:
+            return
+        for option in list(getattr(pack, "options", ()) or ()):
+            if option is None:
+                continue
+            if quality != Quality.NORMAL:
+                self._raise_item_quality(option, quality)
+            if negative:
+                self._make_negative(option)
 
     def _add_item_modifier(self, item, modifier, stacks=1):
         """Give an item — and the block standing for it — a modifier.

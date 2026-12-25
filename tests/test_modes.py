@@ -430,6 +430,12 @@ class ModePickerTests(GameTestCase):
                  for dx in (-40, -20, 0, 20, 40)},
                 {main.BG_COLOR})
 
+    def test_the_screen_no_longer_shows_the_marble_display(self):
+        with mock.patch.object(main.ui, "draw_marble") as draw:
+            main.ui.draw_marble_select(self.game)
+        draw.assert_not_called()
+        self.assertFalse(hasattr(main.ui, "_draw_marble_ladder"))
+
     def test_the_chosen_mode_reaches_the_new_save(self):
         self._click(main.MARBLE_MODE_ENDLESS_RECT.center)
         save_system.start_new_game_with_marble(self.game,

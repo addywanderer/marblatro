@@ -471,6 +471,120 @@ class EndingMixin:
             # randomly").
             self._begin_level()
 
+    def gameover_keep_limit(self):
+        """How many items the player may keep for the next game.
+
+        One by default, plus one for every Time Machine card owned (user request:
+        "at game over, allow the player to keep 1 item for next game of that same
+        save slot that they are in by selecting one from their deck. ... add a
+        card, 'time machine' (rare): keep another item for the next game.").
+        """
+        extras = sum(1 for card in self.cards
+                     if getattr(card, "value", None) == Card.TIME_MACHINE)
+        return 1 + extras
+
+    def _is_free_start_block(self, item):
+        """True for the free Start block every new game is given."""
+        return (getattr(item, "kind", None) == "block"
+                and getattr(item, "scorer", None) == Scorer.START)
+
+    def keepable_for_next_game(self, item):
+        """True when an owned item may be kept at game over."""
+        if item is None or not self.owns_item(item):
+            return False
+        if self._is_free_start_block(item):
+            return False
+        # Structures are temporary level furniture, not persistent deck items.
+        return not getattr(item, "is_level_structure", False)
+
+    def gameover_keep_picking(self):
+        """True while the game-over deck overlay is open as a keep picker."""
+        return bool(getattr(self, "deck_keep_picking", False))
+
+    def open_gameover_keep_picker(self):
+        """Open the deck overlay at game over to pick items to carry forward."""
+        if not self.game_over:
+            return False
+        self.deck_pick_action = None
+        self.deck_pick_left = 0
+        self.deck_keep_picking = True
+        self.deck_shown = True
+        limit = self.gameover_keep_limit()
+        self._set_shop_message(
+            f"Choose up to {limit} item{'' if limit == 1 else 's'} to keep "
+            f"for the next game")
+        return True
+
+    def close_gameover_keep_picker(self):
+        """Close the game-over keep picker; the chosen items stay chosen."""
+        self.deck_keep_picking = False
+        self.deck_shown = False
+
+    def toggle_kept_item(self, item):
+        """Select or deselect one item to keep for the next game."""
+        if not self.keepable_for_next_game(item):
+            if item is not None:
+                self._set_shop_message(
+                    "The free Start block can't be kept — pick another item"
+                    if self._is_free_start_block(item)
+                    else "That item can't be kept for the next game")
+            return False
+        kept = list(getattr(self, "kept_for_next_game", []) or [])
+        if any(chosen is item for chosen in kept):
+            self.kept_for_next_game = [
+                chosen for chosen in kept if chosen is not item]
+            self._set_shop_message(f"{self._item_name(item)} will not be kept")
+            return False
+        limit = self.gameover_keep_limit()
+        if len(kept) >= limit:
+            self._set_shop_message(
+                f"Only {limit} item{'' if limit == 1 else 's'} can be kept — "
+                f"click a chosen item to unkeep it")
+            return False
+        kept.append(item)
+        self.kept_for_next_game = kept
+        self._set_shop_message(
+            f"{self._item_name(item)} will be kept ({len(kept)}/{limit})")
+        return True
+
+    def _click_deck_keep(self, pos):
+        """Handle a click in the game-over deck overlay's keep picker."""
+        item = self.deck_item_at(pos)
+        if item is None:
+            self.close_gameover_keep_picker()
+            return False
+        return self.toggle_kept_item(item)
+
+    def _prepare_kept_items(self, kept):
+        """Detach kept items from the finished game before it is reset."""
+        for item in kept:
+            placed = getattr(item, "placed_cell", None)
+            if placed is not None:
+                block = self.grid.get(tuple(placed))
+                if (block is not None
+                        and getattr(block, "source_item", None) is item):
+                    self._restore_item_from_block(block, item)
+            if hasattr(item, "board_cell"):
+                item.board_cell = None
+            if hasattr(item, "placed_cell"):
+                item.placed_cell = None
+
+    def _restore_kept_items(self, kept):
+        """Add the items kept from the last game to the brand-new game."""
+        for item in kept:
+            if item is None or self.owns_item(item):
+                continue
+            kind = getattr(item, "kind", None)
+            if kind == "card":
+                self.cards.append(item)
+            elif kind == "action":
+                self.actions.append(item)
+            elif kind == "token":
+                self.tokens.append(item)
+            elif not self.toolbox.contains(item):
+                self.toolbox.items.append(item)
+        self.kept_for_next_game = []
+
     def _begin_endless_play(self):
         """Keep playing after the game-over screen: set the next run up.
 
@@ -484,6 +598,9 @@ class EndingMixin:
         self.game_won = False
         self.game_perfect = False
         self.continue_past_game_over = True
+        self.kept_for_next_game = []
+        self.deck_keep_picking = False
+        self.deck_shown = False
         self.round_index = self.run_number // RUNS_PER_ROUND
         self.run_in_round = self.run_number % RUNS_PER_ROUND
         self.target_forced = False
@@ -612,22 +729,26 @@ class EndingMixin:
         """The screen rect for a difficulty button (index into Difficulty.ORDER)
         on the new-save screen.
 
-        The picker is a column down the LEFT margin of the screen: the marble
-        cards are centred and 520 wide, so they leave that margin free for the
-        five levels and the chosen level's description underneath.
+        The picker is a centred row of five levels under the mode picker, with
+        the chosen level's description underneath.
         """
-        button_w, button_h, gap = 280, 60, 10
-        return pygame.Rect(30, 280 + index * (button_h + gap), button_w, button_h)
+        button_w, button_h, gap = 200, 44, 20
+        count = len(Difficulty.ORDER)
+        total_w = count * button_w + (count - 1) * gap
+        x0 = (SCREEN_WIDTH - total_w) // 2
+        return pygame.Rect(x0 + index * (button_w + gap), 344,
+                           button_w, button_h)
 
     def _marble_preview(self, marble_type):
-        """The on-show marble for a type, placed by the caller (see the ladder).
+        """The on-show marble for a type, placed by the caller.
 
         It is the type's shared display body (see marble.display_marble): one
-        fixed colour per type, turning slowly, so the reference list does not
+        fixed colour per type, turning slowly, so a displayed marble does not
         change colour from frame to frame (user request: "when marbles are
         displayed, they flicker because their color changes each frame. instead,
         make them rotate slowly when displayed, with a fixed color"). The caller
-        sets its position, and its radius if the cell wants one of its own.
+        sets its position, and its radius if the place it is drawn wants one of
+        its own.
         """
         preview = display_marble(marble_type)
         preview.position = np.array([0.0, 0.0])
@@ -847,9 +968,11 @@ class EndingMixin:
         "n" to show the negative version of every entry in the collection (if
         applicable)." The entry is turned into the item it lists (see
         _collection_entry_item) and the NEGATIVE rule is put on it exactly as a
-        roll would (see components.negate_item_magnitudes): a thing that declares
-        no magnitude at all — a shape, a pack, a structure, a marble, a trial, a
-        modifier, a match-group card — has no negative version and answers None.
+        roll would (see components.negate_item_magnitudes). Packs and structures
+        are negative too now — their curse rides on the pack or structure itself
+        and on everything it hands over (see Game._apply_pack_modifiers) — while
+        a thing with no magnitude at all (a shape, a marble, a trial, a modifier,
+        a match-group card) still has no negative version and answers None.
 
         An EFFECT piece carries the strength it rolled, and a codex entry has no
         roll of its own, so the piece is built at the catalogue's strength first:
@@ -858,6 +981,9 @@ class EndingMixin:
         item = self._collection_entry_item(entry)
         if item is None:
             return None
+        if entry[0] in ("pack", "structure"):
+            Modifier.add(item, Modifier.NEGATIVE, 1)
+            return item
         if entry[0] == Component.EFFECT and not getattr(item, "amount", 0):
             item.amount = Effect.MAGNITUDE.get(entry[1], 0)
         if not negate_item_magnitudes(item):
