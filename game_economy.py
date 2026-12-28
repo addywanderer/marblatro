@@ -1214,7 +1214,7 @@ class EconomyMixin:
                     "That block is part of the level -- it can't be sold")
             else:
                 self._set_shop_message(
-                    "A Start or Finish block can't be sold — a run needs both")
+                    "A Start or Finish block can't be sold — a level needs both")
             return
         # A card sells for a fraction of its original price. Cards live in the
         # card area (not the toolbox), so they are handled separately here.

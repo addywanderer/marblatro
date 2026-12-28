@@ -388,13 +388,13 @@ class ScorersTests(GameTestCase):
 
     def test_parts_description_states_when_the_reward_arrives(self):
         # The rule is in the text the player reads: a Parts piece says its
-        # component is handed over once the run is continued, both on a block
+        # component is handed over once the level is continued, both on a block
         # and as a card's payoff.
-        self.assertIn("handed over once the run is continued",
+        self.assertIn("handed over once the level is continued",
                       main.scorer_description(main.Scorer.PARTS, 1))
         card = main.match_group_card(main.match_group_for_shape(main.Shape.PIPE),
                                      main.Scorer.PARTS)
-        self.assertIn("handed over once the run is continued",
+        self.assertIn("handed over once the level is continued",
                       main.Card.description(card))
 
     def test_every_resource_scorer_says_its_points_bank_each_level(self):
@@ -1949,7 +1949,7 @@ class ScorersTests(GameTestCase):
 
         # ...while a one-version card is offered at v1 whatever the roller said.
         with mock.patch("rolling.random_action_version", return_value=2), \
-                offered(main.Action.DEEPSEEK):
+                offered(main.Action.MULTICARD):
             single = self.game.shop._offer_of(main.Pack.TOOL_KIND, 1, 1)
         self.assertEqual(single.version, 1)
 
@@ -2007,11 +2007,11 @@ class ScorersTests(GameTestCase):
         self.game.run_blocks_destroyed = 3
         self.assertEqual(
             self.game._scorer_payoff_row(main.Scorer.UNDERTAKER, 30),
-            "Gives +90 mult (30 x 3 blocks destroyed this run)")
+            "Gives +90 mult (30 x 3 blocks destroyed this level)")
         self.game.run_fresh_touches = 4
         self.assertEqual(
             self.game._scorer_payoff_row(main.Scorer.RALLY, 1),
-            "Gives +3 mult (1 x 3 earlier fresh touches this run)")
+            "Gives +3 mult (1 x 3 earlier fresh touches this level)")
 
     def test_placed_blocks_read_their_own_square_and_hand_ones_do_not(self):
         # Summit, Powerline, Frontier and Cluster pay for WHERE the block is:

@@ -297,7 +297,7 @@ class MulticardTheftTests(MulticardCase):
         self.assertEqual(_verbs(hammer), [])
         self.assertEqual(hammer.verbs, ())
         self.assertIsNone(hammer.verb)
-        self.assertEqual(main.Keyword.line(hammer), "unplayable")
+        self.assertEqual(main.Keyword.line(hammer), "unplayable, unsized")
         self.assertIsNone(main.Ability.of(hammer))
 
     def test_a_missed_roll_leaves_the_card_alone(self):
@@ -450,14 +450,14 @@ class MulticardOpenTests(MulticardCase):
                       self.game.shop_message)
         self.assertTrue(self.game.owns_item(action))
 
-    def test_the_structure_row_names_the_card_and_the_verb_it_learned(self):
+    def test_the_structure_box_has_no_opened_by_row(self):
         action = self._multicard()
         self._learn(action, main.Verb.DIG)
         pit = self._structure(main.Structure.PIT)
 
         rows = dict(self.game._describe_item(pit))
 
-        self.assertIn("Multicard (dig)", rows["Opened by"])
+        self.assertNotIn("Opened by", rows)
 
 
 class MulticardInfoBoxTests(MulticardCase):

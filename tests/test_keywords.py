@@ -39,14 +39,11 @@ class KeywordTests(GameTestCase):
 
     def test_consume_and_unplayable_mean_what_the_request_says(self):
         self.assertEqual(main.Keyword.name(main.Keyword.CONSUME), "consume")
-        # The word says what USING it costs: the item leaves your hand, and each
-        # kind names its own fate — a used tool goes back in the deck (user
-        # request: "when tools are used, they should be DISCARDED, not destroyed.
-        # discarded means they go back into the deck and can be used again from
-        # there"), a used action is thrown away.
+        # The word says what USING it costs: any item carrying it is thrown
+        # away, whatever kind of item it is.
         description = main.Keyword.description(main.Keyword.CONSUME).lower()
         self.assertIn("leaves your hand", description)
-        self.assertIn("deck", description)
+        self.assertIn("thrown away", description)
         self.assertEqual(main.Keyword.name(main.Keyword.UNPLAYABLE),
                          "unplayable")
         self.assertIn("cannot be used",
@@ -196,19 +193,22 @@ class ItemKeywordTests(GameTestCase):
         # cost 0 energy"), so it says "consume" — and one carrying the Reusable
         # modifier says "reusable" instead. A tool that charges energy buys its
         # opening and writes no fate word at all.
-        self.assertEqual(main.Keyword.line(self._tool(main.Tool.SHOVEL)), "dig")
+        self.assertEqual(main.Keyword.line(self._tool(main.Tool.SHOVEL)),
+                         "dig, unsized")
         self.assertFalse(main.Keyword.survives(self._tool(main.Tool.SHOVEL)))
-        self.assertEqual(main.Keyword.line(self._tool(main.Tool.VODKA)), "")
+        self.assertEqual(main.Keyword.line(self._tool(main.Tool.VODKA)),
+                         "unsized")
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.BRICK)),
-                         "break, dig, consume")
+                         "break, dig, consume, unsized")
         self.assertFalse(main.Keyword.survives(self._tool(main.Tool.BRICK)))
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.GLOWSTICK)),
-                         "reveal, consume")
+                         "reveal, consume, unsized")
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.MATCH)),
-                         "reveal, draw 1")
+                         "reveal, draw 1, unsized")
         reusable = self._tool(main.Tool.SHOVEL)
         main.Modifier.add(reusable, main.Modifier.REUSABLE, 1)
-        self.assertEqual(main.Keyword.line(reusable), "dig, reusable")
+        self.assertEqual(main.Keyword.line(reusable),
+                         "dig, reusable, unsized")
         self.assertTrue(main.Keyword.survives(reusable))
 
     def test_a_passive_item_is_unplayable(self):
@@ -232,7 +232,8 @@ class ItemKeywordTests(GameTestCase):
                     main.Keyword.of(main.StructureItem(structure, 0)),
                     tuple(main.Keyword.for_verb(verb)
                           for verb in main.Structure.verbs(structure))
-                    + (main.Keyword.PERSISTENT, main.Keyword.TEMPORARY))
+                    + (main.Keyword.PERSISTENT, main.Keyword.TEMPORARY,
+                       main.Keyword.SPECIAL))
 
     def test_a_block_and_a_card_are_both_persistent(self):
         # User request: "add a keyword, 'persistent': not discarded after each
@@ -244,8 +245,9 @@ class ItemKeywordTests(GameTestCase):
         # have the persistent keyword"), so a roll leaves it standing — while a
         # free action is spent by its use.
         self.assertEqual(main.Keyword.of(main.Block(0, 0)),
-                         (main.Keyword.PERSISTENT,))
-        self.assertEqual(main.Keyword.line(main.Block(0, 0)), "persistent")
+                         (main.Keyword.PERSISTENT, main.Keyword.UNSIZED))
+        self.assertEqual(main.Keyword.line(main.Block(0, 0)),
+                         "persistent, unsized")
         self.assertEqual(main.Keyword.of(None), ())
         self.assertEqual(main.Keyword.of(main.CardItem(main.Card.JOKER, 24)),
                          (main.Keyword.UNPLAYABLE, main.Keyword.PERSISTENT))
@@ -266,7 +268,7 @@ class ItemKeywordTests(GameTestCase):
         # A brick costs nothing, so using it spends it, and the word says so
         # (user request: "for all cards that cost 0 energy should have this
         # keyword").
-        self.assertEqual(rows["Keywords"], "break, dig, consume")
+        self.assertEqual(rows["Keywords"], "break, dig, consume, unsized")
         # The numbers live in the info box's corner boxes, not in the rows (user
         # request: "remove redundant parts of the info pop-up about the item's
         # energy or targets"): there is no ENERGY header.
@@ -275,6 +277,122 @@ class ItemKeywordTests(GameTestCase):
                          f"{main.Ability.usage(main.Ability.OPEN)}.")
         self.assertEqual(dict(main.ui.info_badges(self.game, brick))["energy"],
                          "0")
+
+
+class UnsizedAndSpecialKeywordTests(GameTestCase):
+    """The two words about an item's lack of a magnitude."""
+
+    def test_the_words_are_in_the_vocabulary(self):
+        for word, name in ((main.Keyword.UNSIZED, "unsized"),
+                           (main.Keyword.SPECIAL, "special")):
+            with self.subTest(name=name):
+                self.assertEqual(main.Keyword.name(word), name)
+                self.assertIn(word, main.Keyword.ORDER)
+                self.assertIn(word, main.Keyword.NAMES)
+                self.assertIn(word, main.Keyword.DESCRIPTIONS)
+
+    def test_unsized_items_cannot_be_modified(self):
+        shape = main.Component.shape_component(main.Shape.PIPE)
+        card = main.CardItem(main.Card.ANCHOR, main.Card.PRICES[main.Card.ANCHOR])
+        shovel = main.ToolItem(main.Tool.SHOVEL, main.Tool.PRICES[main.Tool.SHOVEL])
+        block = main.Block(0, 0)
+        for item in (shape, card, shovel, block):
+            with self.subTest(item=type(item).__name__):
+                self.assertTrue(main.Keyword.unsized(item))
+                self.assertIn(main.Keyword.UNSIZED, main.Keyword.of(item))
+                self.assertNotIn(main.Keyword.SPECIAL, main.Keyword.of(item))
+                self.assertFalse(main.components.can_take_quality_or_curse(item))
+
+    def test_items_with_a_magnitude_get_neither_word(self):
+        for item in (main.CardItem(main.Card.JOKER, 24),
+                     main.ActionItem(main.Action.DEATH, 24),
+                     main.ToolItem(main.Tool.CHISEL, 24)):
+            with self.subTest(item=type(item).__name__):
+                self.assertTrue(main.components.has_magnitude(item))
+                self.assertNotIn(main.Keyword.UNSIZED, main.Keyword.of(item))
+                self.assertNotIn(main.Keyword.SPECIAL, main.Keyword.of(item))
+
+    def test_special_items_get_the_special_word(self):
+        items = [
+            main.ActionItem(main.Action.LACQUER, 24),
+            main.ActionItem(main.Action.TOAD_JUICE, 24),
+            main.ActionItem(main.Action.CLEANSWEEP, 24),
+            main.ActionItem(main.Action.DEEPSEEK, 24),
+            main.ActionItem(main.Action.PLUS_BREAK,
+                            main.Action.PRICES[main.Action.PLUS_BREAK]),
+            main.ActionItem(main.Action.PLUS_FIX,
+                            main.Action.PRICES[main.Action.PLUS_FIX]),
+            main.ActionItem(main.Action.PLUS_DIG,
+                            main.Action.PRICES[main.Action.PLUS_DIG]),
+            main.ActionItem(main.Action.PLUS_REVEAL,
+                            main.Action.PRICES[main.Action.PLUS_REVEAL]),
+            main.ItemPack(main.Pack.CARD, main.Pack.NORMAL, [], 10),
+            main.StructureItem(main.Structure.PIT, 0),
+        ]
+        for item in items:
+            with self.subTest(item=type(item).__name__,
+                              value=getattr(item, "value", None)):
+                self.assertIn(main.Keyword.SPECIAL, main.Keyword.of(item))
+                self.assertNotIn(main.Keyword.UNSIZED, main.Keyword.of(item))
+
+    def test_payoff_plus_tools_are_not_special(self):
+        for value in (main.Action.PLUS_CHIPS, main.Action.PLUS_MULT,
+                      main.Action.PLUS_XMULT, main.Action.PLUS_REROLL,
+                      main.Action.PLUS_CASH):
+            with self.subTest(action=main.Action.name(value)):
+                item = main.ActionItem(value, main.Action.PRICES[value])
+                self.assertFalse(main.Keyword.special(item))
+                self.assertNotIn(main.Keyword.SPECIAL, main.Keyword.of(item))
+
+    def test_the_info_box_prints_both_words(self):
+        shape = main.Component.shape_component(main.Shape.PIPE)
+        self.assertEqual(dict(self.game._describe_item(shape))["Keywords"],
+                         "unsized")
+        pack = main.ItemPack(main.Pack.CARD, main.Pack.NORMAL, [], 10)
+        self.assertEqual(dict(self.game._describe_item(pack))["Keywords"],
+                         "special")
+        deepseek = main.ActionItem(main.Action.DEEPSEEK, 24)
+        self.assertEqual(dict(self.game._describe_item(deepseek))["Keywords"],
+                         "consume, special")
+        dig = main.ActionItem(main.Action.PLUS_DIG,
+                              main.Action.PRICES[main.Action.PLUS_DIG])
+        self.assertEqual(dict(self.game._describe_item(dig))["Keywords"],
+                         "consume, special")
+
+    def test_every_special_item_explains_its_modifier_rule(self):
+        items = [
+            main.ActionItem(main.Action.LACQUER, 24),
+            main.ActionItem(main.Action.TOAD_JUICE, 24),
+            main.ActionItem(main.Action.CLEANSWEEP, 24),
+            main.ActionItem(main.Action.DEEPSEEK, 24),
+            main.ActionItem(main.Action.PLUS_BREAK,
+                            main.Action.PRICES[main.Action.PLUS_BREAK]),
+            main.ActionItem(main.Action.PLUS_FIX,
+                            main.Action.PRICES[main.Action.PLUS_FIX]),
+            main.ActionItem(main.Action.PLUS_DIG,
+                            main.Action.PRICES[main.Action.PLUS_DIG]),
+            main.ActionItem(main.Action.PLUS_REVEAL,
+                            main.Action.PRICES[main.Action.PLUS_REVEAL]),
+            main.ItemPack(main.Pack.CARD, main.Pack.NORMAL, [], 10),
+            main.StructureItem(main.Structure.PIT, 0),
+        ]
+        for item in items:
+            with self.subTest(item=type(item).__name__,
+                              value=getattr(item, "value", None)):
+                rows = dict(self.game._describe_item(item))
+                rule = rows["Special"]
+                for word in ("Golden", "Diamond", "Negative"):
+                    self.assertIn(word, rule)
+        free_use = dict(self.game._describe_item(
+            main.ActionItem(main.Action.PLUS_DIG,
+                            main.Action.PRICES[main.Action.PLUS_DIG])))["Special"]
+        self.assertIn("free use", free_use)
+        pack_rule = dict(self.game._describe_item(
+            main.ItemPack(main.Pack.CARD, main.Pack.NORMAL, [], 10)))["Special"]
+        self.assertIn("option", pack_rule)
+        structure_rule = dict(self.game._describe_item(
+            main.StructureItem(main.Structure.PIT, 0)))["Special"]
+        self.assertIn("reward", structure_rule)
 
 
 class ConcreteTests(GameTestCase):

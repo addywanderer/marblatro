@@ -102,8 +102,8 @@ class ShopTests(GameTestCase):
     def test_cash_breakdown_empty_before_the_first_run(self):
         self.game.last_run_cash_breakdown = {}
         rows = self.game._describe_item(main.CASH_BREAKDOWN)
-        self.assertEqual([label for label, _ in rows], ["Last run"])
-        self.assertIn("No run", rows[0][1])
+        self.assertEqual([label for label, _ in rows], ["Last level"])
+        self.assertIn("No level", rows[0][1])
 
 
     def test_sharp_scorer_is_defined_and_shop_available(self):
@@ -2125,7 +2125,7 @@ class ShopTests(GameTestCase):
         card_desc = main.Card.description(main.match_group_card(
             main.match_group_for_shape(main.Shape.PIPE), main.Scorer.SATANIC))
         self.assertIn("x6.66 mult", card_desc)
-        self.assertIn("destroyed after one run", card_desc)
+        self.assertIn("destroyed after one level", card_desc)
         # Satanic is also a card scorer: every match group can offer it (its
         # card is destroyed after a run).
         self.assertIn(main.Scorer.SATANIC, components.CARD_SCORERS)
@@ -3285,7 +3285,7 @@ class ShopTests(GameTestCase):
         recognition = main.ActionItem(main.Action.RECOGNITION, 24)
         self.game.cash = 100
         self.assertTrue(self.game._action_recognition(recognition, duplicate))
-        self.assertEqual(self.game.cash, 100 - 7)
+        self.assertEqual(self.game.cash, 100 - int(7 * 0.5))
 
 
     def test_moving_and_erasing_a_placed_block_keeps_its_price(self):

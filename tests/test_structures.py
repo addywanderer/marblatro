@@ -52,7 +52,7 @@ class StructureDataTests(GameTestCase):
                           main.Structure.CHEST, main.Structure.SURVEY_STONE,
                           main.Structure.WISHING_WELL, main.Structure.SINKHOLE,
                           main.Structure.ORACLE, main.Structure.ANVIL,
-                          main.Structure.BELLOWS, main.Structure.RELIQUARY])
+                          main.Structure.BELLOWS])
 
     def test_the_library_is_three_times_and_the_shop_twice_as_common(self):
         # User request: "make the 'library' structure 3x more common. make the
@@ -628,7 +628,7 @@ class PackStructureTests(ToolCase):
         main.Pack.CARD: ("card",),
         main.Pack.RESOURCE: ("resource",),
         main.Pack.TOOL: ("action", "tool", "passive"),
-        main.Pack.MODIFIER: ("modifier",),
+        # main.Pack.MODIFIER: ("modifier",),
     }
 
     def _structure_for(self, pack_type):
@@ -755,7 +755,7 @@ class OneShotToolTests(ToolCase):
             self.game._to_deck(piece)
         return len(self.game.deck_items())
 
-    def test_a_brick_opens_for_no_energy_and_goes_back_in_the_deck(self):
+    def test_a_brick_opens_for_no_energy_and_is_thrown_away(self):
         brick = self._tool_item(main.Tool.BRICK)
         mirror = self._structure(main.Structure.MIRROR)
         energy = self.game.energy
@@ -765,7 +765,7 @@ class OneShotToolTests(ToolCase):
         self.assertEqual(self.game.energy, energy)         # 0 energy
         self.assertEqual([action.value for action in self.game.actions],
                          [main.Action.STRENGTH])
-        self.assert_discarded(brick)                       # discarded, not destroyed
+        self.assertFalse(self.game.owns_item(brick))
 
     def test_a_brick_uses_whichever_verb_its_structure_answers_to(self):
         # A brick is "break, dig": it breaks a mirror and digs a pit.
@@ -778,7 +778,7 @@ class OneShotToolTests(ToolCase):
         packs = [item for item in self.game.toolbox.items
                  if getattr(item, "kind", None) == "pack"]
         self.assertEqual([pack.pack_type for pack in packs], [main.Pack.PART])
-        self.assert_discarded(brick)
+        self.assertFalse(self.game.owns_item(brick))
 
     def test_a_match_reveals_draws_and_is_discarded(self):
         shed = self._structure(main.Structure.SHED)
@@ -801,16 +801,16 @@ class OneShotToolTests(ToolCase):
         self.assertIn("drew", self.game.shop_message)
         self.assertIn("goes back in the deck", self.game.shop_message)
 
-    def test_a_discarded_tool_is_not_a_trash_can_discard(self):
-        # It goes back into the deck, so nothing was thrown away: the run's
-        # discard count (what the Trash Can card pays for) does not move.
+    def test_a_consume_tool_is_a_trash_can_discard(self):
+        # The brick carries the consume keyword, so using it throws it away:
+        # the run's discard count (what the Trash Can card pays for) moves.
         mirror = self._structure(main.Structure.MIRROR)
         brick = self._tool_item(main.Tool.BRICK)
         self.assertEqual(self.game.discarded_items_run, 0)
 
         self._use_tool(main.Verb.BREAK, mirror, brick)
 
-        self.assertEqual(self.game.discarded_items_run, 0)
+        self.assertEqual(self.game.discarded_items_run, 1)
 
     def test_a_match_still_opens_with_nothing_to_draw(self):
         shed = self._structure(main.Structure.SHED)
@@ -1086,8 +1086,8 @@ class StructureToolTests(ToolCase):
             self.assertIn(self._item_cell(item), self.game.unlocked_cells)
             self.assertTrue(self.game.owns_item(item))
             self.assertIn(item, self.game.shop.items)
-            self.assertEqual(main.Keyword.line(item).split(", ")[-2:],
-                             ["persistent", "temporary"])
+            self.assertEqual(main.Keyword.line(item).split(", ")[-3:],
+                             ["persistent", "temporary", "special"])
 
     def test_a_structure_is_destroyed_when_the_level_is_left(self):
         # User request: "make structures also a kind of item that the player owns
@@ -1631,8 +1631,7 @@ class StructureOwnershipTests(ToolCase):
                 self.assertGreaterEqual(main.Structure.worth(value), 0)
         # The doors that hand over an item are worth something real.
         for value in (main.Structure.PIT, main.Structure.LIBRARY,
-                      main.Structure.SPRING, main.Structure.RELIQUARY,
-                      main.Structure.BELLOWS):
+                      main.Structure.SPRING, main.Structure.BELLOWS):
             with self.subTest(structure=main.Structure.name(value)):
                 self.assertGreater(main.Structure.worth(value), 0)
 

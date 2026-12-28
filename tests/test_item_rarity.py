@@ -313,8 +313,10 @@ class ItemRarityTests(GameTestCase):
             found = any(
                 all(abs(a - b) <= TOLERANCE for a, b in
                     zip(tuple(self.game.screen.get_at((px, py)))[:3], color))
-                for px in range(cell.left + 54, cell.right - 6)
-                for py in range(cell.top + 100, cell.top + 120))
+                for px in range(cell.left + main.ui.COLLECTION_TEXT_LEFT,
+                                cell.right - 6)
+                for py in range(cell.top + main.ui.COLLECTION_RARITY_TOP,
+                                cell.top + main.ui.COLLECTION_RARITY_TOP + 16))
             with self.subTest(kind=kind, tier=components.Rarity.name(tier)):
                 self.assertTrue(found, f"no {components.Rarity.name(tier)} tag "
                                        f"on the {kind} entry")

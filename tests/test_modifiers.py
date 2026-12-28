@@ -219,7 +219,7 @@ class NewModifierToolTests(GameTestCase):
         dirt = main.ToolItem(main.Tool.DIRT)
         self.assertEqual(dirt.verbs, ())
         self.assertIsNone(main.Ability.of(dirt))
-        self.assertEqual(main.Keyword.line(dirt), "unplayable")
+        self.assertEqual(main.Keyword.line(dirt), "unplayable, unsized")
         self.assertEqual(main.Tool.energy(main.Tool.DIRT), 0)
 
     # --- drill --------------------------------------------------------------
@@ -276,7 +276,7 @@ class NewModifierToolTests(GameTestCase):
         self._use(spark, library, energy=0)
 
         self.assertEqual(self.game.energy, 0)
-        self.assert_discarded(spark)
+        self.assertFalse(self.game.owns_item(spark))
         self.assertIn("library is revealed", self.game.shop_message)
 
     def test_the_dirt_a_drill_leaves_stays_in_the_deck(self):
@@ -292,13 +292,14 @@ class NewModifierToolTests(GameTestCase):
         spark = self._tool(main.Tool.SPARK)
         # It costs nothing, so using it spends it: the words are what is left
         # from the run's end (see Tool.states_fate and Keyword.of).
-        self.assertEqual(main.Keyword.line(spark), "reveal, consume, temporary")
+        self.assertEqual(main.Keyword.line(spark),
+                         "reveal, consume, temporary, unsized")
         library = self._structure(main.Structure.LIBRARY)
 
         self._use(spark, library, energy=0)
 
         self.assertEqual(self.game.energy, 0)
-        self.assert_discarded(spark)
+        self.assertFalse(self.game.owns_item(spark))
 
     def test_a_temporary_item_is_destroyed_when_the_run_is_over(self):
         spark = self._tool(main.Tool.SPARK)

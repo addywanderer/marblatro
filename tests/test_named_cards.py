@@ -103,7 +103,7 @@ class NamedCardCatalogueTests(GameTestCase):
         for value in xmult_cards:
             with self.subTest(card=main.Card.name(value)):
                 self.assertEqual(components.named_card_phase(value), "end")
-                self.assertIn("at the end of the run",
+                self.assertIn("at the end of the level",
                               main.Card.description(value))
 
     def test_the_payoffs_are_the_canonical_pairings(self):
@@ -691,7 +691,7 @@ class IntangibleTests(GameTestCase):
         self.assertIn("15 mult", description)
         self.assertIn("0.5 a second", description)
         self.assertIn("locked board unit", description)
-        self.assertIn("at the end of the run", description)
+        self.assertIn("at the end of the level", description)
 
     def test_it_pays_fifteen_mult_for_each_second_inside_a_block(self):
         # 4 inside seconds x 15 = +60 mult, paid as the run settles (the measure
@@ -875,7 +875,7 @@ class MatrixTests(GameTestCase):
         description = main.Card.description(main.Card.MATRIX)
         self.assertIn("45 chips", description)
         self.assertIn("locked board unit", description)
-        self.assertIn("at the end of the run", description)
+        self.assertIn("at the end of the level", description)
         self.assertIn(main.Card.MATRIX, main.Card.ORDER)
         self.assertIn(main.Card.MATRIX, main.Card.COLORS)
         self.assertIn(main.Card.MATRIX, main.Card.GLYPHS)
@@ -1262,20 +1262,20 @@ class StencilTests(GameTestCase):
         rows = dict(self.game._describe_item(card))
         self.assertEqual(
             rows["Now"],
-            "Pays x5 mult at the end of the run (4 of 5 card slots free)")
+            "Pays x5 mult at the end of the level (4 of 5 card slots free)")
         # Another card takes a slot: the row drops with it.
         self.game.cards = [card, main.CardItem(main.Card.COUPON, 40)]
         rows = dict(self.game._describe_item(card))
         self.assertEqual(
             rows["Now"],
-            "Pays x4 mult at the end of the run (3 of 5 card slots free)")
+            "Pays x4 mult at the end of the level (3 of 5 card slots free)")
         # A full area leaves it nothing to multiply (its gate is shut), which
         # the row says rather than reporting x1.
         self.game.cards = [card] + self._card_fillers(4)
         rows = dict(self.game._describe_item(card))
         self.assertEqual(
             rows["Now"],
-            "Pays nothing at the end of the run (0 of 5 card slots free)")
+            "Pays nothing at the end of the level (0 of 5 card slots free)")
 
     def test_a_card_with_no_measure_of_its_own_gets_no_now_row(self):
         # Joker's payoff is a fixed +4 mult and Wrecking Ball's a rate per
@@ -1310,7 +1310,7 @@ class StencilTests(GameTestCase):
                 self.assertIsNotNone(row, f"{main.Card.name(value)} has no row")
                 self.assertIn(wanted, row)
                 self.assertIn("Pays ", row)
-                self.assertRegex(row, r"at the (start|end) of the run")
+                self.assertRegex(row, r"at the (start|end) of the level")
 
     def test_every_other_card_costs_it_a_whole_x_mult(self):
         self._start(main.Card.STENCIL, main.Card.COUPON)

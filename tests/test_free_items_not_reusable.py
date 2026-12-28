@@ -6,8 +6,8 @@ that costs no energy is an engine that never stops and never charges the run
 anything. Nothing in the game may build one:
 
 * the two things that can GRANT the modifier refuse a free item and are kept —
-  the Lacquer action (`Game._action_lacquer`) and a Reusable graft out of a
-  Modifier Pack (`Modifier.can_apply` / `Game._apply_modifier_item`);
+  the Lacquer action (`Game._action_lacquer`) and the Reusable tool
+  (`Modifier.can_apply` / `Game._apply_modifier_tool`);
 * the RULE itself refuses it (`components.can_be_reusable`, asked by
   `Keyword.survives` and `Keyword.of`), so an item that somehow carries the
   modifier anyway — a save written before this rule, an item a test pours it on
@@ -40,17 +40,18 @@ class FreeItemCase(GameTestCase):
         return item
 
     def _graft(self, modifier):
-        item = main.ModifierItem(modifier,
-                                 main.Modifier.PRICES.get(modifier, 0))
-        self.game.toolbox.add(item)
-        self.game.ensure_board_cells()
+        item = self._tool(main.Tool.REUSABLE)
+        self.assertEqual(main.Tool.modifies(main.Tool.REUSABLE),
+                         (modifier, 1))
         return item
 
     def _use(self, actor, subject=None):
         self.game.selection = [actor] + ([subject] if subject is not None else [])
         self.game._refresh_actor()
-        if getattr(actor, "kind", None) == "modifier":
-            return self.game._apply_modifier_item(actor)
+        if (getattr(actor, "kind", None) == "tool"
+                and main.Tool.modifies(actor.value) is not None):
+            self.game.selected_tool = actor
+            return self.game._apply_modifier_tool(actor)
         return self.game._apply_action()
 
 
@@ -136,7 +137,7 @@ class TheGrantorsRefuseItTests(FreeItemCase):
         self.assertIn(main.Keyword.REUSABLE, main.Keyword.of(shovel))
         self.assertNotIn(lacquer, self.game.actions, "the Lacquer was not spent")
 
-    def test_the_reusable_graft_refuses_a_free_action(self):
+    def test_the_reusable_tool_refuses_a_free_action(self):
         free = self._action(main.Action.LANTERN)
         graft = self._graft(main.Modifier.REUSABLE)
 
@@ -145,17 +146,18 @@ class TheGrantorsRefuseItTests(FreeItemCase):
         self.assertIn("costs no energy", self.game.shop_message)
         self.assertFalse(main.Keyword.survives(free))
         self.assertIn(graft, self.game.toolbox.every_item(),
-                      "the graft was eaten")
+                      "the reusable tool was eaten")
 
-    def test_the_reusable_graft_still_works_on_a_priced_action(self):
+    def test_the_reusable_tool_still_works_on_a_priced_action(self):
         paid = self._action(main.Action.EYEBALL)
         graft = self._graft(main.Modifier.REUSABLE)
 
         self.assertTrue(self._use(graft, paid))
 
         self.assertTrue(main.Keyword.survives(paid))
-        self.assertNotIn(graft, self.game.toolbox.every_item(),
-                         "the graft was not spent")
+        self.assertEqual(main.Modifier.stacks(paid, main.Modifier.REUSABLE), 1)
+        self.assertIn(graft, self.game.drawable_deck_items(),
+                      "the reusable tool did not return to the deck")
 
     def test_can_apply_says_so(self):
         free = self._action(main.Action.STRENGTH)
@@ -177,16 +179,14 @@ class TheUseStillSpendsItTests(FreeItemCase):
         self.assertNotIn(free, self.game.actions)
         self.assertEqual(self.game.discarded_items_run, discarded + 1)
 
-    def test_a_free_tool_goes_back_in_the_deck(self):
+    def test_a_free_consume_tool_is_thrown_away(self):
         brick = self._tool(main.Tool.BRICK)
         main.Modifier.add(brick, main.Modifier.REUSABLE, 1)
-        own_cell = self.game.item_cell(brick)
 
         note = self.game._use_up_tool(brick)
 
-        self.assertIn("goes back in the deck", note)
-        self.assertTrue(self.game.owns_item(brick))
-        self.assertNotEqual(self.game.item_cell(brick), own_cell)
+        self.assertIn("is thrown away", note)
+        self.assertFalse(self.game.owns_item(brick))
 
 
 class SheerLuckTests(FreeItemCase):
@@ -197,7 +197,7 @@ class SheerLuckTests(FreeItemCase):
         self.assertEqual(main.Tool.energy(main.Tool.SHEER_LUCK), 0)
         self.assertIn(main.Tool.SHEER_LUCK, main.Tool.QUIET_FATE)
         self.assertFalse(main.Tool.states_fate(main.Tool.SHEER_LUCK))
-        self.assertEqual(main.Keyword.line(sheer), "break, fix")
+        self.assertEqual(main.Keyword.line(sheer), "break, fix, unsized")
         self.assertNotIn(main.Keyword.CONSUME, main.Keyword.of(sheer))
         # Its own line says where a use leaves it, which is why the word is not
         # needed: a tool is discarded back into the deck, never consumed.

@@ -11,6 +11,7 @@ import components
 import crt
 import metagame
 import save_system
+import tutorial
 import ui
 from components import (
     CARD_SCORERS,
@@ -51,7 +52,6 @@ from items import (
     CardItem,
     ItemPack,
     MarbleItem,
-    ModifierItem,
     PassiveItem,
     StructureItem,
     ToolItem,
@@ -210,6 +210,8 @@ class EndingMixin:
             self.failed_runs += 1
         self.armed_quick.clear()
         self.awaiting_after_run = True
+        tutorial.ensure_reached("level")
+        self._sync_tutorial_message()
         return True
 
     def _continue_run(self):
@@ -343,6 +345,8 @@ class EndingMixin:
         self.awaiting_after_run = False
         self.run_complete = False
         self.run_cleared = False
+        tutorial.ensure_reached("farewell")
+        self._sync_tutorial_message()
         # The LEVEL that just finished has had its rolls. The next one has rolled
         # NOTHING yet, and saying so is what makes its first T a first roll: that
         # is the door the level's own reset comes through (see reset_run) — the
@@ -679,6 +683,8 @@ class EndingMixin:
         self.marble_selecting = False
         self.upgrades_open = False
         self.collection_open = False
+        self.collection_negative = False
+        self.collection_popup_entry = None
         self.save_slot = None
 
     def _buy_metagame_upgrade(self, upgrade_id):
@@ -862,22 +868,17 @@ class EndingMixin:
             d = collection.is_trial_discovered(value)
             entries.append(("trial", value, Trial.name(value) if d else "???",
                             Trial.description(value) if d else "???", True, d))
-        # The MODIFIERS (user request: "add all modifiers ... to the collection"):
-        # one entry per kind, revealed the first time the player keeps a graft of
-        # that kind out of a Modifier Pack (see Game._discover_modifier). The
-        # kinds a pack never deals are here too — the two tiers, the block states
-        # and the curses — because the codex lists what a modifier IS, whether or
-        # not that one can be found in a pack. The nine gift states a "+BUFF"
-        # card pours are NOT entries of their own: they would only be those
-        # cards by another name (user request: "In the collection, remove the
-        # duplicate modifiers I mentioned earlier (fi/break/dig/reveal gift,
-        # chips/mult/xmult/reroll/cash buff)"), so the list is Modifier.CODEX.
-        for value in Modifier.CODEX:
-            d = collection.is_modifier_discovered(value)
-            entries.append(("modifier", value,
-                            Modifier.title(value) if d else "???",
-                            Modifier.description(value) if d else "???",
-                            True, d))
+        # COMMENTED OUT with the modifier items (user request: "convert golden,
+        # diamond, negative, version 2, reusable, token into tools and comment
+        # out all other modifier items. update the collection accordingly"): the
+        # six kept modifiers are Tools now (they appear in Tool.ORDER above), and
+        # the rest are not collected as modifier entries.
+        # for value in Modifier.CODEX:
+        #     d = collection.is_modifier_discovered(value)
+        #     entries.append(("modifier", value,
+        #                     Modifier.title(value) if d else "???",
+        #                     Modifier.description(value) if d else "???",
+        #                     True, d))
         return entries
 
     def collection_entry_at(self, pos):
@@ -955,10 +956,11 @@ class EndingMixin:
             # box states under "Copies".
             rarity = marble_rarity(value)
             return MarbleItem(value, marble_pack_copies(rarity))
-        if kind == "modifier":
-            # A graft is not sold either: a Modifier Pack hands one over, and its
-            # info box describes the modifier itself (see _describe_item_parts).
-            return ModifierItem(value, Modifier.PRICES.get(value, 0))
+        # COMMENTED OUT with the modifier items (user request): the six kept
+        # modifiers are tool entries and build ToolItems in the "tool" branch
+        # above.
+        # if kind == "modifier":
+        #     return ModifierItem(value, Modifier.PRICES.get(value, 0))
         return None
 
     def _collection_negative_item(self, entry):
@@ -981,7 +983,8 @@ class EndingMixin:
         item = self._collection_entry_item(entry)
         if item is None:
             return None
-        if entry[0] in ("pack", "structure"):
+        if (entry[0] in ("pack", "structure")
+                or components.rolls_negative_without_magnitude(item)):
             Modifier.add(item, Modifier.NEGATIVE, 1)
             return item
         if entry[0] == Component.EFFECT and not getattr(item, "amount", 0):

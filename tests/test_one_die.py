@@ -45,7 +45,7 @@ class OneDieCatalogueTests(GameTestCase):
             with self.subTest(figure=figure):
                 self.assertIn(f"{figure:g}", line)
         self.assertIn("reroll", line)
-        self.assertIn("Run start", line)
+        self.assertIn("Level start", line)
         # ...and it still fits the codex box (see ui.COLLECTION_DESC_LINES).
         lines = self.game._wrap_text(line, self.game.tiny_font,
                                      main.ui.COLLECTION_DESC_WIDTH)
@@ -61,7 +61,7 @@ class OneDieCatalogueTests(GameTestCase):
         self.assertEqual(main.Trigger.of(card), main.Trigger.ALWAYS)
         pair = main.Trigger.line(card)
         self.assertTrue(pair.startswith("(always -> "), pair)
-        self.assertIn("Run start", pair)
+        self.assertIn("Level start", pair)
         self.assertNotIn(main.Card.THE_ONE_DIE, main.Card.DRAWN)
 
 

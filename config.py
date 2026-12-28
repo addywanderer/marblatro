@@ -113,30 +113,42 @@ PANEL_GAP = 10
 # The height of the TALLEST part (the score panel), which is what the panel
 # heights are measured from.
 TOP_BAR_HEIGHT = 108
-# The three panels, left to right. LEFT holds five stat boxes, MIDDLE the nine
+# The three panels, left to right. LEFT holds six stat boxes, MIDDLE the nine
 # score boxes, RIGHT the trial box and the buttons.
 TOP_BAR_LEFT_RECT = pygame.Rect(PANEL_GAP, PANEL_GAP, 373, 86)
 TOP_BAR_MIDDLE_RECT = pygame.Rect(393, PANEL_GAP, 483, TOP_BAR_HEIGHT)
 TOP_BAR_RIGHT_RECT = pygame.Rect(SCREEN_WIDTH - PANEL_GAP - 304, PANEL_GAP,
                                  304, TOP_BAR_HEIGHT)
-# LEFT's five stat boxes: one row, all the same size, reading left to right as
-# cash, the last run's cash, energy, runs failed and the level (the ROUND box is
-# gone — user request: "Remove the 'round' box ui"). The first four carry a bar
-# (see STAT_BAR_HEIGHT); the level box carries none.
-STAT_BOX_WIDTH = 69
+# LEFT's six stat boxes: one row, all the same size, reading left to right as
+# cash, the last run's cash, energy, runs failed, the level and the roll the
+# player is on. The first four carry a bar (see STAT_BAR_HEIGHT); the level and
+# roll boxes carry none.
+STAT_BOX_COUNT = 6
 STAT_BOX_HEIGHT = 74
 STAT_BOX_GAP = 4
 STAT_BOX_PAD = 6
+STAT_BOX_WIDTH = ((TOP_BAR_LEFT_RECT.width - 2 * STAT_BOX_PAD
+                   - (STAT_BOX_COUNT - 1) * STAT_BOX_GAP) // STAT_BOX_COUNT)
 STAT_BOX_RECTS = tuple(
     pygame.Rect(TOP_BAR_LEFT_RECT.x + STAT_BOX_PAD
                 + index * (STAT_BOX_WIDTH + STAT_BOX_GAP),
                 TOP_BAR_LEFT_RECT.y + STAT_BOX_PAD,
                 STAT_BOX_WIDTH, STAT_BOX_HEIGHT)
-    for index in range(5))
+    for index in range(STAT_BOX_COUNT))
 # The strip along the bottom of the SCREEN that carries the game's message — the
 # one line of feedback the shop, a sale or a refusal leaves behind (see
 # ui.draw_shop_message).
 BAR_MESSAGE_RECT = pygame.Rect(10, SCREEN_HEIGHT - 30, 400, 26)
+# The bottom-left speech bubble spoken by the game's character (see
+# character.py / ui.draw_shop_message). It holds a portrait on the left, a
+# nameplate and up to three wrapped lines of dialogue.
+CHARACTER_BOX_RECT = pygame.Rect(10, SCREEN_HEIGHT - 78, 460, 68)
+CHARACTER_PORTRAIT_SIZE = 48
+CHARACTER_BOX_PAD = 8
+CHARACTER_NAME_HEIGHT = 14
+CHARACTER_TEXT_WIDTH = (CHARACTER_BOX_RECT.width - CHARACTER_BOX_PAD * 3
+                        - CHARACTER_PORTRAIT_SIZE)
+CHARACTER_MAX_LINES = 3
 # The bar along the bottom of a stat box: a dark trough with a coloured fill
 # showing what fraction of the box's own cap the number has reached.
 STAT_BAR_HEIGHT = 8
@@ -456,12 +468,12 @@ ACTION_UPGRADE_COST = 200  # Cash to upgrade an action from v1 to v2
 ACTION_V2_CHANCE = 0.01
 SHOP_REFRESH_COST = 20  # Cash cost to reroll the shop
 # What the four later actions move (see their handlers in Game._action_*).
-EXPANSION_SQUARES = 4            # Board Units Expansion (v1) hands over
-BRAINSTORM_REROLLS = 2           # Reroll cards Brainstorm (v1) creates
-BRAINSTORM_REROLLS_V2 = 4        # ...and its upgrade
-MASS_PRODUCTION_RUN_FACTOR = 3.0      # Mass production's v1 resource factor
-MASS_PRODUCTION_FOREVER_FACTOR = 2.0  # ...and the permanent one its v2 sets
-GRACE_RUN_XMULT = 1.0            # xMult Grace (v1) adds to the run
+EXPANSION_SQUARES = MAGNITUDES.EXPANSION_BOARD_UNITS
+BRAINSTORM_REROLLS = MAGNITUDES.BRAINSTORM_REROLLS
+BRAINSTORM_REROLLS_V2 = MAGNITUDES.BRAINSTORM_REROLLS * 2
+MASS_PRODUCTION_RUN_FACTOR = MAGNITUDES.MASS_PRODUCTION_FACTOR
+MASS_PRODUCTION_FOREVER_FACTOR = MAGNITUDES.MASS_PRODUCTION_FOREVER_FACTOR
+GRACE_RUN_XMULT = MAGNITUDES.GRACE_XMULT
 TRIAL_CHANGE_COST = 50  # Cash to swap this run's trial for a different random one
 TRIAL_DISABLE_COST = 100  # Cash to play this run with no trial at all
 DISASSEMBLE_COST = 30  # Cash cost to break a block back into its parts (user request: "make disassembling cost $30")
@@ -664,8 +676,8 @@ ACTION_UPGRADE_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 4,
 # Inaction does nothing twice and the player's energy budget grows by
 # MAGNITUDES.INACTION_ENERGY (a v2 Inaction buys the second use outright), and
 # Foresight widens every run's hand by one item (a v2 by two).
-INACTION_USES_PER_ENERGY = 2
-FORESIGHT_EXTRA_DRAWS = 1
+INACTION_USES_PER_ENERGY = round(1 / MAGNITUDES.INACTION_ENERGY)
+FORESIGHT_EXTRA_DRAWS = MAGNITUDES.FORESIGHT_DRAWS
 # The Earthquake whole card: the factor every magnitude a PACK deals is rolled
 # at (see Shop._quake -- the packs are the only thing that rolls offers now).
 EARTHQUAKE_MAGNITUDE_FACTOR = 1.1

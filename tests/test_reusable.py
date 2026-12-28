@@ -53,7 +53,10 @@ class ReusableKeywordTests(GameTestCase):
                 self.assertTrue(main.Tool.consumes(value))
                 if (not main.Tool.opens_structures(value)
                         and not main.Tool.modifies(value)):
-                    self.assertEqual(words, (main.Keyword.UNPLAYABLE,))
+                    expected = (main.Keyword.UNPLAYABLE,)
+                    if not components.has_magnitude(item):
+                        expected += (main.Keyword.UNSIZED,)
+                    self.assertEqual(words, expected)
                 elif main.Tool.states_fate(value):
                     self.assertIn(main.Keyword.CONSUME, words)
                 else:
@@ -75,24 +78,24 @@ class ReusableKeywordTests(GameTestCase):
         # A multi-verb tool keeps its verbs in order, and nothing after them.
         self.assertEqual(
             main.Keyword.line(self._tool(main.Tool.MULTI_TOOL)),
-            "dig, reveal, fix, break")
+            "dig, reveal, fix, break, unsized")
 
     def test_a_free_tool_reads_consume(self):
         # User request: "cards like brick and glowstick, which cost 0 energy, do
         # not have the consume keyword ... for all cards that cost 0 energy
         # should have this keyword", narrowed to "tools that cost 0 energy".
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.BRICK)),
-                         "break, dig, consume")
+                         "break, dig, consume, unsized")
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.GLOWSTICK)),
-                         "reveal, consume")
+                         "reveal, consume, unsized")
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.SPARK)),
-                         "reveal, consume, temporary")
+                         "reveal, consume, temporary, unsized")
         # The excavator is the one free tool that stays quiet about it: its own
         # line already says what a use costs it (a lump of Dirt in the deck).
         self.assertEqual(main.Tool.energy(main.Tool.DRILL), 0)
         self.assertFalse(main.Tool.states_fate(main.Tool.DRILL))
         self.assertEqual(main.Keyword.line(self._tool(main.Tool.DRILL)),
-                         "break, fix, dig, reveal")
+                         "break, fix, dig, reveal, unsized")
         self.assertIn(main.Tool.DRILL, main.Tool.QUIET_FATE)
         # ...and it is still spent, like every other use.
         self.assertFalse(main.Keyword.survives(self._tool(main.Tool.DRILL)))
@@ -107,17 +110,16 @@ class ReusableKeywordTests(GameTestCase):
                 self.assertNotIn(main.Keyword.REUSABLE, words)
 
     def test_the_word_is_never_the_rule(self):
-        # The fate comes from the modifier, and the words read that same fact:
-        # a brick (which says "consume") is taken off the board by its opening
-        # and put in the DECK, and the same brick made reusable stays where it
-        # stands and can be used again.
+        # A consume item is thrown away whichever kind it is; a paid tool
+        # without the consume word still goes back in the deck.
         brick = self._tool(main.Tool.BRICK)
         self.game.toolbox.add(brick)
         self.assertIn(main.Keyword.CONSUME, main.Keyword.of(brick))
         self.assertTrue(brick.consumes)
         self.assertEqual(self.game._use_up_tool(brick),
-                         " (the brick goes back in the deck)")
-        self.assert_discarded(brick)
+                         " (the brick is thrown away)")
+        self.assertFalse(self.game.owns_item(brick))
+        self.assertNotIn(brick, self.game.deck_items())
 
         kept = self._tool(main.Tool.MATCH)
         self.game.toolbox.add(kept)
@@ -142,7 +144,8 @@ class ReusableKeywordTests(GameTestCase):
         shovel = self._tool(main.Tool.SHOVEL)
         main.Modifier.add(shovel, main.Modifier.REUSABLE, 1)
         self.assertTrue(main.Modifier.has(shovel, main.Modifier.REUSABLE))
-        self.assertEqual(main.Keyword.line(shovel), "dig, reusable")
+        self.assertEqual(main.Keyword.line(shovel),
+                         "dig, reusable, unsized")
         # The two words are opposites, so an item that survives its use never
         # also claims to be destroyed by it...
         self.assertFalse(main.Keyword.has(shovel, main.Keyword.CONSUME))
@@ -155,7 +158,8 @@ class ReusableKeywordTests(GameTestCase):
         # its words are its own and its opening still spends it.
         brick = self._tool(main.Tool.BRICK)
         main.Modifier.add(brick, main.Modifier.REUSABLE, 1)
-        self.assertEqual(main.Keyword.line(brick), "break, dig, consume")
+        self.assertEqual(main.Keyword.line(brick),
+                         "break, dig, consume, unsized")
         self.assertTrue(brick.consumes)
         self.assertFalse(main.Keyword.survives(brick))
 
@@ -432,11 +436,11 @@ class ReusableSidebarTests(GameTestCase):
         # cost 0 energy"), so a brick's row ends with "consume"...
         rows = dict(self.game._describe_item(
             main.ToolItem(main.Tool.BRICK, main.Tool.PRICES[main.Tool.BRICK])))
-        self.assertEqual(rows["Keywords"], "break, dig, consume")
+        self.assertEqual(rows["Keywords"], "break, dig, consume, unsized")
         # ...and a tool that charges energy has no fate word at all.
         paid = dict(self.game._describe_item(
             main.ToolItem(main.Tool.SHOVEL, main.Tool.PRICES[main.Tool.SHOVEL])))
-        self.assertEqual(paid["Keywords"], "dig")
+        self.assertEqual(paid["Keywords"], "dig, unsized")
 
     def test_a_reusable_one_shot_tool_gains_the_word(self):
         # The sidebar is consistent with the word: a tool that charges energy is
@@ -446,16 +450,16 @@ class ReusableSidebarTests(GameTestCase):
         # a brick keeps "consume" however it is poured on.
         brick = main.ToolItem(main.Tool.BRICK, main.Tool.PRICES[main.Tool.BRICK])
         self.assertEqual(dict(self.game._describe_item(brick))["Keywords"],
-                         "break, dig, consume")
+                         "break, dig, consume, unsized")
         main.Modifier.add(brick, main.Modifier.REUSABLE, 1)
         rows = dict(self.game._describe_item(brick))
-        self.assertEqual(rows["Keywords"], "break, dig, consume")
+        self.assertEqual(rows["Keywords"], "break, dig, consume, unsized")
         self.assertNotIn(main.Keyword.REUSABLE, main.Keyword.of(brick))
 
         shovel = main.ToolItem(main.Tool.SHOVEL, main.Tool.PRICES[main.Tool.SHOVEL])
         main.Modifier.add(shovel, main.Modifier.REUSABLE, 1)
         rows = dict(self.game._describe_item(shovel))
-        self.assertEqual(rows["Keywords"], "dig, reusable")
+        self.assertEqual(rows["Keywords"], "dig, reusable, unsized")
         self.assertNotIn(main.Keyword.CONSUME, main.Keyword.of(shovel))
         self.assertNotIn("consume", rows["Keywords"])
 
@@ -464,8 +468,9 @@ class ReusableSidebarTests(GameTestCase):
         # is the only thing that writes one — and the word it writes is the true
         # one: "reusable".
         shovel = main.ToolItem(main.Tool.SHOVEL, main.Tool.PRICES[main.Tool.SHOVEL])
-        self.assertEqual(dict(self.game._describe_item(shovel))["Keywords"], "dig")
+        self.assertEqual(dict(self.game._describe_item(shovel))["Keywords"],
+                         "dig, unsized")
         main.Modifier.add(shovel, main.Modifier.REUSABLE, 1)
         rows = dict(self.game._describe_item(shovel))
-        self.assertEqual(rows["Keywords"], "dig, reusable")
+        self.assertEqual(rows["Keywords"], "dig, reusable, unsized")
         self.assertTrue(main.Keyword.survives(shovel))

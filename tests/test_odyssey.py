@@ -94,7 +94,7 @@ class OdysseyCardTests(GameTestCase):
         self.assertNotIn(wall, self.game.toolbox.items)
         self.assertEqual(self.game.inaccessible, [wall])
         self.assertIsNone(self.game.selected_toolbox_item)
-        self.assertIn("waits out this run", self.game.shop_message)
+        self.assertIn("waits out this level", self.game.shop_message)
 
     def test_it_is_refused_at_the_cap(self):
         self._own_odyssey()

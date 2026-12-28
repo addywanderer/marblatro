@@ -18,6 +18,8 @@ way ("Card - <name>"), and told apart by their KEYWORDS (see
 components.Keyword.of) rather than by the noun their kind happens to carry.
 """
 
+import re
+
 from tests.game_test_case import *
 
 
@@ -48,11 +50,12 @@ class CardKeywordTests(GameTestCase):
         for value in _whole_cards():
             with self.subTest(card=main.Card.name(value)):
                 item = main.CardItem(value, main.Card.PRICES.get(value, 20))
-                self.assertEqual(main.Keyword.of(item),
-                                 (main.Keyword.UNPLAYABLE,
-                                  main.Keyword.PERSISTENT))
+                expected = (main.Keyword.UNPLAYABLE, main.Keyword.PERSISTENT)
+                if not components.has_magnitude(item):
+                    expected += (main.Keyword.UNSIZED,)
+                self.assertEqual(main.Keyword.of(item), expected)
                 self.assertEqual(main.Keyword.line(item),
-                                 "unplayable, persistent")
+                                 main.Keyword.text(expected))
                 # ...and it has no ability at all, which is what the word means.
                 self.assertIsNone(main.Ability.of(item))
 
@@ -74,16 +77,20 @@ class CardKeywordTests(GameTestCase):
                 # Action.REUSABLE — the Multicard).
                 uses = main.Action.EXHAUST.get(value, 0)
                 reusable = value in main.Action.REUSABLE
+                special = (main.Keyword.SPECIAL,)
+                if value not in main.Action.SPECIAL_KEYWORD_ACTIONS:
+                    special = ()
                 fate = (main.Keyword.CONSUME,) if free else ()
                 if uses:
                     fate += (main.Keyword.EXHAUST,)
-                expected = fate
+                expected = fate + special
                 if reusable:
                     # "reusable" is the one word that cancels "consume" and it
                     # leads the others (see Keyword.of).
                     expected = ((main.Keyword.REUSABLE,)
                                 + tuple(word for word in fate
-                                        if word != main.Keyword.CONSUME))
+                                        if word != main.Keyword.CONSUME)
+                                + special)
                 self.assertEqual(main.Keyword.of(item), expected)
                 if uses:
                     # A counted word prints its number (see Keyword.tokens).
@@ -100,9 +107,10 @@ class CardKeywordTests(GameTestCase):
                 main.Modifier.add(item, main.Modifier.REUSABLE, 1)
                 if components.can_be_reusable(item):
                     self.assertTrue(main.Keyword.survives(item))
-                    self.assertEqual(main.Keyword.of(item),
-                                     (main.Keyword.REUSABLE, main.Keyword.EXHAUST)
-                                     if uses else (main.Keyword.REUSABLE,))
+                    self.assertEqual(
+                        main.Keyword.of(item),
+                        ((main.Keyword.REUSABLE, main.Keyword.EXHAUST)
+                         if uses else (main.Keyword.REUSABLE,)) + special)
                 else:
                     # A FREE card can never be made reusable (user request:
                     # "make all current items not able to make 0-energy items
@@ -126,7 +134,10 @@ class CardKeywordTests(GameTestCase):
                          for verb in main.Tool.verbs(value)]
                 self.assertEqual(list(words[:len(verbs)]), verbs)
                 if not verbs and main.Tool.modifies(value) is None:
-                    self.assertEqual(words, (main.Keyword.UNPLAYABLE,))
+                    expected = (main.Keyword.UNPLAYABLE,)
+                    if not components.has_magnitude(item):
+                        expected += (main.Keyword.UNSIZED,)
+                    self.assertEqual(words, expected)
                     continue
                 if main.Tool.states_fate(value):
                     self.assertIn(main.Keyword.CONSUME, words)
@@ -169,7 +180,8 @@ class CardInfoBoxTests(GameTestCase):
             (main.CardItem(main.Card.JOKER, 24), "Joker",
              "unplayable, persistent"),
             (main.ActionItem(main.Action.DEATH, 24), "Death", "consume"),
-            (main.ToolItem(main.Tool.BRICK, 0), "Brick", "break, dig, consume"),
+            (main.ToolItem(main.Tool.BRICK, 0), "Brick",
+             "break, dig, consume, unsized"),
         ]
         for item, name, words in cases:
             with self.subTest(name=name):
@@ -248,10 +260,11 @@ class CardInfoBoxTests(GameTestCase):
         rows = self._rows(main.ToolItem(main.Tool.BRICK, 0))
         # A free tool is spent by its opening for nothing, so it says so; its
         # verbs lead the row.
-        self.assertEqual(rows["Keywords"], "break, dig, consume")
+        self.assertEqual(rows["Keywords"], "break, dig, consume, unsized")
         # ...and a tool that charges energy says only what it opens.
         self.assertEqual(
-            self._rows(main.ToolItem(main.Tool.SHOVEL, 0))["Keywords"], "dig")
+            self._rows(main.ToolItem(main.Tool.SHOVEL, 0))["Keywords"],
+            "dig, unsized")
         # The redundant ENERGY header is gone: the cost is the corner box (see
         # ui.info_badges).
         self.assertNotIn("Energy", rows)
@@ -442,21 +455,26 @@ class EveryCardThatSpendsOrOpensTests(GameTestCase):
             if main.Action.energy(value):
                 self.assertIn(main.Action.name(value), spent_by)
 
-    def test_a_structures_opened_by_row_names_the_actions_too(self):
-        # A structure's own row listed only the tools, so a card that can open
-        # one — Dynamite or Stormcloud — was a way in the player could not read
-        # about.
-        pit = dict(self.game._describe_item(
-            main.StructureItem(main.Structure.PIT, 0)))
-        self.assertIn("Shovel", pit["Opened by"])
-        self.assertIn("Dynamite", pit["Opened by"])
-        self.assertIn("Stormcloud", pit["Opened by"])
-        # A mirror answers fix and break: the storm opens it, the dynamite
-        # (which only digs or reveals) does not.
-        mirror = dict(self.game._describe_item(
-            main.StructureItem(main.Structure.MIRROR, 0)))
-        self.assertIn("Stormcloud", mirror["Opened by"])
-        self.assertNotIn("Dynamite", mirror["Opened by"])
+    def test_a_structure_has_no_opened_by_row(self):
+        for value in (main.Structure.PIT, main.Structure.MIRROR):
+            with self.subTest(structure=main.Structure.name(value)):
+                rows = dict(self.game._describe_item(
+                    main.StructureItem(value, 0)))
+                self.assertNotIn("Opened by", rows)
+                self.assertIn("Cost", rows)
+
+    def test_no_info_box_mentions_actions(self):
+        self.game._unlock_entire_collection()
+        for entry in self.game._collection_entries():
+            item = self.game._collection_entry_item(entry)
+            if item is None:
+                continue
+            for label, text in self.game._describe_item(item):
+                with self.subTest(kind=entry[0], name=entry[2], row=label):
+                    self.assertIsNone(
+                        re.search(r"\bactions?\b", str(label), re.IGNORECASE))
+                    self.assertIsNone(
+                        re.search(r"\bactions?\b", str(text), re.IGNORECASE))
 
     def test_the_opens_table_is_what_the_handlers_read(self):
         self.assertEqual(main.Action.opens_with(main.Action.DYNAMITE),

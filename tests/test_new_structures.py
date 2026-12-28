@@ -581,7 +581,7 @@ class BellowsDoorTests(NewStructureCase):
 
         rows = dict(self.game._describe_item(door))
 
-        self.assertEqual(rows["Opened by"], "the marble (3 strikes in one roll)")
+        self.assertNotIn("Opened by", rows)
         self.assertIn("1 of 3", rows["Strikes"])
         self.assertIn("on this roll", rows["Strikes"])
 

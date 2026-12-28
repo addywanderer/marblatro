@@ -349,6 +349,7 @@ class ProfilePointerTests(SaveIntegrityCase):
         super().setUp()
         self._old_profiles_dir = profiles.PROFILES_DIR
         self._old_last_profile = profiles._last_profile
+        self._old_tutorial_file = main.tutorial.FILE_PATH
         profiles._last_profile = None
         profiles.PROFILES_DIR = os.path.join(self._tmp, "profiles")
         os.makedirs(profiles.PROFILES_DIR, exist_ok=True)
@@ -359,6 +360,8 @@ class ProfilePointerTests(SaveIntegrityCase):
     def tearDown(self):
         profiles.PROFILES_DIR = self._old_profiles_dir
         profiles._last_profile = self._old_last_profile
+        main.tutorial.FILE_PATH = self._old_tutorial_file
+        main.tutorial.reset()
         super().tearDown()
 
     def test_the_pointer_names_the_profile(self):

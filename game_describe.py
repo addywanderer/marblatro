@@ -140,12 +140,12 @@ class DescribeMixin:
         if scorer == Scorer.UNDERTAKER:
             units = self.run_blocks_destroyed
             return (f"Gives +{amount * units:g} mult "
-                    f"({amount:g} x {units} block{_s(units)} destroyed this run)")
+                    f"({amount:g} x {units} block{_s(units)} destroyed this level)")
         if scorer == Scorer.RALLY:
             # Its own touch is already counted (see _apply_block_score_effect).
             units = max(0, self.run_fresh_touches - 1)
             return (f"Gives +{amount * units:g} mult "
-                    f"({amount:g} x {units} earlier fresh touches this run)")
+                    f"({amount:g} x {units} earlier fresh touches this level)")
         if block is None:
             return None
         if scorer == Scorer.EFFECTIVE:
@@ -200,8 +200,8 @@ class DescribeMixin:
             return None
         units = cards._named_card_units(self, measure)
         payoff = components.magnitude_payoff(scorer, ratio, units)
-        when = ("at the start of the run" if phase == "start"
-                else "at the end of the run")
+        when = ("at the start of the level" if phase == "start"
+                else "at the end of the level")
         return (f"Pays {components.payoff_text(*payoff)} {when} "
                 f"({self._measure_now_text(measure, units)})")
 
@@ -212,9 +212,9 @@ class DescribeMixin:
         counts); the count is what the card's payoff is multiplied by.
         """
         if measure == "black_hole":
-            return f"{units:.1f}s pulled by a black hole this run"
+            return f"{units:.1f}s pulled by a black hole this level"
         if measure == "air_time":
-            return f"{units:.1f}s airborne this run"
+            return f"{units:.1f}s airborne this level"
         if measure == "fullest_column":
             return f"{units:g} blocks in the fullest column"
         if measure == "cash_held":
@@ -222,7 +222,7 @@ class DescribeMixin:
         if measure == "slippery":
             return f"{units:g} slippery block{'' if units == 1 else 's'} owned"
         if measure == "random":
-            return f"{units:.2f} units rolled for this run"
+            return f"{units:.2f} units rolled for this level"
         if measure == "few_blocks":
             blocks = len(self.board_blocks())
             return (f"{blocks} blocks on the board (5 or fewer)" if units
@@ -240,7 +240,7 @@ class DescribeMixin:
             return f"{units:g} group{plural} of unlocked units"
         if measure == "pipe_streak":
             return (f"{units:g} pipe streak{'' if units == 1 else 's'} "
-                    f"completed this run")
+                    f"completed this level")
         if measure == "inside_time":
             return (f"{getattr(self, 'inside_block_time', 0.0):.1f}s inside "
                     f"blocks + {getattr(self, 'inside_locked_time', 0.0):.1f}s "
@@ -256,7 +256,7 @@ class DescribeMixin:
             return (f"{units:g} plain Rect block"
                     f"{'' if units == 1 else 's'} on the board")
         if measure == "inside_locked_no_phase":
-            return f"{units:.1f}s inside locked units this run"
+            return f"{units:.1f}s inside locked units this level"
         return f"{units:g} units"
 
     def _item_comment(self, item):
@@ -302,6 +302,9 @@ class DescribeMixin:
         box's corner boxes carry those.
         """
         rows = list(self._describe_item_parts(item))
+        special_rule = Keyword.special_rule(item)
+        if special_rule is not None:
+            rows.append(("Special", special_rule))
         # What FAMILY it belongs to, and what that family is for (see Group):
         # every item says which group it is in, right after its own text. The
         # info box lifts this row out and draws it as a highlighted box under the
@@ -340,7 +343,7 @@ class DescribeMixin:
             # components.Ability.USAGE). User request: "remove redundant parts of
             # the info pop-up about the item's energy or targets".
             rows.append((f"Ability - {Ability.name(ability)}",
-                         f"{Ability.usage(ability)}."))
+                         f"{Ability.usage(ability, item)}."))
         return rows
 
     def _group_row(self, item):
@@ -517,10 +520,11 @@ class DescribeMixin:
                     rows.append(
                         ("Note", ("The marble pack it hands over goes onto the "
                                  "board — open that one to pick a marble")))
+                rows += self._keyword_rows(item)
                 return rows
             # A pack describes itself by what it holds and by its size's rule:
             # how many options it deals out and how many of them are kept.
-            return [
+            rows = [
                 (f"Pack - {Pack.name(item.pack_type)}",
                  Pack.description(item.pack_type)),
                 (f"Size - {Pack.size_name(item.size)}",
@@ -528,6 +532,7 @@ class DescribeMixin:
                   f"{Pack.size_description(item.size)}")),
                 ("Kept", f"{item.kept} of {self.pack_keep(item)} kept so far"),
             ]
+            return rows + self._keyword_rows(item)
         if getattr(item, "kind", None) == "marble":
             # A marble is what a marble pack hands over: what it rolls like, the
             # tier whose pack deals it, and what a roll costs the player.
@@ -555,31 +560,8 @@ class DescribeMixin:
                             f"at once")),
             ]
         if getattr(item, "kind", None) == "structure":
-            # A structure says what opens it and what comes out: the card is
-            # the player's clue to which of the four they need. Every card that
-            # can open one is listed — the tools by the verb each carries, and
-            # the actions whose tables say they open structures (Dynamite,
-            # Stormcloud) — so the row can never leave out a way in.
-            openers = []
+            # A structure says what it costs to open and what comes out.
             strikes = Structure.marble_strikes(item.value)
-            if strikes:
-                # A door the marble opens is not the build phase's to open, so
-                # it names the marble before any tool (see Structure.MARBLE_OPENS).
-                openers.append(f"the marble ({strikes} strikes in one roll)")
-            openers += [f"{Tool.name(Tool.for_verb(verb))} ({Verb.name(verb)})"
-                        for verb in Structure.verbs(item.value)]
-            for value in Action.OPENS:
-                if any(Structure.result(item.value, verb) is not None
-                       for verb in Action.opens_with(value)):
-                    openers.append(Action.name(value))
-            # A card that has LEARNED a verb is a way in too — but only the way
-            # it learned, so the row names the card the player is holding and
-            # the verbs it actually has (see Game._action_multicard).
-            for card in self.actions:
-                learned = [Verb.name(verb) for verb in Modifier.verbs(card)
-                           if Structure.result(item.value, verb) is not None]
-                if learned:
-                    openers.append(f"{card.name} ({', '.join(learned)})")
             cost = self._structure_cost(item.value)
             if strikes:
                 how = (f"Free — roll a marble into it {strikes} times on one "
@@ -596,7 +578,6 @@ class DescribeMixin:
                        "press S; the opening costs that card's energy")
             rows = [(f"Structure - {Structure.name(item.value)}",
                      Structure.description(item.value)),
-                    ("Opened by", ", ".join(openers) or "nothing"),
                     ("Cost", how)]
             # A structure is the player's own deck item while its level lasts, so
             # its box wears its words like every other item's: "persistent" and
@@ -623,6 +604,14 @@ class DescribeMixin:
             rows = [(f"Card - {Tool.name(item.value)}",
                      Tool.description(item.value))]
             rows += self._keyword_rows(item)
+            pour = Tool.modifies(item.value)
+            if pour is not None and Tool.modify_target(item.value) == "item":
+                modifier, stacks = pour
+                rows.append((f"Modifier - {Modifier.name(modifier).capitalize()}",
+                             Modifier.description(modifier)))
+                rows.append(("Applies to", Modifier.applies_to_text(modifier)))
+                if stacks != 1:
+                    rows.append(("Pour", f"{stacks:g} stacks at once"))
             if Tool.draws(item.value):
                 rows.append(("Draw",
                              (f"{Tool.draws(item.value):g} item"
@@ -654,12 +643,12 @@ class DescribeMixin:
             # A token is a whole kept block, so it describes itself the way that
             # block did on the board (shape, effects, scorer), plus when it
             # fires. The trigger count is not reported: a token fires once per
-            # run whatever the block's own limit was.
+            # roll whatever the block's own limit was.
             block = item.block
-            runs = ("every run, permanently" if item.runs_left is None
-                    else f"{item.runs_left} more run(s)")
-            timing = ("at the end of each run, when the run's xMult lands"
-                      if item.fires_at_end else "at the start of each run")
+            runs = ("for every level, permanently" if item.runs_left is None
+                    else f"for {item.runs_left} more level(s)")
+            timing = ("at the end of each roll, when the roll's xMult lands"
+                      if item.fires_at_end else "at the start of each roll")
             label = f"Token - {Shape.name(block.shape)} {Scorer.name(block.scorer)}"
             rows = [(label,
                      (f"A kept block: it fires {timing}, exactly as if a marble "
@@ -681,6 +670,7 @@ class DescribeMixin:
             resonance = self._resonance_row(block)
             if resonance is not None:
                 rows.append(resonance)
+            rows += self._keyword_rows(item)
             return rows
         if isinstance(item, Block):
             rows = [(f"Shape - {Shape.name(item.shape)}", shape_description(item.shape))]
@@ -724,9 +714,9 @@ class DescribeMixin:
                                Scorer.SUMMIT, Scorer.AIRBALL):
                 limit = self._trigger_limit(item)
                 if limit == 1:
-                    rows.append(("Trigger", f"Scores once per run ({item.triggers_left} left)"))
+                    rows.append(("Trigger", f"Scores once per level ({item.triggers_left} left)"))
                 else:
-                    rows.append(("Trigger", f"Scores {limit} times per run ({item.triggers_left} left)"))
+                    rows.append(("Trigger", f"Scores {limit} times per level ({item.triggers_left} left)"))
             return rows
         if getattr(item, "kind", None) == "block":
             rows = [(f"Shape - {Shape.name(item.shape)}", shape_description(item.shape))]
@@ -762,9 +752,9 @@ class DescribeMixin:
                                Scorer.SUMMIT, Scorer.AIRBALL):
                 limit = self._trigger_limit(item)
                 if limit == 1:
-                    rows.append(("Trigger", "Scores once per run"))
+                    rows.append(("Trigger", "Scores once per level"))
                 else:
-                    rows.append(("Trigger", f"Scores {limit} times per run"))
+                    rows.append(("Trigger", f"Scores {limit} times per level"))
             return rows
         if getattr(item, "kind", None) == "card":
             # A whole card is a CARD like an action or a tool: its own line says
@@ -829,31 +819,38 @@ class DescribeMixin:
             # what that pays: the destroyed item leaves a pack behind (see
             # _destroy_rows).
             rows += self._destroy_rows(item)
-            return rows
-        if getattr(item, "kind", None) == "modifier":
-            # A GRAFT (user request: "add 'modifier packs'"): what the modifier
-            # DOES to the item it lands on, what it will land on at all (see
-            # Modifier.APPLIES_TO), and how many stacks this one pours. Its
-            # ability row below says how it is used, like every other item's.
-            stacks = max(1, int(getattr(item, "amount", 1) or 1))
-            rows = [(f"Modifier - {Modifier.title(item.value)}",
-                     Modifier.description(item.value)),
-                    ("Applies to", Modifier.applies_to_text(item.value)),
-                    ("Graft", (f"{Modifier.graft_text(item.value, stacks)}"
-                               + ("" if stacks == 1 else
-                                  f", {stacks} stacks at once")))]
-            if item.value in Modifier.PACKABLE:
+            granted = self._free_uses_granted(item)
+            if granted:
                 rows.append(
-                    ("Rarity", (f"{Rarity.name(Modifier.rarity(item.value))} — "
-                                "from a Modifier Pack")))
+                    ("Free uses",
+                     (f"{self._free_uses_left(item)} of {granted} left — costs "
+                      "no energy and does not consume it")))
             return rows
+        # COMMENTED OUT with the modifier items (user request: "convert golden,
+        # diamond, negative, version 2, reusable, token into tools and comment
+        # out all other modifier items").
+        # if getattr(item, "kind", None) == "modifier":
+        #     stacks = max(1, int(getattr(item, "amount", 1) or 1))
+        #     rows = [(f"Modifier - {Modifier.title(item.value)}",
+        #              Modifier.description(item.value)),
+        #             ("Applies to", Modifier.applies_to_text(item.value)),
+        #             ("Graft", (f"{Modifier.graft_text(item.value, stacks)}"
+        #                        + ("" if stacks == 1 else
+        #                           f", {stacks} stacks at once")))]
+        #     if item.value in Modifier.PACKABLE:
+        #         rows.append(
+        #             ("Rarity", (f"{Rarity.name(Modifier.rarity(item.value))} — "
+        #                         "from a Modifier Pack")))
+        #     return rows
         if item.kind == Component.SHAPE:
-            return [(f"Shape - {Shape.name(item.value)}", shape_description(item.value))]
+            return ([(f"Shape - {Shape.name(item.value)}", shape_description(item.value))]
+                    + self._keyword_rows(item))
         if item.kind == Component.EFFECT:
             return ([(f"Effect - {Effect.name(item.value)}",
                       effect_description(item.value, item.effect_magnitude,
                                          item=item))]
-                    + self._magnitude_rows(item))
+                    + self._magnitude_rows(item)
+                    + self._keyword_rows(item))
         if item.kind == Component.SCORER:
             rows = [(f"Scorer - {Scorer.name(item.value)}",
                      scorer_description(item.value, item.amount,
@@ -866,7 +863,7 @@ class DescribeMixin:
                 rows.append(
                     ("Trigger",
                      (f"v{limit} — blocks assembled with it score {limit} "
-                      f"times per run")))
+                      f"times per level")))
             # ...and the numbers the scorer rolls with of its own (see
             # Scorer.MAGNITUDES) once they have been rolled or raised: a Lucky
             # piece's two chances and two rewards are the piece's own magnitudes,
@@ -874,6 +871,7 @@ class DescribeMixin:
             # "randomize the magnitudes of all items using the same distribution
             # as is already implemented").
             rows += self._magnitude_rows(item)
+            rows += self._keyword_rows(item)
             if live:
                 rows.append(live)
             return rows
@@ -947,7 +945,9 @@ class DescribeMixin:
         if meta is None:
             return f"{slot.label} {slot.text(value)}{slot.deviation(value)}"
         scorer = meta[1]
-        paid = components.magnitude_payoff(scorer, value, 1)
+        units = (components.MAGNITUDES.GLITCH_MAX_UNITS
+                 if getattr(item, "value", None) == Card.GLITCH else 1.0)
+        paid = components.magnitude_payoff(scorer, value * units, 1)
         return components.payoff_text(*paid)
 
     def _keyword_rows(self, item):
@@ -985,7 +985,7 @@ class DescribeMixin:
             return []
         return [("Pair", (f"Key/Lock pair #{number} — the Lock is a solid door until "
                           "a marble passes through its Key. Locks close again at the "
-                          "start of each run."))]
+                          "start of each level."))]
 
     def _destroy_rows(self, item):
         """The row an item that DESTROYS another item wears in its info box.
@@ -1014,18 +1014,18 @@ class DescribeMixin:
         """
         rows = self.last_run_cash_breakdown
         if not rows:
-            return [("Last run", ("No run has been finished yet — finish a "
-                                  "run to see where its cash "
-                                  "came from."))]
+            return [("Last level", ("No level has been finished yet — finish a "
+                                     "level to see where its cash "
+                                     "came from."))]
         # A Debt block cancels the interest, so the readout says so.
         interest_note = " (cancelled by a Debt block)" if rows.get("debt") else ""
         return [
             ("Base cash", (f"${rows.get('base', 0)} — the flat payment for "
-                           "finishing a run")),
+                           "finishing a level")),
             ("Interest", (f"${rows.get('interest', 0)} — $1 for every $10 you "
-                          f"held at the end of the run{interest_note}")),
+                          f"held at the end of the level{interest_note}")),
             ("Beat the required score", (f"${rows.get('score', 0)} — scaled by "
-                                         "how far past the target the run's "
+                                         "how far past the target the level's "
                                          "score went")),
             ("Cash cards", (f"${rows.get('cards', 0)} — from Cash-scorer cards "
                             "(paid out with this award)")),
@@ -1034,10 +1034,10 @@ class DescribeMixin:
                                     "trigger, and undone by a roll reset)")),
             ("Essence", (f"${rows.get('essence', 0)} — the flat "
                           f"${ESSENCE_RUN_CASH} the Essence card pays at the "
-                          "end of every run")),
+                          "end of every level")),
             ("+Cash buffs", (f"${rows.get('buff', 0)} — what the items carrying "
-                             "a +Cash buff paid at the end of the run")),
-            ("Total", f"${self.last_run_cash_gained} earned on the last run"),
+                             "a +Cash buff paid at the end of the level")),
+            ("Total", f"${self.last_run_cash_gained} earned on the last level"),
         ]
 
     def _energy_rows(self):
@@ -1131,7 +1131,7 @@ class DescribeMixin:
                 return ("Eyeball draws a CARD — this one is not | Esc keeps the "
                         "card for later")
             drawn = self.item_cell(item) is not None
-            where = ("drawn onto the board this run" if drawn
+            where = ("drawn onto the board this roll" if drawn
                      else "in the deck — the next draw may deal it")
             return f"{where} | click anywhere to close the deck"
         if source == "pack":
@@ -1163,8 +1163,8 @@ class DescribeMixin:
             return hint
         if source == "tokens":
             if item.fires_at_end:
-                return "Fires at the end of each run it covers (xMult)"
-            return "Fires at the start of each run it covers"
+                return "Fires at the end of each roll it covers (xMult)"
+            return "Fires at the start of each roll it covers"
         if source == "tray":
             # The marble COLUMN (see ui.draw_marble_column): the one thing to
             # know is which marble a roll takes, and how to choose it.
@@ -1284,7 +1284,7 @@ class DescribeMixin:
                 hint += f" | B sells it for ${self._sell_price(item)}"
             # Odyssey's own verb, where the player is looking when they use it.
             if self._has_card(Card.ODYSSEY) and self.can_bank_selected():
-                hint += " | G to put it away for the run"
+                hint += " | G to put it away for the level"
             return hint
         return ""  # Anything else has no extra action.
 

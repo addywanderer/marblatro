@@ -693,10 +693,12 @@ class TopBarTests(GameTestCase):
                     self.assertFalse(rect.colliderect(rect2), (name, other))
 
     def test_the_round_box_is_gone(self):
-        # User request: "Remove the 'round' box ui."
-        self.assertEqual(len(main.ui.STAT_BOXES), 5)
+        # User request: "Remove the 'round' box ui." The ROLL box is added in
+        # its place (user request: show which roll the player is on).
+        self.assertEqual(len(main.ui.STAT_BOXES), 6)
         self.assertEqual([label for _key, label in main.ui.STAT_BOXES],
-                         ["CASH", "LAST RUN", "ENERGY", "FAILED", "LEVEL"])
+                         ["CASH", "LAST RUN", "ENERGY", "FAILED", "LEVEL",
+                          "ROLL"])
 
     def test_the_board_has_no_title(self):
         # User request: "Remove the board's label." Nothing draws it any more:
@@ -807,15 +809,15 @@ class CompactTopBarTests(GameTestCase):
                 with self.subTest(piece=name, other=other):
                     self.assertFalse(rect.colliderect(rect2), (name, other))
 
-    def test_the_five_boxes_are_one_row_of_equal_size(self):
+    def test_the_six_boxes_are_one_row_of_equal_size(self):
         # User request: "Above the marble area, put 6 boxes of equal size ... In
         # order from left to right the boxes should contain: current cash, last
         # run cash gained, [current energy]/[max energy], number of runs failed
         # so far, current level, current round" — five of them now (user request:
-        # "Remove the 'round' box ui"), standing in the left plate that floats
-        # over the board's top-left corner.
+        # "Remove the 'round' box ui") plus ROLL, standing in the left plate
+        # that floats over the board's top-left corner.
         boxes = [main.pygame.Rect(rect) for rect in main.STAT_BOX_RECTS]
-        self.assertEqual(len(boxes), 5)
+        self.assertEqual(len(boxes), 6)
         self.assertEqual({box.size for box in boxes}, {boxes[0].size})
         self.assertEqual([box.left for box in boxes],
                          sorted(box.left for box in boxes))
@@ -823,8 +825,9 @@ class CompactTopBarTests(GameTestCase):
         self.assertEqual(len({box.top for box in boxes}), 1)
         for box in boxes:
             self.assertTrue(main.TOP_BAR_LEFT_RECT.contains(box), box)
-        self.assertEqual([main.ui.stat_box_key(index) for index in range(5)],
-                         ["cash", "last_run", "energy", "failures", "level"])
+        self.assertEqual([main.ui.stat_box_key(index) for index in range(6)],
+                         ["cash", "last_run", "energy", "failures", "level",
+                          "roll"])
 
     def test_the_nine_score_boxes_are_equal_and_in_reading_order(self):
         # User requests: "separate each part of the display into organized boxes:

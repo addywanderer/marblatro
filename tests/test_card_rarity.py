@@ -263,20 +263,19 @@ class CardRarityTests(GameTestCase):
 
     def test_the_codex_names_the_tier_of_a_revealed_card(self):
         # The collection entry prints the tier in the tier's own colour under the
-        # entry's text: the codex is where the border on a card is explained. The
-        # entry grid below mirrors ui.draw_collection (5 columns of 212x124 cells
-        # with a 14px gap, starting at y 118) — keep the two in step.
+        # entry's name: the codex is where the border on a card is explained.
         index = main.Card.ORDER.index(main.Card.INFERNO)
-        x = 42 + (index % 5) * 226
-        y = 118 + (index // 5) * 138
+        cell = main.ui.collection_entry_rect(index)
         collection.discover_card(main.Card.INFERNO)
         main.ui.draw_collection(self.game)
         gold = components.Rarity.COLORS[components.Rarity.LEGENDARY]
         found = any(
             all(abs(a - b) <= 30 for a, b in
                 zip(tuple(self.game.screen.get_at((px, py)))[:3], gold))
-            for px in range(x + 54, x + 132)
-            for py in range(y + 102, y + 118))
+            for px in range(cell.left + main.ui.COLLECTION_TEXT_LEFT,
+                            cell.right - 6)
+            for py in range(cell.top + main.ui.COLLECTION_RARITY_TOP,
+                            cell.top + main.ui.COLLECTION_RARITY_TOP + 16))
         self.assertTrue(found, "no legendary tier tag drawn on the card entry")
         # With every entry revealed, every kind's tier tag draws without raising.
         self.game._unlock_entire_collection()

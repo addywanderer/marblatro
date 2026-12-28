@@ -24,11 +24,11 @@ _DATA = None  # {"dice": int, "chip_level": int, "mult_level": int,
 # also its "_level" key in the persisted data.
 UPGRADES = [
     {"id": "chip", "name": "+Chips", "cost": 400,
-     "desc": "Start each run with +30 chips"},
+     "desc": "Start each level with +30 chips"},
     {"id": "mult", "name": "+Mult", "cost": 800,
-     "desc": "Start each run with +4 mult"},
+     "desc": "Start each level with +4 mult"},
     {"id": "xmult", "name": "xMult", "cost": 1200,
-     "desc": "Start each run with a higher xMult (starts at x1)"},
+     "desc": "Start each level with a higher xMult (starts at x1)"},
 ]
 
 

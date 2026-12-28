@@ -210,7 +210,7 @@ class DeepSeekCatalogueTests(EnergyCardCase):
         value = main.Action.DEEPSEEK
         self.assertEqual(main.Action.name(value), "DeepSeek")
         self.assertEqual(main.Action.comment(value),
-                         "Gives Sam Altman a run for his money.")
+                         "Gives Sam Altman some competition.")
         self.assertIn(value, main.Action.ORDER)
         self.assertIn(value, main.Action.GLYPHS)
         self.assertIn(value, main.Action.COLORS)
@@ -241,14 +241,17 @@ class DeepSeekCatalogueTests(EnergyCardCase):
         self.assertEqual(main.MAGNITUDES.DEEPSEEK_DISCOUNT, 1)
         line = main.Action.description(value, 1)
         self.assertIn("1 less energy a use", line)
-        # It carries no magnitude, so there is no v2 to sell (see can_upgrade).
-        self.assertFalse(main.Action.can_upgrade(value))
-        self.assertNotIn(value, main.Action.MAGNITUDE)
+        # Its magnitude is the discount, so it upgrades to a deeper discount.
+        self.assertTrue(main.Action.can_upgrade(value))
+        self.assertEqual(main.Action.MAGNITUDE[value], 1)
+        self.assertIn("2 less energy a use",
+                      main.Action.description(value, 2))
 
     def test_a_free_action_says_consume(self):
         action = self._deepseek()
-        self.assertEqual(main.Keyword.of(action), (main.Keyword.CONSUME,))
-        self.assertEqual(main.Keyword.line(action), "consume")
+        self.assertEqual(main.Keyword.of(action),
+                         (main.Keyword.CONSUME, main.Keyword.SPECIAL))
+        self.assertEqual(main.Keyword.line(action), "consume, special")
 
     def test_it_draws_its_own_icon_art(self):
         art = main.ui._build_action_art(main.Action.DEEPSEEK)
@@ -275,8 +278,8 @@ class DeepSeekUseTests(EnergyCardCase):
         self.assertEqual(main.item_energy_cost(shovel), 0)
         self.assertEqual(main.ui.info_energy_cost(shovel), 0,
                          "the badge still shows a price, it is just 0")
-        # A tool that costs nothing is the one that says so (see states_fate).
-        self.assertIn("consume", main.Keyword.line(shovel))
+        # A DeepSeek discount does not make a paid tool print "consume".
+        self.assertNotIn("consume", main.Keyword.line(shovel))
         self.assertFalse(self.game.owns_item(card), "the card was kept")
 
     def test_it_makes_an_action_cheaper(self):
@@ -289,6 +292,7 @@ class DeepSeekUseTests(EnergyCardCase):
         self.assertTrue(self._use(card, target))
 
         self.assertEqual(main.item_energy_cost(target), 0)
+        self.assertNotIn("consume", main.Keyword.line(target))
 
     def test_the_discounted_price_is_what_a_use_then_costs(self):
         card = self._deepseek()

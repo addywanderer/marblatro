@@ -115,6 +115,33 @@ class MarbleLifetimeTests(RunStartCase):
         self.assertIn(marble, self.game.marbles)
 
 
+class RollNumberDisplayTests(RunStartCase):
+    """The top bar's ROLL box shows which roll of the run the player is on."""
+
+    def test_the_roll_box_starts_on_the_first_roll(self):
+        self.assertEqual(self.game.current_roll_number(), 1)
+        self.assertEqual(main.ui.stat_box_value(self.game, "roll"), "1")
+
+    def test_a_reset_roll_keeps_its_number(self):
+        self._start_block()
+        g = self.game
+        g._load_hole_marble(0)
+        self._press(main.pygame.K_t)
+        self.assertEqual(main.ui.stat_box_value(g, "roll"), "1")
+        self._press(main.pygame.K_r)
+        self.assertEqual(main.ui.stat_box_value(g, "roll"), "1")
+
+    def test_the_next_build_phase_is_the_next_roll(self):
+        self._start_block()
+        g = self.game
+        g._load_hole_marble(0)
+        self._press(main.pygame.K_t)
+        g._end_roll()
+        self.assertEqual(main.ui.stat_box_value(g, "roll"), "2")
+        self._press(main.pygame.K_t)
+        self.assertEqual(main.ui.stat_box_value(g, "roll"), "2")
+
+
 
 class LevelLoadedBeforehandTests(RunStartCase):
     """The level is on the board before the run, and laying it out again keeps it."""

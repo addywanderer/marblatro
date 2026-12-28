@@ -13,12 +13,12 @@ import profiles
 import rolling
 import save_system
 import sounds
+import tutorial
 import ui
 from blocks import Block
 from components import (
     DEFAULT_DIFFICULTY,
     DEFAULT_MODE,
-    MAGNITUDES,
     MARBLE_START_COUNT,
     MATCH_GROUPS,
     Action,
@@ -26,7 +26,6 @@ from components import (
     Component,
     Effect,
     MarbleType,
-    Modifier,
     Pack,
     Passive,
     Scorer,
@@ -136,6 +135,8 @@ class CoreMixin:
         # open, allow the player to press "n" to show the negative version of
         # every entry in the collection (if applicable)").
         self.collection_negative = False
+        # The collection entry whose pack-style info pop-up is open, or None.
+        self.collection_popup_entry = None
         # The compact bottom-of-screen popups (achievement unlocks, collection
         # discoveries) that slide up from under the screen, hold, then slide
         # back down.
@@ -235,19 +236,18 @@ class CoreMixin:
     # --- the round's ENERGY BUDGET ------------------------------------------
     # User request: a card that raises the run's energy. MAX_ENERGY is the base
     # every run is given; each Battery the player owns adds its own point
-    # (MAGNITUDES.BATTERY_ENERGY), and every INACTION_USES_PER_ENERGY use of the
-    # Inaction action adds MAGNITUDES.INACTION_ENERGY more (user request: "after
-    # using 2 of the 'inaction' card, make the player gain 1 max energy"). It is
-    # DERIVED rather than stored, so buying a Battery or using an Inaction takes
-    # effect immediately and a save has nothing extra to keep in step; what is
-    # left of the bar is still `Game.energy` (see _refill_energy, which sets it
-    # at every roll and level change).
+    # (MAGNITUDES.BATTERY_ENERGY), and every Inaction use banks its magnitude
+    # (MAGNITUDES.INACTION_ENERGY, 0.5 by default) for good. It is DERIVED
+    # rather than stored, so buying a Battery or using an Inaction takes effect
+    # immediately and a save has nothing extra to keep in step; what is left of
+    # the bar is still `Game.energy` (see _refill_energy, which sets it at every
+    # roll and level change).
     @property
     def max_energy(self):
-        return (MAX_ENERGY
-                + self.card_magnitude(Card.BATTERY, "energy")
-                + MAGNITUDES.INACTION_ENERGY
-                * (self.inaction_used // INACTION_USES_PER_ENERGY))
+        total = (MAX_ENERGY
+                 + self.card_magnitude(Card.BATTERY, "energy")
+                 + float(getattr(self, "inaction_used", 0) or 0))
+        return int(total) if float(total).is_integer() else total
 
     def _refill_energy(self):
         """Set the bar to the player's whole budget at a roll or level change.
@@ -473,6 +473,11 @@ class CoreMixin:
         # has to be remembered where the plan is written down — otherwise an R
         # would quietly undo the reroll.
         self.structure_rerolls = {}
+        # Modifiers already rolled onto a saved level's structures, keyed by
+        # ("level", plan_index) / ("bonus", bonus_index). SaveSystem fills this
+        # before _begin_level so recreating the structures replays the saved
+        # qualities instead of rolling fresh ones.
+        self._pending_structure_modifiers = {}
         self.awaiting_after_run = False  # True after a run while the player picks CONTINUE
         self.score_total = 0
         # Round / run progression: 8 rounds of 3 runs each (24 runs total).
@@ -1060,6 +1065,7 @@ class CoreMixin:
         # that slide up from under the screen, hold, then slide back down.
         self.popups = []
         self.collection_scroll = 0
+        self.collection_popup_entry = None
 
     # ---- Dynamic board: unlock state, walls, and expansion ----
 
@@ -2982,6 +2988,30 @@ class CoreMixin:
         self.upgrades_open = False
         self.collection_open = False
         self.collection_negative = False
+        self.collection_popup_entry = None
+
+    def _sync_tutorial_message(self):
+        """Show the active tutorial line in the helper text (unless a fresh
+        action message is already showing)."""
+        if getattr(self, "shop_message_timer", 0) > 0:
+            return False
+        if tutorial.is_active():
+            text = tutorial.current_text()
+            if text:
+                self.shop_message = text
+                self.shop_message_timer = 0
+                return True
+        elif getattr(self, "shop_message", "") in tutorial.ALL_TEXTS:
+            self.shop_message = ""
+        return False
+
+    def _advance_tutorial(self):
+        """Move Pip's tutorial (the bottom-left character dialogue) one line on."""
+        if not tutorial.is_active():
+            return False
+        tutorial.advance()
+        self._sync_tutorial_message()
+        return True
 
     def _request_profile_unlock(self):
         """Swap the edit popup's name field for the unlock-collection confirm."""
@@ -3023,8 +3053,10 @@ class CoreMixin:
             collection.discover_marble(value)
         for value in Trial.ORDER:
             collection.discover_trial(value)
-        for value in Modifier.ORDER:
-            collection.discover_modifier(value)
+        # COMMENTED OUT with the modifier items: the collection has no Modifier
+        # group now; the six kept modifiers are tools discovered with Tool.ORDER.
+        # for value in Modifier.ORDER:
+        #     collection.discover_modifier(value)
 
     @property
     def in_hand(self):
@@ -3083,3 +3115,5 @@ class CoreMixin:
         self.upgrades_open = False
         self.collection_open = False
         self.collection_negative = False
+        self.collection_popup_entry = None
+        self._sync_tutorial_message()

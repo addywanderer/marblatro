@@ -37,9 +37,18 @@ from items import (
     ScorerToken,
     ToolItem,
     make_card_item,
+    owned_copy,
     roll_marble_pack,
 )
 from rolling import *
+
+
+def _action_count(amount, minimum=0):
+    """An action magnitude as a whole count, rounded half away from zero."""
+    value = amount or 0
+    if value >= 0:
+        return max(minimum, int(float(value) + 0.5))
+    return max(minimum, int(float(value) - 0.5))
 
 
 class ActionsMixin:
@@ -105,6 +114,24 @@ class ActionsMixin:
         """
         if item is None:
             return False
+        action_value = getattr(action, "value", None)
+        if action_value == Action.RECOGNITION:
+            # Recognition duplicates ANY item the player owns, an action
+            # included (its own handler refuses tokens and enemies).
+            return self._takes_any_item(item)
+        if action_value == Action.STRENGTH:
+            # Strength is the magnifier: it may be aimed at any owned item that
+            # actually carries a magnitude, whatever its kind. Cards, blocks and
+            # parts keep the ordinary target highlight; the handler still refuses
+            # one that pays no number.
+            kind = getattr(item, "kind", None)
+            if isinstance(item, Block):
+                return True
+            if kind in ("card", "block", Component.EFFECT, Component.SCORER):
+                return True
+            if not self.owns_item(item):
+                return False
+            return components.has_magnitude(item)
         if Action.grants_a_buff(getattr(action, "value", None)):
             # The six +buff cards take ANY of the player's items — an ACTION
             # included, because teaching a card a verb is half of what they do
@@ -213,8 +240,12 @@ class ActionsMixin:
             # tool, or a block a BUFF taught (see Verb.of).
             return bool(Verb.of(actor))
         if ability == Ability.MODIFY:
-            return bool([item for item in self.selected_targets()
-                         if getattr(item, "kind", None) == "card"])
+            target_kind = Tool.modify_target(getattr(actor, "value", None))
+            targets = [item for item in self.selected_targets() if item is not actor]
+            if target_kind == "card":
+                return bool([item for item in targets
+                             if getattr(item, "kind", None) == "card"])
+            return bool(targets)
         if ability == Ability.ENCHANT:
             # A graft needs ONE other item of the player's to be poured onto
             # (see _apply_modifier_item, which says why it was refused).
@@ -223,6 +254,32 @@ class ActionsMixin:
             return bool([item for item in self.selected_targets()
                          if item is not actor])
         return True
+
+    def _free_uses_granted(self, action):
+        """How many free uses a tiered/negative special action carries.
+
+        User request: "for cleansweep, toad juice, lacquer, make the golden or
+        negative version have an extra free use that does not discard the tool
+        and costs no energy. Make the diamond version have 3 extra free uses."
+        The verb +tools (+Break, +Fix, +Dig, +Reveal) join them because a verb
+        is binary, so their tiers do not change what they do.
+        """
+        if getattr(action, "value", None) not in Action.FREE_USE_MODIFIER_ACTIONS:
+            return 0
+        if Quality.of(action) == Quality.DIAMOND:
+            return 3
+        if (Quality.of(action) == Quality.GOLDEN
+                or Modifier.has(action, Modifier.NEGATIVE)):
+            return 1
+        return 0
+
+    def _free_uses_left(self, action):
+        granted = self._free_uses_granted(action)
+        spent = int(getattr(action, "modifier_free_uses_spent", 0) or 0)
+        return max(0, granted - spent)
+
+    def _action_free_use(self, action):
+        return self._free_uses_left(action) > 0
 
     def _apply_action(self, actor=None):
         """Apply the actor action to its targets (the S key).
@@ -271,10 +328,13 @@ class ActionsMixin:
                 f"{action.name} needs {needed} target"
                 f"{'' if needed == 1 else 's'} — {len(targets)} selected")
             return False
+        # A golden/negative Cleansweep, Toad juice or Lacquer has one free use
+        # (a diamond three): it costs no energy and does not consume the card.
+        free_use = self._action_free_use(action)
         # An action that asks for ENERGY (see Action.ENERGY) is paid for out of
         # the run's own budget, exactly as a tool is: nothing happens — and
         # nothing is spent — when the budget cannot cover it.
-        cost = item_energy_cost(action)
+        cost = 0 if free_use else item_energy_cost(action)
         if self.energy < cost:
             self._set_shop_message(
                 f"Out of energy — {self.max_energy} a roll, back at the next one")
@@ -372,6 +432,11 @@ class ActionsMixin:
                 # cards are actually drawn (see _finish_deck_pick), so closing
                 # the deck costs nothing.
                 return applied
+            if free_use:
+                action.modifier_free_uses_spent = int(
+                    getattr(action, "modifier_free_uses_spent", 0) or 0) + 1
+                self._consume_action(action, keep=True)
+                return applied
             # The card was used, which the marble cannot undo — the roll already
             # gave way for it above (see _player_changed).
             self.energy -= cost
@@ -399,7 +464,7 @@ class ActionsMixin:
             return False
         return self._discard_item(card)
 
-    def _consume_action(self, action):
+    def _consume_action(self, action, keep=False):
         """Use a card up: it is DISCARDED, unless it survives the use.
 
         User request: "when a card is used, discard it unless it has the keyword
@@ -417,44 +482,50 @@ class ActionsMixin:
         asked, so the use that spends its last one is the use that throws it away
         (see _spend_exhaust_use).
 
+        ``keep`` is a free use of a golden/negative/diamond special action: the
+        card stays without spending an exhaust use, and its energy was already
+        waived.
+
         Using an action also turns the inventory's selection over (see
         _reshuffle_inventory): the inventory holds everything the player owns,
         and what its panel shows is a random draw from it.
         """
-        self._spend_exhaust_use(action)
-        spent = Keyword.exhaust_left(action) == 0
-        kept = Keyword.survives(action)
-        if not kept:
-            self._discard_used_card(action)
-            if spent:
-                # The card just used its last one: say so, after whatever the
-                # use itself had to report (see _spend_exhaust_use).
-                self._set_shop_message(
-                    f"{self.shop_message} — exhausted, gone for good"
-                    if self.shop_message else
-                    f"{self._item_name(action)} is exhausted, gone for good")
+        if not keep:
+            spent = self._spend_exhaust_use(action)
+            kept = Keyword.survives(action)
+            if not kept:
+                self._discard_used_card(action)
+                if spent:
+                    # The card just used its last one: say so, after whatever the
+                    # use itself had to report (see _spend_exhaust_use).
+                    self._set_shop_message(
+                        f"{self.shop_message} — exhausted, gone for good"
+                        if self.shop_message else
+                        f"{self._item_name(action)} is exhausted, gone for good")
         self._clear_action_selection(announce=False)
         self._reshuffle_inventory()
 
     def _spend_exhaust_use(self, card):
-        """Spend one of an exhausting card's uses (see Keyword.exhaust_left).
+        """Spend one of an exhausting item's uses (see Keyword.exhaust_left).
 
         User request: "the keyword 'exhaust [number]' means that after it is used
         [number] amount of times, this card cannot be redrawn or used again." The
-        count comes off the card here, before Keyword.survives is asked (see
-        _consume_action): the card that has just spent its last use is the one
-        that is thrown away, through the ordinary discard door, which takes it
-        out of the game — a destroyed card is in no deck, so it is never drawn or
-        used again — and the run counts it, exactly as any other spent card. The
-        discard's own note says the card is gone for good (see _consume_action),
-        so the use that spent it still reports what it did.
+        count comes off the item here, before Keyword.survives is asked (see
+        _consume_action / _use_up_tool): the item that has just spent its last
+        use is the one that is thrown away, through the ordinary discard door,
+        which takes it out of the game — a destroyed item is in no deck, so it is
+        never drawn or used again — and the run counts it, exactly as any other
+        spent item. The discard's own note says the item is gone for good, so the
+        use that spent it still reports what it did.
 
-        A card with no exhaust row (see Action.EXHAUST) is untouched.
+        An item with no exhaust row (see Action.EXHAUST) and no EXHAUST modifier
+        is untouched. Returns True when this use spent the last use.
         """
         left = Keyword.exhaust_left(card)
         if not left:
-            return
+            return False
         Modifier.set_stacks(card, Modifier.EXHAUST, left - 1)
+        return left <= 1
 
     def _action_cleansweep(self, action):
         """Cleansweep fills every empty unlocked board square with a random card.
@@ -536,7 +607,7 @@ class ActionsMixin:
             self._set_shop_message("The board is already fully unlocked — kept")
             return False
         if action.version < 2:
-            self._grant_board_units(EXPANSION_SQUARES)
+            self._grant_board_units(_action_count(action.amount))
             return True
         total = 0
         while True:
@@ -561,8 +632,7 @@ class ActionsMixin:
         Reroll card (see Game._spawn_reroll_cards). The cards are BOUGHT, not
         earned by a run, so replaying the run does not take them back.
         """
-        count = (BRAINSTORM_REROLLS_V2 if action.version >= 2
-                 else BRAINSTORM_REROLLS)
+        count = _action_count(action.amount)
         self._spawn_reroll_cards(count)
         return True
 
@@ -575,14 +645,17 @@ class ActionsMixin:
         are committed. The permanent factor is set, not multiplied, so a second
         Mass production cannot compound it into a runaway.
         """
+        factor = action.amount
         if action.version < 2:
-            self.resource_gain_mult = MASS_PRODUCTION_RUN_FACTOR
+            self.resource_gain_mult = factor
             self._set_shop_message(
-                f"{action.name} tripled this run's resource points")
+                f"{action.name} multiplies this level's resource points by "
+                f"{factor:g}")
             return True
-        self.resource_gain_bonus = MASS_PRODUCTION_FOREVER_FACTOR
+        self.resource_gain_bonus = factor
         self._set_shop_message(
-            f"{action.name} doubled resource points for the rest of the game")
+            f"{action.name} multiplies resource points by {factor:g} for the "
+            "rest of the game")
         return True
 
     def _action_grace(self, action):
@@ -597,10 +670,11 @@ class ActionsMixin:
         (score_total >= 0).
         """
         if action.version < 2:
-            self.run_xmult_bonus += GRACE_RUN_XMULT
-            self.run_xmult_pending += GRACE_RUN_XMULT
+            bonus = action.amount
+            self.run_xmult_bonus += bonus
+            self.run_xmult_pending += bonus
             self._set_shop_message(
-                f"{action.name} added +{GRACE_RUN_XMULT:g} xMult to this run "
+                f"{action.name} added +{bonus:g} xMult to this level "
                 f"(x{self.run_xmult_pending:g} banked)")
             return True
         self.required_score = 0
@@ -609,40 +683,36 @@ class ActionsMixin:
         # bought or changed) must not quietly make the run failable again.
         self.target_forced = True
         self._set_shop_message(
-            f"{action.name}: this run needs a score of 0 — it cannot be failed")
+            f"{action.name}: this level needs a score of 0 — it cannot be failed")
         return True
 
     def _action_inaction(self, action):
-        """Inaction does nothing — but two of them buy a point of run energy.
+        """Inaction does nothing — but banks its magnitude as run energy.
 
-        User request: "after using 2 of the 'inaction' card, make the player gain
-        1 max energy". A v1 use is banked (see Game.inaction_used) and every
-        INACTION_USES_PER_ENERGY of them raise the player's energy budget by
-        MAGNITUDES.INACTION_ENERGY for the rest of the game (saved, and read by
-        Game.max_energy). A v2 use BUYS THE POINT at once instead: the upgrade
-        pays the second use, not a better nothing.
+        User request: "make inaction's magnitude 0.5 (gives 0.5 extra energy per
+        level)." A v1 use banks that much max energy (saved in
+        Game.inaction_used and read by Game.max_energy); a v2's magnitude is
+        already doubled, so it buys the whole point at once.
         """
+        gained = action.amount or 0
+        before = self.max_energy
+        self.inaction_used = float(
+            getattr(self, "inaction_used", 0) or 0) + gained
         if action.version >= 2:
-            self.inaction_used += INACTION_USES_PER_ENERGY
             self._set_shop_message(
-                f"{action.name} did nothing, and bought a point of energy "
-                f"({self.max_energy} a run)")
+                f"{action.name} did nothing, and added +{gained:g} energy "
+                f"({self.max_energy} a level)")
             sounds.play_coin()
             return True
-        before = self.max_energy
-        self.inaction_used += 1
-        used = self.inaction_used
         if self.max_energy > before:
             self._set_shop_message(
-                f"{action.name} did nothing {used} times — you have "
-                f"{self.max_energy} energy a run now")
+                f"{action.name} did nothing — you now have "
+                f"{self.max_energy} energy a level")
             sounds.play_coin()
         else:
-            left = INACTION_USES_PER_ENERGY - (used % INACTION_USES_PER_ENERGY)
             self._set_shop_message(
-                f"{action.name} did nothing ({used} use"
-                f"{'' if used == 1 else 's'} — {left} more for a point of "
-                "energy)")
+                f"{action.name} did nothing (+{gained:g} max energy, "
+                f"{self.max_energy} a level)")
         return True
 
     def _action_foresight(self, action):
@@ -656,11 +726,11 @@ class ActionsMixin:
         wider. A v2 hands over TWO uses' worth, so the upgraded card is twice the
         card.
         """
-        gains = FORESIGHT_EXTRA_DRAWS * (2 if action.version >= 2 else 1)
+        gains = _action_count(action.amount)
         self.foresight_draws += gains
         self._set_shop_message(
             f"{action.name} added {gains} item{'s' if gains != 1 else ''} to "
-            f"every run's draw — {self.hand_size} a run now")
+            f"every roll's draw — {self.hand_size} a roll now")
         sounds.play_coin()
         return True
 
@@ -812,9 +882,9 @@ class ActionsMixin:
                     "That block is part of the level -- it can't be sold")
             else:
                 self._set_shop_message(
-                    "A Start or Finish block can't be sold — a run needs both")
+                    "A Start or Finish block can't be sold — a level needs both")
             return False
-        multiplier = 6 if action.version >= 2 else 1.5
+        multiplier = action.amount
         if getattr(subject, "kind", None) == "card":
             if subject not in self.cards:
                 self._set_shop_message("Action target is not owned")
@@ -884,51 +954,67 @@ class ActionsMixin:
         return True
 
     def _action_recognition(self, action, subject):
-        """Recognition duplicates a block (v1) or a card (v2) for its cost."""
-        if action.version >= 2:
-            # v2: duplicate a card.
-            if getattr(subject, "kind", None) != "card" or subject not in self.cards:
-                self._set_shop_message("v2 Recognition targets an owned card")
-                return False
-            if len(self.cards) >= self._card_capacity_for(subject.value):
-                self._set_shop_message(f"You can only hold {self.max_cards} cards")
-                return False
-            if self.cash < subject.price:
-                self._set_shop_message(f"Need ${subject.price} to duplicate {subject.name}")
-                return False
-            # ...and a copy of a combined card is combined too (see Quality). A
-            # copy is the card it duplicates, magnitudes and all — the numbers a
-            # whole card rolled (see rolling.roll_item_magnitudes) are copied
-            # over rather than rolled again.
-            copy = make_card_item(subject.value,
-                                  amount=getattr(subject, "amount", 0))
-            copy._magnitudes = dict(getattr(subject, "_magnitudes", None) or {})
-            # ...and the calculation those numbers came from (see
-            # components.magnitude_stages): the copy's own roll is void, since
-            # it is the ORIGINAL's numbers it carries.
-            components.copy_magnitude_stages(copy, subject)
-            copy.quality = Quality.of(subject)
-            copy = self._adopt_card(copy) or copy
-            self.cash -= subject.price
-            self._set_shop_message(f"Recognized a copy of {copy.name} (${subject.price})")
-            sounds.play_coin()
-            return True
-        # v1: duplicate a block.
-        if getattr(subject, "kind", None) == "card":
-            self._set_shop_message("v1 Recognition targets a block")
+        """Recognition duplicates ANY item the player owns for its price.
+
+        User request: "make recognition able to duplicate any item, update its
+        info pop-up, and make its magnitude 0.5 (for a price 0.5x less than that
+        item's price, not its sell value)." The price charged is the item's
+        own purchase price times the action's magnitude, never its sell value.
+        """
+        if subject is None:
+            self._set_shop_message("Recognition needs an item to duplicate")
             return False
         if self.is_enemy_item(subject):
-            # An enemy is the LEVEL's block: copying one would put a block with
-            # an enemy scorer in the player's deck (user request: "they cannot be
-            # destroyed by cards that can destroy the player's own items" — and a
-            # copy would be a second, far worse hole).
             self._set_shop_message(
                 f"The level's {self._item_name(subject)} can't be copied")
             return False
+        if not isinstance(subject, Block) and not self.owns_item(subject):
+            self._set_shop_message("Action target is not owned")
+            return False
+        kind = getattr(subject, "kind", None)
+        if kind == "token":
+            self._set_shop_message("A Spirit token cannot be copied")
+            return False
+        if kind == "card" and len(self.cards) >= self._card_capacity_for(subject.value):
+            self._set_shop_message(f"You can only hold {self.max_cards} cards")
+            return False
+        price = self._recognition_price(subject)
+        cost = int(price * action.amount)
+        copy = self._recognition_copy(subject, price)
+        refusal = self._unique_refusal(copy)
+        if refusal is not None:
+            self._set_shop_message(refusal)
+            return False
+        if self.cash < cost:
+            self._set_shop_message(
+                f"Need ${cost} to duplicate {self._item_name(subject)}")
+            return False
+        self._reset_roll_for_edit()
+        self._adopt_recognition_copy(copy)
+        self.cash -= cost
+        if getattr(copy, "portal_number", 0):
+            self._set_shop_message(
+                f"Recognized a copy of {self._item_name(subject)} "
+                f"(portal pair #{copy.portal_number}, ${cost})")
+        else:
+            self._set_shop_message(
+                f"Recognized a copy of {self._item_name(subject)} (${cost})")
+        sounds.play_coin()
+        return True
+
+    def _recognition_price(self, item):
+        """The purchase price Recognition multiplies, never the sell value."""
+        if isinstance(item, Block):
+            return block_resale_price(item)
+        if getattr(item, "kind", None) == "block":
+            return getattr(item, "price", 0) or 0
+        if self.is_structure(item) or getattr(item, "kind", None) == "structure":
+            return Structure.worth(getattr(item, "value", 0))
+        return getattr(item, "price", 0) or 0
+
+    def _recognition_copy(self, subject, price):
+        """An independent copy of any owned item, exact in every number."""
         if isinstance(subject, Block):
-            # A placed block is duplicated for its own stored price, matching
-            # what the player paid for it (see block_resale_price).
-            price = block_resale_price(subject)
             copy = BlockItem(0, 0, subject.shape, Effect.NONE, subject.scorer,
                              subject.scorer_amount, price,
                              f"{Shape.name(subject.shape)} {Scorer.name(subject.scorer)}",
@@ -936,44 +1022,55 @@ class ActionsMixin:
                              key_number=getattr(subject, "key_number", 0),
                              trigger_limit=getattr(subject, "trigger_limit", 1),
                              trigger_paid=getattr(subject, "trigger_paid", 0),
-                             effects=subject.effects,
-                             effect_amounts=getattr(subject, "effect_amounts", None),
+                             effects=list(subject.effects),
+                             effect_amounts=dict(
+                                 getattr(subject, "effect_amounts", None) or {}),
                              quality=Quality.of(subject))
+            copy._modifiers = dict(getattr(subject, "_modifiers", None) or {}) or None
+            magnitudes = dict(getattr(subject, "_magnitudes", None) or {})
+            copy._magnitudes = magnitudes or None
+            components.copy_magnitude_stages(copy, subject)
+            copy.portal_number = self._copy_pair_number(subject)
+            return copy
+        copy = owned_copy(subject)
+        if getattr(copy, "kind", None) == "block":
+            copy.col = 0
+            copy.row = 0
+            copy.portal_number = self._copy_pair_number(subject)
         else:
-            if subject not in self.toolbox.items:
-                self._set_shop_message("Action target is not owned")
-                return False
-            price = subject.price
-            copy = BlockItem(0, 0, subject.shape, Effect.NONE, subject.scorer,
-                             subject.scorer_amount, subject.price, subject.name,
-                             portal_number=self._copy_pair_number(subject),
-                             key_number=getattr(subject, "key_number", 0),
-                             trigger_limit=getattr(subject, "trigger_limit", 1),
-                             trigger_paid=getattr(subject, "trigger_paid", 0),
-                             effects=subject.effects,
-                             quality=Quality.of(subject))
-        refusal = self._unique_refusal(copy)
-        if refusal is not None:
-            # A UNIQUE block has no second copy to recognize (user request:
-            # "add a keyword, 'unique': the player can only obtain one copy of
-            # this item"), and nothing is paid for the refusal.
-            self._set_shop_message(refusal)
-            return False
-        if self.cash < price:
-            self._set_shop_message(f"Need ${price} to duplicate this block")
-            return False
-        self.toolbox.add(copy)
-        self.note_item_obtained()
-        self.cash -= price
-        if getattr(copy, "portal_number", 0):
-            self._set_shop_message(
-                f"Recognized a copy of {self._item_name(subject)} "
-                f"(portal pair #{copy.portal_number}, ${price})")
+            copy.col = 0
+            copy.row = 0
+            if hasattr(copy, "is_level_structure"):
+                copy.is_level_structure = False
+            if hasattr(copy, "plan_index"):
+                copy.plan_index = None
+        copy.negative_rolled = True
+        return copy
+
+    def _adopt_recognition_copy(self, copy):
+        """Seat a Recognition copy in the area its kind belongs to."""
+        kind = getattr(copy, "kind", None)
+        if kind == "card":
+            self._adopt_card(copy)
+        elif kind == "action":
+            self._adopt_action(copy)
+        elif kind == "pack":
+            self._adopt_pack(copy)
         else:
-            self._set_shop_message(
-                f"Recognized a copy of {self._item_name(subject)} (${price})")
-        sounds.play_coin()
-        return True
+            self.toolbox.add(copy)
+            self.note_item_obtained()
+            self._discover_item_copy(copy)
+
+    def _discover_item_copy(self, item):
+        kind = getattr(item, "kind", None)
+        if kind == "block":
+            self._discover_block(item)
+        elif kind in (Component.EFFECT, Component.SCORER):
+            self._discover_component(kind, item.value)
+        elif kind in ("tool", "passive"):
+            self._discover_tool_or_passive(item)
+        elif kind == "structure":
+            self._discover_structure(item.value)
 
     def _copy_pair_number(self, subject):
         """The portal number a duplicate of ``subject`` should arrive with.
@@ -1048,7 +1145,7 @@ class ActionsMixin:
         if subject.scorer == Scorer.NONE:
             self._set_shop_message("That block has no scorer to trigger")
             return False
-        gained = 100 if action.version >= 2 else 1
+        gained = _action_count(action.amount)
         subject.trigger_limit += gained
         if isinstance(subject, Block):
             subject.triggers_left += gained
@@ -1145,11 +1242,13 @@ class ActionsMixin:
                         if getattr(i, "kind", None) == "block"
                         and getattr(i, "placed_cell", None) is None
                         and i.scorer not in (Scorer.START, Scorer.FINISH)]
+            per_block = max(1, _action_count(action.amount))
             blessed = 0
             for target in targets:
-                effects = self._random_new_effects(target, 1)
+                effects = self._random_new_effects(target, per_block)
                 if effects:
-                    self._enchant_block(target, effects[0])
+                    for effect in effects:
+                        self._enchant_block(target, effect)
                     blessed += 1
             if not blessed:
                 self._set_shop_message("No block could be blessed")
@@ -1173,7 +1272,8 @@ class ActionsMixin:
         if subject.scorer in (Scorer.START, Scorer.FINISH):
             self._set_shop_message("Role blocks keep a plain Rect")
             return False
-        effects = self._random_new_effects(subject, 2)
+        effects = self._random_new_effects(
+            subject, _action_count(action.amount))
         if not effects:
             self._set_shop_message("That block already has every effect")
             return False
@@ -1547,7 +1647,7 @@ class ActionsMixin:
         """
         if getattr(subject, "kind", None) not in ("action", "tool"):
             self._set_shop_message(
-                f"{action.name} needs one of your actions or tools — kept")
+                f"{action.name} needs one of your tools — kept")
             return False
         if not self.owns_item(subject):
             self._set_shop_message(
@@ -1564,7 +1664,12 @@ class ActionsMixin:
                 f"{name} already costs no energy — kept")
             return False
         was = item_energy_cost(subject)
-        Modifier.add(subject, Modifier.DISCOUNT, MAGNITUDES.DEEPSEEK_DISCOUNT)
+        discount = _action_count(action.amount)
+        if discount <= 0:
+            self._set_shop_message(
+                f"{action.name} would not make {name} cheaper — kept")
+            return False
+        Modifier.add(subject, Modifier.DISCOUNT, discount)
         taught.add(item_uid(subject))
         self._set_shop_message(
             f"{action.name} made {name} cost {item_energy_cost(subject)} energy "
@@ -2049,7 +2154,7 @@ class ActionsMixin:
             return False
         if self._unsellable(subject):
             self._set_shop_message(
-                "A Start or Finish block can't be destroyed — a run needs both")
+                "A Start or Finish block can't be destroyed — a level needs both")
             return False
         name = self._item_name(subject)
         if not self._discard_item(subject):
@@ -2086,7 +2191,7 @@ class ActionsMixin:
         """
         if getattr(subject, "kind", None) not in ("action", "tool"):
             self._set_shop_message(
-                f"{action.name} needs one of your actions or tools — kept")
+                f"{action.name} needs one of your tools — kept")
             return False
         if not self.owns_item(subject):
             self._set_shop_message(
@@ -2225,9 +2330,7 @@ class ActionsMixin:
         Strength makes it +6, a One Die's four numbers all move, and a Bouncy
         block's bounce gets stronger with its chips.
         """
-        return self._magnify_target(action, subject,
-                                    3.0 if action.version >= 2 else 1.5,
-                                    "Strength")
+        return self._magnify_target(action, subject, action.amount, "Strength")
 
     def _action_spirit(self, action, subject):
         """Spirit destroys a block and keeps its scorer firing for later runs.
@@ -2258,7 +2361,7 @@ class ActionsMixin:
                 f"The level's {self._item_name(subject)} can't be sacrificed")
             return False
         if subject.scorer in (Scorer.START, Scorer.FINISH):
-            self._set_shop_message("The run roles can't be sacrificed")
+            self._set_shop_message("The level roles can't be sacrificed")
             return False
         if subject.scorer == Scorer.NONE:
             self._set_shop_message("That block has no scorer to keep")
@@ -2268,7 +2371,8 @@ class ActionsMixin:
                 f"Token slots are full ({MAX_TOKENS}) — use one first")
             return False
         name = self._item_name(subject)
-        runs_left = None if action.version >= 2 else 2
+        runs_left = (None if action.version >= 2
+                     else _action_count(action.amount))
         # The token keeps the BLOCK itself, not just its scorer: the payoff is
         # then exactly what colliding with that block would do (its cell drives
         # the board-relative scorers, its effects an Effective payoff, its
@@ -2309,7 +2413,7 @@ class ActionsMixin:
         self._delete_pairing_partners(subject)
         self.tokens.append(token)
         self._on_item_gained(token)
-        left = "permanently" if runs_left is None else f"for {runs_left} run(s)"
+        left = "permanently" if runs_left is None else f"for {runs_left} level(s)"
         self._set_shop_message(
             f"{action.name} kept {Scorer.name(token.scorer)} from {name} {left}")
         sounds.play_mech()
@@ -2344,17 +2448,26 @@ class ActionsMixin:
         return self.owns_item(item)
 
     def _select_tool(self, tool):
-        """Arm a tool as the actor: it is used on a structure with S.
+        """Arm a tool as the actor: it is used on a structure or item with S.
 
         A tool works exactly like an action (user request: "Similarly to
         actions, items that can do these can be used on structures to turn them
-        into something useful"): select the tool first, then the structure, and
-        press S. Tools are never spent, so nothing is removed when one is used.
+        into something useful"): select the tool first, then the structure or
+        target, and press S. Paid tools go back in the deck when used; free
+        tools are thrown away, and a reusable tool stays in hand.
         """
         self._clear_active_selection()
         self.selected_toolbox_item = tool
         self.selected_toolbox_index = self._shown_index_of(tool)
         self.selected_tool = tool
+        pour = Tool.modifies(tool.value)
+        if pour is not None:
+            target = ("a card" if Tool.modify_target(tool.value) == "card"
+                      else "one of your own items")
+            self._set_shop_message(
+                f"{tool.name} ({Keyword.line(tool)}) — click {target}"
+                f" ({getattr(tool, 'energy', 1)} energy, {self.energy} left)")
+            return
         verbs = self._tool_verbs(tool)
         self._set_shop_message(
             f"{tool.name} ({Keyword.line(tool)}) — click a structure to "
@@ -2597,15 +2710,122 @@ class ActionsMixin:
         sounds.play_mech()
         return True
 
-    def _apply_modifier_tool(self, actor=None):
-        """Use a tool that pours MODIFIERS onto one card (the vodka).
+    def _modifier_refusal(self, actor, subject, modifier):
+        """The message for a pour that cannot land, or None when it can."""
+        if Modifier.can_apply(modifier, subject):
+            return None
+        if (modifier == Modifier.REUSABLE
+                and not components.can_be_reusable(subject)):
+            return (f"{self._item_name(subject)} costs no energy — a free item "
+                    f"can never be made reusable")
+        return (f"{self._item_name(actor)} does not fit "
+                f"{self._item_name(subject)} — "
+                f"{Modifier.applies_to_text(modifier).lower()}")
 
-        User request: "add a tool, 'vodka': (select 1 card to give 3 stacks of
-        'forgotten', consume. costs 1 energy)". The tool is the actor and the
-        card is everything selected behind it: exactly one CARD, its own energy,
-        and the stacks its table names (Tool.MODIFIES). It is discarded to the
-        deck by the pour like every other tool (see _use_up_tool), unless it has
-        been made reusable. A refused pour costs nothing at all.
+    def _pour_modifier_graft(self, subject, modifier, stacks=1):
+        """Write ``modifier`` onto ``subject`` and return the result message."""
+        name = self._item_name(subject)
+        if modifier in (Modifier.GOLDEN, Modifier.DIAMOND):
+            tier = Quality.combines_into(Quality.of(subject))
+            self._add_item_magnitudes(subject, self._item_magnitudes(subject),
+                                      label=self._quality_stage(tier))
+            self._set_quality(subject, tier)
+            return f"{name} is {Quality.name(tier)} now"
+        if modifier == Modifier.NEGATIVE:
+            self._negate_item_and_block(subject)
+            return f"{name}: {Modifier.graft_text(modifier, stacks)}"
+        if modifier == Modifier.TOKEN:
+            message = self._tokenize_block_tool(subject, stacks)
+            if message is None:
+                return None
+            return message
+        self._add_item_modifier(subject, modifier, stacks)
+        message = f"{name}: {Modifier.graft_text(modifier, stacks)}"
+        if modifier in Modifier.VERB_MODIFIERS.values():
+            message += " — aim it at a structure and press S"
+        return message
+
+    def _negate_item_and_block(self, subject):
+        """Make a target and the block/item it stands for negative together."""
+        self._make_negative(subject)
+        source = getattr(subject, "source_item", None)
+        if source is not None and not Modifier.has(source, Modifier.NEGATIVE):
+            self._make_negative(source)
+        cell = getattr(subject, "placed_cell", None)
+        if cell is not None:
+            block = self.grid.get(cell)
+            if (block is not None
+                    and getattr(block, "source_item", None) is subject):
+                self._make_negative(block)
+
+    def _token_target_refusal(self, subject):
+        """The reason the Token tool cannot keep ``subject``, or None."""
+        if isinstance(subject, Block):
+            if self.grid.get((subject.x, subject.y)) is not subject:
+                return "Token target is not on the board"
+        elif getattr(subject, "kind", None) == "block":
+            if subject not in self.toolbox.items:
+                return "Token target is not owned"
+        else:
+            return "Token targets a block"
+        if self.is_enemy_item(subject):
+            return f"The level's {self._item_name(subject)} can't become a token"
+        if subject.scorer in (Scorer.START, Scorer.FINISH):
+            return "The level roles can't become tokens"
+        if subject.scorer == Scorer.NONE:
+            return "That block has no scorer to keep"
+        if len(self.tokens) >= MAX_TOKENS:
+            return f"Token slots are full ({MAX_TOKENS}) — use one first"
+        return None
+
+    def _tokenize_block_tool(self, subject, runs_left):
+        """Turn the targeted block into a Spirit token for ``runs_left``."""
+        refusal = self._token_target_refusal(subject)
+        if refusal is not None:
+            self._set_shop_message(refusal)
+            return None
+        name = self._item_name(subject)
+        if isinstance(subject, Block):
+            token_block = subject
+        else:
+            token_block = Block(getattr(subject, "x", 0),
+                                getattr(subject, "y", GRID_HEIGHT - 1),
+                                shape=block_shape(subject), effect=Effect.NONE,
+                                scorer=subject.scorer,
+                                scorer_amount=subject.scorer_amount,
+                                angle=getattr(subject, "angle", None) or 0,
+                                effects=list(subject.effects),
+                                effect_amounts=dict(
+                                    getattr(subject, "effect_amounts", None) or {}))
+            # Keep the mark on the targeted item too, so the old modifier-item
+            # contract (the target carries TOKEN) still holds for callers.
+            Modifier.set_stacks(subject, Modifier.TOKEN, runs_left)
+        self._roll_kept_reward(token_block)
+        token = ScorerToken(token_block, runs_left=runs_left)
+        if isinstance(subject, Block):
+            self.grid.pop((subject.x, subject.y), None)
+            if subject.scorer == Scorer.START:
+                self.marbles = [m for m in self.marbles
+                                if getattr(m, "start_block", None) is not subject]
+            self._release_block_item(subject)
+        else:
+            self.toolbox.remove(subject)
+            self.assigned_toolbox_indexes.pop(subject, None)
+        self._forget_item(subject)
+        self._delete_pairing_partners(subject)
+        self.tokens.append(token)
+        self._on_item_gained(token)
+        plural = "" if runs_left == 1 else "s"
+        return f"{name} becomes a token for {runs_left} level{plural}"
+
+    def _apply_modifier_tool(self, actor=None):
+        """Use a tool that pours a modifier (Vodka or a converted modifier tool).
+
+        The tool is the actor and its target is everything selected behind it:
+        one card for Vodka, or one of the player's own items for Golden,
+        Diamond, Negative, Version 2, Reusable and Token. A paid tool costs its
+        energy, then goes back in the deck unless it is reusable (see
+        _use_up_tool). A refused pour costs nothing at all.
         """
         tool = getattr(self, "selected_tool", None)
         if tool is None or not self.owns_item(tool):
@@ -2615,49 +2835,66 @@ class ActionsMixin:
         if pour is None:
             self._set_shop_message(f"{self._item_name(tool)} has nothing to pour")
             return False
-        cards = [item for item in self.selection
-                 if item is not tool and getattr(item, "kind", None) == "card"]
-        if len(cards) != 1:
+        modifier, stacks = pour
+        target_kind = Tool.modify_target(tool.value)
+        if target_kind == "card":
+            targets = [item for item in self.selection
+                       if item is not tool
+                       and getattr(item, "kind", None) == "card"]
+            wanted = "card"
+        else:
+            targets = [item for item in self.selection if item is not tool]
+            wanted = "of your own items"
+        if len(targets) != 1:
             self._set_shop_message(
-                f"{self._item_name(tool)} needs 1 card — {len(cards)} selected")
+                f"{self._item_name(tool)} needs 1 {wanted} — "
+                f"{len(targets)} selected")
             return False
+        subject = targets[0]
+        if target_kind != "card":
+            if not self._is_player_opener(subject):
+                self._set_shop_message(
+                    f"{self._item_name(tool)} works on your own items")
+                return False
+            refusal = self._modifier_refusal(tool, subject, modifier)
+            if refusal is not None:
+                self._set_shop_message(refusal)
+                return False
+            if modifier == Modifier.TOKEN:
+                refusal = self._token_target_refusal(subject)
+                if refusal is not None:
+                    self._set_shop_message(refusal)
+                    return False
         cost = self._tool_energy_cost(tool)
         if self.energy < cost:
             self._set_shop_message(
                 f"Out of energy — {self.max_energy} a roll, back at the next one")
             return False
-        modifier, stacks = pour
-        card = cards[0]
         # The pour is the player's own doing, not the marble's (see
-        # _player_changed): a roll still in flight gives way before the card
+        # _player_changed): a roll still in flight gives way before the target
         # changes.
         self._player_changed("a tool was used")
         self._spend_tool_energy(tool)
-        self._add_item_modifier(card, modifier, stacks)
-        held = Modifier.stacks(card, modifier)
-        message = (f"{self._item_name(card)} now has "
-                   f"{Modifier.name(modifier)} ({held} "
-                   f"stack{'' if held == 1 else 's'})")
+        if target_kind == "card":
+            self._add_item_modifier(subject, modifier, stacks)
+            held = Modifier.stacks(subject, modifier)
+            message = (f"{self._item_name(subject)} now has "
+                       f"{Modifier.name(modifier)} ({held} "
+                       f"stack{'' if held == 1 else 's'})")
+        else:
+            message = self._pour_modifier_graft(subject, modifier, stacks)
+            if message is None:
+                return False
         message += self._use_up_tool(tool)
         self._set_shop_message(message)
         sounds.play_mech()
         return True
 
     def _apply_modifier_item(self, actor=None):
-        """Use a MODIFIER item: pour its graft onto one of your own items.
+        """Legacy modifier-item pour, kept for old saves and callers.
 
-        User request: "add 'modifier packs', which have modifiers in them." The
-        graft is the actor and the item it changes is everything selected behind
-        it — exactly the shape a vodka's pour has (see _apply_modifier_tool) —
-        except that the target is ANY of the player's own items rather than a
-        card, because that is what the modifier table says each graft fits (see
-        Modifier.can_apply).
-
-        The pour is free: a modifier pack's pick is what the graft cost. What it
-        spends is the ITEM itself, which is used up rather than put back in the
-        deck (see _discard_item) — a graft is applied once and that is the end of
-        it. A refused pour spends nothing at all, so the player can pick up the
-        right target and try again.
+        Modifier items were converted into tools (see _apply_modifier_tool);
+        this path is no longer reached by the catalogue.
         """
         item = actor
         if item is None or not self.owns_item(item):
@@ -2679,42 +2916,15 @@ class ActionsMixin:
             self._set_shop_message(
                 f"{self._item_name(item)} works on your own items")
             return False
-        if not Modifier.can_apply(modifier, subject):
-            if (modifier == Modifier.REUSABLE
-                    and not components.can_be_reusable(subject)):
-                # User request: "make all current items not able to make
-                # 0-energy items reusable" — said plainly, and the graft is kept
-                # (see components.can_be_reusable / Modifier.can_apply).
-                self._set_shop_message(
-                    f"{self._item_name(subject)} costs no energy — a free item "
-                    f"can never be made reusable — "
-                    f"{self._item_name(item).lower()} kept")
-                return False
-            self._set_shop_message(
-                f"{self._item_name(item)} does not fit "
-                f"{self._item_name(subject)} — {Modifier.applies_to_text(modifier).lower()}")
+        refusal = self._modifier_refusal(item, subject, modifier)
+        if refusal is not None:
+            self._set_shop_message(refusal)
             return False
         stacks = max(1, int(getattr(item, "amount", 1) or 1))
-        stair = self._item_name(subject)
-        # A graft the player pours is theirs to keep: the marble cannot undo it,
-        # so a roll still in flight gives way before the pour (see
-        # _player_changed).
         self._player_changed("a modifier was applied")
-        if modifier in (Modifier.GOLDEN, Modifier.DIAMOND):
-            # The two TIERS are the ladder a golem fold climbs (see Quality):
-            # the pour doubles the item's magnitudes and raises it a rung, which
-            # is what the anvil does with a subject it was handed (see
-            # _pay_structure_reward).
-            tier = Quality.combines_into(Quality.of(subject))
-            self._add_item_magnitudes(subject, self._item_magnitudes(subject),
-                                      label=self._quality_stage(tier))
-            self._set_quality(subject, tier)
-            message = f"{stair} is {Quality.name(tier)} now"
-        else:
-            self._add_item_modifier(subject, modifier, stacks)
-            message = (f"{stair}: {Modifier.graft_text(modifier, stacks)}")
-            if modifier in Modifier.VERB_MODIFIERS.values():
-                message += " — aim it at a structure and press S"
+        message = self._pour_modifier_graft(subject, modifier, stacks)
+        if message is None:
+            return False
         self._discard_item(item)
         self._set_shop_message(message)
         sounds.play_mech()
@@ -2787,10 +2997,15 @@ class ActionsMixin:
             return ""
         notes = []
         home = self.item_cell(tool)
+        spent = self._spend_exhaust_use(tool)
         if not Keyword.survives(tool):
             name = self._item_name(tool)
-            self._to_deck(tool)
-            notes.append(f"the {name.lower()} goes back in the deck")
+            if spent or Keyword.has(tool, Keyword.CONSUME):
+                self._discard_item(tool)
+                notes.append(f"the {name.lower()} is thrown away")
+            else:
+                self._to_deck(tool)
+                notes.append(f"the {name.lower()} goes back in the deck")
         drawn = []
         if getattr(tool, "draws", 0):
             # The tool is in the deck the moment it is discarded, so the draw it
@@ -2988,6 +3203,10 @@ class ActionsMixin:
                 f"The sinkhole only swallows something worth selling — "
                 f"{self._item_name(item)} sells for $0, so it is kept")
             return None
+        if kind == "gild" and not components.can_take_quality_or_curse(item):
+            self._set_shop_message(
+                f"{self._item_name(item)} has no magnitude to gild")
+            return None
         if kind == "gild" and Quality.combines_into(Quality.of(item)) is None:
             self._set_shop_message(
                 f"{self._item_name(item)} is a "
@@ -3104,6 +3323,8 @@ class ActionsMixin:
             # The anvil raises the item a tier and DOUBLES its magnitudes, which
             # is exactly what a golem fold does to one (see _combine_items): the
             # ladder is the same, the anvil just does not need a matching pair.
+            if not components.can_take_quality_or_curse(subject):
+                return "nothing"
             was = self._item_name(subject)
             tier = Quality.combines_into(Quality.of(subject))
             self._add_item_magnitudes(subject, self._item_magnitudes(subject),
@@ -3146,6 +3367,8 @@ class ActionsMixin:
             return
         steps = getattr(tool, "amount", 0)
         for item in (list(getattr(reward, "options", ())) or [reward]):
+            if not components.can_take_quality_or_curse(item):
+                continue
             self._set_quality(item, Tool.better_quality(Quality.of(item), steps))
 
     def _sweep_structures(self, tool, targets):
@@ -3467,10 +3690,14 @@ class ActionsMixin:
         """
         if item is None:
             return False
+        if not components.can_take_quality_or_curse(item):
+            item.negative_rolled = True
+            return False
         if Modifier.has(item, Modifier.NEGATIVE):
             item.negative_rolled = True
             return False
-        negate_item_magnitudes(item)
+        if components.has_magnitude(item):
+            components.negate_item_magnitudes(item)
         Modifier.add(item, Modifier.NEGATIVE, 1)
         item.negative_rolled = True
         return True
@@ -3484,6 +3711,8 @@ class ActionsMixin:
         the anvil does (see _combine_items / _add_item_magnitudes).
         """
         if item is None or quality == Quality.NORMAL:
+            return False
+        if not components.can_take_quality_or_curse(item):
             return False
         rank = {Quality.NORMAL: 0, Quality.GOLDEN: 1, Quality.DIAMOND: 2}
         current = Quality.of(item)

@@ -13,11 +13,11 @@
   "max_energy_held": 3,
   "collection_discoveries": 0,
   "blocks_triggered": 0,
-  "items_obtained": 1,
+  "items_obtained": 2,
   "items_sold": 0,
   "total_marbles_spent": 0,
   "highest_row_reached": 0,
-  "structures_opened": 1,
+  "structures_opened": 2,
   "kept_for_next_game": [],
   "run_number": 0,
   "round_index": 0,
@@ -47,7 +47,9 @@
         10
       ],
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
@@ -78,7 +80,9 @@
         12
       ],
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 5,
       "scorer_amount": 0.0,
@@ -123,10 +127,7 @@
       "amount": 0.0,
       "col": 1,
       "row": 0,
-      "board_cell": [
-        16,
-        9
-      ],
+      "board_cell": null,
       "name": "Flashlight",
       "verbs": [
         1
@@ -329,7 +330,9 @@
       "x": 15,
       "y": 10,
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 4,
       "scorer_amount": 0.0,
@@ -357,7 +360,9 @@
       "x": 17,
       "y": 12,
       "shape": 0,
-      "effects": [],
+      "effects": [
+        0
+      ],
       "effect_amounts": {},
       "scorer": 5,
       "scorer_amount": 0.0,
@@ -382,7 +387,86 @@
   ],
   "level_enemy_hp": {},
   "shop": [],
-  "open_pack": null,
+  "open_pack": {
+    "kind": "pack",
+    "pack_type": 10,
+    "size": 0,
+    "keep": 1,
+    "kept": 0,
+    "price": 16,
+    "rarity": null,
+    "col": 0,
+    "row": 0,
+    "board_cell": null,
+    "name": "Normal Modifier Pack",
+    "options": [
+      {
+        "kind": "modifier",
+        "value": 5,
+        "amount": 1.0,
+        "price": 32,
+        "name": "Retrigger",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [
+          [
+            21,
+            1
+          ]
+        ],
+        "uid": 191,
+        "negative_rolled": true
+      },
+      {
+        "kind": "modifier",
+        "value": 10,
+        "amount": 1.0,
+        "price": 30,
+        "name": "Extra Use",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [
+          [
+            21,
+            1
+          ]
+        ],
+        "uid": 192,
+        "negative_rolled": true
+      },
+      {
+        "kind": "modifier",
+        "value": 15,
+        "amount": 1.0,
+        "price": 34,
+        "name": "Discount",
+        "quality": 0,
+        "col": 0,
+        "row": 0,
+        "board_cell": null,
+        "modifiers": [
+          [
+            21,
+            1
+          ]
+        ],
+        "uid": 193,
+        "negative_rolled": true
+      }
+    ],
+    "modifiers": [
+      [
+        21,
+        1
+      ]
+    ],
+    "uid": 194,
+    "negative_rolled": true
+  },
   "shop_locked": [],
   "component_purchases": [],
   "wrecking_bonus": [
@@ -562,7 +646,7 @@
     ]
   ],
   "board_units": 0,
-  "energy": 2,
+  "energy": 1,
   "tinkerer_used": false,
   "level_number": 0,
   "enemies_defeated": 0,
@@ -575,11 +659,17 @@
       0,
       15,
       11
+    ],
+    [
+      24,
+      3,
+      14,
+      8
     ]
   ],
   "bonus_structures": 0,
   "bonus_structure_values": [],
   "spent_bonus_structures": [],
   "structure_rerolls": [],
-  "saved_at": 1798070367.4465842
+  "saved_at": 1798326169.097425
 }

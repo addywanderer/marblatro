@@ -15,7 +15,6 @@ from components import (
     Card,
     Component,
     Effect,
-    Modifier,
     Pack,
     Passive,
     Rarity,
@@ -35,7 +34,6 @@ from items import (
     ActionItem,
     BlockItem,
     ItemPack,
-    ModifierItem,
     PassiveItem,
     ResourceOption,
     StructureItem,
@@ -604,26 +602,18 @@ class Shop:
                 return option
         return option
 
-    def _roll_modifier_option(self, used=None):
-        """One option of a MODIFIER pack: a graft to pour onto one of your items.
-
-        User request: "add 'modifier packs', which have modifiers in them." The
-        pool is the grafts a pack may hand over (see Modifier.PACKABLE — the
-        curses, the two tiers and the nine states a +BUFF card pours are not
-        dealt: user request "if there is no difference between the dig gift ...
-        and the +dig ... then remove the modifiers I mentioned because they are
-        duplicates") and WHAT comes up is decided by its tier, exactly like every
-        other pack's options (see Modifier.rarity / rarity_weighted_choice), so a
-        Reusable is the ordinary find and a Version 2 the rare one. ``used``
-        keeps an option off the ones the pack has already shown: it holds OFFER
-        KEYS (see items.offer_key), which a graft's is ("modifier", kind).
-        """
-        pool = [modifier for modifier in Modifier.PACKABLE
-                if ("modifier", modifier) not in (used or ())]
-        if not pool:
-            pool = list(Modifier.PACKABLE)
-        value = rolling.rarity_weighted_choice(pool, Modifier.rarity)
-        return ModifierItem(value, Modifier.PRICES.get(value, 0))
+    # COMMENTED OUT with the modifier pack (user request: "remove modifier pack
+    # and reliquary"): the modifier items it dealt are now tools (see Tool).
+    # def _roll_modifier_option(self, used=None):
+    #     """One option of a MODIFIER pack: a graft to pour onto one of your items.
+    #     ...
+    #     """
+    #     pool = [modifier for modifier in Modifier.PACKABLE
+    #             if ("modifier", modifier) not in (used or ())]
+    #     if not pool:
+    #         pool = list(Modifier.PACKABLE)
+    #     value = rolling.rarity_weighted_choice(pool, Modifier.rarity)
+    #     return ModifierItem(value, Modifier.PRICES.get(value, 0))
 
     def _roll_pack(self, pack_type, size, col=0, row=0):
         """Deal a pack: its size's options of its type (see _roll_pack_option)."""
@@ -684,11 +674,13 @@ class Shop:
             return self._roll_resource_option(used)
         if source == Pack.TOOL:
             return self._roll_tool_option(used)
-        if source == Pack.MODIFIER:
-            # A modifier pack (and a random pack that came up a modifier pack)
-            # deals grafts, which are not one of the shelf's goods: each one is
-            # a ModifierItem (see _roll_modifier_option).
-            return self._roll_modifier_option(used)
+        # COMMENTED OUT with the modifier pack (user request: "remove modifier
+        # pack and reliquary").
+        # if source == Pack.MODIFIER:
+        #     # A modifier pack (and a random pack that came up a modifier pack)
+        #     # deals grafts, which are not one of the shelf's goods: each one is
+        #     # a ModifierItem (see _roll_modifier_option).
+        #     return self._roll_modifier_option(used)
         for _ in range(OFFER_DUPLICATE_TRIES):
             option = self._offer_of(source, 0, 0, parts_only=parts_only)
             key = offer_key(option)

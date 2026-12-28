@@ -189,7 +189,7 @@ class ExcavatorRenameTests(GameTestCase):
         self.assertEqual(main.Tool.makes(main.Tool.DRILL),
                          (("tool", main.Tool.DIRT), 1))
         self.assertEqual(main.Keyword.line(main.ToolItem(main.Tool.DRILL)),
-                         "break, fix, dig, reveal")
+                         "break, fix, dig, reveal, unsized")
         self.assertFalse(main.Keyword.survives(main.ToolItem(main.Tool.DRILL)))
 
     def test_the_codex_calls_it_an_excavator_too(self):

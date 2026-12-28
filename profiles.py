@@ -2,7 +2,7 @@
 
 Each profile is an isolated "player": a folder under ``PROFILES_DIR`` that
 owns its own ``saves/`` folder (the 6 save slots) plus ``achievements.json``,
-``collection.json``, and ``metagame.json``. The game keeps exactly one active
+``collection.json``, ``metagame.json`` and ``tutorial.json``. The game keeps exactly one active
 profile (remembered in ``profiles/current.txt``); switching profiles swaps
 which files ``save_system`` / ``achievements`` / ``collection`` / ``metagame``
 read and write, so the title screen's save slots and every tab (achievements,
@@ -23,6 +23,7 @@ import collection
 import metagame
 import player_paths
 import save_system
+import tutorial
 
 # The paths themselves are named in player_paths, which the persistence modules
 # also use for their own defaults. They are re-exported here (rather than
@@ -106,9 +107,11 @@ def _point_modules(name):
     achievements.FILE_PATH = os.path.join(folder, "achievements.json")
     collection.FILE_PATH = os.path.join(folder, "collection.json")
     metagame.FILE_PATH = os.path.join(folder, "metagame.json")
+    tutorial.FILE_PATH = os.path.join(folder, "tutorial.json")
     achievements.reset()
     collection.reset()
     metagame.reset()
+    tutorial.reset()
 
 
 def _activate(name):
@@ -152,10 +155,12 @@ def create_profile(name):
     """Create a profile from a player-chosen name and switch to it.
 
     The folder name is the sanitized, uniquified version of the typed name;
-    returns that folder name.
+    returns that folder name. Every newly created profile starts Pip's
+    tutorial (see tutorial.start_for_new_profile).
     """
     folder = unique_name(name)
     switch_to(folder)
+    tutorial.start_for_new_profile()
     return folder
 
 

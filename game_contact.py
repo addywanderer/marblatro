@@ -4,6 +4,7 @@ split a marble takes, and the contact that scores a block."""
 import numpy as np
 
 import sounds
+import tutorial
 from components import (
     PIPE_GROUP_SHAPES,
     Card,
@@ -810,6 +811,8 @@ class ContactMixin:
             self.armed_quick.clear()
             self.run_active = False
             self.run_complete = True
+            tutorial.ensure_reached("level")
+            self._sync_tutorial_message()
             # ``bool(...)`` keeps the result a native Python bool (a numpy
             # comparison would store a numpy.bool_ that breaks JSON saves).
             # An ENDLESS run has no foes to clear any more (user request: "in

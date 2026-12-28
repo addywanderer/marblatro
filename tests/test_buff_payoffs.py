@@ -152,17 +152,17 @@ class PayoffCatalogueTests(PayoffBuffCase):
         # One sentence for a payoff (see components.buff_payoff_text), so the
         # card's line, the tile's row and a use's message cannot disagree.
         self.assertEqual(_gift(main.Modifier.BUFF_XMULT),
-                         "+0.25 xMult at the start of every run")
+                         "+0.25 xMult at the start of every level")
         self.assertEqual(_gift(main.Modifier.BUFF_XMULT, 2),
-                         "+0.5 xMult at the start of every run")
+                         "+0.5 xMult at the start of every level")
         self.assertEqual(_gift(main.Modifier.BUFF_REROLL),
-                         "1 Reroll card at the start of every run")
+                         "1 Reroll card at the start of every level")
         self.assertEqual(_gift(main.Modifier.BUFF_REROLL, 2),
-                         "2 Reroll cards at the start of every run")
+                         "2 Reroll cards at the start of every level")
         self.assertEqual(_gift(main.Modifier.BUFF_CASH),
-                         "+$20 at the end of every run")
+                         "+$20 at the end of every level")
         self.assertEqual(_gift(main.Modifier.BUFF_CASH, 3),
-                         "+$60 at the end of every run")
+                         "+$60 at the end of every level")
         # A verb is not a number, so it has no sentence of its own.
         self.assertEqual(_gift(main.Modifier.VERB_BREAK), "")
 

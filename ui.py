@@ -33,6 +33,14 @@ BAR_TEXT_X = _ui_source.BAR_TEXT_X
 BAR_TEXT_Y = _ui_source.BAR_TEXT_Y
 BAR_TEXT_WIDTH = _ui_source.BAR_TEXT_WIDTH
 BAR_MESSAGE_RECT = _ui_source.BAR_MESSAGE_RECT
+CHARACTER_BOX_RECT = _ui_source.CHARACTER_BOX_RECT
+CHARACTER_PORTRAIT_SIZE = _ui_source.CHARACTER_PORTRAIT_SIZE
+CHARACTER_BOX_PAD = _ui_source.CHARACTER_BOX_PAD
+CHARACTER_NAME_HEIGHT = _ui_source.CHARACTER_NAME_HEIGHT
+CHARACTER_TEXT_WIDTH = _ui_source.CHARACTER_TEXT_WIDTH
+CHARACTER_MAX_LINES = _ui_source.CHARACTER_MAX_LINES
+character = _ui_source.character
+tutorial = _ui_source.tutorial
 DECK_BUTTON_RECT = _ui_source.DECK_BUTTON_RECT
 DECK_OVERLAY_BUTTON_RECT = _ui_source.DECK_OVERLAY_BUTTON_RECT
 ENERGY_COLOR = _ui_source.ENERGY_COLOR
@@ -1076,8 +1084,11 @@ def draw_shop_item(screen, item, rect):
         draw_tool(screen, item, rect)
     elif getattr(item, "kind", None) == "passive":
         draw_passive(screen, item, rect)
-    elif getattr(item, "kind", None) == "modifier":
-        draw_modifier(screen, item, rect)
+    # COMMENTED OUT with the modifier items (user request: "convert golden,
+    # diamond, negative, version 2, reusable, token into tools and comment out
+    # all other modifier items").
+    # elif getattr(item, "kind", None) == "modifier":
+    #     draw_modifier(screen, item, rect)
     # A combined item wears its tier (see components.Quality): a frame in the
     # tier's colour and a gem in the corner, so a golden or diamond item is
     # picked out of the board at a glance. A block is marked by draw_block,
@@ -1273,9 +1284,7 @@ def structure_verb_badges(item, rect):
 def draw_structure_verbs(screen, item, rect):
     """Badge a structure with the verbs that open it.
 
-    The info box says the same thing in words ("Opened by: dig, reveal" — see
-    Game._describe_item), but that only answers once the player hovers the door:
-    the board itself could not tell a pit (shovel) from a vault (hammer) without
+    The board itself could not tell a pit (shovel) from a vault (hammer) without
     being read one tile at a time. One chip per verb, so a door with two ways in
     wears both, and the letter is the verb's own (see Modifier.VERB_MODIFIERS).
     """
@@ -1523,19 +1532,21 @@ def _draw_structure_icon(screen, value, rect):
         pygame.draw.line(screen, ink, (x + u * 2, cy - u * 3 + 1),
                          (x + u * 2, cy + u * 3 - 1), 1)
         return True
-    if value == Structure.RELIQUARY:
-        # A shrine box of grafts: a little case with a lid, and a mark floating
-        # above it — the one door whose contents are written rather than made.
-        box(x + u * 2, cy - u, w - u * 4, u * 4 + u, mid, radius=u // 2)
-        box(x + u, cy - u * 2, w - u * 2, u, light, radius=u // 2)
-        pygame.draw.line(screen, ink, (x + u * 2, cy + u * 2),
-                         (x + w - u * 2, cy + u * 2), 1)
-        box(cx - u // 4, cy, u // 2 + 1, u * 2, light)
-        box(cx - u, cy + u * 3 // 4, u * 2, u // 2 + 1, light)
-        pygame.draw.polygon(screen, light,
-                            [(cx, y + u), (cx + u // 2, y + u * 2),
-                             (cx, y + u * 3), (cx - u // 2, y + u * 2)])
-        return True
+    # COMMENTED OUT with the reliquary (user request: "remove modifier pack and
+    # reliquary").
+    # if value == Structure.RELIQUARY:
+    #     # A shrine box of grafts: a little case with a lid, and a mark floating
+    #     # above it — the one door whose contents are written rather than made.
+    #     box(x + u * 2, cy - u, w - u * 4, u * 4 + u, mid, radius=u // 2)
+    #     box(x + u, cy - u * 2, w - u * 2, u, light, radius=u // 2)
+    #     pygame.draw.line(screen, ink, (x + u * 2, cy + u * 2),
+    #                      (x + w - u * 2, cy + u * 2), 1)
+    #     box(cx - u // 4, cy, u // 2 + 1, u * 2, light)
+    #     box(cx - u, cy + u * 3 // 4, u * 2, u // 2 + 1, light)
+    #     pygame.draw.polygon(screen, light,
+    #                         [(cx, y + u), (cx + u // 2, y + u * 2),
+    #                          (cx, y + u * 3), (cx - u // 2, y + u * 2)])
+    #     return True
     return False
 
 
@@ -2092,15 +2103,15 @@ def _draw_pack_option_cell(game, option, rect, mouse):
 
     Drawn onto its own surface so the deal-in can FLIP it (see
     draw_pack_overlay): the cell is built at full size and then scaled, which is
-    what a card turning face-up is. The art, the name and the lines under it are
-    the same as they have always been — only the coordinates are the cell's own.
+    what a card turning face-up is. The cell shows only the option's icon and
+    its name; the details live in the hover info box.
 
     ``rect`` is the cell's place on the SCREEN (the pointer is tested against
     it); the surface drawn is the size of that rect. The option is a BUTTON like
     any other (user request: "spread the button hover/press code to pack options,
     collection entries, and every button in the start menu"): its fill brightens
     under the pointer and darkens while a click is held on it, and the card's
-    art and lines ride a pixel up or down with the state.
+    art and name ride a pixel up or down with the state.
     """
     cell = pygame.Surface(rect.size, pygame.SRCALPHA)
     box = pygame.Rect(0, 0, rect.width, rect.height)
@@ -2123,33 +2134,6 @@ def _draw_pack_option_cell(game, option, rect, mouse):
         text = font("tiny").render(line, True, (235, 235, 235))
         cell.blit(text, text.get_rect(midtop=(box.centerx, y)))
         y += text.get_height() + 1
-    # The option's own line — never the group's, which the info box shows as
-    # its own box (see Game._describe_item_rows) — WRAPPED into the cell
-    # rather than cut at a fixed number of characters: a hard cut runs past
-    # the cell's edge (and over its neighbours) and reads as a different item.
-    _group_row, rows = game._describe_item_rows(option)
-    if rows:
-        for line in game._wrap_text(rows[-1][1], font("tiny"),
-                                    box.width - 10)[:2]:
-            text = font("tiny").render(line, True, (170, 170, 180))
-            cell.blit(text, text.get_rect(midtop=(box.centerx, y + 1)))
-            y += text.get_height() + 1
-    # A MARBLE pick that the column cannot take whole says how many it would
-    # lose (user request: "in any marble pack choice that would give less
-    # marbles due to filling the marble column's capacity, show how many
-    # marbles the player would lose"). A full column is a refusal, so the
-    # cell also says the pick cannot be taken at all.
-    lost = marble_pick_loss(game, option)
-    if lost:
-        free = game.marble_column_free()
-        warning = (f"COLUMN FULL — loses all {lost}"
-                   if free <= 0 else
-                   f"loses {lost} of {int(option.amount)} — column full")
-        for line in game._wrap_text(warning, font("tiny"),
-                                    box.width - 10)[:2]:
-            text = font("tiny").render(line, True, (240, 120, 120))
-            cell.blit(text, text.get_rect(midtop=(box.centerx, y + 1)))
-            y += text.get_height() + 1
     return cell
 
 
@@ -3519,15 +3503,31 @@ def _tile_art(source, value):
     return art
 
 
+_TILE_SCALED_CACHE = {}
+
+
 def draw_tile(surface, source, value, rect):
-    """Blit a modifier's tile into ``rect``.
+    """Blit a modifier's tile into ``rect``, scaled to fit it.
 
     This is the ONE place a tile is drawn, and a tile appears in exactly two
     places: the whole screen is tiled with it while the modifier is in play
     (see draw_background) and the collection shows one as the modifier's entry
-    icon (see draw_collection_icon). Nothing else in the game uses it.
+    icon (see draw_collection_icon). The background passes a TILE_SIZE rect and
+    gets the full tile; the collection's 40px icon rect gets the tile scaled to
+    half so it fits its box instead of spilling past it. Nothing else in the
+    game uses it.
     """
-    surface.blit(_tile_art(source, value), rect.topleft)
+    if rect.width <= 0 or rect.height <= 0:
+        return
+    art = _tile_art(source, value)
+    if rect.size != art.get_size():
+        key = (source, value, rect.size)
+        scaled = _TILE_SCALED_CACHE.get(key)
+        if scaled is None:
+            scaled = pygame.transform.smoothscale(art, rect.size)
+            _TILE_SCALED_CACHE[key] = scaled
+        art = scaled
+    surface.blit(art, rect.topleft)
 
 
 _TILE_BACKGROUND_CACHE = {}
@@ -4417,6 +4417,29 @@ def _build_tool_art(tool):
         c(20, 20, 3)
         c(12, 28, 3)
         c(28, 28, 3)
+    elif tool == Tool.GOLDEN:                 # a star
+        p([(20, 3), (25, 14), (37, 15), (28, 23), (31, 36),
+           (20, 29), (9, 36), (12, 23), (3, 15), (15, 14)])
+    elif tool == Tool.DIAMOND:                # a cut gem
+        p([(10, 5), (30, 5), (36, 15), (20, 36), (4, 15)])
+        l(10, 5, 16, 15, 2)
+        l(30, 5, 24, 15, 2)
+        l(4, 15, 36, 15, 2)
+    elif tool == Tool.NEGATIVE:               # a barred circle
+        pygame.draw.circle(art, WHITE, (20, 20), 14, 5)
+        l(10, 30, 30, 10, 4)
+    elif tool == Tool.VERSION_2:              # the numeral 2
+        l(9, 10, 29, 10, 5)
+        l(29, 10, 31, 19, 5)
+        l(31, 19, 9, 32, 5)
+        l(9, 32, 32, 32, 5)
+    elif tool == Tool.REUSABLE:               # an infinity loop
+        pygame.draw.circle(art, WHITE, (13, 20), 8, 4)
+        pygame.draw.circle(art, WHITE, (27, 20), 8, 4)
+    elif tool == Tool.TOKEN:                  # a kept coin
+        pygame.draw.circle(art, WHITE, (20, 20), 14, 5)
+        c(20, 20, 5)
+        r(18, 3, 4, 5)
     return art
 
 
@@ -4523,11 +4546,13 @@ def _build_pack_art(pack_type):
         p([(9, 21), (3, 15), (3, 5), (11, 3), (16, 9), (21, 15)])
         l(17, 23, 30, 10, 5)
         c(31, 8, 6, 4)
-    elif pack_type == Pack.MODIFIER:          # a plus with four marks around it
-        r(17, 8, 6, 24)
-        r(8, 17, 24, 6)
-        for px, py in ((7, 7), (33, 7), (7, 33), (33, 33)):
-            c(px, py, 2)
+    # COMMENTED OUT with the modifier pack (user request: "remove modifier pack
+    # and reliquary").
+    # elif pack_type == Pack.MODIFIER:          # a plus with four marks around it
+    #     r(17, 8, 6, 24)
+    #     r(8, 17, 24, 6)
+    #     for px, py in ((7, 7), (33, 7), (7, 33), (33, 33)):
+    #         c(px, py, 2)
     return art
 
 
@@ -6395,15 +6420,19 @@ def draw(game):
         return
     if game.achievements_open:
         draw_achievements(game)
+        draw_shop_message(game)
         return
     if game.marble_selecting:
         draw_marble_select(game)
+        draw_shop_message(game)
         return
     if game.upgrades_open:
         draw_upgrades(game)
+        draw_shop_message(game)
         return
     if game.collection_open:
         draw_collection(game)
+        draw_shop_message(game)
         return
     # The board and everything on it first, through the camera and at the run's
     # zoom (see _draw_world); the HUD then draws over it at its own size.
@@ -6862,7 +6891,7 @@ def draw_top_bar(game):
     section, so each part of the top bar should have a gap between it and the edge
     of the screen"): each part is a rounded panel floating over the board with
     `PANEL_GAP` of board showing around it. The left panel holds the player's
-    five stat boxes, the right one the trial box and the buttons, and the score
+    six stat boxes, the right one the trial box and the buttons, and the score
     panel in the middle holds the run's numbers (see draw_score_panel). The
     marble column hangs in the bottom-right corner, outside the bar altogether
     (see draw_marble_column).
@@ -6872,7 +6901,7 @@ def draw_top_bar(game):
     previous_clip = game.screen.get_clip()
     try:
         game.screen.set_clip(TOP_BAR_LEFT_RECT)
-        draw_stat_boxes(game)                    # LEFT: the five stat boxes
+        draw_stat_boxes(game)                    # LEFT: the six stat boxes
         game.screen.set_clip(TOP_BAR_RIGHT_RECT)
         draw_bar_buttons(game)                   # RIGHT: trial + the buttons
     finally:
@@ -6981,7 +7010,7 @@ def draw_trial_box(game):
         tier = (Rarity.of_kind("trial", trials[0]) if trials else None)
         if not trials:
             title = "NO TRIAL"
-            desc = "This run is played without a trial."
+            desc = "This level is played without a trial."
         else:
             title = Trial.name(trials[0])
             desc = Trial.description(trials[0])
@@ -7315,39 +7344,101 @@ def last_run_cash_rect(game):
     return pygame.Rect(STAT_BOX_RECTS[1])
 
 
-def shop_message_layout(game, message):
-    """Lay the game's one line of feedback out along the bottom of the screen.
+def character_box_rect(game):
+    """Where the character's speech bubble sits on the current screen."""
+    rect = pygame.Rect(CHARACTER_BOX_RECT)
+    if getattr(game, "title_screen", False):
+        # The title screen's own PROFILE button occupies the bottom-left
+        # corner, so Pip speaks just above it instead.
+        rect.bottom = PROFILE_BUTTON_RECT.top - 8
+    return rect
 
-    The message is the game's one line of feedback — what was bought, sold or
-    unlocked, and why something was refused — and the bar has no room for it (its
-    left section is the six stat boxes flush against the marble column, and the
-    middle and right sections are full). It therefore sits in the bottom-left
-    corner of the screen, where nothing else is drawn and the board's own items
-    are seated from the top (see BAR_MESSAGE_RECT). A message that fits is one
-    small-font line; a wider one wraps onto up to two tiny-font lines. Returns
-    (lines, rect): the rendered line surfaces and the rect they fill.
+
+def character_line(game):
+    """What the character is saying: a fresh helper line, or the tutorial."""
+    if getattr(game, "shop_message", ""):
+        return game.shop_message
+    if tutorial.is_active():
+        return tutorial.current_text()
+    return ""
+
+
+def _character_text_area(box):
+    size = CHARACTER_PORTRAIT_SIZE
+    left = box.x + CHARACTER_BOX_PAD * 2 + size
+    width = max(1, box.right - CHARACTER_BOX_PAD - left)
+    top = box.y + CHARACTER_BOX_PAD + CHARACTER_NAME_HEIGHT
+    bottom = box.bottom - CHARACTER_BOX_PAD
+    return pygame.Rect(left, top, width, max(1, bottom - top))
+
+
+def shop_message_layout(game, message):
+    """Lay one of the character's lines out inside the speech bubble.
+
+    The yellow helper text is Pip's dialogue now (see character.py): a short
+    line uses the small font, while a longer one wraps onto up to three tiny
+    lines inside the bubble's text area. Returns (lines, rect): the rendered
+    line surfaces and the rect they fill.
     """
-    gap = BAR_MESSAGE_RECT.width
-    left, top = BAR_MESSAGE_RECT.left, BAR_MESSAGE_RECT.top
+    box = character_box_rect(game)
+    area = _character_text_area(box)
     msg = game.small_font.render(message, True, YELLOW)
-    if msg.get_width() <= gap:
-        return [msg], msg.get_rect(topleft=(left, top))
-    lines = [game.tiny_font.render(line, True, YELLOW)
-             for line in game._wrap_text(message, game.tiny_font, gap)][:2]
-    rect = pygame.Rect(left, top, gap,
-                       sum(line.get_height() + 1 for line in lines))
+    if msg.get_width() <= area.width and msg.get_height() <= area.height:
+        lines = [msg]
+        face = game.small_font
+    else:
+        face = game.tiny_font
+        lines = [face.render(line, True, YELLOW)
+                 for line in game._wrap_text(message, face, area.width)]
+        lines = lines[:CHARACTER_MAX_LINES]
+    height = sum(line.get_height() + 1 for line in lines) - 1
+    top = area.y + max(0, (area.height - height) // 2)
+    rect = pygame.Rect(area.x, top, area.width, max(1, height))
     return lines, rect
 
 
+def _draw_character_portrait(screen, box):
+    """Draw the little marble face who owns the helper text."""
+    size = CHARACTER_PORTRAIT_SIZE
+    portrait = pygame.Rect(box.x + CHARACTER_BOX_PAD,
+                           box.y + (box.height - size) // 2, size, size)
+    cx, cy = portrait.center
+    radius = size // 2 - 2
+    pygame.draw.circle(screen, character.ACCENT, (cx, cy), radius)
+    pygame.draw.circle(screen, (26, 24, 18), (cx, cy), radius, 2)
+    pygame.draw.circle(screen, character.COLOR, (cx, cy), radius - 3)
+    # A soft highlight and two eyes give Pip a readable little face.
+    pygame.draw.circle(screen, (255, 255, 190), (cx - 8, cy - 9), 5)
+    eye = (32, 28, 18)
+    pygame.draw.circle(screen, eye, (cx - 8, cy - 2), 3)
+    pygame.draw.circle(screen, eye, (cx + 8, cy - 2), 3)
+    mouth = pygame.Rect(cx - 10, cy - 1, 20, 14)
+    pygame.draw.arc(screen, eye, mouth, math.radians(200), math.radians(340), 2)
+
+
 def draw_shop_message(game):
-    """Draw the bar's message line in the bottom-left corner of the screen."""
-    if not game.shop_message:
+    """Draw Pip's speech bubble in the bottom-left helper area."""
+    message = character_line(game)
+    if not message:
         return
-    lines, rect = shop_message_layout(game, game.shop_message)
-    plate = rect.inflate(8, 4)
-    shade = pygame.Surface(plate.size, pygame.SRCALPHA)
-    shade.fill((0, 0, 0, 150))
-    game.screen.blit(shade, plate.topleft)
+    box = character_box_rect(game)
+    bubble = pygame.Surface(box.size, pygame.SRCALPHA)
+    bubble.fill((0, 0, 0, 0))
+    pygame.draw.rect(bubble, (18, 18, 24, 215), bubble.get_rect(),
+                     border_radius=8)
+    pygame.draw.rect(bubble, character.ACCENT, bubble.get_rect(), 2,
+                     border_radius=8)
+    game.screen.blit(bubble, box.topleft)
+    _draw_character_portrait(game.screen, box)
+    area = _character_text_area(box)
+    name = game.tiny_font.render(character.DISPLAY_NAME, True, character.ACCENT)
+    game.screen.blit(name, (area.x, box.y + 5))
+    if tutorial.is_active():
+        hint = game.tiny_font.render(tutorial.ADVANCE_HINT, True,
+                                     (155, 155, 172))
+        game.screen.blit(hint, hint.get_rect(
+            topright=(box.right - CHARACTER_BOX_PAD, box.y + 5)))
+    lines, rect = shop_message_layout(game, message)
     y = rect.top
     for line in lines:
         game.screen.blit(line, (rect.x, y))
@@ -7391,7 +7482,7 @@ def draw_locked_marker(game, rect):
 
 
 def draw_bar_readouts(game):
-    """Draw the bar's LEFT panel: the player's five stat boxes.
+    """Draw the bar's LEFT panel: the player's six stat boxes.
 
     User request: "In the left section, the bottom third should be taken up by
     the marble area, with its size unchanged. Above the marble area, put 6 boxes
@@ -7400,23 +7491,24 @@ def draw_bar_readouts(game):
     energy]/[max energy], number of runs failed so far, current level, current
     round." The marble area has moved to the bottom-right of the screen and the
     ROUND box is gone (user requests: "Move the marble area to the bottom-right of
-    the screen" and "Remove the 'round' box ui"), so the panel is the row of five,
-    and the first four carry a bar of their own fraction (see stat_box_fraction).
+    the screen" and "Remove the 'round' box ui"), so the panel is the row of
+    five plus the ROLL box showing which roll the player is on, and the first
+    four carry a bar of their own fraction (see stat_box_fraction).
     """
     draw_stat_boxes(game)
 
 
-# The five stat boxes of the bar's left panel, in reading order: the key that
+# The six stat boxes of the bar's left panel, in reading order: the key that
 # answers with the box's number and the short label written over it.
 STAT_BOXES = (("cash", "CASH"), ("last_run", "LAST RUN"),
               ("energy", "ENERGY"), ("failures", "FAILED"),
-              ("level", "LEVEL"))
+              ("level", "LEVEL"), ("roll", "ROLL"))
 # The boxes that carry a bar: (the number, the cap it is measured against).
 BARRED_STATS = ("cash", "last_run", "energy", "failures")
 
 
 def stat_box_key(index):
-    """The stat one of the left panel's five boxes shows (see STAT_BOXES)."""
+    """The stat one of the left panel's six boxes shows (see STAT_BOXES)."""
     return STAT_BOXES[index][0]
 
 
@@ -7441,7 +7533,8 @@ def stat_box_value(game, key):
 
     Cash and the last run's earnings are dollars, energy is "now/max" (user
     request: "[current energy]/[max energy]"), the failures are a count, and the
-    level and round say where the run stands.
+    level and roll say where the run stands (user request: show which roll the
+    player is on in the left section of the top bar).
     """
     if key == "cash":
         return f"${game.cash}"
@@ -7453,6 +7546,8 @@ def stat_box_value(game, key):
         return f"{game.failed_runs}"
     if key == "level":
         return f"{game.current_level().number}"
+    if key == "roll":
+        return f"{game.current_roll_number()}"
     raise KeyError(key)
 
 
@@ -7513,7 +7608,7 @@ def _fit_font(game, text, width, fonts=None):
 
 
 def draw_stat_box(game, index):
-    """Draw one of the left panel's five stat boxes: its label, number and bar."""
+    """Draw one of the left panel's six stat boxes: its label, number and bar."""
     key = stat_box_key(index)
     rect = pygame.Rect(STAT_BOX_RECTS[index])
     pygame.draw.rect(game.screen, (38, 38, 46), rect, border_radius=4)
@@ -7524,7 +7619,8 @@ def draw_stat_box(game, index):
         label_text, True, (168, 168, 184))
     game.screen.blit(label, label.get_rect(midtop=(rect.centerx, rect.top + 4)))
     colour = {"cash": WHITE, "last_run": GREEN, "energy": ENERGY_COLOR,
-              "failures": RED, "level": (255, 215, 0)}[key]
+              "failures": RED, "level": (255, 215, 0),
+              "roll": (190, 210, 255)}[key]
     if key == "energy" and game.energy > game.max_energy:
         colour = ENERGY_BONUS_COLOR
     text = stat_box_value(game, key)
@@ -7544,7 +7640,7 @@ def draw_stat_box(game, index):
 
 
 def draw_stat_boxes(game):
-    """Draw all five of the left panel's stat boxes (see STAT_BOXES)."""
+    """Draw all six of the left panel's stat boxes (see STAT_BOXES)."""
     for index in range(len(STAT_BOXES)):
         draw_stat_box(game, index)
 
@@ -7745,7 +7841,7 @@ def draw_deck_overlay(game):
                      f"the card")
         pickable = game.eyeball_cards()
     else:
-        hint_text = (f"{len(drawn)} drawn onto the board this run — click "
+        hint_text = (f"{len(drawn)} drawn onto the board this roll — click "
                      f"anywhere to close")
         pickable = []
     hint = game.tiny_font.render(hint_text, True, YELLOW)
@@ -9085,11 +9181,14 @@ def draw_collection_icon(game, kind, value, rect, item=None):
         draw_passive(game.screen, item or PassiveItem(value), rect,
                      label=False)
         return
-    if kind == "modifier":
-        # A modifier's icon is its own tile face: the graft's colour and mark
-        # (see draw_modifier), with no label at this size.
-        draw_modifier(game.screen, ModifierItem(value), rect, label=False)
-        return
+    # COMMENTED OUT with the modifier items (user request: "convert golden,
+    # diamond, negative, version 2, reusable, token into tools and comment out
+    # all other modifier items").
+    # if kind == "modifier":
+    #     # A modifier's icon is its own tile face: the graft's colour and mark
+    #     # (see draw_modifier), with no label at this size.
+    #     draw_modifier(game.screen, ModifierItem(value), rect, label=False)
+    #     return
     if kind == "structure":
         shown = item or StructureItem(value, 0)
         if is_negative(shown):
@@ -9168,17 +9267,21 @@ def draw_collection_icon(game, kind, value, rect, item=None):
         draw_block_shape_only(block, game.screen)
 
 
-# The collection's entry cells and the description box inside them. An entry
-# prints its description in up to COLLECTION_DESC_LINES lines of tiny text
-# (14 px a line) beside its icon, then its rarity tag under them — so the cell
-# is sized to hold all five lines plus the tag. Every description in the codex
-# is written to fit this box (see components, and the test that pins it).
-COLLECTION_CARD_W, COLLECTION_CARD_H = 212, 124
+# The collection's entry cells. A cell shows only its icon, name, rarity and
+# group box; the description lives in the hover/click info box. The cells are
+# compact now that the description is gone: six small cells per row.
+COLLECTION_CARD_W, COLLECTION_CARD_H = 180, 68
 COLLECTION_DESC_LINES = 5
-COLLECTION_DESC_WIDTH = COLLECTION_CARD_W - 62
-COLLECTION_COLS = 5        # entries per row
-COLLECTION_GAP = 14        # space between cells, both ways
-COLLECTION_TOP = 118       # the top of the first row
+COLLECTION_DESC_WIDTH = 150    # the width the catalogue descriptions were written for
+COLLECTION_COLS = 6        # entries per row
+COLLECTION_GAP = 10        # space between cells, both ways
+COLLECTION_TOP = 110       # the top of the first row
+COLLECTION_ICON_SIZE = 40
+COLLECTION_ICON_INSET = 6
+COLLECTION_ICON_TOP = 4
+COLLECTION_TEXT_LEFT = 50
+COLLECTION_NAME_TOP = 4
+COLLECTION_RARITY_TOP = 25
 # The bands the page paints over its own cells — the heading at the top and the
 # RETURN button's row at the bottom. A cursor over either reads nothing (see
 # Game.collection_entry_at), because no cell is really showing there.
@@ -9235,8 +9338,7 @@ def draw_collection_group(game, cell, group, discovered=True):
 
     The info box's badge (see _draw_group_badge) says the family's NAME too, and
     hands out what the family is for on hover; a codex cell is no hover target,
-    so this box carries the name alone — the entry's own description is right
-    above it.
+    so this box carries the name alone.
     """
     box = collection_group_rect(game, cell, group)
     color = Group.color(group) if discovered else (110, 110, 120)
@@ -9244,6 +9346,96 @@ def draw_collection_group(game, cell, group, discovered=True):
     pygame.draw.rect(game.screen, color, box, 1, border_radius=4)
     name = game.tiny_font.render(Group.name(group).upper(), True, color)
     game.screen.blit(name, name.get_rect(center=box.center))
+
+
+# The pack-style pop-up that opens when an entry in the collection is clicked:
+# a dimmed backdrop around a centred panel, with the entry's own info box
+# inside and a CLOSE button in the pack footer style.
+COLLECTION_POPUP_PAD = 20
+COLLECTION_POPUP_HEADER = 44
+COLLECTION_POPUP_FOOTER = 44
+COLLECTION_POPUP_MIN_W = 340
+COLLECTION_POPUP_MARGIN = 20
+COLLECTION_POPUP_CLOSE_W = 140
+COLLECTION_POPUP_CLOSE_H = 26
+
+
+def collection_popup_display_item(game, entry, negative_view):
+    """The item a collection entry shows in the negative view or normally."""
+    if entry is None:
+        return None
+    item = game._collection_entry_item(entry)
+    if item is None:
+        return None
+    if negative_view:
+        item = game._collection_negative_item(entry) or item
+    return item
+
+
+def collection_popup_geometry(game, item):
+    """The panel, inner info box and CLOSE button of an entry's pop-up."""
+    width, height, _name_lines, _desc_lines, _hint_lines = info_layout(
+        game, item, "collection")
+    info_rect = pygame.Rect(0, 0, width + 2 * INFO_BOX_INSET,
+                            height + 2 * INFO_BOX_INSET)
+    panel = pygame.Rect(
+        0, 0,
+        max(info_rect.width + 2 * COLLECTION_POPUP_PAD,
+            COLLECTION_POPUP_MIN_W),
+        COLLECTION_POPUP_HEADER + info_rect.height + COLLECTION_POPUP_FOOTER)
+    panel.center = (SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2)
+    panel.top = max(panel.top, COLLECTION_POPUP_MARGIN)
+    panel.bottom = min(panel.bottom,
+                       SCREEN_HEIGHT - COLLECTION_POPUP_MARGIN)
+    info_rect.topleft = (panel.centerx - info_rect.width // 2,
+                         panel.y + COLLECTION_POPUP_HEADER)
+    close_rect = pygame.Rect(0, 0, COLLECTION_POPUP_CLOSE_W,
+                             COLLECTION_POPUP_CLOSE_H)
+    close_rect.centerx = panel.centerx
+    close_rect.top = (panel.bottom - COLLECTION_POPUP_FOOTER
+                      + (COLLECTION_POPUP_FOOTER
+                         - COLLECTION_POPUP_CLOSE_H) // 2)
+    return panel, info_rect, close_rect
+
+
+def collection_popup_panel_rect(game, item):
+    """The pack-style panel of an entry's pop-up."""
+    return collection_popup_geometry(game, item)[0]
+
+
+def collection_popup_close_rect(game, item):
+    """The CLOSE button of an entry's pop-up."""
+    return collection_popup_geometry(game, item)[2]
+
+
+def draw_collection_popup(game, entry, negative_view=False):
+    """Draw the clicked collection entry as a pack-style modal info pop-up."""
+    item = collection_popup_display_item(game, entry, negative_view)
+    if item is None:
+        return
+    panel, info_rect, close_rect = collection_popup_geometry(game, item)
+    backdrop = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+    backdrop.fill((0, 0, 0, 150))
+    game.screen.blit(backdrop, (0, 0))
+    tier = Rarity.of(item)
+    border = Rarity.color(tier) if tier is not None else (255, 215, 0)
+    pygame.draw.rect(game.screen, (28, 28, 34), panel, border_radius=10)
+    pygame.draw.rect(game.screen, border, panel, 3, border_radius=10)
+    title = font("small").render(game._item_name(item), True, border)
+    game.screen.blit(title, title.get_rect(midtop=(panel.centerx,
+                                                   panel.y + 8)))
+    mouse = pygame.mouse.get_pos()
+    draw_item_info(game, item, "collection", mouse, rect=info_rect)
+    hovered, pressed = button_state(close_rect, mouse)
+    fill = ((62, 62, 72) if pressed else
+            ((96, 96, 108) if hovered else (70, 70, 80)))
+    pygame.draw.rect(game.screen, fill, close_rect, border_radius=6)
+    pygame.draw.rect(game.screen, WHITE, close_rect, 2, border_radius=6)
+    label = font("tiny").render("CLOSE", True, (255, 255, 255))
+    lift = (BUTTON_PRESS_DROP if pressed
+            else (-BUTTON_HOVER_LIFT if hovered else 0))
+    game.screen.blit(label, label.get_rect(
+        center=(close_rect.centerx, close_rect.centery + lift)))
 
 
 def draw_collection(game):
@@ -9277,13 +9469,10 @@ def draw_collection(game):
     # as it was.
     negative_view = getattr(game, "collection_negative", False)
     for i, entry in enumerate(entries):
-        kind, value, name, desc, has_icon, discovered = entry
+        kind, value, name, _desc, has_icon, discovered = entry
         negative_item = None
         if negative_view and discovered:
             negative_item = game._collection_negative_item(entry)
-            if negative_item is not None:
-                desc = game._collection_negative_description(entry,
-                                                             negative_item)
         rect = collection_entry_rect(i)
         rect.y -= game.collection_scroll
         if rect.bottom < 96 or rect.top > SCREEN_HEIGHT - 90:
@@ -9305,7 +9494,9 @@ def draw_collection(game):
                          else 2, border_radius=10)
         lift = button_lift(hovered, pressed)
         cell = rect.move(0, lift)
-        icon_rect = pygame.Rect(cell.left + 8, cell.top + 8, 40, 40)
+        icon_rect = pygame.Rect(cell.left + COLLECTION_ICON_INSET,
+                                cell.top + COLLECTION_ICON_TOP,
+                                COLLECTION_ICON_SIZE, COLLECTION_ICON_SIZE)
         if discovered and has_icon:
             draw_collection_icon(game, kind, value, icon_rect,
                                  item=negative_item)
@@ -9317,19 +9508,9 @@ def draw_collection(game):
             game.screen.blit(q, q.get_rect(center=icon_rect.center))
         name_color = WHITE if discovered else (140, 140, 150)
         name_surf = game.small_font.render(name, True, name_color)
-        game.screen.blit(name_surf, (cell.left + 54, cell.top + 10))
-        desc_color = (210, 210, 210) if discovered else (110, 110, 120)
-        # Up to COLLECTION_DESC_LINES lines of description: the box holds this
-        # many, and every description in the codex is written to fit (a longer
-        # one is cut off here rather than overflowing the cell — see the
-        # descriptions in components, kept short for exactly this box).
-        dy = cell.top + 34
-        for line in game._wrap_text(desc, game.tiny_font,
-                                    COLLECTION_DESC_WIDTH)[:COLLECTION_DESC_LINES]:
-            _draw_description_line(game, line, desc_color, cell.left + 54, dy,
-                                   game.tiny_font)
-            dy += 14
-        # ...and its RARITY tier under the text, in the tier's own colour (the
+        game.screen.blit(name_surf, (cell.left + COLLECTION_TEXT_LEFT,
+                                     cell.top + COLLECTION_NAME_TOP))
+        # ...and its RARITY tier under the name, in the tier's own colour (the
         # same colour a card's face wears — see draw_card), so the codex is where
         # a player learns what the stripe means. Every item has a tier (user
         # request: "give all items a rarity" — see components.Rarity.of_kind), so
@@ -9340,7 +9521,8 @@ def draw_collection(game):
         if rarity is not None:
             tag = game.tiny_font.render(
                 Rarity.name(rarity), True, Rarity.color(rarity))
-            game.screen.blit(tag, (cell.left + 54, cell.top + 104))
+            game.screen.blit(tag, (cell.left + COLLECTION_TEXT_LEFT,
+                                   cell.top + COLLECTION_RARITY_TOP))
         # ...and, in the cell's bottom corner, the box naming its GROUP (user
         # request). Every entry has one — a trial's box says it is a trial.
         group = collection_entry_group(kind)
@@ -9358,13 +9540,17 @@ def draw_collection(game):
         hint_text = ("NEGATIVE VIEW — every entry that can be negative is shown with its magnitudes turned over  •  press N to go back  •  scroll to browse")
         hint_color = (255, 140, 190)
     else:
-        hint_text = ("Buy a card (a card, an action or a tool), a component or a pack, open a structure, hold a marble, or beat a run with a trial to reveal it  •  N: show the negative of every entry  •  scroll to browse")
+        hint_text = ("Buy a card (a card, an action or a tool), a component or a pack, open a structure, hold a marble, or beat a level with a trial to reveal it  •  N: show the negative of every entry  •  scroll to browse")
         hint_color = (180, 180, 180)
     hint = game.tiny_font.render(hint_text, True, hint_color)
     game.screen.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, 92)))
     draw_button(game, COLLECTION_BACK_BUTTON_RECT, "RETURN TO MAIN MENU",
                 (60, 60, 80), (84, 84, 112), (44, 44, 60), border_width=2,
                 radius=0, label_font=game.font)
+    popup_entry = getattr(game, "collection_popup_entry", None)
+    if popup_entry is not None:
+        draw_collection_popup(game, popup_entry, negative_view)
+        return
     # Hovering a cell shows the SAME info box the item gets in a game (user
     # request: "when hovering over an item in the collection, show the same
     # pop-up info box as when the player hovers over the same item in a real
@@ -9379,11 +9565,7 @@ def draw_collection(game):
         entry = game.collection_entry_at(pos)
         if entry is None or not entry[5]:
             return None, None
-        item = game._collection_entry_item(entry)
-        if negative_view:
-            # The info box describes the copy the cells are showing: the
-            # negative one, when the entry has one.
-            item = game._collection_negative_item(entry) or item
+        item = collection_popup_display_item(game, entry, negative_view)
         return item, "collection"
 
     item, source, rect = info_box_hover(game, mouse_pos, collection_item_at)
@@ -9638,8 +9820,11 @@ def draw_title_screen(game):
         draw_button(game, COLLECTION_BUTTON_RECT, "COLLECTION",
                     (60, 60, 80), (84, 84, 112), (44, 44, 60), border_width=2,
                     radius=0, label_font=game.font)
-        # Bottom-left profile switcher (button + expandable list).
+        # Bottom-left profile switcher (button + expandable list), with Pip's
+        # speech bubble just above it unless a profile menu/prompt hides it.
         _draw_profile_button(game)
+        if not game.profile_menu_open and not game.profile_naming:
+            draw_shop_message(game)
         if game.profile_menu_open:
             _draw_profile_menu(game)
     if game.profile_naming:

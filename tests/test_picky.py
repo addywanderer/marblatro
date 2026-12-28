@@ -265,7 +265,7 @@ class PickyStructureTests(GameTestCase):
     def test_the_scorers_text_names_the_reward(self):
         text = main.scorer_description(main.Scorer.PICKY).lower()
         self.assertIn("structure point", text)
-        self.assertIn("every run", text)
+        self.assertIn("every level", text)
         self.assertNotIn("slot", text)
 
     def test_the_readout_under_the_cash_line_says_structure(self):

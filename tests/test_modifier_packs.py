@@ -22,7 +22,10 @@ Everything is table-driven, as everywhere else in this build:
 
 from tests.game_test_case import *
 
+MODIFIER_ITEMS_GONE = "modifier pack and modifier items were removed"
 
+
+@unittest.skipUnless(hasattr(main.Pack, "MODIFIER"), MODIFIER_ITEMS_GONE)
 class ModifierCatalogueTests(GameTestCase):
     """The tables a modifier pack and its codex entry are read from."""
 
@@ -114,6 +117,7 @@ class ModifierCatalogueTests(GameTestCase):
                          main.Modifier.rarity(main.Modifier.BUFF_CHIPS))
 
 
+@unittest.skipUnless(hasattr(main.Pack, "MODIFIER"), MODIFIER_ITEMS_GONE)
 class ModifierPackDrawTests(GameTestCase):
     """What a modifier pack's options are, and how often each comes up."""
 
@@ -172,6 +176,7 @@ class ModifierPackDrawTests(GameTestCase):
         self.assertIn("modifier", kinds)
 
 
+@unittest.skipUnless(hasattr(main.Pack, "MODIFIER"), MODIFIER_ITEMS_GONE)
 class ModifierKitTests(GameTestCase):
     """A live game with grafts, blocks, cards and actions to pour them onto."""
 
@@ -207,6 +212,7 @@ class ModifierKitTests(GameTestCase):
         return self.game._apply_modifier_item(graft)
 
 
+@unittest.skipUnless(hasattr(main.Pack, "MODIFIER"), MODIFIER_ITEMS_GONE)
 class ModifierKeepTests(ModifierKitTests):
     """Keeping a graft off a pack, and the codex entry it reveals."""
 
@@ -256,6 +262,7 @@ class ModifierKeepTests(ModifierKitTests):
         return self.game._apply_tool(tool)
 
 
+@unittest.skipUnless(hasattr(main.Pack, "MODIFIER"), MODIFIER_ITEMS_GONE)
 class ModifierPourTests(ModifierKitTests):
     """Using a graft: what it writes, and what it refuses."""
 
@@ -436,6 +443,7 @@ class ModifierPourTests(ModifierKitTests):
         self.assertEqual(self.game._base_mult, main.MAGNITUDES.BUFF_MULT)
 
 
+@unittest.skipUnless(hasattr(main.Pack, "MODIFIER"), MODIFIER_ITEMS_GONE)
 class ModifierCodexTests(ModifierKitTests):
     """The collection: every modifier, the pack and the structure."""
 
@@ -507,6 +515,7 @@ class ModifierCodexTests(ModifierKitTests):
                 main.ui.draw_shop_item(surface, main.ModifierItem(value), rect)
 
 
+@unittest.skipUnless(hasattr(main.Pack, "MODIFIER"), MODIFIER_ITEMS_GONE)
 class ModifierSaveTests(ModifierKitTests):
     """A graft rides through a save like every other item."""
 

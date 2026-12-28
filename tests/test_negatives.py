@@ -339,35 +339,25 @@ class NegativePlayTests(GameTestCase):
 
 
 class NegativeCodexTests(GameTestCase):
-    """The modifier is an entry of its own in the collection."""
+    """The NEGATIVE modifier is a tool now, not a collection modifier item."""
 
-    def test_it_is_a_codex_entry_but_no_pack_deals_it(self):
-        # It is a CURSE, like the other four: an item is BORN with it, so no
-        # Modifier Pack may hand it over (see Modifier.PACKABLE).
+    def test_it_is_a_tool_not_a_modifier_entry(self):
         self.assertEqual(main.Modifier.name(main.Modifier.NEGATIVE), "negative")
         self.assertTrue(main.Modifier.description(main.Modifier.NEGATIVE))
         self.assertTrue(main.Modifier.title(main.Modifier.NEGATIVE))
-        self.assertIn(main.Modifier.NEGATIVE, main.Modifier.CODEX)
+        self.assertNotIn(main.Modifier.NEGATIVE, main.Modifier.CODEX)
         self.assertNotIn(main.Modifier.NEGATIVE, main.Modifier.PACKABLE)
         self.assertIsNotNone(main.Modifier.color(main.Modifier.NEGATIVE))
+        self.assertIn(main.Tool.NEGATIVE, main.Tool.ORDER)
+        self.assertEqual(main.Tool.name(main.Tool.NEGATIVE), "Negative")
+        self.assertEqual(main.Tool.modifies(main.Tool.NEGATIVE),
+                         (main.Modifier.NEGATIVE, 1))
 
-    def test_holding_one_reveals_it(self):
-        # The collection learns the modifier the first time the player holds a
-        # negative item (see Game._on_item_gained).
-        self.assertFalse(collection.is_modifier_discovered(
-            main.Modifier.NEGATIVE))
-        rolling = main.rolling
-        old = rolling.NEGATIVE_CHANCE
-        rolling.NEGATIVE_CHANCE = 1.0
-        try:
-            item = main.PassiveItem(main.Passive.CONCRETE,
-                                    main.Passive.PRICES[main.Passive.CONCRETE])
-            self.game.toolbox.add(item)
-        finally:
-            rolling.NEGATIVE_CHANCE = old
-        self.assertTrue(main.Modifier.has(item, main.Modifier.NEGATIVE))
-        self.assertTrue(collection.is_modifier_discovered(
-            main.Modifier.NEGATIVE))
+    def test_collection_tracks_no_modifier_items(self):
+        self.game._unlock_entire_collection()
+        kinds = {entry[0] for entry in self.game._collection_entries()}
+        self.assertNotIn("modifier", kinds)
+        self.assertIn("tool", kinds)
 
     def test_the_mark_rides_from_the_item_onto_its_block(self):
         # A placed block and the item behind it are one existence, so a negative
@@ -684,13 +674,13 @@ class CollectionNegativeViewTests(GameTestCase):
         self.assertFalse(self.game.collection_negative)
 
     def test_an_entry_with_no_magnitude_has_no_negative_version(self):
-        # A shape, a marble, a trial, a modifier and a match group declare no
-        # number to turn round, so the curse has nothing to do on them (see
+        # A shape, a marble, a trial and a match group declare no number to
+        # turn round, so the curse has nothing to do on them (see
         # components.negate_item_magnitudes). Packs and structures are negative
         # now — their curse rides on what they hand over (see
         # Game._apply_pack_modifiers).
         self.game._unlock_entire_collection()
-        for kind in ("shape", "marble", "trial", "modifier", "match_group"):
+        for kind in ("shape", "marble", "trial", "match_group"):
             entries = [entry for entry in self.game._collection_entries()
                        if entry[0] == kind]
             self.assertTrue(entries, kind)

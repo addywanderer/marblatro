@@ -409,6 +409,36 @@ class MagnitudeUnderlineTests(GameTestCase):
                         (main.Card.name(value), slot.key, slot.text(item.magnitude(slot.key)), words))
                     self.assertTrue(texts)
 
+    def test_every_card_description_states_its_final_magnitudes(self):
+        # User request: "for unplayable cards, their first section of their info
+        # pop-up that contains their full description contains that card's
+        # underlined, final magnitude after all calculations, instead of the
+        # base magnitude."
+        for value in main.Card.ORDER:
+            with self.subTest(card=main.Card.name(value)):
+                item = main.CardItem(value, main.Card.PRICES.get(value, 20))
+                slots = main.components.item_magnitude_slots(item)
+                if not slots:
+                    continue
+                base_line = self.game._describe_item(item)[0][1]
+                self.game.scale_item_magnitudes(item, 1.5, label="Strength")
+                label, line = self.game._describe_item(item)[0]
+                self.assertEqual(label, f"Card - {main.Card.name(value)}")
+                self.assertNotEqual(line, base_line)
+                texts = main.components.magnitude_number_texts(item)
+                words = line.split()
+                for slot in slots:
+                    if slot.key == "ratio":
+                        # A measured card states the payoff its ratio buys.
+                        continue
+                    wanted = slot.text(
+                        main.components.item_magnitude(item, slot.key))
+                    self.assertTrue(
+                        any(main.ui._is_magnitude_word(word, texts)
+                            and main.ui._is_magnitude_word(word, {wanted})
+                            for word in words),
+                        (main.Card.name(value), slot.key, wanted, line, words))
+
 
 class LuckyMagnitudeTests(GameTestCase):
     """The Lucky scorer's four numbers are magnitudes wherever they are listed.
@@ -904,6 +934,17 @@ class MagnitudeCalculationTests(GameTestCase):
         """A chain AS PRINTED, worked out the way a player would: the numbers on
         the page, in order, off a calculator."""
         chain, _sep, printed = text.rpartition(" = ")
+
+        def roll_factor(match):
+            sign = 1 if match.group(1) == "+" else -1
+            factor = 1 + sign * float(match.group(2))
+            number = f"{factor:.9f}".rstrip("0").rstrip(".")
+            return f"\u00d7{number} rolled"
+
+        # A ratio card's roll is written as a relative factor in parentheses;
+        # fold it back into a single multiplication token for the walk below.
+        chain = re.sub(r"\u00d7 \(1 ([+-]) ([0-9.]+) rolled\)",
+                       roll_factor, chain)
         tokens = chain.split()
         total = float(tokens[0])
         for operand, _label in zip(tokens[1::2], tokens[2::2]):
@@ -941,6 +982,40 @@ class MagnitudeCalculationTests(GameTestCase):
                 text = main.magnitude_calculation(item, slot)
                 if not text:
                     continue
+                total, printed = self._printed_total(text)
+                self.assertAlmostEqual(total, printed, places=6, msg=text)
+
+    def test_a_ratio_calculation_starts_at_the_cards_base_magnitude(self):
+        # User request: "when showing magnitude calculations in an item's info
+        # box, make the starting number that item's base magnitude instead of
+        # just 1. Ex. instead of '1 + 0.02 rolled = 1.02' for a 'glitch' card,
+        # make it '24 * (1 + 0.02 rolled) = 24.48'."
+        glitch = main.CardItem(main.Card.GLITCH,
+                               main.Card.PRICES[main.Card.GLITCH])
+        slot = glitch.magnitude_slots()[0]
+        glitch.set_magnitude("ratio", 1.02)
+        main.components.record_magnitude_stage(
+            glitch, slot.key, main.components.MAGNITUDE_STAGE_ADD, 0.02,
+            main.components.MAGNITUDE_ROLL_LABEL)
+        self.assertEqual(
+            main.components.magnitude_calculation(glitch, slot),
+            "24 \u00d7 (1 + 0.02 rolled) = 24.48")
+
+    def test_ratio_cards_start_from_their_own_payoff_magnitude(self):
+        cases = ((main.Card.ASTRONAUT, "20"),
+                 (main.Card.PAINTING, "0.7"),
+                 (main.Card.PILLAR, "2"),
+                 (main.Card.SKATER, "0.2"),
+                 (main.Card.STENCIL, "1"),
+                 (main.Card.ATTRITION, "4"))
+        for value, base in cases:
+            with self.subTest(card=main.Card.name(value)):
+                random.seed(11)
+                card = main.CardItem(value, main.Card.PRICES[value])
+                main.roll_item_magnitudes(card)
+                slot = card.magnitude_slots()[0]
+                text = main.components.magnitude_calculation(card, slot)
+                self.assertTrue(text.startswith(f"{base} \u00d7 (1 "), text)
                 total, printed = self._printed_total(text)
                 self.assertAlmostEqual(total, printed, places=6, msg=text)
 
@@ -1375,3 +1450,352 @@ class InverseMagnitudeTests(GameTestCase):
         first.set_magnitude("penalty", 0.1)
         self.assertAlmostEqual(
             self.game.card_magnitude(main.Card.WATCH, "penalty"), 0.1)
+
+
+_CLASSIC_ACTION_MAGNITUDES = {
+    main.Action.DEATH: 1.5,
+    main.Action.RECOGNITION: 0.5,
+    main.Action.DEJA_VU: 1,
+    main.Action.ANOINTMENT: 2,
+    main.Action.STRENGTH: 1.5,
+    main.Action.SPIRIT: 2,
+    main.Action.EXPANSION: 4,
+    main.Action.BRAINSTORM: 2,
+    main.Action.MASS_PRODUCTION: 3,
+    main.Action.GRACE: 1,
+    main.Action.INACTION: 0.5,
+    main.Action.FORESIGHT: 1,
+    main.Action.DEEPSEEK: 1,
+}
+
+
+class ActionMagnitudeTests(GameTestCase):
+    """The classic actions carry the numbers their rules use."""
+
+    def _action(self, value, version=1):
+        action = main.ActionItem(value, main.Action.PRICES[value],
+                                 version=version)
+        self.game._adopt_action(action)
+        return action
+
+    def test_each_classic_action_carries_its_base_magnitude(self):
+        for value, base in _CLASSIC_ACTION_MAGNITUDES.items():
+            with self.subTest(action=main.Action.name(value)):
+                self.assertAlmostEqual(main.Action.MAGNITUDE[value], base)
+                self.assertAlmostEqual(
+                    main.ActionItem(value, main.Action.PRICES[value]).amount,
+                    base)
+
+    def test_v2_magnitudes_follow_the_ratio(self):
+        expected = {
+            main.Action.DEATH: 6,
+            main.Action.RECOGNITION: 0.25,
+            main.Action.DEJA_VU: 100,
+            main.Action.ANOINTMENT: 1,
+            main.Action.STRENGTH: 3,
+            main.Action.BRAINSTORM: 4,
+            main.Action.MASS_PRODUCTION: 2,
+            main.Action.FORESIGHT: 2,
+            main.Action.INACTION: 1,
+            main.Action.DEEPSEEK: 2,
+        }
+        for value, amount in expected.items():
+            with self.subTest(action=main.Action.name(value)):
+                item = main.ActionItem(value, main.Action.PRICES[value],
+                                       version=2)
+                self.assertAlmostEqual(item.amount, amount)
+
+    def test_upgrade_preview_scales_with_the_current_magnitude(self):
+        self.assertIn("9x", main.Action.upgrade_text(main.Action.DEATH, 2.25))
+        self.assertIn("+200 triggers",
+                      main.Action.upgrade_text(main.Action.DEJA_VU, 2))
+        self.assertIn("0.25x", main.Action.upgrade_text(
+            main.Action.RECOGNITION, 0.5))
+
+    def test_a_scaled_v2_action_uses_the_scaled_number(self):
+        deja = self._action(main.Action.DEJA_VU, version=2)
+        self.game.scale_item_magnitudes(deja, 1.5, label="Strength")
+        block = main.Block(2, 2, scorer=main.Scorer.CHIPS_ADD)
+        self.game.grid[(2, 2)] = block
+
+        self.assertTrue(self.game._action_deja_vu(deja, block))
+
+        self.assertEqual(block.trigger_limit, 151)
+
+    def test_death_uses_its_magnitude_as_the_multiplier(self):
+        block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.MULT_ADD, 4, 40, "Rect")
+        self.game.toolbox.add(block)
+        death = self._action(main.Action.DEATH, version=2)
+        self.game.cash = 100
+
+        self.assertTrue(self.game._action_death(death, block))
+
+        self.assertEqual(self.game.cash, 100 + 40 * 6)
+
+    def test_recognition_duplicates_any_item_for_half_its_price(self):
+        self.game.cash = 100
+        card = main.CardItem(main.Card.BOUNTY, 30)
+        self.game.cards.append(card)
+        self._seat_cards()
+        tool = main.ToolItem(main.Tool.CHISEL, 24)
+        self.game.toolbox.add(tool)
+        recognition = self._action(main.Action.RECOGNITION)
+        self.assertTrue(self.game.is_action_target(card, recognition))
+        self.assertTrue(self.game.is_action_target(tool, recognition))
+
+        self.assertTrue(self.game._action_recognition(recognition, card))
+
+        self.assertEqual(self.game.cash, 100 - 15)
+        self.assertEqual(len(self.game.cards), 2)
+        copy = next(item for item in self.game.cards if item is not card)
+        self.assertEqual(copy.value, card.value)
+        self.assertEqual(copy.price, card.price)
+
+    def test_recognition_copies_an_action_its_version_and_amount(self):
+        self.game.cash = 100
+        target = self._action(main.Action.DEJA_VU, version=2)
+        target.amount = 140
+        recognition = self._action(main.Action.RECOGNITION)
+        self.assertTrue(self.game.is_action_target(target, recognition))
+
+        self.assertTrue(self.game._action_recognition(recognition, target))
+
+        copies = [item for item in self.game.actions
+                  if item.value == main.Action.DEJA_VU and item is not target]
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].version, 2)
+        self.assertEqual(copies[0].amount, 140)
+
+    def test_recognition_description_names_the_new_rule(self):
+        line = main.Action.description(main.Action.RECOGNITION, 1)
+        self.assertIn("any item", line)
+        self.assertIn("0.5x its price", line)
+
+    def test_strength_can_target_any_item_with_a_magnitude(self):
+        strength = self._action(main.Action.STRENGTH)
+        deja = self._action(main.Action.DEJA_VU)
+        chisel = main.ToolItem(main.Tool.CHISEL, 24)
+        self.game.toolbox.add(chisel)
+        shape = main.Component.shape_component(main.Shape.PIPE)
+        self.game.toolbox.add(shape)
+
+        self.assertTrue(self.game.is_action_target(deja, strength))
+        self.assertTrue(self.game.is_action_target(chisel, strength))
+        self.assertFalse(self.game.is_action_target(shape, strength))
+        self.assertTrue(self.game._action_strength(strength, deja))
+        self.assertEqual(deja.amount, 2)
+
+    def test_inaction_banks_half_energy_per_use(self):
+        self.game.inaction_used = 0
+        before = self.game.max_energy
+        action = self._action(main.Action.INACTION)
+
+        self.assertTrue(self.game._action_inaction(action))
+        self.assertAlmostEqual(self.game.max_energy, before + 0.5)
+        self.assertTrue(self.game._action_inaction(action))
+        self.assertAlmostEqual(self.game.max_energy, before + 1.0)
+
+        v2 = self._action(main.Action.INACTION, version=2)
+        self.assertTrue(self.game._action_inaction(v2))
+        self.assertAlmostEqual(self.game.max_energy, before + 2.0)
+
+    def test_anointment_uses_its_magnitude(self):
+        action = self._action(main.Action.ANOINTMENT)
+        block = main.Block(2, 2, scorer=main.Scorer.CHIPS_ADD)
+        self.game.grid[(2, 2)] = block
+        counts = []
+
+        def fake_effects(game, target, count):
+            counts.append(count)
+            return []
+
+        with mock.patch.object(main.Game, "_random_new_effects", fake_effects):
+            self.assertFalse(self.game._action_anointment(action, block))
+        self.assertEqual(counts, [2])
+
+    def test_spirit_uses_its_magnitude_as_the_runs(self):
+        action = self._action(main.Action.SPIRIT)
+        self.game.scale_item_magnitudes(action, 1.5, label="Strength")
+        block = main.Block(2, 2, scorer=main.Scorer.CHIPS_ADD)
+        self.game.grid[(2, 2)] = block
+
+        self.assertTrue(self.game._action_spirit(action, block))
+
+        self.assertEqual(self.game.tokens[0].runs_left, 3)
+
+    def test_brainstorm_mass_production_grace_and_foresight_use_their_magnitudes(self):
+        brainstorm = self._action(main.Action.BRAINSTORM)
+        brainstorm.amount = 3
+        with mock.patch.object(main.Game, "_spawn_reroll_cards") as spawn:
+            self.assertTrue(self.game._action_brainstorm(brainstorm))
+        spawn.assert_called_once_with(3)
+
+        mass = self._action(main.Action.MASS_PRODUCTION)
+        mass.amount = 5
+        self.assertTrue(self.game._action_mass_production(mass))
+        self.assertEqual(self.game.resource_gain_mult, 5)
+
+        grace = self._action(main.Action.GRACE)
+        grace.amount = 2
+        self.game.run_xmult_bonus = 0.0
+        self.game.run_xmult_pending = 1.0
+        self.assertTrue(self.game._action_grace(grace))
+        self.assertAlmostEqual(self.game.run_xmult_bonus, 2.0)
+
+        foresight = self._action(main.Action.FORESIGHT)
+        foresight.amount = 3
+        self.game.foresight_draws = 0
+        self.assertTrue(self.game._action_foresight(foresight))
+        self.assertEqual(self.game.foresight_draws, 3)
+
+    def test_expansion_uses_its_magnitude(self):
+        self.game._reset_board_to_start()
+        before = self.game.board_units
+        action = self._action(main.Action.EXPANSION)
+        action.amount = 6
+
+        self.assertTrue(self.game._action_expansion(action))
+
+        self.assertEqual(self.game.board_units, before + 6)
+
+    def test_deepseek_v2_gives_two_off(self):
+        target = self._action(main.Action.LIGHTNING_IN_A_BOTTLE)
+        deepseek = self._action(main.Action.DEEPSEEK, version=2)
+        self.assertEqual(main.Action.MAGNITUDE[main.Action.DEEPSEEK], 1)
+
+        self.assertTrue(self.game._action_deepseek(deepseek, target))
+
+        self.assertEqual(main.Modifier.stacks(target, main.Modifier.DISCOUNT), 2)
+        self.assertEqual(main.item_energy_cost(target), 1)
+
+
+class ActionFreeUseTests(GameTestCase):
+    """Golden/negative/diamond Cleansweep, Toad juice and Lacquer."""
+
+    def test_the_tier_grants_one_or_three_free_uses(self):
+        for value in main.Action.FREE_USE_MODIFIER_ACTIONS:
+            with self.subTest(action=main.Action.name(value)):
+                item = main.ActionItem(value, main.Action.PRICES[value])
+                self.assertEqual(self.game._free_uses_granted(item), 0)
+                self.assertTrue(main.Modifier.can_apply(
+                    main.Modifier.GOLDEN, item))
+                item.quality = main.Quality.GOLDEN
+                self.assertEqual(self.game._free_uses_granted(item), 1)
+                item.quality = main.Quality.DIAMOND
+                self.assertEqual(self.game._free_uses_granted(item), 3)
+                item.quality = main.Quality.NORMAL
+                main.Modifier.add(item, main.Modifier.NEGATIVE, 1)
+                self.assertEqual(self.game._free_uses_granted(item), 1)
+
+    def test_a_golden_toad_juice_has_one_free_use(self):
+        self.game.toolbox.items.clear()
+        self.game.actions = []
+        self.game.energy = 1
+        first = main.ToolItem(main.Tool.CHISEL, 24)
+        second = main.ToolItem(main.Tool.CHISEL, 24)
+        self.game.toolbox.add(first)
+        self.game.toolbox.add(second)
+        toad = main.ActionItem(main.Action.TOAD_JUICE,
+                               main.Action.PRICES[main.Action.TOAD_JUICE])
+        main.Modifier.add(toad, main.Modifier.GOLDEN, 1)
+        self.game._adopt_action(toad)
+
+        self.game.selection = [toad, first]
+        self.game._refresh_actor()
+        self.assertTrue(self.game._apply_action())
+        self.assertIn(toad, self.game.actions)
+        self.assertEqual(self.game.energy, 1)
+        self.assertEqual(self.game._free_uses_left(toad), 0)
+
+        self.game.selection = [toad, second]
+        self.game._refresh_actor()
+        self.assertTrue(self.game._apply_action())
+        self.assertNotIn(toad, self.game.actions)
+        self.assertEqual(self.game.energy, 0)
+
+    def test_a_diamond_lacquer_has_three_free_uses(self):
+        self.game.toolbox.items.clear()
+        self.game.actions = []
+        self.game.energy = 1
+        shovels = [main.ToolItem(main.Tool.SHOVEL, 24) for _ in range(4)]
+        for shovel in shovels:
+            self.game.toolbox.add(shovel)
+        lacquer = main.ActionItem(main.Action.LACQUER,
+                                  main.Action.PRICES[main.Action.LACQUER])
+        lacquer.quality = main.Quality.DIAMOND
+        self.game._adopt_action(lacquer)
+
+        for shovel in shovels[:3]:
+            self.game.selection = [lacquer, shovel]
+            self.game._refresh_actor()
+            self.assertTrue(self.game._apply_action())
+            self.assertIn(lacquer, self.game.actions)
+            self.assertEqual(self.game.energy, 1)
+
+        self.assertEqual(self.game._free_uses_left(lacquer), 0)
+        self.game.selection = [lacquer, shovels[3]]
+        self.game._refresh_actor()
+        self.assertTrue(self.game._apply_action())
+        self.assertNotIn(lacquer, self.game.actions)
+        self.assertEqual(self.game.energy, 0)
+
+    def test_a_golden_plus_dig_has_one_free_use(self):
+        self.game.toolbox.items.clear()
+        self.game.actions = []
+        self.game.energy = 1
+        first = main.ToolItem(main.Tool.SHOVEL, 24)
+        second = main.ToolItem(main.Tool.SHOVEL, 24)
+        self.game.toolbox.add(first)
+        self.game.toolbox.add(second)
+        dig = main.ActionItem(main.Action.PLUS_DIG,
+                              main.Action.PRICES[main.Action.PLUS_DIG])
+        self.assertTrue(self.game._raise_item_quality(
+            dig, main.Quality.GOLDEN))
+        self.game._adopt_action(dig)
+
+        self.game.selection = [dig, first]
+        self.game._refresh_actor()
+        self.assertTrue(self.game._apply_action())
+        self.assertIn(dig, self.game.actions)
+        self.assertEqual(self.game.energy, 1)
+        self.assertEqual(self.game._free_uses_left(dig), 0)
+        self.assertIn(main.Verb.DIG, main.Modifier.verbs(first))
+
+        self.game.selection = [dig, second]
+        self.game._refresh_actor()
+        self.assertTrue(self.game._apply_action())
+        self.assertNotIn(dig, self.game.actions)
+        self.assertIn(main.Verb.DIG, main.Modifier.verbs(second))
+
+
+class ModifierEligibilityTests(GameTestCase):
+    """Items with no magnitude cannot be golden, diamond or negative."""
+
+    def test_a_shape_cannot_take_a_tier_or_curse(self):
+        shape = main.Component.shape_component(main.Shape.PIPE)
+        self.assertFalse(main.Modifier.can_apply(main.Modifier.GOLDEN, shape))
+        self.assertFalse(main.Modifier.can_apply(main.Modifier.DIAMOND, shape))
+        self.assertFalse(self.game._raise_item_quality(
+            shape, main.Quality.GOLDEN))
+        self.assertFalse(self.game._make_negative(shape))
+        self.assertEqual(main.Quality.of(shape), main.Quality.NORMAL)
+        self.assertFalse(main.Modifier.has(shape, main.Modifier.NEGATIVE))
+
+    def test_a_card_without_a_magnitude_cannot_be_tiered(self):
+        card = main.CardItem(main.Card.ANCHOR, main.Card.PRICES[main.Card.ANCHOR])
+        self.assertFalse(main.Modifier.can_apply(main.Modifier.GOLDEN, card))
+        self.assertFalse(self.game._raise_item_quality(
+            card, main.Quality.DIAMOND))
+        self.assertEqual(main.Quality.of(card), main.Quality.NORMAL)
+
+    def test_packs_and_structures_still_take_tiers(self):
+        pack = main.ItemPack(main.Pack.CARD, main.Pack.NORMAL, [], 10)
+        structure = main.StructureItem(main.Structure.PIT, 0)
+        for item in (pack, structure):
+            with self.subTest(kind=item.kind):
+                self.assertTrue(main.Modifier.can_apply(
+                    main.Modifier.GOLDEN, item))
+                self.assertTrue(self.game._raise_item_quality(
+                    item, main.Quality.GOLDEN))
+                self.assertTrue(self.game._make_negative(item))

@@ -124,6 +124,7 @@ class FrameMixin:
             self.shop_message_timer -= 1
             if self.shop_message_timer <= 0:
                 self.shop_message = ""
+                self._sync_tutorial_message()
         if not self.paused and self.run_active:
             self.run_time += DT
             # The cable cars slide before the frame's block list is built, so

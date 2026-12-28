@@ -119,7 +119,10 @@ class PackContentsModifierTests(GameTestCase):
             option.amount,
             main.components.scale_magnitude(main.MAGNITUDES.CONCRETE_CHIPS,
                                             main.NEGATIVE_FACTOR))
-        self.assertTrue(main.Modifier.has(shape, main.Modifier.NEGATIVE))
+        # A shape has no magnitude, so it cannot be negative (user request:
+        # "Make items without a magnitude unable to be golden, diamond, or
+        # negative unless otherwise specified").
+        self.assertFalse(main.Modifier.has(shape, main.Modifier.NEGATIVE))
 
     def test_a_golden_negative_pack_turns_both_on(self):
         option = _concrete()
@@ -225,9 +228,16 @@ class StructureModifierTests(GameTestCase):
                                               structure=structure)[0]
         self.game._open_pack(reward, 0)
         self.assertTrue(reward.options)
-        for option in reward.options:
+        eligible = [option for option in reward.options
+                    if main.components.can_take_quality_or_curse(option)]
+        self.assertTrue(eligible)
+        for option in eligible:
             self.assertTrue(main.Modifier.has(option,
                                               main.Modifier.NEGATIVE))
+        for option in reward.options:
+            if not main.components.can_take_quality_or_curse(option):
+                self.assertFalse(main.Modifier.has(
+                    option, main.Modifier.NEGATIVE))
 
 
 class NonPackStructureModifierTests(GameTestCase):
@@ -285,6 +295,45 @@ class NonPackStructureModifierTests(GameTestCase):
 
 class PackStructureSaveTests(GameTestCase):
     """Modifiers on packs and structures ride the save like any other item's."""
+
+    def test_level_structure_modifiers_are_replayed_on_load(self):
+        # User report: "when I closed a save and then reopened it, one of the
+        # structures in the save turned from its normal version into its
+        # diamond version." The level's structures are not saved as items, so
+        # their born modifiers must be saved apart and replayed by the layout.
+        g = self.game
+        g.trials_enabled = False
+        g._begin_level(deal_pack=False)
+        structures = [item for item in g.shop.items
+                      if getattr(item, "plan_index", None) is not None
+                      and not getattr(item, "is_bonus_structure", False)]
+        self.assertGreaterEqual(len(structures), 2)
+        diamond, normal = structures[0], structures[1]
+        diamond.quality = main.Quality.DIAMOND
+        diamond.negative_rolled = True
+        normal.quality = main.Quality.NORMAL
+        main.Modifier.set_stacks(normal, main.Modifier.NEGATIVE, 0)
+        normal.negative_rolled = True
+        data = main.save_system._save_data(g)
+
+        fresh = main.Game()
+        fresh.trials_enabled = False
+
+        def force_diamond(item):
+            main.Modifier.set_stacks(item, main.Modifier.DIAMOND, 1)
+            item.negative_rolled = True
+            return True
+
+        with mock.patch.object(main.rolling, "roll_pack_structure_modifiers",
+                               side_effect=force_diamond):
+            main.save_system._load_save_data(fresh, data, 1)
+        loaded = {item.plan_index: item for item in fresh.shop.items
+                  if getattr(item, "plan_index", None) is not None
+                  and not getattr(item, "is_bonus_structure", False)}
+        self.assertEqual(main.Quality.of(loaded[diamond.plan_index]),
+                         main.Quality.DIAMOND)
+        self.assertEqual(main.Quality.of(loaded[normal.plan_index]),
+                         main.Quality.NORMAL)
 
     def test_pack_and_structure_modifiers_round_trip(self):
         option = _concrete()

@@ -65,9 +65,10 @@ class CollectionCoverageTests(GameTestCase):
         kinds = self._values_by_kind()
         for kind in ("card", "match_group", "action", "shape", "effect",
                      "scorer", "tool", "passive", "structure", "pack", "marble",
-                     "trial", "modifier"):
+                     "trial"):
             with self.subTest(kind=kind):
                 self.assertIn(kind, kinds, "this kind can never be seen")
+        self.assertNotIn("modifier", kinds)
 
     def test_every_tool_is_listed_once(self):
         listed = self._values_by_kind()["tool"]
@@ -335,6 +336,84 @@ class CollectionCoverageTests(GameTestCase):
         self.assertGreater(len(self._entries()), 200)
 
 
+class CollectionPopupTests(GameTestCase):
+    """Clicking a codex entry opens a pack-style info pop-up."""
+
+    def setUp(self):
+        super().setUp()
+        self.game._unlock_entire_collection()
+        self.game.collection_open = True
+        self.game.collection_scroll = 0
+
+    def _entries(self):
+        return self.game._collection_entries()
+
+    def _index_of(self, kind, value):
+        return next(index for index, entry in enumerate(self._entries())
+                    if entry[0] == kind and entry[1] == value)
+
+    def _cell(self, index):
+        cell = main.ui.collection_entry_rect(index)
+        cell.y -= self.game.collection_scroll
+        return cell
+
+    def test_clicking_an_entry_opens_the_pack_style_popup(self):
+        index = self._index_of("card", main.Card.JOKER)
+        cell = self._cell(index)
+
+        self._click(cell.center)
+
+        self.assertIsNotNone(self.game.collection_popup_entry)
+        self.assertEqual(self.game.collection_popup_entry[:2],
+                         ("card", main.Card.JOKER))
+        item = self.game._collection_entry_item(self.game.collection_popup_entry)
+        panel = main.ui.collection_popup_panel_rect(self.game, item)
+        self.assertTrue(self.game.screen.get_rect().contains(panel))
+        with mock.patch.object(main.ui, "draw_item_info") as draw:
+            main.ui.draw_collection(self.game)
+        self.assertEqual(draw.call_count, 1)
+        _game, drawn_item, source = draw.call_args[0][:3]
+        self.assertEqual(source, "collection")
+        self.assertEqual(drawn_item.value, main.Card.JOKER)
+
+    def test_the_popup_closes_from_its_button_or_outside_click(self):
+        index = self._index_of("card", main.Card.JOKER)
+        cell = self._cell(index)
+        self._click(cell.center)
+        entry = self.game.collection_popup_entry
+        item = self.game._collection_entry_item(entry)
+
+        self._click(main.ui.collection_popup_close_rect(self.game, item).center)
+        self.assertIsNone(self.game.collection_popup_entry)
+
+        self._click(cell.center)
+        panel = main.ui.collection_popup_panel_rect(self.game,
+                                                    self.game._collection_entry_item(
+                                                        self.game.collection_popup_entry))
+        self._click((panel.left - 4, panel.centery))
+        self.assertIsNone(self.game.collection_popup_entry)
+
+    def test_escape_closes_the_popup(self):
+        index = self._index_of("card", main.Card.JOKER)
+        self._click(self._cell(index).center)
+        self._press(main.pygame.K_ESCAPE)
+        self.assertIsNone(self.game.collection_popup_entry)
+
+    def test_a_locked_entry_opens_no_popup(self):
+        entry = self._entries()[self._index_of("card", main.Card.JOKER)]
+        locked = [tuple(entry[:5]) + (False,)]
+        with mock.patch.object(self.game, "_collection_entries",
+                               return_value=locked):
+            self._click(main.ui.collection_entry_rect(0).center)
+        self.assertIsNone(self.game.collection_popup_entry)
+
+    def test_the_cells_do_not_draw_description_text(self):
+        with (mock.patch.object(main.ui, "_draw_description_line") as draw,
+              mock.patch("main.pygame.mouse.get_pos", return_value=(0, 0))):
+            main.ui.draw_collection(self.game)
+        self.assertEqual(draw.call_count, 0)
+
+
 class MarbleCodexTests(GameTestCase):
     """The marbles a run is rolled with, one codex entry per TYPE.
 
@@ -578,12 +657,12 @@ class CollectionGroupBoxTests(GameTestCase):
         self.assertEqual(
             tuple(self.game.screen.get_at((box.left + 2, box.centery)))[:3],
             components.shade(colour, -0.72))
-        # ...and it is wholly inside the cell, below the description's last line
+        # ...and it is wholly inside the cell, below the icon/name/rarity row
         # and clear of the tier tag the cards print beside it.
         self.assertGreaterEqual(box.left, cell.left)
         self.assertLessEqual(box.right, cell.right)
         self.assertLessEqual(box.bottom, cell.bottom)
-        self.assertGreaterEqual(box.top, cell.top + 34 + 5 * 14)
+        self.assertGreaterEqual(box.top, cell.top + 44)
 
     def test_an_unseen_entry_wears_a_dimmed_box(self):
         box = self._drawn_box(main.ui.collection_entry_rect(0),

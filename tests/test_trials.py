@@ -335,7 +335,7 @@ class TrialsTests(GameTestCase):
         self.assertEqual(main.Trial.name(main.Trial.DEAD_ZONE), "Dead zone")
         self.assertEqual(main.Trial.name(main.Trial.ALL_FINISHES), "All finishes")
         self.assertEqual(main.Trial.name(main.Trial.SLIM_PICKINGS), "Slim pickings")
-        self.assertEqual(main.Trial.name(main.Trial.LONG_RUN), "Long run")
+        self.assertEqual(main.Trial.name(main.Trial.LONG_RUN), "Long level")
         self.assertEqual(main.Trial.name(main.Trial.SHUFFLED), "Shuffled")
         self.assertEqual(main.Trial.name(main.Trial.BOUNCY_CASTLE), "Bouncy castle")
         self.assertEqual(main.Trial.name(main.Trial.CRUMBLING), "Crumbling")
@@ -516,6 +516,25 @@ class TrialsTests(GameTestCase):
                          components.shade((245, 245, 245), -0.22)):
             self.assertIn(expected, colours)
         self.assertEqual(len(colours), 4)
+
+    def test_a_collection_trial_tile_is_scaled_to_fit_its_icon_box(self):
+        size = main.ui.COLLECTION_ICON_SIZE
+        rect = pygame.Rect(4, 4, size, size)
+        area = rect.inflate(8, 8)
+        self.game.screen.fill((0, 0, 0), area)
+        main.ui.draw_collection_icon(self.game, "trial", main.Trial.DEAD_ZONE, rect)
+        # The tile fills its icon rect exactly and never spills past it.
+        self.assertNotEqual(
+            tuple(self.game.screen.get_at((rect.left, rect.top)))[:3],
+            (0, 0, 0))
+        self.assertEqual(
+            tuple(self.game.screen.get_at((rect.right, rect.top)))[:3],
+            (0, 0, 0))
+        self.assertEqual(
+            tuple(self.game.screen.get_at((rect.left, rect.bottom)))[:3],
+            (0, 0, 0))
+        # The scaled tile is half the background lattice cell (TILE_SIZE // 2).
+        self.assertEqual(size * 2, main.ui.TILE_SIZE)
 
     def test_a_tile_is_only_drawn_in_the_background_and_the_collection(self):
         # The user's rule: a tile may appear as the screen's background while

@@ -2031,7 +2031,8 @@ class MarbleUiTests(GameTestCase):
         self.assertEqual(main.ui.marble_pick_loss(
             self.game, main.CardItem(main.Card.JOKER, 10)), 0)
 
-        # ...and the warning is really painted on the option's cell.
+        # ...and the option cell shows only its icon and name, with no
+        # capacity warning text under the name.
         pack = main.roll_marble_pack(main.Rarity.EPIC)
         pack.options = [main.MarbleItem(main.MarbleType.GUM_BALL, 5)]
         self.game.open_pack = pack
@@ -2042,7 +2043,7 @@ class MarbleUiTests(GameTestCase):
                    for y in range(cell.top, cell.bottom)
                    if tuple(self.game.screen.get_at((x, y)))[:3]
                    == (240, 120, 120))
-        self.assertGreater(reds, 0, "no capacity warning was drawn")
+        self.assertEqual(reds, 0, "a capacity warning was drawn on the cell")
         self.game.open_pack = None
 
     def test_a_marker_pack_is_not_mistaken_for_a_shelf_pack(self):

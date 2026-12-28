@@ -1828,6 +1828,9 @@ class ProfileTests(unittest.TestCase):
         self._old_collection_file = collection.FILE_PATH
         collection.FILE_PATH = os.path.join(self._tmp, "collection.json")
         collection.reset()
+        self._old_tutorial_file = main.tutorial.FILE_PATH
+        main.tutorial.FILE_PATH = os.path.join(self._tmp, "tutorial.json")
+        main.tutorial.reset()
         self.game = main.Game()
         self.game.title_screen = False
         self.game.trials_enabled = False
@@ -1843,6 +1846,8 @@ class ProfileTests(unittest.TestCase):
         metagame.reset()
         collection.FILE_PATH = self._old_collection_file
         collection.reset()
+        main.tutorial.FILE_PATH = self._old_tutorial_file
+        main.tutorial.reset()
         shutil.rmtree(self._tmp, ignore_errors=True)
 
     def _write_json(self, folder, name, data):
@@ -2277,7 +2282,7 @@ class ProfileTests(unittest.TestCase):
         # The two permanent gifts are for the GAME, so a loaded game keeps its
         # bigger energy budget and its wider draw.
         self.game.save_slot = 3
-        self.game.inaction_used = 2 * main.INACTION_USES_PER_ENERGY
+        self.game.inaction_used = 2 * main.MAGNITUDES.INACTION_ENERGY
         self.game.foresight_draws = 2
         save_system.save_game(self.game)
 
@@ -2286,11 +2291,12 @@ class ProfileTests(unittest.TestCase):
         fresh.trials_enabled = False
         save_system.load_slot(fresh, 3)
 
-        self.assertEqual(fresh.inaction_used,
-                         2 * main.INACTION_USES_PER_ENERGY)
+        self.assertAlmostEqual(fresh.inaction_used,
+                               2 * main.MAGNITUDES.INACTION_ENERGY)
         self.assertEqual(fresh.foresight_draws, 2)
-        self.assertEqual(fresh.max_energy,
-                         main.MAX_ENERGY + 2 * main.MAGNITUDES.INACTION_ENERGY)
+        self.assertAlmostEqual(
+            fresh.max_energy,
+            main.MAX_ENERGY + 2 * main.MAGNITUDES.INACTION_ENERGY)
         self.assertEqual(fresh.hand_size, main.HAND_SIZE + 2)
         # Neither area is capped either way.
         self.assertEqual(fresh.max_cards, main.SLOTS_UNLIMITED)

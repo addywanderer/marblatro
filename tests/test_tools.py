@@ -213,14 +213,14 @@ class NewToolPlayTests(GameTestCase):
 
     # --- Glowstick ----------------------------------------------------------
 
-    def test_a_glowstick_reveals_for_no_energy_and_is_discarded(self):
+    def test_a_glowstick_reveals_for_no_energy_and_is_thrown_away(self):
         glowstick = self._tool(main.Tool.GLOWSTICK)
         library = self._structure(main.Structure.LIBRARY, self._free_cell())
 
         self._use(glowstick, library, energy=0)
 
         self.assertEqual(self.game.energy, 0)          # it cost nothing
-        self.assert_discarded(glowstick)
+        self.assertFalse(self.game.owns_item(glowstick))
         self.assertEqual(len(self._rewards("pack")), 1)
         self.assertNotIn(library, self._structures())
 
@@ -405,7 +405,10 @@ class NewToolPlayTests(GameTestCase):
         pack = self._rewards("pack")[0]
         self.assertTrue(pack.options)
         for option in pack.options:
-            self.assertEqual(main.Quality.of(option), main.Quality.GOLDEN)
+            expected = (main.Quality.GOLDEN
+                        if main.components.can_take_quality_or_curse(option)
+                        else main.Quality.NORMAL)
+            self.assertEqual(main.Quality.of(option), expected)
 
     # --- Wrecking bar -------------------------------------------------------
 
@@ -524,7 +527,8 @@ class SheerLuckTests(GameTestCase):
         # card" — see Tool.QUIET_FATE).
         self.assertFalse(main.Tool.states_fate(tool))
         self.assertIn(tool, main.Tool.QUIET_FATE)
-        self.assertEqual(main.Keyword.line(main.ToolItem(tool)), "break, fix")
+        self.assertEqual(main.Keyword.line(main.ToolItem(tool)),
+                         "break, fix, unsized")
         self.assertIn("goes back in the deck", main.Tool.description(tool))
         # ...and being free, nothing can make it reusable either (user request:
         # "make all current items not able to make 0-energy items reusable").

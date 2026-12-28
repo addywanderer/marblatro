@@ -27,29 +27,29 @@ class PackDataTests(GameTestCase):
     """The pack and size tables, and what they say."""
 
     def test_every_pack_type_is_defined(self):
-        # The Action Pack is gone (user request: "remove the cabinet structure
-        # and action pack"), so there are ten types; the number 6 it held is
-        # never handed out again.
-        self.assertEqual(len(main.Pack.ORDER), 10)
+        # The Action Pack and Modifier Pack are gone (user request: "remove
+        # modifier pack and reliquary"), so there are nine types; their numbers
+        # are never handed out again.
+        self.assertEqual(len(main.Pack.ORDER), 9)
         expected = ["Shape Pack", "Effect Pack", "Scorer Pack", "Part Pack",
                     "Block Pack", "Card Pack", "Resource Pack",
-                    "Random Pack", "Tool Pack", "Modifier Pack"]
+                    "Random Pack", "Tool Pack"]
         self.assertEqual([main.Pack.name(t) for t in main.Pack.ORDER], expected)
         for pack_type in main.Pack.ORDER:
             with self.subTest(pack=main.Pack.name(pack_type)):
                 self.assertTrue(main.Pack.description(pack_type))
                 self.assertIn(pack_type, main.Pack.COLORS)
                 self.assertIn(pack_type, main.Pack.GLYPHS)
-        # Each type is one constant, numbered from zero but for the hole the
-        # Action Pack's 6 left.
+        # Each type is one constant, numbered from zero but for the holes the
+        # Action Pack's 6 and the Modifier Pack's 10 left.
         self.assertEqual(sorted({main.Pack.SHAPE, main.Pack.EFFECT,
                                  main.Pack.SCORER, main.Pack.PART,
                                  main.Pack.BLOCK, main.Pack.CARD,
                                  main.Pack.RESOURCE,
-                                 main.Pack.RANDOM, main.Pack.TOOL,
-                                 main.Pack.MODIFIER}),
-                         [0, 1, 2, 3, 4, 5, 7, 8, 9, 10])
+                                 main.Pack.RANDOM, main.Pack.TOOL}),
+                         [0, 1, 2, 3, 4, 5, 7, 8, 9])
         self.assertFalse(hasattr(main.Pack, "ACTION"))
+        self.assertFalse(hasattr(main.Pack, "MODIFIER"))
 
     def test_the_five_sizes_deal_and_keep_what_the_user_asked_for(self):
         # normal (choose 1 of 3), big (1 of 4), jumbo (1 of 5), mega (2 of 5),
@@ -337,8 +337,7 @@ class PackRollTests(GameTestCase):
         # — and no SHAPE, since no pack a structure can yield deals one.
         self.assertEqual(kinds, {main.Component.EFFECT,
                                  main.Component.SCORER, "block", "card",
-                                 "action", "resource", "tool", "passive",
-                                 "modifier"})
+                                 "action", "resource", "tool", "passive"})
 
     def test_a_pack_deals_a_rarer_item_less_often(self):
         # User request: "make the frequency of finding an item in a pack higher
@@ -535,21 +534,11 @@ class PackShopTests(GameTestCase):
             sources.append(main.Pack.TOOL)
             return tool_roll(shop, used)
 
-        modifier_roll = main.Shop._roll_modifier_option
-
-        def spy_modifier(shop, used=None):
-            # ...and a MODIFIER pack, whose options are grafts (see
-            # items.ModifierItem).
-            sources.append(main.Pack.MODIFIER)
-            return modifier_roll(shop, used)
-
         shop = main.Shop(main.SHOP_COORDS)
         with mock.patch.object(main.Shop, "_offer_of", spy), \
                 mock.patch.object(main.Shop, "_roll_resource_option",
                                   spy_resource), \
-                mock.patch.object(main.Shop, "_roll_tool_option", spy_tool), \
-                mock.patch.object(main.Shop, "_roll_modifier_option",
-                                  spy_modifier):
+                mock.patch.object(main.Shop, "_roll_tool_option", spy_tool):
             for _ in range(2000):
                 shop._roll_pack_option(main.Pack.RANDOM, set())
         self.assertTrue(sources)
@@ -646,6 +635,14 @@ class PackShopTests(GameTestCase):
         self.assertIsNone(self.game.pack_option_at(panel.topleft))
         # The overlay draws without raising.
         self.game.draw()
+
+    def test_a_pack_option_draws_only_its_icon_and_name(self):
+        pack = self._place_pack(main.Pack.SHAPE, main.Pack.JUMBO)
+        self._buy_pack(pack)
+        with mock.patch.object(
+                self.game, "_describe_item_rows",
+                side_effect=AssertionError("pack option drew description text")):
+            main.ui.draw_pack_overlay(self.game)
 
     def test_clicking_an_option_keeps_it_and_closes_a_finished_pack(self):
         pack = self._place_pack(main.Pack.SHAPE, main.Pack.JUMBO)

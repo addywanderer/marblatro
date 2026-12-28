@@ -74,30 +74,55 @@ class JugExhaustKeywordTests(GameTestCase):
         self.assertEqual(main.Keyword.line(item), "exhaust 2")
         self.assertIn(main.Modifier.EXHAUST, main.Modifier.ORDER)
 
-    def test_an_ordinary_card_never_exhausts(self):
+    def test_extra_use_applies_to_any_tool(self):
         item = main.ActionItem(main.Action.DEATH,
                                main.Action.PRICES[main.Action.DEATH])
         self.assertIsNone(main.Keyword.exhaust_left(item))
         self.assertNotIn("exhaust", main.Keyword.line(item))
-        # ...and a stray count on one does not make it one either.
-        main.Modifier.set_stacks(item, main.Modifier.EXHAUST, 3)
-        self.assertIsNone(main.Keyword.exhaust_left(item))
-        self.assertTrue(main.Keyword.survives(item) is False)
+        self.assertTrue(main.Modifier.can_apply(main.Modifier.EXHAUST, item))
+
+        main.Modifier.add(item, main.Modifier.EXHAUST, 1)
+
+        # One base use plus the extra use the graft carries.
+        self.assertEqual(main.Keyword.exhaust_left(item), 2)
+        self.assertIn(main.Keyword.EXHAUST, main.Keyword.of(item))
+        self.assertTrue(main.Keyword.survives(item))
+
+    def test_extra_use_applies_to_tools_as_well(self):
+        tool = main.ToolItem(main.Tool.SHOVEL)
+        self.assertIsNone(main.Keyword.exhaust_left(tool))
+        self.assertTrue(main.Modifier.can_apply(main.Modifier.EXHAUST, tool))
+
+        main.Modifier.add(tool, main.Modifier.EXHAUST, 1)
+
+        self.assertEqual(main.Keyword.exhaust_left(tool), 2)
+        self.assertIn("exhaust 2", main.Keyword.line(tool))
+
+    def test_an_extra_use_tool_really_gets_a_second_use(self):
+        tool = main.ToolItem(main.Tool.SHOVEL)
+        self.game.toolbox.add(tool)
+        self.game.ensure_board_cells()
+        main.Modifier.add(tool, main.Modifier.EXHAUST, 1)
+
+        self.game._use_up_tool(tool)
+        self.assertTrue(self.game.owns_item(tool))
+        self.assertEqual(main.Keyword.exhaust_left(tool), 1)
+
+        self.game._use_up_tool(tool)
+        self.assertFalse(self.game.owns_item(tool))
+        self.assertNotIn(tool, self.game.deck_items())
 
     def test_the_rule_is_read_from_the_catalogue_not_the_stacks(self):
-        # exhaust_left answers from the CARD's own row, so an item of a card
-        # with no row can never be treated as exhausting by a stray modifier.
+        # The catalogue row gives the Jug its base uses; Extra Use adds to them.
         self.assertIn(main.Action.JUG_OF_INFINITE_LIQUIDS, main.Action.EXHAUST)
         self.assertIn(main.Keyword.EXHAUST, main.Keyword.of(_jug()))
         self.assertTrue(main.Keyword.description(main.Keyword.EXHAUST))
 
-        # A card with no row is not an exhausting card, however many stacks of
-        # the modifier it happens to be carrying.
         plain = main.ActionItem(main.Action.HORSESHOE, 36)
         main.Modifier.add(plain, main.Modifier.EXHAUST, 3)
-        self.assertIsNone(main.Keyword.exhaust_left(plain))
-        self.assertFalse(any(k == main.Keyword.EXHAUST
-                             for k, _ in main.Keyword.tokens(plain)))
+        self.assertEqual(main.Keyword.exhaust_left(plain), 4)
+        self.assertTrue(any(k == main.Keyword.EXHAUST
+                            for k, _ in main.Keyword.tokens(plain)))
 
 
 class JugUseTests(GameTestCase):

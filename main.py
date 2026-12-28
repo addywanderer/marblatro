@@ -217,8 +217,10 @@ from physics import UNBOUNDED, PhysicsEngine
 # effects/handlers at import time, so they are re-exported but unused here;
 # profiles and ui are used below.
 import cards
+import character
 import profiles
 import save_system
+import tutorial
 import ui
 from game import Game
 

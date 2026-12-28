@@ -856,3 +856,42 @@ class TriggerPairTests(InfoBoxCase):
         self.assertNotIn(pair, rows.values())
         self.assertGreater(main.ui.info_layout(self.game, tool, "board")[1],
                            main.ui.INFO_BOX_INSET)
+
+
+class LevelRollTerminologyTests(InfoBoxCase):
+    """Info pop-ups speak of LEVELS and ROLLS, never runs."""
+
+    def test_no_catalogue_popup_calls_anything_a_run(self):
+        tables = (
+            main.Card.DESCRIPTIONS, main.Card.TEXT_TEMPLATES,
+            main.Action.DESCRIPTIONS, main.Action.MAGNITUDE_TEXT,
+            main.Action.V2_DESCRIPTIONS, main.Tool.DESCRIPTIONS,
+            main.Passive.DESCRIPTIONS, main.Modifier.DESCRIPTIONS,
+            main.Keyword.DESCRIPTIONS, main.Group.DESCRIPTIONS,
+            main.Trial.DESCRIPTIONS, main.Difficulty.DESCRIPTIONS,
+            main.Mode.DESCRIPTIONS, main.Trigger.DESCRIPTIONS,
+        )
+        for table in tables:
+            for value in table.values():
+                text = str(value)
+                with self.subTest(text=text):
+                    self.assertNotRegex(text, r"\bruns?\b")
+        for scorer in main.Scorer.ORDER:
+            amount = main.Scorer.DEFAULT_AMOUNT.get(scorer, 0)
+            with self.subTest(scorer=main.Scorer.name(scorer)):
+                self.assertNotRegex(main.scorer_description(scorer, amount),
+                                    r"\bruns?\b")
+
+    def test_a_single_marble_is_a_roll_and_a_batch_is_a_level(self):
+        self.assertIn("finishes a marble's roll",
+                      main.scorer_description(main.Scorer.FINISH))
+        self.assertIn("every roll", main.Action.description(main.Action.FORESIGHT))
+        self.assertIn("each roll", main.Card.description(main.Card.DEALER))
+        self.assertIn("next 2 levels", main.Action.description(main.Action.SPIRIT))
+        self.assertIn("at the start of the level",
+                      main.Card.description(main.Card.GLITCH))
+        self.assertIn("at the start of every level",
+                      main.Action.description(main.Action.PLUS_MULT))
+        self.assertIn("of the roll", main.Trial.description(main.Trial.PHANTOM))
+        self.assertIn("every roll",
+                      main.Modifier.description(main.Modifier.TOKEN))

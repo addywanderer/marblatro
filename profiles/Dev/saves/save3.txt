@@ -8,6 +8,17 @@
   "home_zoom": 1.0,
   "max_cash_held": 242,
   "max_last_run_cash_gained": 61,
+  "max_roll_score": 1755.9894192583931,
+  "total_rerolls_used": 0,
+  "max_energy_held": 3,
+  "collection_discoveries": 0,
+  "blocks_triggered": 2,
+  "items_obtained": 0,
+  "items_sold": 0,
+  "total_marbles_spent": 2,
+  "highest_row_reached": 1,
+  "structures_opened": 0,
+  "kept_for_next_game": [],
   "run_number": 3,
   "round_index": 1,
   "run_in_round": 0,
@@ -62,7 +73,7 @@
       "col": 0,
       "row": 0,
       "board_cell": null,
-      "name": "Slope/Line card (Drill)",
+      "name": "Slope/Line card (Gilded)",
       "random_rolls": null,
       "modifiers": [],
       "uid": 10
@@ -916,7 +927,6 @@
   "tokens": [],
   "shred_points": 0,
   "rubble_points": 0,
-  "idea_points": 0,
   "free_rerolls": 0,
   "option_points": 0,
   "inaction_used": 0,
@@ -985,12 +995,12 @@
   },
   "unlocked_cells": [
     [
-      16,
-      9
-    ],
-    [
       13,
       10
+    ],
+    [
+      16,
+      9
     ],
     [
       14,
@@ -1147,5 +1157,5 @@
   "bonus_structure_values": [],
   "spent_bonus_structures": [],
   "structure_rerolls": [],
-  "saved_at": 1797806567.5568466
+  "saved_at": 1798326272.272308
 }

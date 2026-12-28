@@ -361,7 +361,8 @@ def roll_negative_modifier(item):
     # the save too, see save_system).
     if components.Modifier.has(item, components.Modifier.NEGATIVE):
         return False
-    if not components.item_magnitude_slots(item):
+    special = components.rolls_negative_without_magnitude(item)
+    if not special and not components.item_magnitude_slots(item):
         return False
     item.negative_rolled = True
     if random.random() >= NEGATIVE_CHANCE:
@@ -370,8 +371,9 @@ def roll_negative_modifier(item):
     # a tool with no amount — is not made negative: there would be nothing on it
     # for the modifier to do, and the mark would promise a curse that is not
     # there (see components.negate_item_magnitudes, which changes nothing and
-    # hands back an empty list).
-    if not components.negate_item_magnitudes(item):
+    # hands back an empty list). Cleansweep, Toad juice and Lacquer are the
+    # exception: their negative version carries an extra free use instead.
+    if not special and not components.negate_item_magnitudes(item):
         return False
     components.Modifier.add(item, components.Modifier.NEGATIVE, 1)
     return True

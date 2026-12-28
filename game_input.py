@@ -7,6 +7,7 @@ import metagame
 import profiles
 import save_system
 import sounds
+import tutorial
 import ui
 from blocks import Block
 from components import (
@@ -45,6 +46,20 @@ class InputMixin:
                 # F2 works on every screen, and is handled before the per-screen
                 # branches so it never also counts as a "post-run" keypress.
                 self._toggle_crt_filter()
+            elif (tutorial.is_active() and not self.profile_naming
+                  and not self.profile_menu_open
+                  and not (self.deck_open() and not self.title_screen)
+                  and self.open_pack is None and not self.shop_open
+                  and ((event.type == pygame.KEYDOWN
+                        and event.key == pygame.K_RETURN)
+                       or (event.type == pygame.MOUSEBUTTONDOWN
+                           and event.button == 1
+                           and ui.character_box_rect(self).collidepoint(
+                               mouse_pos)))):
+                # Pip's tutorial bubble can always be advanced with Enter or a
+                # click on the character, on any screen.
+                self._advance_tutorial()
+                continue
             elif (self.deck_open() and not self.title_screen
                     and (not self.game_over or self.gameover_keep_picking())):
                 # The DECK overlay is modal: any click closes it (its CLOSE
@@ -167,6 +182,7 @@ class InputMixin:
                         self.title_screen = False
                         self.collection_scroll = 0
                         self.collection_negative = False
+                        self.collection_popup_entry = None
                     else:
                         save_system.handle_slot_click(self, mouse_pos)
                 continue
@@ -222,15 +238,40 @@ class InputMixin:
                 # its NEGATIVE version (user request: "when the collection is
                 # open, allow the player to press "n" to show the negative
                 # version of every entry in the collection (if applicable)") —
+                # clicks on an entry (which open its pack-style info pop-up),
                 # or QUIT.
+                popup_entry = getattr(self, "collection_popup_entry", None)
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    if COLLECTION_BACK_BUTTON_RECT.collidepoint(mouse_pos):
+                    if popup_entry is not None:
+                        item = ui.collection_popup_display_item(
+                            self, popup_entry, self.collection_negative)
+                        if (item is None
+                                or ui.collection_popup_close_rect(
+                                    self, item).collidepoint(mouse_pos)
+                                or not ui.collection_popup_panel_rect(
+                                    self, item).collidepoint(mouse_pos)):
+                            self.collection_popup_entry = None
+                            self.info_box_pinned = None
+                    elif COLLECTION_BACK_BUTTON_RECT.collidepoint(mouse_pos):
                         self.collection_open = False
                         self.title_screen = True
+                        self.collection_popup_entry = None
+                    else:
+                        entry = self.collection_entry_at(mouse_pos)
+                        if (entry is not None and entry[5]
+                                and self._collection_entry_item(entry)
+                                is not None):
+                            self.collection_popup_entry = entry
                 elif event.type == pygame.MOUSEWHEEL:
-                    self.collection_scroll -= event.y * 40
+                    if popup_entry is None:
+                        self.collection_scroll -= event.y * 40
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_n:
                     self.collection_negative = not self.collection_negative
+                elif (event.type == pygame.KEYDOWN
+                        and event.key == pygame.K_ESCAPE
+                        and popup_entry is not None):
+                    self.collection_popup_entry = None
+                    self.info_box_pinned = None
                 continue
             elif event.type == pygame.KEYDOWN:
                 # The SHOP structure's counter is modal: ESC (or S) closes it and

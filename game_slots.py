@@ -231,7 +231,7 @@ class SlotsMixin:
         item IS, so every message about it says it.
         """
         if item is CASH_BREAKDOWN:
-            return "Last run cash gained"
+            return "Last level cash gained"
         if item is ENERGY_READOUT:
             return "Energy"
         if getattr(item, "kind", None) == "pack":

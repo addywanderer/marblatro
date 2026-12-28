@@ -21,6 +21,7 @@ import time
 import pygame
 
 import player_paths
+import tutorial
 
 # main.py defines the Block/BlockItem/CardItem classes, the component enums,
 # and the drawing constants used below. Reuse whichever module is actually
@@ -36,6 +37,7 @@ else:  # pragma: no cover - only when save_system.py is imported on its own
 
 BG_COLOR = _save_source.BG_COLOR
 ZOOM_DEFAULT = _save_source.ZOOM_DEFAULT
+Action = _save_source.Action
 ActionItem = _save_source.ActionItem
 Block = _save_source.Block
 BlockItem = _save_source.BlockItem
@@ -281,6 +283,56 @@ def _restore_modifiers(item, data):
     return item
 
 
+def _serialize_level_structure_modifiers(game):
+    """The born modifiers of the level's and bonus structures.
+
+    Structures are not saved in the shop (see _save_data): a load lays the
+    level out afresh, which would roll their golden/diamond/negative state
+    again. Those rolled modifiers are saved apart, keyed by where the structure
+    sits in the level plan / bonus list, so the layout can replay them.
+    """
+    entries = []
+    for item in game.shop.items:
+        if not getattr(item, "is_level_structure", False):
+            continue
+        if getattr(item, "is_bonus_structure", False):
+            kind, index = "bonus", getattr(item, "bonus_index", None)
+        else:
+            kind, index = "level", getattr(item, "plan_index", None)
+        if index is None:
+            continue
+        entries.append({
+            "kind": kind,
+            "index": int(index),
+            "value": int(item.value),
+            "modifiers": _serialize_modifiers(item),
+            "negative_rolled": bool(getattr(item, "negative_rolled", False)),
+        })
+    return entries
+
+
+def _restore_level_structure_modifiers(game, data):
+    """Queue the structures' saved born modifiers for the layout to replay."""
+    pending = {}
+    for entry in data.get("level_structure_modifiers") or ():
+        if not isinstance(entry, dict):
+            continue
+        kind = entry.get("kind")
+        index = entry.get("index")
+        if kind not in ("level", "bonus") or index is None:
+            continue
+        modifiers = []
+        for pair in entry.get("modifiers") or ():
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                modifiers.append((int(pair[0]), int(pair[1])))
+        pending[(str(kind), int(index))] = {
+            "value": entry.get("value"),
+            "modifiers": modifiers,
+            "negative_rolled": bool(entry.get("negative_rolled", False)),
+        }
+    game._pending_structure_modifiers = pending
+
+
 def _serialize_item(item):
     """Turn a toolbox/shop/grid item into a JSON-safe dict.
 
@@ -438,6 +490,10 @@ def _serialize_item_as_item(item):
             # entirely when it has none, so every other action saves as it did.
             **({"discounts": sorted(item.deepseek_taught)}
                if getattr(item, "deepseek_taught", None) else {}),
+            # How many free uses a golden/negative/diamond Cleansweep, Toad
+            # juice or Lacquer has already spent (see Game._free_uses_left).
+            **({"free_uses_spent": int(item.modifier_free_uses_spent)}
+               if getattr(item, "modifier_free_uses_spent", 0) else {}),
         }
     if kind == "structure":
         # A structure on the board: what it is and where it lies. Its table
@@ -655,11 +711,14 @@ def _deserialize_item_kind(data):
                          amount=data.get("amount", 0),
                          quality=data.get("quality", Quality.NORMAL)), data), data)
     if data["kind"] == "action":
+        amount = data.get("amount")
+        if amount is None or (not amount and data["value"] in Action.MAGNITUDE):
+            amount = None
         item = _restore_board_cell(
             ActionItem(data["value"], data.get("price", 60),
                        version=data.get("version", 1),
                        col=data.get("col", 0), row=data.get("row", 0),
-                       amount=data.get("amount"),
+                       amount=amount,
                        quality=data.get("quality", Quality.NORMAL)), data)
         # The cards a DeepSeek has already made cheaper, by item id: it may only
         # ever do that once to any one card, however many times it is reused
@@ -667,6 +726,9 @@ def _deserialize_item_kind(data):
         taught = data.get("discounts")
         if taught:
             item.deepseek_taught = {int(uid) for uid in taught}
+        spent = data.get("free_uses_spent")
+        if spent:
+            item.modifier_free_uses_spent = int(spent)
         return item
     if data["kind"] == "structure":
         return _restore_board_cell(
@@ -972,6 +1034,10 @@ def _save_data(game):
         # Game._place_level_structures), exactly like its props and its enemies.
         "shop": [_serialize_item(i) for i in game.shop.items
                  if not getattr(i, "is_level_structure", False)],
+        # The modifiers those structures were dealt (see
+        # _serialize_level_structure_modifiers): the layout replays them so a
+        # load cannot reroll a normal structure into a diamond one.
+        "level_structure_modifiers": _serialize_level_structure_modifiers(game),
         # The pack the player is choosing from, if any (it has already left the
         # shelf, so it is saved on its own — see Game.open_pack).
         "open_pack": (_serialize_item(game.open_pack)
@@ -1587,7 +1653,9 @@ def _load_save_data(game, data, slot):
     # items are laid out below, so nothing lands on them. No BALL PACK is dealt:
     # a load is not a run start, and the packs the save already held come back
     # with the items below (see _serialize_item).
+    _restore_level_structure_modifiers(game, data)
     game._begin_level(deal_pack=False)
+    game._pending_structure_modifiers = {}
     # ...with the DAMAGE the run had already done put back on: the layout pass
     # above healed the cast, and a save taken between a run's rolls has to
     # resume a half-fought level rather than a fresh one (see
@@ -1697,6 +1765,8 @@ def begin_new_game_selection(game, slot):
     game.upgrades_enabled = True  # a fresh save defaults to upgrades on
     game.difficulty = DEFAULT_DIFFICULTY  # and to the picker's default level
     game.mode = DEFAULT_MODE  # ...and to the picker's default mode
+    tutorial.ensure_reached("setup")
+    game._sync_tutorial_message()
 
 
 def start_new_game_with_marble(game, marble_type):
@@ -1717,6 +1787,8 @@ def start_new_game_with_marble(game, marble_type):
     game.difficulty = difficulty
     game.mode = mode
     game.marble_selecting = False
+    tutorial.ensure_reached("roll")
+    game._sync_tutorial_message()
 
 
 def handle_slot_click(game, pos):

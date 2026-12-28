@@ -13,6 +13,7 @@ import juice
 import metagame
 import rolling
 import sounds
+import tutorial
 import ui
 from blocks import Block
 from components import (
@@ -24,6 +25,7 @@ from components import (
     EndlessLevel,
     MarbleType,
     Mode,
+    Modifier,
     Rarity,
     Scorer,
     Shape,
@@ -436,6 +438,28 @@ class RunsMixin:
         self._roll_undo_done = False
         return True
 
+    def current_roll_number(self):
+        """Which roll of the run the player is on (1-based).
+
+        A roll's marble is recorded in ``roll_marbles_spent`` when it starts
+        and stays there across the build phase that follows: an active roll or
+        a finished one is that marble's own number, while a build phase with a
+        marble ready in front is the NEXT roll's number. A reset roll keeps its
+        number (its marble came back out of the list; _roll_undo_done says so).
+        """
+        spent = len(getattr(self, "roll_marbles_spent", ()) or ())
+        if getattr(self, "run_active", False):
+            return max(1, spent)
+        if (getattr(self, "run_complete", False)
+                or getattr(self, "awaiting_after_run", False)):
+            return max(1, spent)
+        if (getattr(self, "_roll_undo_done", False)
+                and getattr(self, "hole_marble", None) is not None):
+            return max(1, spent + 1)
+        if getattr(self, "hole_marble", None) is None:
+            return max(1, spent)
+        return max(1, spent + 1)
+
     def _spend_roll_marble(self, marble):
         """Record that this roll is using ``marble``: it is OUT of the tray.
 
@@ -598,6 +622,8 @@ class RunsMixin:
         because a roll is not a level (see _cycle_hand_between_rolls).
         """
         self._note_settled_roll()
+        tutorial.ensure_reached("tools")
+        self._sync_tutorial_message()
         # The roll's own payoff joins the run's: each roll scores on its own
         # (its marble starts at the run's base pair again), so the run's total is
         # what its rolls added up to (see _compute_total_score).
@@ -1731,6 +1757,7 @@ class RunsMixin:
             # more.
             self.spent_enemies = set()
             self.stripped_enemies = set()
+            self._pending_structure_modifiers = {}
             # A new level is owed its whole cast, so its kill count starts over.
             # Re-laying the SAME level (a load) keeps the count the save
             # restored: the kills this level has already seen are what makes a
@@ -2105,6 +2132,30 @@ class RunsMixin:
             self._board_walls_dirty = True
         return placed
 
+    def _apply_structure_born_modifiers(self, item, key, value):
+        """Give a recreated level/bonus structure the modifiers a save recorded.
+
+        Level structures are not saved as items (see save_system._save_data):
+        they are put back by laying the level out. Without this replay the deck
+        dealt a perfectly normal structure would take a fresh roll on every
+        load, so a save could reopen with it turned golden, diamond or
+        negative (user report: "when I closed a save and then reopened it, one
+        of the structures in the save turned from its normal version into its
+        diamond version"). A key with no record (a new level, an old save) is
+        dealt as before.
+        """
+        pending = getattr(self, "_pending_structure_modifiers", None) or {}
+        record = pending.pop(key, None)
+        if record is not None:
+            saved_value = record.get("value")
+            if saved_value is None or int(saved_value) == int(value):
+                for modifier, stacks in record.get("modifiers") or ():
+                    Modifier.set_stacks(item, int(modifier), int(stacks))
+                if record.get("negative_rolled", False):
+                    item.negative_rolled = True
+                return
+        rolling.roll_pack_structure_modifiers(item)
+
     def _place_level_structures(self, level, keep=True):
         """Put the level's structures on the board, where its plan puts them.
 
@@ -2224,7 +2275,7 @@ class RunsMixin:
                 if self.item_cell(other) == cell:
                     self._seat_aside(other, cell)
             item = StructureItem(value, Structure.PRICES[value])
-            rolling.roll_pack_structure_modifiers(item)
+            self._apply_structure_born_modifiers(item, ("level", index), value)
             item.is_level_structure = True
             # Which entry of the level's plan this is: a reroll (see
             # Game._action_reroll) rewrites that entry rather than moving the
@@ -2377,7 +2428,7 @@ class RunsMixin:
                 if self.item_cell(other) == cell:
                     self._seat_aside(other, cell)
             item = StructureItem(value, Structure.PRICES[value])
-            rolling.roll_pack_structure_modifiers(item)
+            self._apply_structure_born_modifiers(item, ("bonus", index), value)
             item.is_level_structure = True
             item.is_bonus_structure = True
             item.bonus_index = index

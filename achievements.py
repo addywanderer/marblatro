@@ -36,7 +36,7 @@ ACHIEVEMENTS = [
     Achievement(
         "rich",
         "Rich",
-        "Hold more than $1000 in cash at any point in a run.",
+        "Hold more than $1000 in cash at any point in a level.",
     ),
     Achievement(
         "how_did_we_get_here",

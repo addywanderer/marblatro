@@ -189,7 +189,7 @@ class InventoryMixin:
         item.banked_value = self._bank_value(item)
         self._forget_item(item)
         self._set_shop_message(
-            f"Odyssey: {self._item_name(item)} waits out this run "
+            f"Odyssey: {self._item_name(item)} waits out this level "
             f"(${item.banked_value} when it returns)")
         sounds.play_coin()
         return True
@@ -381,6 +381,7 @@ class InventoryMixin:
         # before the cash leaves the wallet (see _player_changed).
         self._player_changed("an action was upgraded")
         self.cash -= cost
+        before = action.amount
         action.version = 2
         # An action that carries a MAGNITUDE gets stronger in that number, which
         # is what "v2 is much stronger" means for it: the Lantern's magnitude is
@@ -389,6 +390,16 @@ class InventoryMixin:
         # number but a different rule — the Stormcloud's v2 tears nothing down —
         # so the number it carries is left alone (see Action.upgraded_amount).
         action.amount = Action.upgraded_amount(action.value, action.amount)
+        if action.amount != before:
+            # The calculation chain starts at the v2 base now, so rebuild the
+            # one stage that takes that base to the scaled amount.
+            components.clear_magnitude_stages(action, "amount")
+            slots = Action.MAGNITUDES.get(action.value, ())
+            base = components.magnitude_base(action, slots[0]) if slots else 0
+            if base and action.amount != base:
+                components.record_magnitude_stage(
+                    action, "amount", components.MAGNITUDE_STAGE_SCALE,
+                    action.amount / base, "v2")
         self._set_shop_message(f"{action.name} upgraded to v2 (${cost})")
 
     def _sell_fraction(self):

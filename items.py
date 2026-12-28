@@ -198,6 +198,8 @@ class ActionItem(Modifiable):
         # no magnitude, and one restored from before magnitudes existed, is 0.
         if amount is None:
             amount = Action.MAGNITUDE.get(value, 0)
+            if self.version >= 2:
+                amount = Action.upgraded_amount(value, amount)
         self.amount = amount
         # A card with the EXHAUST keyword starts with all the uses its catalogue
         # row gives it (see Action.EXHAUST): each use spends one and the last
@@ -468,20 +470,14 @@ class MarbleItem(Modifiable):
 
 
 class ModifierItem(Modifiable):
-    """A GRAFT: one modifier, ready to be poured onto an item of the player's own.
+    """Legacy graft item, kept for old saves only.
 
-    User request: "add 'modifier packs', which have modifiers in them." A
-    modifier pack deals these: what a pick hands over is not a thing to own but a
-    CHANGE to something the player already has (see components.Modifier), and it
-    is used the way a tool is — select it, select the item, press S (see
-    Ability.ENCHANT and Game._apply_modifier_item) — except that it is spent by
-    the use rather than returned to the deck.
-
-    ``value`` is the modifier KIND and ``amount`` is how many STACKS the graft
-    pours, which is the item's own magnitude like everywhere else: a golem that
-    folds two Break gifts into one pours two verbs' worth at once (nothing reads
-    the second stack of a verb, so the fold is worth more for the numbered
-    grafts than for the verbs).
+    User request: "convert golden, diamond, negative, version 2, reusable,
+    token into tools and comment out all other modifier items." Six modifier
+    items are ToolItems now (see components.Tool.MODIFIES); the rest are
+    commented out and no catalogue deals a ModifierItem any more. The class
+    stays so an old save still loads, and Game._apply_modifier_item is kept as
+    its legacy pour path.
     """
     kind = "modifier"
 

@@ -1,8 +1,8 @@
 """Where the player's data lives: one profile folder per player (see profiles).
 
 Everything the game writes between runs — the six save slots and the
-achievements / collection / metagame json files — belongs inside a profile
-folder under ``profiles/``. This module is the one place those folders are
+achievements / collection / metagame / tutorial json files — belongs inside a
+profile folder under ``profiles/``. This module is the one place those folders are
 named, so the persistence modules can point their DEFAULTS at a path inside
 ``profiles/`` without importing ``profiles`` itself (``profiles`` imports them,
 so that would be a cycle).
