@@ -336,9 +336,12 @@ class PriceDeviationDrawingTests(ShopPriceTests):
         token = pixels(main.GREEN)
         self.assertTrue(price, "the offer's price was not painted")
         self.assertTrue(token, "the offer's deviation was not painted")
-        self.assertGreater(min(py for _px, py in token),
-                           max(py for _px, py in price))
-        self.assertLessEqual(max(py for _px, py in token), tile.bottom)
+        # The green rolled-magnitude signs sit in the tile's top-right corner;
+        # the price's own token is the green ink below the price.
+        price_bottom = max(py for _px, py in price)
+        below = [(px, py) for px, py in token if py > price_bottom]
+        self.assertTrue(below, "the offer's deviation was not below its price")
+        self.assertLessEqual(max(py for _px, py in below), tile.bottom)
 
     def test_an_exact_roll_paints_no_token(self):
         self._open()

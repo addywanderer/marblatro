@@ -40,6 +40,7 @@ class OdysseyCardTests(GameTestCase):
         self.assertEqual(main.Card.rarity_name(main.Card.ODYSSEY), "Rare")
         self.assertTrue(main.Card.comment(main.Card.ODYSSEY))
         self.assertIn("G", main.Card.description(main.Card.ODYSSEY))
+        self.assertIn("x7 its sell price", main.Card.description(main.Card.ODYSSEY))
         self.assertIn(main.Card.ODYSSEY, main.Card.COLORS)
         self.assertIn(main.Card.ODYSSEY, main.Card.GLYPHS)
         # A utility whole card with a VERB (like Hoard's right-click): no group
@@ -130,7 +131,7 @@ class OdysseyCardTests(GameTestCase):
         self.assertNotIn(shape, self.game.assigned_effects())
         self.assertNotIn(shape, self.game.assigned_toolbox_indexes)
 
-    def test_the_item_comes_back_and_pays_half_its_sell_price(self):
+    def test_the_item_comes_back_and_pays_seven_times_its_sell_price(self):
         self._own_odyssey()
         wall = self._wall(price=40)
         self._select(wall)
@@ -139,16 +140,30 @@ class OdysseyCardTests(GameTestCase):
 
         paid = self.game._return_inaccessible()
 
-        # Half of the $20 a plain sale would refund.
-        self.assertEqual(paid, 10)
-        self.assertEqual(self.game.cash, cash_before + 10)
+        # 7x the $20 a plain sale would refund.
+        self.assertEqual(paid, 140)
+        self.assertEqual(self.game.cash, cash_before + 140)
         self.assertIn(wall, self.game.toolbox.items)
         self.assertEqual(self.game.inaccessible, [])
-        self.assertIn("$10", self.game.shop_message)
+        self.assertIn("$140", self.game.shop_message)
+
+    def test_odyssey_cannot_put_itself_away(self):
+        card = main.CardItem(main.Card.ODYSSEY, 40)
+        self.game.cards.append(card)
+        self._seat_cards()
+        self.game.selected_toolbox_item = card
+        self.game.selected_toolbox_index = 0
+
+        self.assertFalse(self.game.can_bank_selected())
+        self.assertFalse(self.game._bank_selected_item())
+
+        self.assertIn("cannot put itself away", self.game.shop_message)
+        self.assertEqual(self.game.inaccessible, [])
+        self.assertIn(card, self.game.cards)
 
     def test_market_raises_what_a_banked_item_pays(self):
-        # It pays a fraction of the SELL price, so the Market card's 75% raises
-        # it exactly as it raises the sale it is a fraction of.
+        # It pays a multiple of the SELL price, so the Market card's 75% raises
+        # it exactly as it raises the sale it is a multiple of.
         self._own_odyssey()
         self.game.cards.append(main.CardItem(main.Card.MARKET, 26))
         self._seat_cards()
@@ -157,10 +172,10 @@ class OdysseyCardTests(GameTestCase):
         self.assertTrue(self.game._bank_selected_item())
         cash_before = self.game.cash
 
-        self.assertEqual(self.game._bank_value(wall), 15)   # 0.5 x (40 x 0.75)
+        self.assertEqual(self.game._bank_value(wall), 210)   # 7 x (40 x 0.75)
 
         self.game._return_inaccessible()
-        self.assertEqual(self.game.cash, cash_before + 15)
+        self.assertEqual(self.game.cash, cash_before + 210)
 
     def test_nothing_is_paid_while_nothing_is_banked(self):
         self.game.cash = 1000
@@ -183,8 +198,8 @@ class OdysseyCardTests(GameTestCase):
 
         paid = self.game._return_inaccessible()
 
-        self.assertEqual(paid, 10)
-        self.assertEqual(self.game.cash, cash_before + 10)
+        self.assertEqual(paid, 140)
+        self.assertEqual(self.game.cash, cash_before + 140)
 
 
     def test_a_continued_run_returns_the_item_and_pays(self):
@@ -217,7 +232,7 @@ class OdysseyCardTests(GameTestCase):
 
         self.assertEqual(self.game.inaccessible_cap(), 0)
         self.assertFalse(self.game._bank_selected_item())
-        self.assertEqual(self.game._return_inaccessible(), 10)
+        self.assertEqual(self.game._return_inaccessible(), 140)
         self.assertEqual(self.game.inaccessible, [])
 
 

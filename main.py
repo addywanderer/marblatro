@@ -11,8 +11,8 @@ The game itself is split over a few modules:
 * marble.py    — the marble: its state and its trail.
 * game.py      — Game, assembled from the feature mixins in game_*.py.
 * components.py, ui.py, cards.py, save_system.py, physics.py, profiles.py,
-  metagame.py, achievements.py, collection.py, sounds.py, crt.py, juice.py —
-  the rest.
+  metagame.py, achievements.py, collection.py, sounds.py, crt.py, juice.py,
+  fire.py — the rest.
 
 This module re-exports all of it, because the code and the tests refer to it as
 main.Block, main.Game, main.SHOP_COORDS, ...; the modules that need the game's
@@ -31,6 +31,7 @@ import pygame
 
 import components
 import crt
+import fire
 import juice
 from components import (
     CARD_SCORERS,
@@ -246,6 +247,8 @@ resource_points_for = components.resource_points_for
 resource_bank_note = components.resource_bank_note
 item_magnitude_values = components.item_magnitude_values
 magnitude_calculation = components.magnitude_calculation
+magnitude_roll_signs = components.magnitude_roll_signs
+item_roll_signs = components.item_roll_signs
 magnitude_stages = components.magnitude_stages
 draw_card = ui.draw_card
 draw_card_back = ui.draw_card_back

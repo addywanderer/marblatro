@@ -1671,7 +1671,7 @@ class ChallengerTests(GameTestCase):
         self.assertEqual(main.Card.PRICES[main.Card.CHALLENGER], 28)
         self.assertEqual(main.Card.rarity_name(main.Card.CHALLENGER), "Common")
         self.assertTrue(main.Card.comment(main.Card.CHALLENGER))
-        self.assertIn("half", main.Card.description(main.Card.CHALLENGER))
+        self.assertIn("0.5", main.Card.description(main.Card.CHALLENGER))
         self.assertIn(main.Card.CHALLENGER, main.Card.COLORS)
         self.assertIn(main.Card.CHALLENGER, main.Card.GLYPHS)
         self.assertEqual(main.CHALLENGER_COST_FACTOR, 0.5)

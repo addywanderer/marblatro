@@ -521,12 +521,16 @@ class InputMixin:
                             keep_selection = True
                             self._click_trial_display(mouse_pos)
                         elif ACTION_UPGRADE_RECT.collidepoint(mouse_pos):
-                            # The bar's upgrade tile: an ACTION's version, or the
-                            # selected PACK's size (see _upgrade_action /
-                            # _upgrade_pack_size).
+                            # The bar's upgrade tile: an ACTION's version, the
+                            # selected PACK's size, or the selected BLOCK's
+                            # trigger limit (see _upgrade_action /
+                            # _upgrade_pack_size / _upgrade_trigger_limit).
                             keep_selection = True
                             if self.selected_action is not None:
                                 self._upgrade_action()
+                            elif isinstance(self.selected_toolbox_item,
+                                            (Block, BlockItem)):
+                                self._upgrade_trigger_limit()
                             else:
                                 self._upgrade_pack_size()
                         elif (cell is not None and self.is_cell_locked(*cell)

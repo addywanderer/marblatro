@@ -686,7 +686,7 @@ class CollisionBehaviorTests(unittest.TestCase):
         # request: "the marble ejection speed is its second magnitude apart from
         # the amount of time the marble is held").
         self.assertIn("Holds marbles for 0.4 s, then throws them back the way "
-                      "they came at 50% of their entering speed.",
+                      "they came at 0.5 of their entering speed.",
                       main.effect_description(main.Effect.STICKY))
         self.assertIn("Holds marbles for 0.6 s,",
                       main.effect_description(main.Effect.STICKY, 0.6))
@@ -694,7 +694,7 @@ class CollisionBehaviorTests(unittest.TestCase):
                            scorer=main.Scorer.NONE, effects=[main.Effect.STICKY])
         main.components.set_item_magnitude(
             block, main.components.effect_eject_key(main.Effect.STICKY), 0.75)
-        self.assertIn("at 75% of their entering speed",
+        self.assertIn("at 0.75 of their entering speed",
                       main.effect_description(main.Effect.STICKY,
                                               block.effect_magnitude(main.Effect.STICKY),
                                               item=block))

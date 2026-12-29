@@ -53,6 +53,12 @@ class CardKeywordTests(GameTestCase):
                 expected = (main.Keyword.UNPLAYABLE, main.Keyword.PERSISTENT)
                 if not components.has_magnitude(item):
                     expected += (main.Keyword.UNSIZED,)
+                if main.Keyword.inverted(item):
+                    expected += (main.Keyword.INVERTED, main.Keyword.POSITIVE)
+                if main.Keyword.nonnegative(item):
+                    expected += (main.Keyword.NONNEGATIVE,)
+                if main.Keyword.adventurous(item):
+                    expected += (main.Keyword.ADVENTUROUS,)
                 self.assertEqual(main.Keyword.of(item), expected)
                 self.assertEqual(main.Keyword.line(item),
                                  main.Keyword.text(expected))
@@ -83,14 +89,18 @@ class CardKeywordTests(GameTestCase):
                 fate = (main.Keyword.CONSUME,) if free else ()
                 if uses:
                     fate += (main.Keyword.EXHAUST,)
-                expected = fate + special
+                magnitude_words = ((main.Keyword.INVERTED, main.Keyword.POSITIVE)
+                                   if main.Keyword.inverted(item) else ())
+                if main.Keyword.nonnegative(item):
+                    magnitude_words += (main.Keyword.NONNEGATIVE,)
+                expected = fate + special + magnitude_words
                 if reusable:
                     # "reusable" is the one word that cancels "consume" and it
                     # leads the others (see Keyword.of).
                     expected = ((main.Keyword.REUSABLE,)
                                 + tuple(word for word in fate
                                         if word != main.Keyword.CONSUME)
-                                + special)
+                                + special + magnitude_words)
                 self.assertEqual(main.Keyword.of(item), expected)
                 if uses:
                     # A counted word prints its number (see Keyword.tokens).
@@ -110,7 +120,8 @@ class CardKeywordTests(GameTestCase):
                     self.assertEqual(
                         main.Keyword.of(item),
                         ((main.Keyword.REUSABLE, main.Keyword.EXHAUST)
-                         if uses else (main.Keyword.REUSABLE,)) + special)
+                         if uses else (main.Keyword.REUSABLE,))
+                        + special + magnitude_words)
                 else:
                     # A FREE card can never be made reusable (user request:
                     # "make all current items not able to make 0-energy items
@@ -178,8 +189,9 @@ class CardInfoBoxTests(GameTestCase):
         # using it does, so every one has a Keywords row.
         cases = [
             (main.CardItem(main.Card.JOKER, 24), "Joker",
-             "unplayable, persistent"),
-            (main.ActionItem(main.Action.DEATH, 24), "Death", "consume"),
+             "unplayable, persistent, nonnegative"),
+            (main.ActionItem(main.Action.DEATH, 24), "Death",
+             "consume, nonnegative"),
             (main.ToolItem(main.Tool.BRICK, 0), "Brick",
              "break, dig, consume, unsized"),
         ]
@@ -195,7 +207,8 @@ class CardInfoBoxTests(GameTestCase):
         rows = self._rows(item)
         # A whole card wears both of its words (user request: "make all cards
         # with the unplayable keyword also have the persistent keyword").
-        self.assertEqual(rows["Keywords"], "unplayable, persistent")
+        self.assertEqual(rows["Keywords"],
+                         "unplayable, persistent, nonnegative")
         # The word's RULE is no longer a row of its own: the box lists the
         # words, and each one says its rule when the player hovers it (user
         # request: "show the description of a keyword when the player hovers
@@ -238,7 +251,7 @@ class CardInfoBoxTests(GameTestCase):
         # card, which is exactly what the word tells the player (see
         # Action.states_fate).
         rows = self._rows(main.ActionItem(main.Action.DEATH, 24))
-        self.assertEqual(rows["Keywords"], "consume")
+        self.assertEqual(rows["Keywords"], "consume, nonnegative")
         self.assertFalse(main.Keyword.survives(
             main.ActionItem(main.Action.DEATH, 24)))
         # A card that CHARGES energy writes no fate word: its energy says what a
@@ -246,7 +259,7 @@ class CardInfoBoxTests(GameTestCase):
         # cards that should have this keyword are cards that were originally
         # actions, and tools that cost 0 energy").
         paid = self._rows(main.ActionItem(main.Action.EYEBALL, 28))
-        self.assertNotIn("Keywords", paid)
+        self.assertEqual(paid["Keywords"], "nonnegative")
         self.assertFalse(main.Keyword.survives(
             main.ActionItem(main.Action.EYEBALL, 28)))
         # The row says WHAT S DOES and nothing more: the energy it asks for is
@@ -339,19 +352,21 @@ class CodexHoverTests(GameTestCase):
         self.assertTrue(entry[5], "the entry is discovered")
 
     def test_the_page_scrolls_the_hit_test_with_it(self):
-        index = self._index_of("tool", main.Tool.SHOVEL)
+        entries = self._entries()
+        # The compact icon-only grid fits more entries on the page than the old
+        # text cells did, so pick the last entry to be sure it starts below it.
+        index = len(entries) - 1
         cell = main.ui.collection_entry_rect(index)
         # Before scrolling, the cell is far below the page...
         self.assertGreater(cell.top, main.SCREEN_HEIGHT)
         self.game.collection_scroll = max(0, cell.top - 200)
         scrolled = self._cell(index)
-        # ...so the cursor reads the shovel only because the page moved.
+        # ...so the cursor reads it only because the page moved.
         self.assertEqual(self.game.collection_entry_at(scrolled.center)[:2],
-                         ("tool", main.Tool.SHOVEL))
+                         entries[index][:2])
         self.game.collection_scroll = 0
         entry = self.game.collection_entry_at(scrolled.center)
-        self.assertNotEqual(entry[:2] if entry else None,
-                            ("tool", main.Tool.SHOVEL))
+        self.assertNotEqual(entry[:2] if entry else None, entries[index][:2])
 
     def test_the_heading_and_the_button_row_are_not_cells(self):
         top = main.ui.COLLECTION_HOVER_TOP

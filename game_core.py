@@ -26,6 +26,7 @@ from components import (
     Component,
     Effect,
     MarbleType,
+    Modifier,
     Pack,
     Passive,
     Scorer,
@@ -685,7 +686,7 @@ class CoreMixin:
         # Odyssey: the blocks and components the card has put AWAY (see
         # Game._bank_selected_item). They sit out of the inventory — drawn in
         # their own column beside the Spirit tokens — until the run is over,
-        # when they come back and pay a fraction of their sell price. Capped by
+        # when they come back and pay 7x their sell price. Capped by
         # the card's own count, and saved with the game.
         self.inaccessible = []
         # The first WATCH_BLOCK_LIMIT distinct non-role blocks freshly touched
@@ -696,8 +697,8 @@ class CoreMixin:
         # The block freshly touched right before the current one (Echo copies
         # its scorer); None until a second block has been contacted.
         self._prev_contact_block = None
-        # The pipe streak in progress (the DIFFERENT pipe-group blocks the
-        # marble has just touched in a row) and how many groups of three the run
+        # The pipe streak in progress (the newest pipe-group touches the marble
+        # has just made in a row) and how many sliding groups of three the run
         # has completed — the Fountain whole card's measurement. Both are reset
         # every run; see _count_pipe_streak.
         self.pipe_streak_blocks = []
@@ -738,6 +739,9 @@ class CoreMixin:
         # Strength of the marble-box fire (0..FIRE_MAX_INTENSITY): it grows
         # while the score passes the required score and dies down after the run.
         self.fire_intensity = 0.0
+        # The heat-field simulation behind the board fire (see fire.py). It is
+        # visual-only, not saved, and created lazily when the fire first lights.
+        self._fire_sim = None
         # Seconds left of a HIT's own screen shake — a Bomb going off (see
         # _shake_burst). Kept apart from the fire because the two are separate
         # sources: the fire rumble follows the score, a bang is a fixed burst
@@ -760,8 +764,10 @@ class CoreMixin:
         # card measures the run's final block hit with it). Run-scoped.
         self._last_contact_speed = 0.0
         self.run_time = 0.0
-        # Seconds marbles spent being pulled by black holes THIS RUN (astronaut).
-        self.black_hole_time = 0.0
+        # Astronaut: seconds since its last 0.1s check, and whether any marble
+        # was pulled by a black hole during that window.
+        self.astronaut_timer = 0.0
+        self.astronaut_pulled = False
         self.shop = Shop(SHOP_COORDS, self)
         # The dynamic board: which (col, row) squares of the box are playable,
         # and how many Board Units the player holds. It is set up BEFORE the
@@ -2147,16 +2153,30 @@ class CoreMixin:
         self._refresh_height_factors()
         return item
 
+    def _card_grant_pool(self, exclude=()):
+        """The card values a random grant may deal in this save's mode.
+
+        User request: "add a keyword, 'adventurous': only obtainable in adventure
+        mode." An ENDLESS save's random card doors leave the ADVENTUROUS cards
+        out (see Card.obtainable), exactly as the shop and pack pools do. ERR 404
+        is left out because it is replaced on sight, and a card the area has no
+        room for is withheld (see _card_capacity_for).
+        """
+        endless = self.is_endless()
+        return [value for value in rolling.prebuilt_card_pool(endless=endless)
+                if value != Card.ERR_404
+                and value not in exclude
+                and len(self.cards) < self._card_capacity_for(value)]
+
     def _err_404_replacement(self, item):
         """The random card that replaces an obtained ERR 404 card.
 
         Drawn by rarity, like a card pack's deal, from the cards the area can
-        hold (see _card_capacity_for). A card that already has a board square
-        hands it to its replacement.
+        hold (see _card_capacity_for) and the mode allows (see
+        _card_grant_pool). A card that already has a board square hands it to
+        its replacement.
         """
-        pool = [value for value in rolling.prebuilt_card_pool()
-                if value != Card.ERR_404
-                and len(self.cards) < self._card_capacity_for(value)]
+        pool = self._card_grant_pool()
         if not pool:
             return None
         value = rolling.rarity_weighted_choice(pool, Card.rarity)
@@ -2904,17 +2924,21 @@ class CoreMixin:
         return True
 
     def _board_unit_price(self):
-        """The Board Unit price: BOARD_UNIT_PRICE, or the Mineshaft price.
+        """The Board Unit price: BOARD_UNIT_PRICE, or the Mineshaft fraction.
 
-        The Mineshaft whole card makes expanding the board cheaper. The bar's
-        BUY button, the UNLOCK toggle's messages and every "unlock this square"
-        message read this method, so the displayed and charged prices always
-        agree — and the INFLATION trial marks the price up like every other one
-        (user request: "Make sure the 'inflation' trial increases shop prices"),
-        because a Board Unit is bought for cash like anything on the counter.
+        The Mineshaft whole card makes expanding the board cheaper: its
+        magnitude is the FRACTION of the original price a Board Unit costs
+        (0.6 by default, so $7 becomes $4). The bar's BUY button, the UNLOCK
+        toggle's messages and every "unlock this square" message read this
+        method, so the displayed and charged prices always agree — and the
+        INFLATION trial marks the price up like every other one (user request:
+        "Make sure the 'inflation' trial increases shop prices"), because a
+        Board Unit is bought for cash like anything on the counter.
         """
-        price = int(self.card_magnitude(Card.MINESHAFT, "price"))
-        return self._inflated(price or BOARD_UNIT_PRICE)
+        fraction = self.card_magnitude(Card.MINESHAFT, "price")
+        price = (int(BOARD_UNIT_PRICE * fraction + 0.5) if fraction
+                 else BOARD_UNIT_PRICE)
+        return self._inflated(max(1, price))
 
     def _reset_profile_popup(self):
         """Close any profile popup (create/rename/delete/unlock) and reset its fields."""
@@ -2989,6 +3013,29 @@ class CoreMixin:
         self.collection_open = False
         self.collection_negative = False
         self.collection_popup_entry = None
+
+    def _check_modifier_tutorial(self):
+        """Queue Pip's lesson for any modifier the player now owns.
+
+        A lesson is only ever given for a modifier that has actually been
+        obtained, and each one waits in Pip's queue so Golden, Diamond and
+        Negative are never introduced together (user request)."""
+        unseen = tutorial.unseen_modifiers()
+        if not unseen:
+            return False
+        owned = self.owned_items()
+        changed = False
+        for key, modifier in (("golden", Modifier.GOLDEN),
+                              ("diamond", Modifier.DIAMOND),
+                              ("negative", Modifier.NEGATIVE)):
+            if key not in unseen:
+                continue
+            if any(Modifier.has(item, modifier) for item in owned):
+                if tutorial.note_modifier_obtained(key):
+                    changed = True
+        if changed:
+            self._sync_tutorial_message()
+        return changed
 
     def _sync_tutorial_message(self):
         """Show the active tutorial line in the helper text (unless a fresh

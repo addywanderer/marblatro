@@ -71,7 +71,7 @@ class JugExhaustKeywordTests(GameTestCase):
         item = _jug()
         self.assertEqual(main.Action.EXHAUST[main.Action.JUG_OF_INFINITE_LIQUIDS], 2)
         self.assertEqual(main.Keyword.exhaust_left(item), 2)
-        self.assertEqual(main.Keyword.line(item), "exhaust 2")
+        self.assertEqual(main.Keyword.line(item), "exhaust 2, nonnegative")
         self.assertIn(main.Modifier.EXHAUST, main.Modifier.ORDER)
 
     def test_extra_use_applies_to_any_tool(self):
@@ -268,7 +268,7 @@ class JugExhaustLifecycleTests(GameTestCase):
 
         self.assertIn(action, self.game.actions)
         self.assertEqual(main.Keyword.exhaust_left(action), 1)
-        self.assertEqual(main.Keyword.line(action), "exhaust 1")
+        self.assertEqual(main.Keyword.line(action), "exhaust 1, nonnegative")
 
     def test_the_second_use_destroys_it_for_good(self):
         action = _jug()
@@ -322,7 +322,7 @@ class JugExhaustLifecycleTests(GameTestCase):
                 if item.value == main.Action.JUG_OF_INFINITE_LIQUIDS]
         self.assertEqual(len(kept), 1)
         self.assertEqual(main.Keyword.exhaust_left(kept[0]), 1)
-        self.assertEqual(main.Keyword.line(kept[0]), "exhaust 1")
+        self.assertEqual(main.Keyword.line(kept[0]), "exhaust 1, nonnegative")
 
 
 class JugInfoBoxTests(GameTestCase):

@@ -91,7 +91,8 @@ class UnplayableOnBoardTests(GameTestCase):
     def test_a_decked_card_stops_driving_its_passive_rule(self):
         cases = (
             (main.Card.MINESHAFT, lambda: self.game._board_unit_price(),
-             main.MINESHAFT_BOARD_UNIT_PRICE, main.BOARD_UNIT_PRICE),
+             int(main.BOARD_UNIT_PRICE * main.MINESHAFT_BOARD_UNIT_FACTOR + 0.5),
+             main.BOARD_UNIT_PRICE),
             (main.Card.COUPON, lambda: self.game._shop_discount(100),
              int(100 * main.COUPON_PRICE_FACTOR), 100),
             (main.Card.MARKET, lambda: self.game._sell_fraction(),

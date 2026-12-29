@@ -153,8 +153,9 @@ class MulticardReusableTests(MulticardCase):
     def test_a_fresh_card_wears_the_word(self):
         action = self._multicard()
         self.assertTrue(main.Modifier.has(action, main.Modifier.REUSABLE))
-        self.assertEqual(main.Keyword.of(action), (main.Keyword.REUSABLE,))
-        self.assertEqual(main.Keyword.line(action), "reusable")
+        self.assertEqual(main.Keyword.of(action),
+                         (main.Keyword.REUSABLE, main.Keyword.NONNEGATIVE))
+        self.assertEqual(main.Keyword.line(action), "reusable, nonnegative")
         # ...and a paid card writes no fate word of its own (see states_fate).
         self.assertFalse(main.Action.states_fate(main.Action.MULTICARD))
 
@@ -470,7 +471,7 @@ class MulticardInfoBoxTests(MulticardCase):
 
         rows = dict(self.game._describe_item(action))
 
-        self.assertEqual(rows["Keywords"], "dig, break, reusable")
+        self.assertEqual(rows["Keywords"], "dig, break, reusable, nonnegative")
         for verb in (main.Verb.DIG, main.Verb.BREAK):
             name = main.Modifier.name(main.Modifier.VERB_MODIFIERS[verb])
             self.assertNotIn(f"Modifier - {name.capitalize()}", rows)

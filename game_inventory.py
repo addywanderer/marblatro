@@ -137,15 +137,23 @@ class InventoryMixin:
         """
         return self._card_count(Card.ODYSSEY)
 
+    def _is_odyssey_card(self, item):
+        """True for the Odyssey card itself (which cannot bank itself)."""
+        return (getattr(item, "kind", None) == "card"
+                and getattr(item, "value", None) == Card.ODYSSEY)
+
     def can_bank_selected(self):
         """True when the selected item is one Odyssey could put away (the G key).
 
         A bankable item is a block or a component (never a card or an action)
         that is actually IN the inventory — a block lifted off the board is not
-        in the inventory, so G has nothing to put away.
+        in the inventory, so G has nothing to put away. Odyssey itself is
+        refused too, so a player can never use the card on itself.
         """
         item = self.selected_toolbox_item
-        if item is None or item not in self.toolbox.items:
+        if item is None or self._is_odyssey_card(item):
+            return False
+        if item not in self.toolbox.items:
             return False
         return getattr(item, "kind", None) in ("block", Component.SHAPE,
                                                 Component.EFFECT, Component.SCORER)
@@ -156,7 +164,7 @@ class InventoryMixin:
         The item leaves the inventory and waits in its own column beside the
         Spirit tokens (see Game.inaccessible_rect) until the run is over: after
         a finished, CONTINUED run it comes back into the inventory and pays
-        ODYSSEY_CASH_FRACTION of its sell price in cash (see
+        ODYSSEY_SELL_MULTIPLIER times its sell price in cash (see
         _return_inaccessible) — a roll reset is a do-over, so a banked item stays
         banked through one, exactly like every other piece of build state.
         Only Odyssey may do this, and only inaccessible_cap-many items at a time:
@@ -166,6 +174,9 @@ class InventoryMixin:
         """
         if not self._has_card(Card.ODYSSEY):
             self._set_shop_message("Only the Odyssey card can put an item away")
+            return False
+        if self._is_odyssey_card(self.selected_toolbox_item):
+            self._set_shop_message("Odyssey cannot put itself away")
             return False
         if not self.can_bank_selected():
             self._set_shop_message(
@@ -195,9 +206,9 @@ class InventoryMixin:
         return True
 
     def _bank_value(self, item):
-        """The cash a banked item pays when it comes back (half its sell price)."""
+        """The cash a banked item pays when it comes back (7x its sell price)."""
         return int(self._sell_price(item)
-                   * self.card_magnitude(Card.ODYSSEY, "fraction"))
+                   * self.card_magnitude(Card.ODYSSEY, "multiplier"))
 
     def _return_inaccessible(self):
         """Give every Odyssey-banked item back after a run, and pay for each.

@@ -31,11 +31,49 @@ STEPS = (
     ("level",
      "Clear a level's score or its enemies, then press Y to move on. "
      "Each level has one trial."),
+    ("score",
+     "Each roll's CHIPS x MULT is raised to a power set by DIST SCORE, "
+     "TIME SCORE and UNIQUE, then added to TOTAL."),
+    ("score_power",
+     "That power is 0.5 + half their sum. Go farther, faster and touch "
+     "more variety to score higher; reach REQUIRED to clear."),
+    ("bar_left",
+     "Info bar, left: CASH, LAST RUN, ENERGY, FAILED, LEVEL and ROLL. "
+     "Energy pays for tools and refills each roll."),
+    ("bar_left_more",
+     "FAILED counts lost levels (3 ends the game). LEVEL and ROLL show "
+     "which level and marble roll you are on."),
+    ("bar_score",
+     "Middle boxes: DISTANCE, REQUIRED, TIME, CHIPS, TOTAL and MULT, "
+     "with DIST SCORE, TIME SCORE and UNIQUE beneath them."),
+    ("bar_score_more",
+     "DISTANCE is pixels travelled, TIME is the level's clock; the "
+     "bottom factors feed your score power (1.00 is best)."),
+    ("bar_trial",
+     "The right box is this level's trial: one rule that changes the "
+     "whole level. The buttons around it open your menus."),
     ("farewell",
-     "That's the basics! I'll stay down here if you need a hand. Good luck!"),
+     "That's everything for now! I'll stay down here if you need a hand. "
+     "Good luck!"),
 )
 STEP_INDEX = {step_id: index for index, (step_id, _text) in enumerate(STEPS)}
-ALL_TEXTS = frozenset(text for _step_id, text in STEPS)
+# Modifier introductions are NOT part of the linear tutorial. Pip only explains
+# one when the player actually obtains an item carrying that modifier, and each
+# is queued separately so Golden, Diamond and Negative are never introduced all
+# at once (user request: "make pip introduce golden, diamond, or negative items
+# only when an item with that modifier is obtained, and not introduce all 3 at
+# the same time").
+MODIFIER_LESSONS = {
+    "golden": "Golden doubles an item's magnitudes. Use a Golden tool or "
+              "merge two copies to make one.",
+    "diamond": "Diamond items are two Goldens merged, for quadruple the base "
+               "magnitudes.",
+    "negative": "Negative is a curse: score payoffs become x-6, while chances, "
+                "counts and factors double.",
+}
+MODIFIER_ORDER = ("golden", "diamond", "negative")
+ALL_TEXTS = frozenset(
+    [text for _step_id, text in STEPS] + list(MODIFIER_LESSONS.values()))
 ADVANCE_HINT = "ENTER / CLICK"
 
 _cache = {"path": None, "data": None}
@@ -48,7 +86,28 @@ def reset():
 
 
 def _blank():
-    return {"active": False, "step": 0, "completed": False}
+    return {
+        "started": False,
+        "active": False,
+        "step": 0,
+        "completed": False,
+        "modifier_queue": [],
+        "modifier_seen": [],
+    }
+
+
+def _modifier_list(value):
+    if not isinstance(value, list):
+        return []
+    keys = []
+    for key in value:
+        if key in MODIFIER_LESSONS and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def _has_modifier_lesson(data):
+    return bool(data.get("modifier_queue"))
 
 
 def _load():
@@ -66,6 +125,12 @@ def _load():
             data["active"] = bool(loaded.get("active", False))
             data["step"] = max(0, min(len(STEPS), int(loaded.get("step", 0))))
             data["completed"] = bool(loaded.get("completed", False))
+            data["started"] = bool(loaded.get(
+                "started", data["active"] or data["completed"]))
+            data["modifier_queue"] = _modifier_list(
+                loaded.get("modifier_queue"))
+            data["modifier_seen"] = _modifier_list(
+                loaded.get("modifier_seen"))
     except (OSError, ValueError, TypeError):
         pass
     _cache["path"] = FILE_PATH
@@ -85,13 +150,19 @@ def _save(data):
 
 def start_for_new_profile():
     """Start the tutorial at its first step for a newly created profile."""
-    data = {"active": True, "step": 0, "completed": False}
+    data = _blank()
+    data.update({"started": True, "active": True})
     _save(data)
     return current_text()
 
 
+def has_started():
+    return bool(_load().get("started"))
+
+
 def is_active():
-    return bool(_load().get("active"))
+    data = _load()
+    return bool(data.get("active")) or _has_modifier_lesson(data)
 
 
 def is_completed():
@@ -100,6 +171,9 @@ def is_completed():
 
 def current_step_id():
     data = _load()
+    queue = data.get("modifier_queue") or []
+    if queue:
+        return f"modifier_{queue[0]}"
     if not data.get("active"):
         return None
     index = int(data.get("step", 0))
@@ -112,12 +186,20 @@ def current_text():
     step_id = current_step_id()
     if step_id is None:
         return None
+    if step_id.startswith("modifier_"):
+        return MODIFIER_LESSONS[step_id[len("modifier_"):]]
     return STEPS[STEP_INDEX[step_id]][1]
 
 
 def advance():
     """Move one tutorial line forward, completing after the last one."""
     data = _load()
+    queue = data.get("modifier_queue") or []
+    if queue:
+        queue.pop(0)
+        data["modifier_queue"] = queue
+        _save(data)
+        return current_text()
     if not data.get("active"):
         return None
     data["step"] = int(data.get("step", 0)) + 1
@@ -125,10 +207,40 @@ def advance():
         data["step"] = len(STEPS)
         data["active"] = False
         data["completed"] = True
-        _save(data)
-        return None
     _save(data)
     return current_text()
+
+
+def note_modifier_obtained(modifier_key):
+    """Queue Pip's lesson for a modifier the player just obtained.
+
+    Only profiles that actually started the tutorial are taught, so existing
+    profiles are left alone. Already-seen modifiers are ignored, and a queued
+    lesson waits its turn so several modifiers are never introduced at once.
+    """
+    if modifier_key not in MODIFIER_LESSONS:
+        return False
+    data = _load()
+    if not data.get("started"):
+        return False
+    seen = data.setdefault("modifier_seen", [])
+    queue = data.setdefault("modifier_queue", [])
+    if modifier_key in seen or modifier_key in queue:
+        return False
+    queue.append(modifier_key)
+    seen.append(modifier_key)
+    data["modifier_seen"] = _modifier_list(seen)
+    _save(data)
+    return True
+
+
+def unseen_modifiers():
+    """Modifier lessons this started profile has not been given yet."""
+    data = _load()
+    if not data.get("started"):
+        return ()
+    seen = set(data.get("modifier_seen") or ())
+    return tuple(key for key in MODIFIER_ORDER if key not in seen)
 
 
 def ensure_reached(step_id):
@@ -155,4 +267,5 @@ def finish():
     data["step"] = len(STEPS)
     data["active"] = False
     data["completed"] = True
+    data["modifier_queue"] = []
     _save(data)

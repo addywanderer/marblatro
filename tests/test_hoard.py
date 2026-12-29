@@ -64,10 +64,13 @@ class HoardCardTests(GameTestCase):
         self.assertEqual(main.Card.PRICES[main.Card.HOARD], 36)
         self.assertEqual(main.Card.rarity_name(main.Card.HOARD), "Unusual")
         self.assertTrue(main.Card.comment(main.Card.HOARD))
-        # The line says what the card does NOW: structures, not shop offers.
+        # The line says what the card does NOW: protects one of your items from
+        # being destroyed or discarded for the level.
         line = main.Card.description(main.Card.HOARD)
         self.assertIn("Middle-click", line)
-        self.assertIn("structure", line)
+        self.assertIn("item", line)
+        self.assertIn("destroyed", line)
+        self.assertIn("discarded", line)
         self.assertNotIn("shop", line.lower())
         self.assertIn(main.Card.HOARD, main.Card.COLORS)
         self.assertIn(main.Card.HOARD, main.Card.GLYPHS)
@@ -259,4 +262,95 @@ class HoardCardTests(GameTestCase):
         self._right_click(self._item_pos(offer))
 
         self.assertEqual(self.game.cash, 5000 - price)
+        self.assertEqual(self.game.shop.locked, [])
+
+    # --- the new protection: no destroy/discard for the level -----------------
+
+    def _tool(self):
+        tool = main.ToolItem(main.Tool.SHOVEL, 12)
+        self.game.toolbox.add(tool)
+        self.game._on_item_gained(tool)
+        return tool
+
+    def test_middle_clicking_any_owned_item_hoards_it(self):
+        self._own_hoard()
+        tool = self._tool()
+        self._hoard(tool)
+        self.assertTrue(self.game.is_hoarded(tool))
+        self.assertEqual(self.game.shop.locked, [self.game.hold_key(tool)])
+
+    def test_death_cannot_take_a_hoarded_card(self):
+        self._own_hoard()
+        card = main.CardItem(main.Card.JOKER, 40)
+        self.game.cards.append(card)
+        self._seat_cards(card)
+        self._hoard(card)
+        death = self._action(main.Action.DEATH, 24)
+        cash = self.game.cash
+
+        self.assertFalse(self._use(death, card))
+
+        self.assertIn(card, self.game.cards)
+        self.assertEqual(self.game.cash, cash)
+        self.assertIn("Hoard protects", self.game.shop_message)
+
+    def test_recycling_cannot_take_a_hoarded_item(self):
+        self._own_hoard()
+        tool = self._tool()
+        self._hoard(tool)
+        recycling = self._action(main.Action.RECYCLING, 42)
+
+        self.assertFalse(self._use(recycling, tool))
+
+        self.assertTrue(self.game.owns_item(tool))
+        self.assertIsNotNone(self.game.item_cell(tool))
+        self.assertIn("Hoard protects", self.game.shop_message)
+
+    def test_spirit_cannot_take_a_hoarded_block(self):
+        self._own_hoard()
+        block = main.Block(2, 2, scorer=main.Scorer.CHIPS_ADD,
+                           scorer_amount=30)
+        self.game.grid[(2, 2)] = block
+        self._middle_click(self._grid_pos(2, 2))
+        self.assertTrue(self.game.is_hoarded(block))
+        spirit = self._action(main.Action.SPIRIT, 36)
+
+        self.assertFalse(self._use(spirit, block))
+
+        self.assertIs(self.game.grid.get((2, 2)), block)
+        self.assertEqual(self.game.tokens, [])
+        self.assertIn("Hoard protects", self.game.shop_message)
+
+    def test_toad_juice_cannot_destroy_a_hoarded_item(self):
+        self._own_hoard()
+        tool = self._tool()
+        self._hoard(tool)
+        toad = self._action(main.Action.TOAD_JUICE, 24)
+
+        self.assertFalse(self._use(toad, tool))
+
+        self.assertTrue(self.game.owns_item(tool))
+
+    def test_a_hoarded_item_stays_through_the_next_roll(self):
+        self._own_hoard()
+        kept = self._tool()
+        other = self._tool()
+        self._hoard(kept)
+
+        moved = self.game._return_hand_cards_to_deck()
+
+        self.assertNotIn(kept, moved)
+        self.assertIsNotNone(self.game.item_cell(kept))
+        self.assertIn(other, moved)
+        self.assertIsNone(self.game.item_cell(other))
+
+    def test_the_level_boundary_ends_hoarding(self):
+        self._own_hoard()
+        tool = self._tool()
+        self._hoard(tool)
+        self.assertTrue(self.game.is_hoarded(tool))
+
+        self.game._cycle_deck()
+
+        self.assertFalse(self.game.is_hoarded(tool))
         self.assertEqual(self.game.shop.locked, [])

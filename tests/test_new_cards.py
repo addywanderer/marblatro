@@ -60,6 +60,25 @@ class CatalogueTests(GameTestCase):
                                  components.Rarity.from_price(
                                      main.Card.PRICES[value]))
 
+    def test_prospector_dealer_and_contractor_are_underlined_ones(self):
+        # User request: "items like prospector, dealer, and contractor should
+        # all have magnitudes of 1. if this is already implemented, make sure
+        # that in their info boxes, their magnitude is underlined."
+        for value in (main.Card.PROSPECTOR, main.Card.DEALER,
+                      main.Card.CONTRACTOR):
+            with self.subTest(card=main.Card.name(value)):
+                item = main.CardItem(value, main.Card.PRICES[value])
+                slots = main.components.item_magnitude_slots(item)
+                self.assertEqual(len(slots), 1)
+                self.assertEqual(main.components.item_magnitude(item,
+                                                               slots[0].key), 1)
+                line = self.game._describe_item(item)[0][1]
+                texts = main.components.magnitude_number_texts(item)
+                self.assertTrue(any(
+                    main.ui._is_magnitude_word(word, texts)
+                    and main.ui._is_magnitude_word(word, {"1"})
+                    for word in line.split()), line)
+
     def test_their_lines_state_the_numbers_from_magnitudes(self):
         self.assertIn("one size bigger",
                       main.Card.description(main.Card.PROSPECTOR))
@@ -73,7 +92,7 @@ class CatalogueTests(GameTestCase):
                       main.Card.description(main.Card.ATTRITION))
         self.assertIn("first tool use",
                       main.Card.description(main.Card.TINKERER))
-        self.assertIn(f"{main.MAGNITUDES.WHOLESALER_DISCOUNT:.0%}",
+        self.assertIn(f"{main.MAGNITUDES.WHOLESALER_DISCOUNT:g}",
                       main.Card.description(main.Card.WHOLESALER))
         self.assertIn(f"{main.MAGNITUDES.SHOPKEEPER_OFFERS:g} more offer",
                       main.Card.description(main.Card.SHOPKEEPER))

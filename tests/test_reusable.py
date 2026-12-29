@@ -136,8 +136,9 @@ class ReusableKeywordTests(GameTestCase):
         # User request: "give all cards that used to be actions the keyword
         # 'consume' because that is how they behave."
         action = main.ActionItem(main.Action.DEATH, main.Action.PRICES[main.Action.DEATH])
-        self.assertEqual(main.Keyword.of(action), (main.Keyword.CONSUME,))
-        self.assertEqual(main.Keyword.line(action), "consume")
+        self.assertEqual(main.Keyword.of(action),
+                         (main.Keyword.CONSUME, main.Keyword.NONNEGATIVE))
+        self.assertEqual(main.Keyword.line(action), "consume, nonnegative")
         self.assertFalse(main.Keyword.has(action, main.Keyword.REUSABLE))
 
     def test_the_modifier_prints_the_word_and_beats_consume(self):
@@ -396,17 +397,17 @@ class ReusableSidebarTests(GameTestCase):
         # ui.draw_item_info).
         action = main.ActionItem(main.Action.STRENGTH, main.Action.PRICES[main.Action.STRENGTH])
         rows = dict(self.game._describe_item(action))
-        self.assertEqual(rows["Keywords"], "consume")
+        self.assertEqual(rows["Keywords"], "consume, nonnegative")
         self.assertIn("consume",
                       dict(main.Keyword.tokens(action)).values())
         main.Modifier.add(action, main.Modifier.REUSABLE, 1)
         self.assertEqual(dict(self.game._describe_item(action))["Keywords"],
-                         "consume")
+                         "consume, nonnegative")
         priced = main.ActionItem(main.Action.DEEP_POCKETS,
                                  main.Action.PRICES[main.Action.DEEP_POCKETS])
         main.Modifier.add(priced, main.Modifier.REUSABLE, 1)
         rows = dict(self.game._describe_item(priced))
-        self.assertEqual(rows["Keywords"], "reusable")
+        self.assertEqual(rows["Keywords"], "reusable, nonnegative")
         # ...and the word is the only place it is said: the ROW is what S does,
         # with no cost in it (user request: "remove redundant parts of the info
         # pop-up about the item's energy or targets").

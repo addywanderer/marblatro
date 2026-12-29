@@ -285,38 +285,50 @@ class ItemRarityTests(GameTestCase):
         self.assertGreaterEqual(main.ui.rarity_tag_rect(
             self.game, block, block_rect).top, name_bottom)
 
-    def test_the_codex_tag_is_written_in_the_tier_colour(self):
-        # Every entry's cell prints its tier in the tier's own colour, whatever
-        # kind of item it is (see ui.draw_collection) — so the codex is where the
-        # player learns what a stripe means, for a part as much as for a card.
+    def test_the_codex_cell_has_no_tier_tag_for_any_kind(self):
+        # User request: "In the collection, make each collection entry only show
+        # the item's icon, nothing else." The tier is in the info box pop-up
+        # (see test_every_item_shows_its_tier_as_the_info_box_s_tag), never as a
+        # tag printed in the cell.
         self.game._unlock_entire_collection()
         entries = self.game._collection_entries()
-        # One entry of each of four different kinds, so the tag is checked on a
-        # card, on the kinds that had no tag before, and on a TRIAL (which has a
-        # tier of its own now: user request "give each trial a rarity").
         wanted = {}
         for index, (kind, _value, _name, _desc, _icon, _seen) in enumerate(entries):
             if kind in ("pack", "structure", "card", "trial") and kind not in wanted:
                 wanted[kind] = index
         self.assertEqual(sorted(wanted), ["card", "pack", "structure", "trial"])
+
+        class _SpyFont:
+            def __init__(self, font):
+                self._font = font
+                self.rendered = []
+
+            def render(self, text, *args, **kwargs):
+                self.rendered.append(text)
+                return self._font.render(text, *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(self._font, name)
+
         for index in wanted.values():
             kind, value = entries[index][0], entries[index][1]
             tier = components.Rarity.of_kind(kind, value)
             cell = main.ui.collection_entry_rect(index)
             self.game.collection_scroll = max(0, cell.top - 240)
-            main.ui.draw_collection(self.game)
+            spy = _SpyFont(self.game.tiny_font)
+            self.game.tiny_font = spy
+            try:
+                with mock.patch.object(main.ui, "draw_collection_icon") as draw:
+                    main.ui.draw_collection(self.game)
+            finally:
+                self.game.tiny_font = spy._font
             cell = main.ui.collection_entry_rect(index)
             cell.y -= self.game.collection_scroll
             self.assertGreater(cell.top, 96, "the entry cannot be scrolled into view")
             self.assertLess(cell.bottom, main.SCREEN_HEIGHT - 90)
-            color = components.Rarity.color(tier)
-            found = any(
-                all(abs(a - b) <= TOLERANCE for a, b in
-                    zip(tuple(self.game.screen.get_at((px, py)))[:3], color))
-                for px in range(cell.left + main.ui.COLLECTION_TEXT_LEFT,
-                                cell.right - 6)
-                for py in range(cell.top + main.ui.COLLECTION_RARITY_TOP,
-                                cell.top + main.ui.COLLECTION_RARITY_TOP + 16))
+            drawn = [call for call in draw.call_args_list
+                     if call.args[1] == kind and call.args[2] == value]
             with self.subTest(kind=kind, tier=components.Rarity.name(tier)):
-                self.assertTrue(found, f"no {components.Rarity.name(tier)} tag "
-                                       f"on the {kind} entry")
+                self.assertEqual(len(drawn), 1, f"no icon on the {kind} entry")
+                self.assertNotIn(components.Rarity.name(tier), spy.rendered,
+                                 f"a tier tag was printed on the {kind} entry")

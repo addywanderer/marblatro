@@ -2423,7 +2423,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(fresh.inaccessible_cap(), 1)
         self.assertNotIn(banked.name,
                          [i.name for i in fresh.toolbox.items])
-        self.assertEqual(fresh._return_inaccessible(), 10)
+        self.assertEqual(fresh._return_inaccessible(), 140)
         self.assertIn(banked, fresh.toolbox.items)
 
     def test_the_profile_rows_answer_the_pointer(self):

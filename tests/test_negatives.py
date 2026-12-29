@@ -209,9 +209,11 @@ class NegativeMagnitudeTests(GameTestCase):
         # marble by -4 makes no sense, instead just multiply it by 2".
         gojo = self._negative(self._card(main.Card.SATORU_GOJO))
         self.assertEqual(main.components.item_magnitude(gojo, "multiplier"), 4)
-        # A price and the total-score exponent are structural too.
+        # A price fraction and the total-score exponent are structural too: the
+        # inverse price factor is divided by the negative's doubling (0.6 -> 0.3).
         mineshaft = self._negative(self._card(main.Card.MINESHAFT))
-        self.assertEqual(main.components.item_magnitude(mineshaft, "price"), 10)
+        self.assertAlmostEqual(
+            main.components.item_magnitude(mineshaft, "price"), 0.3)
         inferno = self._negative(self._card(main.Card.INFERNO))
         self.assertAlmostEqual(
             main.components.item_magnitude(inferno, "exponent"), 0.14)
@@ -297,8 +299,10 @@ class NegativePlayTests(GameTestCase):
         self.assertGreater(self.game._compute_total_score(), 1.0)
 
     def test_one_negative_alone_sinks_the_run(self):
-        # ...and either one on its own drives the score under water, which the
-        # total floors at nothing: the player needs both or neither.
+        # ...and either one on its own drives the score under water. A negative
+        # product cannot be raised to the fractional score exponent, so its
+        # magnitude is raised and its sign restored:
+        # -|chips * mult|^exponent (user request).
         marble = self._run_start()
         chips = main.Block(5, 5, scorer=main.Scorer.CHIPS_ADD, scorer_amount=-90)
         self.game.grid[(5, 5)] = chips
@@ -307,8 +311,15 @@ class NegativePlayTests(GameTestCase):
 
         self.assertLess(marble.chips, 0)
         self.assertGreater(marble.mult, 0)
-        self.assertLess(marble.chips * marble.mult, 0)
-        self.assertEqual(self.game._compute_total_score(), 1.0)
+        product = marble.chips * marble.mult
+        self.assertLess(product, 0)
+        # time/dist/uniq all 0 gives the minimum 0.5 exponent — a fractional
+        # power, exactly the case where plain base ** exponent would fail.
+        with mock.patch.object(main.Game, "_score_factors",
+                               return_value=(0.0, 0.0, 0.0, 0.0)):
+            self.assertAlmostEqual(self.game._compute_total_score(),
+                                   -(abs(product) ** 0.5))
+            self.assertLess(self.game._compute_total_score(), 0.0)
 
     def test_a_negative_chooser_never_fires(self):
         # A chance that rolled negative ("literally every magnitude may roll
@@ -328,8 +339,9 @@ class NegativePlayTests(GameTestCase):
 
     def test_an_ended_run_still_settles_with_negative_numbers(self):
         # A run whose marble ends negative (chips and mult both, or just one)
-        # still settles: the score is taken, clamped at nothing, and the cash
-        # and the run's end payoffs run through without a crash.
+        # still settles: two negatives multiply positive and one negative
+        # produces a negative total, and the cash and run's end payoffs run
+        # through without a crash.
         marble = self._run_start()
         marble.chips = -120.0
         marble.mult = -2.0
@@ -713,8 +725,9 @@ class CollectionNegativeViewTests(GameTestCase):
         bouncy = self._entry("effect", main.Effect.BOUNCY)
         text = self.game._collection_negative_description(
             bouncy, self.game._collection_negative_item(bouncy))
+        # Bouncy keeps whole percent points and states them as a decimal.
         self.assertIn("%g" % (main.NEGATIVE_DOUBLE_FACTOR
-                              * main.Effect.MAGNITUDE[main.Effect.BOUNCY]),
+                              * main.Effect.MAGNITUDE[main.Effect.BOUNCY] / 100),
                       text)
         # ...and a whole card reads its own payoffs, paid the other way.
         bounty = self._entry("card", main.Card.BOUNTY)
@@ -888,7 +901,9 @@ class StackedModifierTests(GameTestCase):
 
         delta = self._number(rolled - 30)
         signed = delta if delta.startswith("-") else f"+{delta}"
-        self.assertIn(f"30 {signed} rolled +{self._number(rolled)} golden"
+        signs = main.components.magnitude_roll_signs(30, rolled - 30)
+        grade = f" ({signs})" if signs else ""
+        self.assertIn(f"30 {signed} rolled{grade} +{self._number(rolled)} golden"
                       f" \u00d7-6 negative"
                       f" = {self._number(piece.amount)}", row)
         self.assertLess(row.index("rolled"), row.index("golden"))

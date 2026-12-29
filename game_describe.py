@@ -200,6 +200,16 @@ class DescribeMixin:
             return None
         units = cards._named_card_units(self, measure)
         payoff = components.magnitude_payoff(scorer, ratio, units)
+        if value == Card.INTANGIBLE:
+            # The locked-unit seconds pay through Intangible's own `locked`
+            # magnitude, added to the block-time payoff this row reports.
+            locked = (components.item_magnitude(card, "locked")
+                      if card is not None
+                      else components.MAGNITUDES.INTANGIBLE_LOCKED_MULT)
+            chips, mult, factor = payoff
+            payoff = (chips,
+                      mult + locked * getattr(self, "inside_locked_time", 0.0),
+                      factor)
         when = ("at the start of the level" if phase == "start"
                 else "at the end of the level")
         return (f"Pays {components.payoff_text(*payoff)} {when} "
@@ -211,8 +221,6 @@ class DescribeMixin:
         One line per measure (see cards._named_card_units for what each one
         counts); the count is what the card's payoff is multiplied by.
         """
-        if measure == "black_hole":
-            return f"{units:.1f}s pulled by a black hole this level"
         if measure == "air_time":
             return f"{units:.1f}s airborne this level"
         if measure == "fullest_column":
@@ -224,13 +232,14 @@ class DescribeMixin:
         if measure == "random":
             return f"{units:.2f} units rolled for this level"
         if measure == "few_blocks":
-            blocks = len(self.board_blocks())
+            blocks = cards.few_blocks_count(self)
             return (f"{blocks} blocks on the board (5 or fewer)" if units
                     else f"{blocks} blocks on the board (more than 5)")
         if measure == "cozy":
             unlocked = len(self.unlocked_cells)
-            return (f"{unlocked} unlocked units (10 or fewer)" if units
-                    else f"{unlocked} unlocked units (more than 10)")
+            limit = components.MAGNITUDES.COZY_UNLOCKED_UNITS
+            return (f"{unlocked} unlocked units ({limit} or fewer)" if units
+                    else f"{unlocked} unlocked units (more than {limit})")
         if measure == "painting":
             return f"${units:g} of board sell value"
         if measure == "synthesizer":
@@ -242,8 +251,8 @@ class DescribeMixin:
             return (f"{units:g} pipe streak{'' if units == 1 else 's'} "
                     f"completed this level")
         if measure == "inside_time":
-            return (f"{getattr(self, 'inside_block_time', 0.0):.1f}s inside "
-                    f"blocks + {getattr(self, 'inside_locked_time', 0.0):.1f}s "
+            return (f"{units:.1f}s inside blocks + "
+                    f"{getattr(self, 'inside_locked_time', 0.0):.1f}s "
                     f"inside locked units")
         if measure == "card_sell_total":
             return f"${units:g} of card sell value"
@@ -919,6 +928,11 @@ class DescribeMixin:
                 # A slot that is nothing and stays nothing (a Lucky block's
                 # zero scorer amount) has no calculation worth reading out.
                 continue
+            if (not components.magnitude_stages(item, slot.key)
+                    and not item_magnitude(item, slot.key)):
+                # An item at the catalogue's unset zero (a codex entry, a
+                # hand-built CardItem) has no magnitude to calculate yet.
+                continue
             calculation = magnitude_calculation(item, slot)
             if calculation is not None:
                 prefix = f"{slot.label} " if named else ""
@@ -1100,11 +1114,11 @@ class DescribeMixin:
             else:
                 hint = (f"Right-click to buy for ${self._buy_price(item)} | "
                         f"click to pick it up and move it")
-            # The Hoard card's middle-click hoards an offer, and the only thing
-            # that says so while the tile itself wears the unbought lock is this
-            # line (see Game._toggle_shop_lock).
+            # The Hoard card's middle-click protects an item for the level, and
+            # this line says so while the item wears the hoard pin (see
+            # Game._toggle_shop_lock).
             if self.is_hoarded(item):
-                hint = ("Hoarded — no card pulls it down at random | "
+                hint = ("Hoarded — cannot be destroyed or discarded this level | "
                         "middle-click to release | " + hint)
             return hint
         if source == "counter":
@@ -1285,6 +1299,9 @@ class DescribeMixin:
             # Odyssey's own verb, where the player is looking when they use it.
             if self._has_card(Card.ODYSSEY) and self.can_bank_selected():
                 hint += " | G to put it away for the level"
+            if self.is_hoarded(item):
+                hint = ("Hoarded — cannot be destroyed or discarded this level | "
+                        "middle-click to release | " + hint)
             return hint
         return ""  # Anything else has no extra action.
 

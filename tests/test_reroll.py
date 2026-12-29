@@ -489,6 +489,30 @@ class RerollMechanicsTests(GameTestCase):
         self.assertAlmostEqual(self.game.tesseract_bonus,
                                was + main.TESSERACT_REROLL_XMULT)
 
+    def test_tesseract_applies_its_xmult_at_the_end_of_the_level(self):
+        # User request: "make tesseract apply its xmult at end of level."
+        tesseract = main.CardItem(main.Card.TESSERACT,
+                                  main.Card.PRICES[main.Card.TESSERACT])
+        self.game.cards.append(tesseract)
+        self._seat_cards()
+        self.game.tesseract_bonus = 1.5
+        self.game.run_xmult_pending = 1.0
+        self.game.score_mult = 10
+
+        self.game._apply_cards()
+        self.assertEqual(self.game.score_mult, 10)
+        self.assertAlmostEqual(self.game.run_xmult_pending, 1.0)
+
+        self.game._apply_cards_on_finish()
+        self.assertAlmostEqual(self.game.run_xmult_pending, 1.5)
+        self.assertEqual(self.game.score_mult, 10)
+        self.game._flush_run_xmult()
+        self.assertAlmostEqual(self.game.score_mult, 15)
+        self.assertIn("end of each level",
+                      main.Card.DESCRIPTIONS[main.Card.TESSERACT])
+        self.assertIn("end of each level",
+                      main.components.card_text(main.Card.TESSERACT))
+
     # --- what a retry takes back -------------------------------------------
 
 

@@ -250,8 +250,10 @@ class DeepSeekCatalogueTests(EnergyCardCase):
     def test_a_free_action_says_consume(self):
         action = self._deepseek()
         self.assertEqual(main.Keyword.of(action),
-                         (main.Keyword.CONSUME, main.Keyword.SPECIAL))
-        self.assertEqual(main.Keyword.line(action), "consume, special")
+                         (main.Keyword.CONSUME, main.Keyword.SPECIAL,
+                          main.Keyword.NONNEGATIVE))
+        self.assertEqual(main.Keyword.line(action),
+                         "consume, special, nonnegative")
 
     def test_it_draws_its_own_icon_art(self):
         art = main.ui._build_action_art(main.Action.DEEPSEEK)

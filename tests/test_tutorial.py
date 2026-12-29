@@ -71,6 +71,105 @@ class TutorialStartTests(TutorialCase):
         self.assertFalse(main.tutorial.is_completed())
 
 
+class TutorialLessonTests(TutorialCase):
+    def _lessons(self):
+        return dict(main.tutorial.STEPS)
+
+    def test_pip_explains_how_score_is_evaluated(self):
+        lessons = self._lessons()
+        self.assertIn("CHIPS x MULT", lessons["score"])
+        for factor in ("DIST SCORE", "TIME SCORE", "UNIQUE", "TOTAL"):
+            self.assertIn(factor, lessons["score"])
+        self.assertIn("0.5 + half their sum", lessons["score_power"])
+        self.assertIn("REQUIRED", lessons["score_power"])
+
+    def test_pip_explains_every_info_bar_box(self):
+        text = " ".join(self._lessons().values())
+        for label in ("CASH", "LAST RUN", "ENERGY", "FAILED", "LEVEL", "ROLL",
+                      "DISTANCE", "REQUIRED", "TIME", "CHIPS", "TOTAL", "MULT",
+                      "DIST SCORE", "TIME SCORE", "UNIQUE"):
+            with self.subTest(label=label):
+                self.assertIn(label, text)
+        self.assertIn("right box is this level's trial", text)
+
+    def test_pip_has_lessons_for_each_modifier(self):
+        lessons = main.tutorial.MODIFIER_LESSONS
+        self.assertIn("Golden doubles", lessons["golden"])
+        self.assertIn("quadruple", lessons["diamond"])
+        self.assertIn("Negative", lessons["negative"])
+        self.assertIn("x-6", lessons["negative"])
+        self.assertIn("double", lessons["negative"])
+
+
+class TutorialModifierLessonTests(TutorialCase):
+    def _obtain(self, modifier):
+        card = main.CardItem(main.Card.GARDEN, 36)
+        if modifier is not None:
+            main.Modifier.add(card, modifier, 1)
+        self.game._adopt_card(card)
+        return card
+
+    def test_modifier_lessons_are_not_in_the_linear_tutorial(self):
+        ids = [step_id for step_id, _text in main.tutorial.STEPS]
+        self.assertNotIn("modifiers", ids)
+        self.assertNotIn("negative", ids)
+
+    def test_golden_is_only_introduced_when_a_golden_item_is_obtained(self):
+        profiles.create_profile("Golden")
+        self.assertNotEqual(main.tutorial.current_step_id(), "modifier_golden")
+        self._obtain(main.Modifier.GOLDEN)
+        self.assertEqual(main.tutorial.current_step_id(), "modifier_golden")
+        self.assertEqual(main.tutorial.current_text(),
+                         main.tutorial.MODIFIER_LESSONS["golden"])
+        main.tutorial.advance()
+        self.assertEqual(main.tutorial.current_step_id(), "welcome")
+        # The same modifier is introduced only once.
+        self._obtain(main.Modifier.GOLDEN)
+        self.assertEqual(main.tutorial.current_step_id(), "welcome")
+
+    def test_diamond_and_negative_are_introduced_separately_on_obtaining(self):
+        profiles.create_profile("Modifiers")
+        diamond = self._obtain(main.Modifier.DIAMOND)
+        self.assertEqual(main.tutorial.current_step_id(), "modifier_diamond")
+        main.tutorial.advance()
+        self.assertNotEqual(main.tutorial.current_step_id(), "modifier_negative")
+        self._obtain(main.Modifier.NEGATIVE)
+        self.assertEqual(main.tutorial.current_step_id(), "modifier_negative")
+        self.assertNotIn(main.Modifier.NEGATIVE, diamond.modifiers())
+
+    def test_an_item_with_two_modifiers_queues_them_one_at_a_time(self):
+        profiles.create_profile("Stacked")
+        self._obtain(main.Modifier.GOLDEN)
+        self._obtain(main.Modifier.NEGATIVE)
+        self.assertEqual(main.tutorial.current_step_id(), "modifier_golden")
+        main.tutorial.advance()
+        self.assertEqual(main.tutorial.current_step_id(), "modifier_negative")
+        main.tutorial.advance()
+        self.assertEqual(main.tutorial.current_step_id(), "welcome")
+
+    def test_an_item_with_every_modifier_never_introduces_all_three_at_once(self):
+        profiles.create_profile("All")
+        card = main.CardItem(main.Card.GARDEN, 36)
+        main.Modifier.add(card, main.Modifier.GOLDEN, 1)
+        main.Modifier.add(card, main.Modifier.NEGATIVE, 1)
+        self.game._adopt_card(card)
+        self._obtain(main.Modifier.DIAMOND)
+        seen = []
+        while main.tutorial.current_step_id() != "welcome":
+            seen.append(main.tutorial.current_step_id())
+            main.tutorial.advance()
+        self.assertEqual(seen,
+                         ["modifier_golden", "modifier_negative",
+                          "modifier_diamond"])
+
+    def test_existing_profiles_are_not_taught_modifiers(self):
+        os.makedirs(profiles.profile_dir("Old"), exist_ok=True)
+        profiles.switch_to("Old")
+        self._obtain(main.Modifier.GOLDEN)
+        self.assertFalse(main.tutorial.is_active())
+        self.assertIsNone(main.tutorial.current_step_id())
+
+
 class TutorialControlsTests(TutorialCase):
     def test_enter_and_clicking_the_character_advance_the_tutorial(self):
         profiles.create_profile("Listener")
@@ -86,6 +185,11 @@ class TutorialControlsTests(TutorialCase):
         save_system.begin_new_game_selection(self.game, 1)
         self.assertEqual(main.tutorial.current_step_id(), "setup")
         save_system.start_new_game_with_marble(self.game, main.MarbleType.VANILLA)
+        # A random negative structure in the opening level may have queued its
+        # modifier lesson ahead of the linear tutorial; clear it to check the
+        # milestone itself.
+        while (main.tutorial.current_step_id() or "").startswith("modifier_"):
+            main.tutorial.advance()
         self.assertEqual(main.tutorial.current_step_id(), "roll")
 
     def test_the_tutorial_remembers_when_the_player_skips_ahead(self):
@@ -111,7 +215,11 @@ class CharacterHelperTextTests(TutorialCase):
         profiles.create_profile("Fits")
         self.game.title_screen = False
         box = main.ui.character_box_rect(self.game)
-        for step_id, text in main.tutorial.STEPS:
+        lines_to_check = list(main.tutorial.STEPS)
+        lines_to_check += [
+            (f"modifier_{key}", text)
+            for key, text in main.tutorial.MODIFIER_LESSONS.items()]
+        for step_id, text in lines_to_check:
             with self.subTest(step=step_id):
                 lines, rect = main.ui.shop_message_layout(self.game, text)
                 self.assertLessEqual(len(lines), main.CHARACTER_MAX_LINES)

@@ -1461,6 +1461,19 @@ class ResourcePackTests(GameTestCase):
         self.assertEqual(self.game.rubble_points, 0.0)
         self.assertEqual(len(self.game.toolbox.items), 1)  # a random block
 
+    def test_a_negative_random_block_from_a_resource_pack_still_converts(self):
+        # A rubble point that converts into a random block rolls the NEGATIVE
+        # modifier in _on_item_gained. That must not crash on the removed
+        # modifier codex lookup (user traceback: _discover_modifier missing).
+        self.game.rubble_points = 0.5
+        self.game.toolbox.items.clear()
+        with mock.patch.object(main.rolling, "roll_negative_modifier",
+                               return_value=True):
+            self._open(main.ResourceOption(main.Scorer.RUBBLE, 0.5, 0.5))
+            self.game._keep_pack_option(0)
+        self.assertEqual(self.game.rubble_points, 0.0)
+        self.assertEqual(len(self.game.toolbox.items), 1)
+
     def test_the_points_are_not_added_to_the_run_gains(self):
         # A pack's points are already the player's, so they land in the permanent
         # bank (see _grant_resource_points) and never in the run's PENDING gains,

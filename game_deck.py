@@ -108,6 +108,8 @@ class DeckMixin:
         """
         if item is None:
             return
+        if self.is_hoarded(item):
+            return
         self.set_item_cell(item, None)
         if getattr(item, "placed_cell", None) is not None:
             item.placed_cell = None
@@ -143,8 +145,8 @@ class DeckMixin:
         """
         if item is None:
             return
-        if rolling.roll_negative_modifier(item):
-            self._discover_modifier(Modifier.NEGATIVE)
+        rolling.roll_negative_modifier(item)
+        self._check_modifier_tutorial()
         if self.item_cell(item) is not None:
             return
         claimed = self.ensure_board_cells()
@@ -591,7 +593,8 @@ class DeckMixin:
         """
         moved = []
         for item in list(self.owned_items()):
-            if item is keep or self._stays_out_of_the_deck(item):
+            if (item is keep or self._stays_out_of_the_deck(item)
+                    or self.is_hoarded(item)):
                 continue
             # An item with no square is already waiting in the deck (or in the
             # stash the layout overflowed into); it is still put where it
@@ -638,6 +641,8 @@ class DeckMixin:
                 continue
             if keep is not None and getattr(block, "source_item", None) is keep:
                 continue
+            if self.is_hoarded(block):
+                continue
             self._unplace_block(block)
             self.grid.pop((block.x, block.y), None)
         return self._return_hand_to_deck(keep)
@@ -674,6 +679,8 @@ class DeckMixin:
         moved = []
         for item in list(self.owned_items()):
             if self._stays_out_of_the_deck(item):
+                continue
+            if self.is_hoarded(item):
                 continue
             if Keyword.has(item, Keyword.PERSISTENT):
                 # A PERSISTENT item is the build, not the hand: the one standing
@@ -770,6 +777,10 @@ class DeckMixin:
         # BOARD (see Game._card_live): a Dealer the level held widens the hand
         # that replaces it, and is swept into the deck right after.
         size = self.hand_size
+        # Hoard's protection is for ONE level: the level boundary ends it, so
+        # the sweep that follows treats every item normally.
+        if getattr(self, "shop", None) is not None:
+            self.shop.locked = []
         self._sweep_board_into_deck()
         self._end_structures()
         self.ensure_board_cells()

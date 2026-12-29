@@ -19,8 +19,8 @@ came from, on the magnitude model every card used then: one unit is
 components.Card.NAMED). So Joker ratio 1.0 is +4 mult, Pillar 0.25 is +1 mult a
 column block, Plane 0.5 is +15 chips an air second, Banker 1/30 is +1 chip per
 $10, Ripped Card 4.0 is +120 chips, Island 2.0 is +0.5 xMult a group, Fountain
-1.0 is +0.25 xMult a pipe streak, and Intangible 0.125 is +0.5 mult an inside
-second (+15 for a locked-unit second, the same measure weighted 30x).
+1.0 is +0.25 xMult a pipe streak, and Intangible ratio 3.75 is +15 mult a block
+second with the locked-unit rate (0.5 mult a second) as its own magnitude.
 
 Where each card fires: the start of a run (cards.apply_cards, called by
 reset_run), the end of it (cards.apply_cards_on_finish, called by the run's
@@ -43,7 +43,7 @@ class NamedCardCatalogueTests(GameTestCase):
     def test_the_measured_cards_are_whole_cards(self):
         names = [main.Card.name(value) for value in components.NAMED_CARD_ORDER]
         self.assertEqual(names,
-                         ["Astronaut", "Plane", "Pillar",
+                         ["Plane", "Pillar",
                           "Banker", "Wrecking Ball", "Skater", "Glitch",
                           "Ripped Card", "Cozy", "Painting", "Synthesizer",
                           "Island", "Fountain", "Intangible",
@@ -75,7 +75,7 @@ class NamedCardCatalogueTests(GameTestCase):
         # the end of the run (user request: "make all unplayable cards that give
         # xmult apply their xmult at the end of the run"), which puts Stencil and
         # Connoisseur beside Skater, Fountain and Island.
-        self.assertEqual(ends, {"Astronaut", "Plane", "Skater",
+        self.assertEqual(ends, {"Plane", "Skater",
                                 "Fountain", "Island", "Intangible", "Matrix",
                                 "Trash Can", "Attrition", "Stencil",
                                 "Connoisseur"})
@@ -115,13 +115,10 @@ class NamedCardCatalogueTests(GameTestCase):
         expected = {
             "Joker": ("start", main.Scorer.MULT_ADD, 1.0, "start"),
             # The five rates that changed with the balance pass are stated from
-            # their magnitudes, so the test reads the same numbers: Astronaut
-            # +20 a black-hole second, Pillar +2 a column block, Banker +0.3
-            # chips a dollar held, Wrecking Ball +10 a break, Painting +0.7
-            # chips a dollar of board and Intangible +15 mult a block second.
-            "Astronaut": ("end", main.Scorer.MULT_ADD,
-                          main.MAGNITUDES.ASTRONAUT_MULT
-                          / main.MAGNITUDES.MULT_PER_UNIT, "black_hole"),
+            # their magnitudes, so the test reads the same numbers: Pillar +2 a
+            # column block, Banker +0.3 chips a dollar held, Wrecking Ball +10
+            # a break, Painting +0.7 chips a dollar of board and Intangible +15
+            # mult a block second.
             "Plane": ("end", main.Scorer.CHIPS_ADD, 0.5, "air_time"),
             "Pillar": ("start", main.Scorer.MULT_ADD,
                        main.MAGNITUDES.PILLAR_MULT
@@ -193,14 +190,15 @@ class NamedCardCatalogueTests(GameTestCase):
             else:
                 self.assertEqual(tier, components.Rarity.LEGENDARY,
                                  main.Card.name(value))
-        # Twelve cheap measured cards and the dear ones: every one of the
+        # Eleven cheap measured cards and the dear ones: every one of the
         # cheap cards is a Common or an Unusual. The measured cards' first dear
         # tier arrives later: Stencil ($46) is Epic and Claustrophobia ($40) is
         # the one Rare. (Explorer is not measured any more — it pays mid-roll
-        # — and neither is Swashbuckler, whose fraction is its magnitude now,
-        # nor Joker, whose height bonus is a rule the board reads: the twenty
-        # that are divide twelve Common to five Unusual, one Rare and one Epic.)
-        self.assertEqual(tiers[components.Rarity.COMMON], 12)
+        # — and neither is Astronaut, which checks every 0.1s, Swashbuckler,
+        # whose fraction is its magnitude now, nor Joker, whose height bonus is
+        # a rule the board reads: the nineteen that are divide eleven Common to
+        # five Unusual, one Rare and one Epic.)
+        self.assertEqual(tiers[components.Rarity.COMMON], 11)
         self.assertEqual(tiers[components.Rarity.UNUSUAL], 5)
         self.assertEqual(tiers[components.Rarity.RARE], 1)
         self.assertEqual({main.Card.rarity(v) for v in
@@ -220,7 +218,7 @@ class NamedCardCatalogueTests(GameTestCase):
             self.assertGreater(art.get_bounding_rect().width, 0,
                                main.Card.name(value))
             drawings.add(pygame.image.tobytes(art, "RGBA"))
-        self.assertEqual(len(drawings), 20)
+        self.assertEqual(len(drawings), 19)
 
 class TrashCanTests(GameTestCase):
     """The Trash Can: +20 chips at the end of the run per item discarded this run.
@@ -399,14 +397,44 @@ class NamedCardStartTests(GameTestCase):
         self.assertEqual(self.game.score_chips, 1)
         self.assertEqual(len(self.game.score_particles), 0)
 
+    def test_the_ripped_card_counts_only_the_players_blocks(self):
+        # User request: "make sure ripped card does what it says it does: if
+        # there are 5 blocks on the board, it should give 120 chips." The two
+        # role blocks, the level's props and its enemies are not the player's
+        # build, so a board of 5 player blocks plus them still pays.
+        self.game.grid = {
+            (0, 0): main.Block(0, 0, scorer=main.Scorer.START),
+            (1, 0): main.Block(1, 0, scorer=main.Scorer.FINISH),
+        }
+        prop = main.Block(2, 0)
+        prop.is_level_prop = True
+        self.game.grid[(2, 0)] = prop
+        for gx in range(5):
+            self.game.grid[(gx, 2)] = main.Block(gx, 2)
+        self.game.score_chips = 1
+        self.game.score_particles.clear()
+        self._start(main.Card.RIPPED_CARD)
+        self.assertEqual(self.game.score_chips, 1 + 120)
+        self.assertEqual(len(self.game.score_particles), 1)
+        # A sixth player block flips the gate off.
+        self.game.grid[(5, 2)] = main.Block(5, 2)
+        self.game.score_chips = 1
+        self.game.score_particles.clear()
+        self._start(main.Card.RIPPED_CARD)
+        self.assertEqual(self.game.score_chips, 1)
+        self.assertEqual(len(self.game.score_particles), 0)
+
     def test_the_cozy_card_pays_90_chips_while_the_board_is_small(self):
-        self.game.unlocked_cells = {(x, y) for x in range(4) for y in range(2)}
+        self.assertIn("30 or fewer board units",
+                      main.Card.description(main.Card.COZY))
+        self.game.unlocked_cells = {(x, y) for x in range(6) for y in range(5)}
+        self.assertEqual(len(self.game.unlocked_cells), 30)
         self.game.score_chips = 1
         self._start(main.Card.COZY)
         self.assertEqual(self.game.score_chips, 1 + 90)
         # One more unlocked unit than the gate allows: no payout at all.
-        self.game.unlocked_cells = {(x, y) for x in range(4) for y in range(3)}
-        self.assertEqual(len(self.game.unlocked_cells), 12)
+        self.game.unlocked_cells = (self.game.unlocked_cells | {(6, 0)})
+        self.assertEqual(len(self.game.unlocked_cells), 31)
         self.game.score_chips = 1
         self.game.score_particles.clear()
         self._start(main.Card.COZY)
@@ -493,13 +521,6 @@ class NamedCardEndTests(GameTestCase):
         self.assertEqual(self.game.score_chips, 1)
         self.assertEqual(len(self.game.score_particles), 0)
 
-    def test_the_astronaut_pays_twenty_mult_a_black_hole_second(self):
-        # User request: "astronaut: +20 instead of +4".
-        self.game.black_hole_time = 2.5
-        self.game.score_mult = 1
-        self._finish(main.Card.ASTRONAUT)
-        self.assertAlmostEqual(self.game.score_mult, 1 + 20 * 2.5)
-
     def test_the_skater_multiplies_by_one_point_two_a_slippery_block(self):
         self.game.toolbox.items.clear()
         self.game.toolbox.add(main.BlockItem(
@@ -546,12 +567,12 @@ class NamedCardEndTests(GameTestCase):
     def test_the_end_cards_pay_through_a_real_run_finish(self):
         # The end-of-run cards are applied by the run's own finish path (not
         # only when a test calls them by hand): a finished run pays the
-        # Astronaut's black-hole mult before the score is finalized.
-        self.game.cards = _own(main.Card.ASTRONAUT)
+        # Plane's air-time chips before the score is finalized.
+        self.game.cards = _own(main.Card.PLANE)
         self._seat_cards()
         self.game.marbles = []
         marble = self._add_marble()
-        self.game.black_hole_time = 2.5
+        self.game.air_time = 2.5
         marble.finished = True
         self.game.run_active = True
         self.game.run_complete = False
@@ -559,12 +580,133 @@ class NamedCardEndTests(GameTestCase):
         self.game.score_mult = 1
         self.game.required_score = 100
         self.game._handle_block_contacts([])
-        self.assertAlmostEqual(self.game.score_mult, 1 + 20 * 2.5)
+        self.assertAlmostEqual(self.game.score_chips, 100 + 15 * 2.5)
         self.assertTrue(self.game.run_complete)
+
+    def test_info_boxes_say_board_instead_of_card_area(self):
+        for value in main.Card.ORDER:
+            item = main.CardItem(value, main.Card.PRICES.get(value, 20))
+            for label, text in self.game._describe_item(item):
+                with self.subTest(card=main.Card.name(value), row=label):
+                    self.assertNotIn("card area", text.lower())
+        self.assertIn("board", main.Card.description(main.Card.SYNTHESIZER))
+        self.assertIn("board", main.Card.description(main.Card.BLUEPRINT))
+
+
+class AstronautTests(GameTestCase):
+    """Astronaut: +2 mult every 0.1s if any marble was pulled by a black hole.
+
+    User request: "make astronaut give +2 mult if, in the last 0.1s, any marble
+    was pulled by a black hole (it checks every 0.1s)."
+    """
+
+    def _own(self, copies=1):
+        self.game.cards = _own(*([main.Card.ASTRONAUT] * copies))
+        self._seat_cards()
+
+    def _marble(self, pulled=False):
+        marble = self._add_marble()
+        marble.under_black_hole = pulled
+        return marble
+
+    def _check(self, dt=None):
+        self.game._check_astronaut(
+            main.MAGNITUDES.ASTRONAUT_CHECK_INTERVAL if dt is None else dt)
+
+    def test_astronaut_is_a_live_card_with_a_two_mult_magnitude(self):
+        self.assertNotIn(main.Card.ASTRONAUT, components.NAMED_CARD_ORDER)
+        self.assertIsNone(components.named_card_phase(main.Card.ASTRONAUT))
+        self.assertIsNone(self.game._card_payoff_row(main.Card.ASTRONAUT))
+        self.assertEqual(main.MAGNITUDES.ASTRONAUT_MULT, 2)
+        card = main.CardItem(main.Card.ASTRONAUT,
+                             main.Card.PRICES[main.Card.ASTRONAUT])
+        self.assertEqual([slot.key for slot in card.magnitude_slots()],
+                         ["mult"])
+        self.assertEqual(card.magnitude("mult"), 2)
+        text = main.Card.description(main.Card.ASTRONAUT)
+        self.assertIn("2 mult", text)
+        self.assertIn("black hole", text)
+        self.assertIn("0.1s", text)
+
+    def test_it_pays_two_mult_per_check_when_a_marble_was_pulled(self):
+        self._own()
+        self._marble(pulled=True)
+        self.game.score_mult = 1
+        self.game.run_active = True
+        half = main.MAGNITUDES.ASTRONAUT_CHECK_INTERVAL / 2
+        self._check(half)
+        self.assertEqual(self.game.score_mult, 1)
+        self._check(half)
+        self.assertAlmostEqual(self.game.score_mult, 3)
+        # No pull in the next window: nothing more is paid.
+        self.game.marbles[0].under_black_hole = False
+        self._check()
+        self.assertAlmostEqual(self.game.score_mult, 3)
+
+    def test_any_marble_pulled_in_the_window_counts(self):
+        self._own()
+        self._marble(pulled=False)
+        self._marble(pulled=True)
+        self.game.score_mult = 1
+        self.game.run_active = True
+        self._check()
+        self.assertAlmostEqual(self.game.score_mult, 3)
+
+    def test_a_pull_early_in_the_window_still_pays_at_the_check(self):
+        self._own()
+        marble = self._marble(pulled=True)
+        self.game.score_mult = 1
+        self.game.run_active = True
+        half = main.MAGNITUDES.ASTRONAUT_CHECK_INTERVAL / 2
+        self._check(half)
+        marble.under_black_hole = False
+        self._check(half)
+        self.assertAlmostEqual(self.game.score_mult, 3)
+
+    def test_two_copies_and_strength_scale_the_check_payout(self):
+        self._own(copies=2)
+        self._marble(pulled=True)
+        self.game.score_mult = 1
+        self.game.run_active = True
+        strength = main.ActionItem(main.Action.STRENGTH,
+                                   main.Action.PRICES[main.Action.STRENGTH])
+        self.game._adopt_action(strength)
+        self.assertTrue(self.game._action_strength(
+            strength, self.game.cards[0]))
+        # Two copies of 2 -> 4, one of them strengthened 1.5x -> 3+2 = 5.
+        self._check()
+        self.assertAlmostEqual(self.game.score_mult, 6)
+
+    def test_reset_run_clears_the_check_window(self):
+        self.game.astronaut_timer = 0.05
+        self.game.astronaut_pulled = True
+        self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        self.assertTrue(self.game.reset_run())
+        self.assertEqual(self.game.astronaut_timer, 0.0)
+        self.assertFalse(self.game.astronaut_pulled)
+
+    def test_the_real_frame_loop_pays_on_the_check(self):
+        self.game.trials_enabled = False
+        self.game.upgrades_enabled = False
+        self.game.grid = {}
+        block = main.Block(5, 5, shape=main.Shape.RECT,
+                           effect=main.Effect.BLACK_HOLE,
+                           scorer=main.Scorer.NONE)
+        self.game.grid[(5, 5)] = block
+        self._own()
+        marble = main.Marble(block.rect.centerx - 100, block.rect.centery)
+        marble.velocity = np.array([0.0, 0.0])
+        self.game.marbles = [marble]
+        self.game.run_active = True
+        self.game.score_mult = 1
+        interval = main.MAGNITUDES.ASTRONAUT_CHECK_INTERVAL
+        self.game.astronaut_timer = interval - main.DT
+        self.game.update()
+        self.assertAlmostEqual(self.game.score_mult, 3)
 
 
 class FountainTests(GameTestCase):
-    """The Fountain: +0.25 xMult for every 3 different pipe blocks in a row."""
+    """The Fountain: +0.25 xMult for every sliding window of 3 pipe touches."""
 
     def _pipe(self, shape, gx):
         """A plain pipe-group block on the board, at column ``gx``."""
@@ -600,7 +742,7 @@ class FountainTests(GameTestCase):
         self.assertIn("0.25 xMult", main.Card.description(main.Card.FOUNTAIN))
         self.assertEqual(main.Card.rarity_name(main.Card.FOUNTAIN), "Unusual")
 
-    def test_three_different_pipe_blocks_in_a_row_pay_a_quarter_xmult(self):
+    def test_three_pipe_blocks_in_a_row_pay_a_quarter_xmult(self):
         self.game.cards = _own(main.Card.FOUNTAIN)
         self._seat_cards()
         for gx, shape in enumerate((main.Shape.PIPE, main.Shape.PIPE_BEND,
@@ -613,21 +755,35 @@ class FountainTests(GameTestCase):
         self.assertAlmostEqual(self.game.score_mult, 10 * 1.25)
         self.assertEqual(len(self.game.score_particles), 2)   # + the settlement
 
-    def test_the_streak_wants_three_DIFFERENT_blocks(self):
-        # Touching one pipe block again is not a new block: it neither advances
-        # the streak nor breaks it (the marble rolls along a pipe's own wall for
-        # many frames), so the group completes on the third DIFFERENT block.
+    def test_repeated_pipe_blocks_still_count(self):
         pipe = self._pipe(main.Shape.PIPE, 0)
         drain = self._pipe(main.Shape.DRAIN, 1)
         bend = self._pipe(main.Shape.PIPE_BEND, 2)
         for block in (pipe, pipe, drain):
             self._touch(block)
-        # pipe, pipe, drain is only TWO different blocks: no group yet.
-        self.assertEqual(self.game.pipe_streak_run_units, 0)
+        # pipe, pipe, drain is three touches even though one repeats.
+        self.assertEqual(self.game.pipe_streak_run_units, 1)
         self.assertEqual(self.game.pipe_streak_blocks, [pipe, drain])
         self._touch(bend)
-        self.assertEqual(self.game.pipe_streak_run_units, 1)
-        self.assertEqual(self.game.pipe_streak_blocks, [])
+        self.assertEqual(self.game.pipe_streak_run_units, 2)
+        self.assertEqual(self.game.pipe_streak_blocks, [drain, bend])
+
+    def test_four_touches_pay_the_overlapping_windows_twice(self):
+        # User request: touching 1, 2, 3, 4 gives +0.25 xMult twice: for
+        # (1, 2, 3) and for (2, 3, 4).
+        blocks = [self._pipe(shape, gx) for gx, shape in enumerate(
+            (main.Shape.PIPE, main.Shape.DRAIN, main.Shape.PIPE_BEND,
+             main.Shape.PIPE))]
+        for block in blocks:
+            self._touch(block)
+        self.assertEqual(self.game.pipe_streak_run_units, 2)
+        self.assertEqual(self.game.pipe_streak_blocks, blocks[2:])
+        self.game.cards = _own(main.Card.FOUNTAIN)
+        self._seat_cards()
+        self.game.score_mult = 10
+        self.game._apply_cards_on_finish()
+        self.game._flush_run_xmult()
+        self.assertAlmostEqual(self.game.score_mult, 10 * (1 + 0.25 * 2))
 
     def test_any_other_block_breaks_the_streak(self):
         pipe = self._pipe(main.Shape.PIPE, 0)
@@ -636,14 +792,14 @@ class FountainTests(GameTestCase):
         self.game.grid[(5, 0)] = wall
         for block in (pipe, drain, wall):
             self._touch(block)
-        # Two pipe blocks and then something else: the streak is gone, and the
+        # Two pipe touches and then something else: the streak is gone, and the
         # next pipe block starts a fresh one from scratch.
         self.assertEqual(self.game.pipe_streak_blocks, [])
         self._touch(self._pipe(main.Shape.PIPE_BEND, 2))
         self.assertEqual(self.game.pipe_streak_run_units, 0)
         self.assertEqual(len(self.game.pipe_streak_blocks), 1)
 
-    def test_a_longer_chain_pays_a_group_for_every_three(self):
+    def test_a_longer_chain_pays_every_overlapping_window(self):
         shapes = (main.Shape.PIPE, main.Shape.DRAIN, main.Shape.PIPE_BEND,
                   main.Shape.PIPE, main.Shape.DRAIN, main.Shape.PIPE_BEND)
         for gx, shape in enumerate(shapes):
@@ -653,10 +809,9 @@ class FountainTests(GameTestCase):
         self.game.score_mult = 4
         self.game._apply_cards_on_finish()
         self.game._flush_run_xmult()
-        # Two groups pay +0.25 each: ONE x1.5 factor, not two compounded x1.25s,
-        # exactly as the other measured xMult cards pay (Island's groups, the
-        # Skater's slippery blocks, the Explorer's visited units).
-        self.assertAlmostEqual(self.game.score_mult, 4 * (1 + 0.25 * 2))
+        # Six touches complete four sliding groups: 1-3, 2-4, 3-5 and 4-6.
+        # They pay +0.25 each as ONE x2 factor, not four compounded x1.25s.
+        self.assertAlmostEqual(self.game.score_mult, 4 * (1 + 0.25 * 4))
 
     def test_no_streak_pays_nothing(self):
         self.game.cards = _own(main.Card.FOUNTAIN)
@@ -693,6 +848,18 @@ class IntangibleTests(GameTestCase):
         self.assertIn("locked board unit", description)
         self.assertIn("at the end of the level", description)
 
+    def test_the_locked_unit_rate_is_its_own_magnitude(self):
+        card = main.CardItem(main.Card.INTANGIBLE,
+                             main.Card.PRICES[main.Card.INTANGIBLE])
+        slots = main.components.item_magnitude_slots(card)
+        self.assertEqual([slot.key for slot in slots], ["ratio", "locked"])
+        self.assertEqual(slots[1].base,
+                         main.MAGNITUDES.INTANGIBLE_LOCKED_MULT)
+        self.assertEqual(card.magnitude("locked"),
+                         main.MAGNITUDES.INTANGIBLE_LOCKED_MULT)
+        self.assertTrue({"15", "0.5"}
+                        <= set(main.components.magnitude_number_texts(card)))
+
     def test_it_pays_fifteen_mult_for_each_second_inside_a_block(self):
         # 4 inside seconds x 15 = +60 mult, paid as the run settles (the measure
         # is only final once the marbles have stopped).
@@ -728,6 +895,29 @@ class IntangibleTests(GameTestCase):
         self.game._apply_cards_on_finish()
         self.assertAlmostEqual(self.game.score_mult, 1 + 0.5 * 2)
 
+    def test_magnifying_the_card_scales_both_rates(self):
+        card = _own(main.Card.INTANGIBLE)[0]
+        self.game.cards = [card]
+        self._seat_cards()
+        self.game.scale_item_magnitudes(card, 1.5, label="Strength")
+        self.game.inside_block_time = 2.0
+        self.game.inside_locked_time = 4.0
+        self.game.score_mult = 1
+        self.game._apply_cards_on_finish()
+        self.assertAlmostEqual(
+            self.game.score_mult,
+            1 + 2.0 * (15 * 1.5) + 4.0 * (0.5 * 1.5))
+
+    def test_the_now_row_adds_both_rates(self):
+        card = _own(main.Card.INTANGIBLE)[0]
+        self.game.cards = [card]
+        self._seat_cards()
+        self.game.inside_block_time = 2.0
+        self.game.inside_locked_time = 3.0
+        row = dict(self.game._describe_item(card))["Now"]
+        self.assertIn("31.5 mult", row)
+        self.assertIn("2.0s inside blocks + 3.0s inside locked units", row)
+
     def test_no_time_inside_pays_nothing(self):
         self.game.cards = _own(main.Card.INTANGIBLE)
         self.game.score_mult = 7
@@ -735,17 +925,14 @@ class IntangibleTests(GameTestCase):
         self.assertEqual(self.game.score_mult, 7)
         self.assertEqual(len(self.game.score_particles), 0)
 
-    def test_the_measure_weights_a_locked_unit_second_a_thirtieth(self):
-        # One ratio has to serve both rates, so the measure counts a locked-unit
-        # second as a thirtieth of an ordinary one (0.5 / 15) — checked on the
-        # measure itself, the way every other card's units are (see
-        # cards._named_card_units).
+    def test_the_inside_time_measure_counts_block_seconds_only(self):
+        # The locked rate is its own magnitude now, not part of this measure.
+        # The measure itself is checked the way every other card's units are
+        # (see cards._named_card_units).
         self.game.inside_block_time = 3.0
         self.game.inside_locked_time = 0.5
-        self.assertAlmostEqual(
-            main.cards._named_card_units(self.game, "inside_time"),
-            3.0 + 0.5 * (main.MAGNITUDES.INTANGIBLE_LOCKED_MULT
-                         / main.MAGNITUDES.INTANGIBLE_MULT))
+        self.assertEqual(
+            main.cards._named_card_units(self.game, "inside_time"), 3.0)
 
     def test_a_marble_phasing_through_a_block_banks_inside_time(self):
         # "Inside" is any overlap with a block's HITBOX, which only the phase
@@ -1338,7 +1525,7 @@ class StencilTests(GameTestCase):
     def test_essence_no_longer_takes_a_slot_away(self):
         # Essence used to shrink the card area by one. The player may hold any
         # number of cards now (user request: "make the player able to have any
-        # number of cards"), so there is no slot to trade: the card's $10 a run
+        # number of cards"), so there is no slot to trade: the card's $50 a run
         # and its two Spirit tokens when sold are all it does, and the Stencil
         # beside it counts the same fixed five slots either way.
         self.game.cards = _own(main.Card.STENCIL, main.Card.ESSENCE)

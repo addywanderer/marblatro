@@ -454,3 +454,99 @@ class ModePickerTests(GameTestCase):
         self.assertEqual(self.game.mode, main.Mode.ADVENTURE)
         self.assertFalse(self.game.current_level().is_endless)
         self.assertEqual(self.game.current_level().number, 1)
+
+
+class AdventurousAcquisitionTests(GameTestCase):
+    """ADVENTUROUS cards are only obtainable in Adventure mode.
+
+    User request: "add a keyword, 'adventurous': only obtainable in adventure
+    mode. add this keyword to the appropriate items (ex. bounty)."
+    """
+
+    ADVENTUROUS = {main.Card.BOUNTY, main.Card.BLUNT_INSTRUMENT,
+                   main.Card.ANCHOR}
+
+    def setUp(self):
+        self._random_state = random.getstate()
+        super().setUp()
+
+    def tearDown(self):
+        super().tearDown()
+        random.setstate(self._random_state)
+
+    def test_the_catalogue_marks_the_fight_cards_adventurous(self):
+        self.assertEqual(set(main.Card.ADVENTUROUS), self.ADVENTUROUS)
+        for value in self.ADVENTUROUS:
+            with self.subTest(card=main.Card.name(value)):
+                self.assertTrue(main.Card.adventurous(value))
+                self.assertTrue(main.Card.obtainable(value))
+                self.assertFalse(main.Card.obtainable(value, endless=True))
+        self.assertTrue(main.Card.obtainable(main.Card.JOKER, endless=True))
+
+    def test_the_card_pools_keep_them_out_of_endless(self):
+        self.assertLessEqual(self.ADVENTUROUS,
+                             set(main.card_offer_entries()))
+        self.assertFalse(self.ADVENTUROUS
+                         & set(main.card_offer_entries(endless=True)))
+        self.assertLessEqual(self.ADVENTUROUS,
+                             set(main.prebuilt_card_pool()))
+        self.assertFalse(self.ADVENTUROUS
+                         & set(main.prebuilt_card_pool(endless=True)))
+        drawn = set(main.random_card_option_values(200, endless=True))
+        self.assertFalse(self.ADVENTUROUS & drawn)
+
+    def test_shop_card_offers_never_deal_them_in_endless(self):
+        self.game.mode = main.Mode.ENDLESS
+        with mock.patch.object(main.rolling, "random_card_option_value",
+                               return_value=main.Card.JOKER) as roll:
+            self.game.shop._offer_of(main.Pack.CARD, 0, 0)
+        self.assertTrue(roll.call_args.kwargs.get("endless"))
+        for _ in range(400):
+            offer = self.game.shop._offer_of(main.Pack.CARD, 0, 0)
+            self.assertNotIn(offer.value, main.Card.ADVENTUROUS)
+
+    def test_card_pack_options_never_deal_them_in_endless(self):
+        self.game.mode = main.Mode.ENDLESS
+        for _ in range(20):
+            pack = self.game.shop._roll_pack(main.Pack.CARD, main.Pack.GIGA)
+            for option in pack.options:
+                self.assertNotIn(option.value, main.Card.ADVENTUROUS)
+
+    def test_random_grants_and_err404_never_deal_them_in_endless(self):
+        self.game.mode = main.Mode.ENDLESS
+        original = self.game._card_grant_pool
+        seen = []
+
+        def allowed(exclude=()):
+            pool = original(exclude)
+            seen.append(pool)
+            self.assertFalse(self.ADVENTUROUS & set(pool))
+            return pool
+
+        with mock.patch.object(self.game, "_card_grant_pool",
+                               side_effect=allowed):
+            value = self.game._draw_random_card_value()
+            replacement = self.game._err_404_replacement(
+                main.make_card_item(main.Card.ERR_404))
+        self.assertNotIn(value, self.ADVENTUROUS)
+        self.assertNotIn(replacement.value, self.ADVENTUROUS)
+        self.assertGreaterEqual(len(seen), 2)
+
+    def test_buying_err404_in_endless_never_deals_them(self):
+        self.game.mode = main.Mode.ENDLESS
+        offer = main.make_card_item(main.Card.ERR_404, col=1,
+                                    row=main.SHOP_ITEM_ROW)
+        self.game.shop.items = [offer]
+        self.game.cash = 1000
+        original = self.game._card_grant_pool
+
+        def allowed(exclude=()):
+            pool = original(exclude)
+            self.assertFalse(self.ADVENTUROUS & set(pool))
+            return pool
+
+        with mock.patch.object(self.game, "_card_grant_pool",
+                               side_effect=allowed):
+            self.game._buy_shop_item(offer)
+        self.assertEqual(len(self.game.cards), 1)
+        self.assertNotIn(self.game.cards[0].value, self.ADVENTUROUS)

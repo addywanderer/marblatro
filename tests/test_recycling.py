@@ -56,7 +56,7 @@ class RecyclingCatalogueTests(GameTestCase):
         rows = dict(self.game._describe_item(item))
         self.assertEqual(rows["Ability - Apply"],
                          f"{main.Ability.usage(main.Ability.APPLY)}.")
-        self.assertEqual(rows["Keywords"], "consume")
+        self.assertEqual(rows["Keywords"], "consume, nonnegative")
         self.assertIn("Magnitude", rows)
         # Its target count and its (free) energy are the corner boxes' business.
         badges = dict(main.ui.info_badges(self.game, item))

@@ -167,8 +167,8 @@ class MagnifyTests(GameTestCase):
         self.assertTrue(self.game._action_strength(
             self._action(main.Action.STRENGTH, version=2), astronaut))
 
-        self.assertEqual(astronaut.magnitude("ratio"),
-                         main.MAGNITUDES.CARD_RATIOS[main.Card.ASTRONAUT] * 3.0)
+        self.assertEqual(astronaut.magnitude("mult"),
+                         main.MAGNITUDES.ASTRONAUT_MULT * 3.0)
 
     def test_a_magnified_measured_card_pays_more(self):
         # A Pillar pays +1 mult a block in the fullest column, so the board needs
@@ -364,21 +364,53 @@ class MagnitudeUnderlineTests(GameTestCase):
         die.set_magnitude("cap", 15)
         self.assertIn("15", main.components.magnitude_number_texts(die))
 
-    def test_multiplier_and_percent_words_are_underlined(self):
+    def test_multiplier_and_fraction_words_are_underlined(self):
         self.assertTrue(main.ui._is_magnitude_word("3x", {"3"}))
         self.assertTrue(main.ui._is_magnitude_word("x1.5", {"1.5"}))
         bouncy = main.BlockItem(
             0, 0, main.Shape.RECT, main.Effect.BOUNCY, main.Scorer.NONE, 0,
             10, "Bouncy")
         texts = main.components.magnitude_number_texts(bouncy)
-        self.assertIn("100%", texts)
-        self.assertTrue(main.ui._is_magnitude_word("100%", texts))
-        # A Bouncy piece's own amount carries the same percent unit.
+        # Fractions are decimals in the info box (user request: "convert all
+        # fractions (ex factory's 50%) into decimals in their info boxes"), so a
+        # 100% Bouncy writes 1.
+        self.assertIn("1", texts)
+        self.assertTrue(main.ui._is_magnitude_word("1", texts))
         piece = main.Component.effect_component(main.Effect.BOUNCY,
                                                 magnitude=100)
         self.assertEqual(main.components.item_magnitude_slots(piece)[0].text(100),
-                         "100%")
-        self.assertIn("100%", main.components.magnitude_number_texts(piece))
+                         "1")
+        self.assertIn("1", main.components.magnitude_number_texts(piece))
+
+    def test_fraction_magnitudes_are_written_as_decimals_in_info_boxes(self):
+        # User request: "convert all fractions (ex factory's 50%) into decimals
+        # in their info boxes."
+        expected = {
+            main.Card.FACTORY: "0.5",
+            main.Card.CHALLENGER: "0.5",
+            main.Card.MARKET: "0.75",
+            main.Card.WHOLESALER: "0.25",
+            main.Card.EARTHQUAKE: "0.1",
+        }
+        for value, figure in expected.items():
+            with self.subTest(card=main.Card.name(value)):
+                card = main.CardItem(value, main.Card.PRICES[value])
+                rows = self.game._describe_item(card)
+                self.assertIn(figure, rows[0][1])
+                self.assertIn(figure, main.components.magnitude_number_texts(card))
+                for _label, line in rows:
+                    self.assertNotIn("%", line)
+        for value in main.Card.ORDER:
+            item = main.CardItem(value, main.Card.PRICES.get(value, 20))
+            for _label, line in self.game._describe_item(item):
+                self.assertNotIn("%", line, main.Card.name(value))
+        self.assertIn("1 of their impact speed",
+                      main.effect_description(main.Effect.BOUNCY))
+        self.assertIn("0.5 of their entering speed",
+                      main.effect_description(main.Effect.STICKY))
+        for effect in main.Effect.REAL_ORDER:
+            self.assertNotIn("%", main.effect_description(effect),
+                             main.Effect.name(effect))
 
     def test_ratio_cards_write_the_number_their_line_shows(self):
         glitch = main.CardItem(main.Card.GLITCH,
@@ -763,12 +795,16 @@ class MagnitudeRollTests(GameTestCase):
         self.assertNotEqual(
             [main.components.item_magnitude(die, slot.key) for slot in slots],
             [slot.base for slot in slots])
-        # A match-group card has no card magnitudes of its own: it rolls only
-        # its scorer half, exactly as it always did.
+        # A match-group card's scorer half is its own magnitude slot, rolled
+        # and logged like any other item's numbers.
         card = main.make_card_item(main.match_group_card(
             main.MATCH_GROUPS[0], main.Scorer.CHIPS_ADD))
         self.assertTrue(card.amount)
-        self.assertEqual(main.components.item_magnitude_slots(card), ())
+        slots = main.components.item_magnitude_slots(card)
+        self.assertEqual([slot.key for slot in slots], ["amount"])
+        self.assertEqual(main.components.item_magnitude(card, "amount"),
+                         card.amount)
+        self.assertTrue(main.components.magnitude_calculation(card, slots[0]))
 
     def test_a_granted_part_and_a_granted_block_are_rolled(self):
         # The conversion grants hand over rolled goods too, not only the shop's
@@ -833,6 +869,14 @@ class MagnitudeRollTests(GameTestCase):
                           main.magnitude_precision(average)),
                     msg=slot.key)
 
+    def test_the_cauchy_scale_is_three_times_as_strict(self):
+        # User request: "make the cauchy distribution 3x as strict (closer to
+        # average)." The Cauchy scale is one third of the old 2 -> 2/3.
+        self.assertAlmostEqual(main.MAGNITUDE_SCALE, 2 / 3)
+        self.assertAlmostEqual(main.components.MAGNITUDE_SPREAD, 4 / 9)
+        with mock.patch("rolling.random.uniform", return_value=math.pi / 4):
+            self.assertAlmostEqual(main.roll_magnitude_deviation(), 2 / 3)
+
     def test_a_negative_item_flips_the_numbers_a_roll_gave_it(self):
         # The modifier rewrites every magnitude the item carries (see
         # negate_item_magnitudes) — the numbers a door rolled included, not only
@@ -876,8 +920,11 @@ class MagnitudeCalculationTests(GameTestCase):
         delta = self._number(piece.amount - base)
         signed = delta if delta.startswith("-") else f"+{delta}"
         row = self._rows(piece)["Magnitudes"]
-        # "[base] +[roll] = [final]"
-        self.assertEqual(row, f"{self._number(base)} {signed} rolled"
+        signs = main.components.magnitude_roll_signs(base,
+                                                      piece.amount - base)
+        grade = f" ({signs})" if signs else ""
+        # "[base] +[roll] ([signs]) = [final]"
+        self.assertEqual(row, f"{self._number(base)} {signed} rolled{grade}"
                               f" = {self._number(piece.amount)}")
 
     def test_every_modifier_is_its_own_stage_in_the_order_applied(self):
@@ -943,9 +990,11 @@ class MagnitudeCalculationTests(GameTestCase):
 
         # A ratio card's roll is written as a relative factor in parentheses;
         # fold it back into a single multiplication token for the walk below.
-        chain = re.sub(r"\u00d7 \(1 ([+-]) ([0-9.]+) rolled\)",
-                       roll_factor, chain)
-        tokens = chain.split()
+        chain = re.sub(
+            r"\u00d7 \(1 ([+-]) ([0-9.]+) rolled(?: \((?:\++|-+)\))?\)",
+            roll_factor, chain)
+        tokens = [token for token in chain.split()
+                  if not re.fullmatch(r"\((?:\++|-+)\)", token)]
         total = float(tokens[0])
         for operand, _label in zip(tokens[1::2], tokens[2::2]):
             if operand.startswith("\u00d7"):
@@ -999,11 +1048,10 @@ class MagnitudeCalculationTests(GameTestCase):
             main.components.MAGNITUDE_ROLL_LABEL)
         self.assertEqual(
             main.components.magnitude_calculation(glitch, slot),
-            "24 \u00d7 (1 + 0.02 rolled) = 24.48")
+            "24 \u00d7 (1 + 0.02 rolled (+)) = 24.48")
 
     def test_ratio_cards_start_from_their_own_payoff_magnitude(self):
-        cases = ((main.Card.ASTRONAUT, "20"),
-                 (main.Card.PAINTING, "0.7"),
+        cases = ((main.Card.PAINTING, "0.7"),
                  (main.Card.PILLAR, "2"),
                  (main.Card.SKATER, "0.2"),
                  (main.Card.STENCIL, "1"),
@@ -1071,8 +1119,9 @@ class MagnitudeCalculationTests(GameTestCase):
         for seed in range(20):
             piece = self._rolled_piece(seed=seed)
             row = self._rows(piece)["Magnitudes"]
+            arithmetic = row.split(" rolled", 1)[0]
             self.assertNotIn("+-", row)
-            self.assertNotIn("--", row)
+            self.assertNotIn("--", arithmetic)
 
     def test_a_blocks_calculation_is_readable_on_the_board(self):
         item = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
@@ -1112,7 +1161,9 @@ class MagnitudeCalculationTests(GameTestCase):
         # ...each part's chain lands on the number that part gave the block
         self.assertTrue(row.startswith("Scorer "), row)
         self.assertIn(f"= {self._number(block.scorer_amount)} | Bouncy ", row)
-        self.assertTrue(row.endswith(f"= {self._number(effect.amount)}"), row)
+        # Bouncy stores whole percent points and shows them as a decimal.
+        self.assertTrue(
+            row.endswith(f"= {self._number(effect.amount / 100)}"), row)
 
     def test_the_calculation_rides_through_a_save(self):
         piece = self._rolled_piece(seed=13)
@@ -1130,6 +1181,102 @@ class MagnitudeCalculationTests(GameTestCase):
                          main.magnitude_stages(piece))
         self.assertEqual(dict(fresh._describe_item(restored))["Magnitudes"],
                          self._rows(piece)["Magnitudes"])
+
+
+class RollSignTests(GameTestCase):
+    """Rolled options show how far their magnitudes moved from normal.
+
+    User request: "when showing an option in any pack or shop, add green + signs
+    if the rolled magnitude is higher than normal, with more plus signs for a
+    roll that is way higher than normal, and vice versa for red - signs. In the
+    magnitude calculation in an item's info box, add these + or - signs next to
+    the 'rolled' word: ex '+1.0 rolled (++)'. change the color of this text to
+    green or red to match."
+    """
+
+    def _piece(self, delta):
+        piece = main.Component.scorer_component(main.Scorer.CHIPS_ADD)
+        piece.amount = 30 + delta
+        main.components.record_magnitude_stage(
+            piece, "amount", main.components.MAGNITUDE_STAGE_ADD, delta,
+            main.components.MAGNITUDE_ROLL_LABEL)
+        return piece
+
+    def test_more_signs_for_a_roll_further_from_normal(self):
+        self.assertEqual(main.components.magnitude_roll_signs(30, 0), "")
+        self.assertEqual(main.components.magnitude_roll_signs(30, 3), "+")
+        self.assertEqual(main.components.magnitude_roll_signs(30, 6), "++")
+        self.assertEqual(main.components.magnitude_roll_signs(30, 15), "+++++")
+        self.assertEqual(main.components.magnitude_roll_signs(30, -6), "--")
+
+    def test_an_item_reports_its_own_roll_grade(self):
+        self.assertEqual(main.item_roll_signs(self._piece(6)), "++")
+        self.assertEqual(main.item_roll_signs(self._piece(-6)), "--")
+        self.assertEqual(
+            main.item_roll_signs(main.Component.shape_component(
+                main.Shape.RECT)), "")
+        resource = main.ResourceOption(main.Scorer.RUBBLE, 1.4, 1.4)
+        self.assertEqual(main.item_roll_signs(resource), "++++")
+
+    def test_the_calculation_puts_the_grade_after_rolled(self):
+        self.assertEqual(
+            dict(self.game._describe_item(self._piece(6)))["Magnitudes"],
+            "30 +6 rolled (++) = 36")
+        self.assertEqual(
+            dict(self.game._describe_item(self._piece(-6)))["Magnitudes"],
+            "30 -6 rolled (--) = 24")
+
+    def test_the_rolled_clause_matches_the_grades_colour(self):
+        words, colors = main.ui._description_word_colors(
+            "30 +6 rolled (++) = 36")
+        self.assertEqual(words[1:4], ["+6", "rolled", "(++)"])
+        self.assertEqual(colors[1:4], [main.GREEN] * 3)
+        _words, colors = main.ui._description_word_colors(
+            "24 \u00d7 (1 - 0.02 rolled (--)) = 23.52")
+        self.assertIn(main.RED, colors)
+        self.assertNotIn(main.GREEN, colors)
+
+    def test_pack_and_shop_option_cells_show_the_marks(self):
+        option = self._piece(6)
+        rect = pygame.Rect(0, 0, main.ui.PACK_OPTION_CELL,
+                           main.ui.PACK_OPTION_CELL)
+        with mock.patch.object(main.ui, "draw_option_roll_signs") as draw:
+            main.ui._draw_pack_option_cell(self.game, option, rect, (-1, -1))
+        draw.assert_called_once()
+
+        self.game.shop_open = True
+        self.game.shop_offers = [option]
+        try:
+            with mock.patch.object(main.ui,
+                                   "draw_option_roll_signs") as draw:
+                main.ui.draw_shop_overlay(self.game)
+            self.assertTrue(any(call.args[1] is option
+                                for call in draw.call_args_list))
+        finally:
+            self.game.shop_open = False
+            self.game.shop_offers = []
+
+    def test_the_option_tile_paints_green_for_a_high_roll(self):
+        rect = pygame.Rect(10, 10, 100, 100)
+        self.game.screen.fill((0, 0, 0))
+        box = main.ui.draw_option_roll_signs(self.game, self._piece(6), rect)
+        self.assertIsNotNone(box)
+        green = [1 for x in range(rect.left, rect.right)
+                 for y in range(rect.top, rect.bottom)
+                 if tuple(self.game.screen.get_at((x, y)))[:3]
+                 == tuple(main.GREEN)[:3]]
+        self.assertTrue(green)
+
+    def test_the_option_tile_paints_red_for_a_low_roll(self):
+        rect = pygame.Rect(10, 10, 100, 100)
+        self.game.screen.fill((0, 0, 0))
+        box = main.ui.draw_option_roll_signs(self.game, self._piece(-6), rect)
+        self.assertIsNotNone(box)
+        red = [1 for x in range(rect.left, rect.right)
+               for y in range(rect.top, rect.bottom)
+               if tuple(self.game.screen.get_at((x, y)))[:3]
+               == tuple(main.RED)[:3]]
+        self.assertTrue(red)
 
 
 class FinalMagnitudeTextTests(GameTestCase):
@@ -1217,6 +1364,60 @@ class FinalMagnitudeTextTests(GameTestCase):
             with self.subTest(scorer=main.Scorer.name(scorer)):
                 text = main.scorer_description(scorer)
                 self.assertIsNone(self.TOKEN.search(text), text)
+
+    def test_shape_and_effect_cards_state_final_magnitude_and_calculation(self):
+        groups = (("shape", main.match_group_for_shape(main.Shape.PIPE)),
+                  ("effect", main.match_group_for_effect(main.Effect.BOUNCY)))
+        for kind, group in groups:
+            value = main.match_group_card(group, main.Scorer.CHIPS_ADD)
+            for modifier, stage in ((main.Modifier.GOLDEN, "golden"),
+                                    (main.Modifier.NEGATIVE, "negative")):
+                with self.subTest(kind=kind, modifier=stage):
+                    card = main.make_card_item(value, amount=30)
+                    self.game.cards.append(card)
+                    self.game._pour_modifier_graft(card, modifier)
+                    rows = self._rows(card)
+                    first_text = rows[0][1]
+                    final = card.amount
+                    self.assertIn(f"{final:g} chip", first_text)
+                    self.assertNotIn("+-", first_text)
+                    if final > 0:
+                        self.assertIn(f"+{final:g} chips", first_text)
+                    calculation = dict(rows)["Magnitudes"]
+                    self.assertIn(stage, calculation)
+                    self.assertTrue(calculation.endswith(f"= {final:g}"))
+                    self.game.cards.remove(card)
+            with self.subTest(kind=kind, modifier="diamond"):
+                card = main.make_card_item(value, amount=30)
+                self.game.cards.append(card)
+                self.game._raise_item_quality(card, main.Quality.DIAMOND)
+                rows = self._rows(card)
+                final = card.amount
+                self.assertEqual(final, 120)
+                self.assertIn(f"+{final:g} chips", rows[0][1])
+                calculation = dict(rows)["Magnitudes"]
+                self.assertIn("diamond", calculation)
+                self.assertTrue(calculation.endswith(f"= {final:g}"))
+                self.game.cards.remove(card)
+
+    def test_a_stacked_golden_negative_shape_or_effect_card_shows_both_stages(self):
+        for kind, group in (("shape", main.match_group_for_shape(main.Shape.PIPE)),
+                            ("effect",
+                             main.match_group_for_effect(main.Effect.BOUNCY))):
+            with self.subTest(kind=kind):
+                value = main.match_group_card(group, main.Scorer.CHIPS_ADD)
+                card = main.make_card_item(value, amount=30)
+                self.game.cards.append(card)
+                self.game._pour_modifier_graft(card, main.Modifier.GOLDEN)
+                self.game._pour_modifier_graft(card, main.Modifier.NEGATIVE)
+                rows = self._rows(card)
+                self.assertEqual(card.amount, -360)
+                self.assertIn("Gives -360 chips", rows[0][1])
+                calculation = dict(rows)["Magnitudes"]
+                self.assertLess(calculation.index("golden"),
+                                calculation.index("negative"))
+                self.assertTrue(calculation.endswith("= -360"))
+                self.game.cards.remove(card)
 
 
 class StackedDoublingTests(GameTestCase):
@@ -1396,7 +1597,7 @@ class InverseMagnitudeTests(GameTestCase):
 
     INVERSE_CARDS = (main.Card.WATCH, main.Card.BLUNT_INSTRUMENT,
                      main.Card.INFINITY, main.Card.FACTORY,
-                     main.Card.CHALLENGER)
+                     main.Card.CHALLENGER, main.Card.COUPON)
 
     def _card(self, value):
         card = main.CardItem(value, main.Card.PRICES[value])
@@ -1427,7 +1628,8 @@ class InverseMagnitudeTests(GameTestCase):
                  (main.Card.BLUNT_INSTRUMENT, "loss", 0.1),
                  (main.Card.INFINITY, "anchor", 0.75),
                  (main.Card.FACTORY, "factor", 0.5),
-                 (main.Card.CHALLENGER, "factor", 0.5))
+                 (main.Card.CHALLENGER, "factor", 0.5),
+                 (main.Card.COUPON, "multiplier", 0.75))
         for value, key, base in bases:
             with self.subTest(card=main.Card.name(value)):
                 card = main.CardItem(value, main.Card.PRICES[value])
@@ -1450,6 +1652,41 @@ class InverseMagnitudeTests(GameTestCase):
         first.set_magnitude("penalty", 0.1)
         self.assertAlmostEqual(
             self.game.card_magnitude(main.Card.WATCH, "penalty"), 0.1)
+
+    def test_inverted_items_read_inverted_and_positive(self):
+        # User request: "add a keyword: inverted ... add a keyword: positive.
+        # this item's magnitude must be positive. Watch and infinity also have
+        # this keyword. give these keywords to all appropriate items."
+        for value in self.INVERSE_CARDS + (main.Card.MINESHAFT,):
+            with self.subTest(card=main.Card.name(value)):
+                item = main.CardItem(value, main.Card.PRICES[value])
+                words = main.Keyword.of(item)
+                self.assertIn(main.Keyword.INVERTED, words)
+                self.assertIn(main.Keyword.POSITIVE, words)
+        recognition = main.ActionItem(main.Action.RECOGNITION,
+                                      main.Action.PRICES[main.Action.RECOGNITION])
+        self.assertIn(main.Keyword.INVERTED, main.Keyword.of(recognition))
+        self.assertIn(main.Keyword.POSITIVE, main.Keyword.of(recognition))
+        # A card whose magnitude is an ordinary, signed payoff says neither.
+        joker = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
+        self.assertNotIn(main.Keyword.INVERTED, main.Keyword.of(joker))
+        self.assertNotIn(main.Keyword.POSITIVE, main.Keyword.of(joker))
+        self.assertTrue(main.Keyword.description(main.Keyword.INVERTED))
+        self.assertTrue(main.Keyword.description(main.Keyword.POSITIVE))
+
+    def test_a_positive_magnitude_never_rolls_to_nothing(self):
+        # Force the Cauchy draw to its worst tail: a positive magnitude (Watch's
+        # 0.2, Infinity's 0.75, Mineshaft's 0.6) must still be above zero.
+        for value, key in ((main.Card.WATCH, "penalty"),
+                           (main.Card.INFINITY, "anchor"),
+                           (main.Card.MINESHAFT, "price"),
+                           (main.Card.COUPON, "multiplier")):
+            with self.subTest(card=main.Card.name(value)):
+                card = main.CardItem(value, main.Card.PRICES[value])
+                with mock.patch("rolling.random.uniform",
+                                return_value=-math.pi / 2 + 1e-9):
+                    main.roll_item_magnitudes(card)
+                self.assertGreater(card.magnitude(key), 0)
 
 
 _CLASSIC_ACTION_MAGNITUDES = {

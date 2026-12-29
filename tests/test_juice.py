@@ -773,8 +773,10 @@ class HoverSpreadTests(GameTestCase):
         game = self.game
         game.collection_scroll = 0
         rect = main.ui.collection_entry_rect(0)
+        # Probe the thin strip of cell fill between the border and the icon
+        # (the icon only rides vertically, so this side pixel stays clear).
         seen = self._states(lambda: main.ui.draw_collection(game), rect,
-                            (rect.x + 4, rect.centery))
+                            (rect.left + 3, rect.centery))
         self.assertIn(seen["idle"], ((30, 32, 46), (20, 20, 28)))
         self.assertIn(seen["hover"], ((46, 50, 74), (32, 32, 44)))
         self.assertIn(seen["press"], ((20, 22, 32), (14, 14, 20)))

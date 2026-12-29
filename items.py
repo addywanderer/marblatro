@@ -56,11 +56,11 @@ def make_card_item(value, col=0, row=0, amount=None):
     Game._action_recognition, which copies the whole card's magnitudes over).
     """
     scorer = card_scorer(value)
-    if amount is None:
-        amount = roll_scorer_amount(scorer) if scorer else 0
+    given = ("amount",) if scorer is not None and amount is not None else ()
     return roll_item_magnitudes(
         CardItem(value, card_price_for(value), col=col, row=row,
-                 amount=amount or 0))
+                 amount=amount or 0),
+        given=given)
 
 
 class BlockItem(Modifiable):

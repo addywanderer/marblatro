@@ -734,6 +734,34 @@ class ScorePanelTests(GameTestCase):
         for box in main.SCORE_BOX_RECTS:
             self.assertTrue(main.SCORE_PANEL_RECT.contains(box), box)
 
+    def test_the_four_score_boxes_are_filled_with_visible_text(self):
+        expected = {
+            "chips": (main.GREEN, main.BLACK),
+            "mult": (main.BLUE, main.WHITE),
+            "total": (main.WHITE, main.BLACK),
+            "required": (main.RED, main.BLACK),
+        }
+        for index, key in enumerate(
+                main.ui.score_box_key(i) for i in range(9)):
+            if key not in expected:
+                continue
+            with self.subTest(box=key):
+                background, text_colour = expected[key]
+                self.assertEqual(main.ui.score_box_style(key),
+                                 (background, text_colour))
+                self.game.screen.fill(main.BLACK)
+                main.ui.draw_score_box(self.game, index)
+                rect = main.SCORE_BOX_RECTS[index]
+                self.assertEqual(
+                    tuple(self.game.screen.get_at(
+                        (rect.left + 3, rect.centery)))[:3],
+                    tuple(background)[:3])
+                self.assertTrue(any(
+                    tuple(self.game.screen.get_at((x, y)))[:3]
+                    == tuple(text_colour)[:3]
+                    for x in range(rect.left + 2, rect.right - 2)
+                    for y in range(rect.top + 2, rect.bottom - 2)))
+
     def test_the_plate_takes_the_clicks(self):
         game = self.game
         for panel in (main.TOP_BAR_LEFT_RECT, main.SCORE_PANEL_RECT,

@@ -148,6 +148,33 @@ class KeywordChipTests(InfoBoxCase):
         self.assertGreaterEqual(rect.bottom - rows[index][2], chips_height)
         self.assertLessEqual(rows[-1][2] + 17, rect.bottom)
 
+    def test_the_chips_do_not_cover_the_underlined_line_above(self):
+        # User report: "the underlines are blocked by the keyword display."
+        # A description line's underline sits on its bottom pixel row, so the
+        # first row of chips has to start below it (see KEYWORD_ROW_TOP_GAP).
+        cards = (main.Card.PROSPECTOR, main.Card.DEALER,
+                 main.Card.CONTRACTOR, main.Card.WATCH,
+                 main.Card.INFINITY, main.Card.MINESHAFT,
+                 main.Card.COUPON)
+        for value in cards:
+            with self.subTest(card=main.Card.name(value)):
+                card = self._card(value)
+                rect = self._box(card)
+                rows = main.ui.info_description_rows(self.game, card, rect,
+                                                     "board")
+                index = next(i for i, (label, kind, _y) in enumerate(rows)
+                             if kind == "label"
+                             and label == main.KEYWORD_ROW_LABEL)
+                self.assertGreater(index, 0)
+                underline_y = (rows[index - 1][2]
+                               + self.game.small_font.get_height() - 1)
+                for _keyword, word, chip in main.ui.keyword_chip_rects(
+                        self.game, card, rect, "board"):
+                    self.assertGreater(chip.top, underline_y, word)
+                # ...and the box still grows to hold the added gap, so its
+                # bottom edge clears the last row of chips.
+                self.assertLessEqual(rows[-1][2] + 17, rect.bottom)
+
     def test_hovering_a_chip_shows_that_word_s_rule(self):
         tool = self._tool()
         rect = self._box(tool)

@@ -1262,8 +1262,8 @@ class StructureToolTests(ToolCase):
 
         self.assertTrue(self._apply(action, card))
 
-        self.assertEqual(card.magnitude("ratio"),
-                         main.MAGNITUDES.CARD_RATIOS[main.Card.ASTRONAUT] * 1.5)
+        self.assertEqual(card.magnitude("mult"),
+                         main.MAGNITUDES.ASTRONAUT_MULT * 1.5)
         # ...and a card that pays NO number has nothing to strengthen.
         idle = main.CardItem(main.Card.ANCHOR, 30)
         self.game.cards.append(idle)

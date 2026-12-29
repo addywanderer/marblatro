@@ -9,6 +9,7 @@ import numpy as np
 import pygame
 
 import cards
+import fire
 import juice
 import metagame
 import rolling
@@ -68,7 +69,8 @@ from ui import ScoreParticle
 # — which is what let a reset mint marbles.
 ROLL_STATE_FIELDS = (
     "run_cash_gained", "score_total", "score_banked", "run_time",
-    "black_hole_time", "inside_block_time", "inside_locked_time",
+    "astronaut_timer", "astronaut_pulled",
+    "inside_block_time", "inside_locked_time",
     "inside_locked_no_phase_time", "pipe_streak_run_units", "run_fresh_touches",
     "card_cash_run_gain", "parts_run_gain", "shred_run_gain", "rubble_run_gain",
     "option_run_gain", "free_rerolls", "free_rerolls_run_gain",
@@ -271,8 +273,10 @@ class RunsMixin:
         # (see Game._apply_item_buffs): "+chips" and "+mult" pay here too.
         self._apply_item_buffs()
         self.run_time = 0.0
-        # Fresh run: no black-hole pull time has accumulated yet (astronaut).
-        self.black_hole_time = 0.0
+        # Fresh run: astronaut's 0.1s check window has not started yet, and no
+        # marble has been pulled by a black hole in it.
+        self.astronaut_timer = 0.0
+        self.astronaut_pulled = False
         # Fresh run: no time inside blocks or inside locked board units has
         # accumulated yet (intangible), and none inside a locked unit with the
         # phase effect off either (matrix).
@@ -420,13 +424,10 @@ class RunsMixin:
         self._spend_roll_marble(marble)
         for start_block in starts:
             self._release_start_marble(start_block)
-            # The Doppelganger whole card releases a second marble from every
-            # Start block, drifting sideways so the two do not overlap from
-            # the first frame. Both must reach the FINISH before the run ends.
-            if self._has_card(Card.DOPPELGANGER):
-                self._release_start_marble(
-                    start_block,
-                    vx=self.card_magnitude(Card.DOPPELGANGER, "vx"))
+            # The Doppelganger whole card releases extra marbles from every
+            # Start block, one per point of its magnitude. Every one of them
+            # must reach the FINISH before the run ends.
+            self._release_doppelganger_marbles(start_block)
         # Spirit tokens fire once at the start of each run they still cover,
         # after the marbles exist (the scorer path reads the run's marble).
         self._apply_tokens()
@@ -569,10 +570,7 @@ class RunsMixin:
             self.armed_quick.clear()
             for start_block in starts:
                 self._release_start_marble(start_block)
-                if self._has_card(Card.DOPPELGANGER):
-                    self._release_start_marble(
-                        start_block,
-                        vx=self.card_magnitude(Card.DOPPELGANGER, "vx"))
+                self._release_doppelganger_marbles(start_block)
             self._apply_tokens()
         return True
 
@@ -3489,11 +3487,12 @@ class RunsMixin:
         cards.apply_cards(self)
 
     def _apply_cards_on_finish(self):
-        """Apply the cards that fire when the run ends (Astronaut's black-hole
-        mult, Plane's air-time chips, Skater's slippery xMult) — see
-        cards.apply_cards_on_finish. Explorer is not here: it pays mid-roll, the
-        moment a marble enters a unit the roll has not seen yet (see
-        _note_visited_cell)."""
+        """Apply the cards that fire when the run ends (Plane's air-time chips,
+        Skater's slippery xMult) — see cards.apply_cards_on_finish. Explorer is
+        not here: it pays mid-roll, the moment a marble enters a unit the roll
+        has not seen yet (see _note_visited_cell). Astronaut is not here either:
+        it checks every 0.1s while a marble is pulled by a black hole (see
+        _check_astronaut)."""
         cards.apply_cards_on_finish(self)
 
     def _apply_cards_on_collision(self, block, marble=None):
@@ -3704,29 +3703,40 @@ class RunsMixin:
         one) — lower still if the time penalty has gone negative. Two cards
         rewrite it: the Inferno card raises it (see INFERNO_EXPONENT_BONUS) and
         Infinity lifts the 1-point ceiling off distance and uniqueness entirely.
+
+        A negative chips x mult product cannot be raised to a fractional
+        exponent directly; it keeps its sign and raises its magnitude instead:
+        ``-|chips * mult| ** exponent`` (user request: "when chips * mult is
+        negative ... the total score should be -|chips * mult|^(exponent)
+        because you can't raise a negative number to a fractional power").
         """
         # The score is per MARBLE, so the run's payoff is what every marble on
         # the board is worth added up (a split therefore pays for both halves);
-        # with no marble at all it is the run's base pair.
+        # with no marble at all it is the run's base pair. The sum keeps each
+        # marble's sign so a negative product is not flattened to nothing. Keep each marble's
+        # sign: a negative product must stay negative instead of being floored.
         if self.marbles:
-            worth = sum(max(marble.chips * marble.mult, 0)
-                        for marble in self.marbles)
+            worth = sum(marble.chips * marble.mult for marble in self.marbles)
         else:
             worth = self._base_chips * self._base_mult
-        base = max(worth, 1)
         time_good, dist_good, uniq_good, _ = self._score_factors()
         exponent = 0.5 + (time_good + dist_good + uniq_good) * (1/2)
         # The Inferno whole card raises the exponent itself, so it multiplies
         # the whole run's score by the chips x mult base raised to 0.07.
         if self._has_card(Card.INFERNO):
             exponent += self.card_magnitude(Card.INFERNO, "exponent")
+        if worth < 0:
+            raised = -(abs(worth) ** exponent)
+        else:
+            raised = max(worth, 1) ** exponent
         # The total stays a float internally (chips and mult can be
         # fractional); the UI rounds it to a tenth for display. Coerce to a
         # PLAIN Python float: _score_factors() returns numpy scalars, and a
-        # numpy ``base ** exponent`` would leak a numpy float64 into
+        # numpy ``worth ** exponent`` would leak a numpy float64 into
         # score_total, whose comparisons return numpy bools that later break
         # JSON saves (``run_results`` is persisted).
-        return float(base ** exponent) + float(getattr(self, "score_banked", 0.0) or 0.0)
+        return (float(raised)
+                + float(getattr(self, "score_banked", 0.0) or 0.0))
 
     def score_beats_target(self):
         """True when the run's score has REACHED the level's required score.
@@ -3800,6 +3810,7 @@ class RunsMixin:
             self.fire_intensity = max(0.0, self.fire_intensity - FIRE_DECAY_SPEED * dt)
         if self.fire_intensity < 0.01:
             self.fire_intensity = 0.0
+        fire.update(self, dt)
 
     def _brain_loop_roll(self, block):
         """Brain Loop: a fresh touch of a Sticky block may hand over a tool.

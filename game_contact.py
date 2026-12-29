@@ -63,17 +63,17 @@ class ContactMixin:
 
         A pipe streak is a run of FRESH contacts with PIPE-GROUP blocks (Pipe,
         Drain, Pipe Bend — see components.PIPE_GROUP_SHAPES): every
-        FOUNTAIN_STREAK_LENGTH different ones in a row complete it, and the
+        FOUNTAIN_STREAK_LENGTH touches in a row complete a group, and the
         Fountain whole card pays +0.25 xMult for each completed group when the
-        run ends (see cards._named_card_units).
+        run ends (see cards._named_card_units). The touches need not be distinct
+        blocks, and the window slides: touching 1, 2, 3, 4 pays for both
+        (1, 2, 3) and (2, 3, 4) because the newest group keeps the last two
+        touches as its start.
 
-        Touching a pipe block that is ALREADY in the streak neither advances it
-        nor breaks it: the marble rolls along a pipe's own walls and sits on the
-        same pillar for many frames, and a repeat of a block it has already
-        counted is not a new "different block". Touching any block outside the
-        group is what breaks the streak. The Start and Finish roles are not
-        blocks hit (the same rule the run's first/last block follows, see
-        _handle_block_contacts), so they never break a streak.
+        Touching any block outside the group is what breaks the streak. The
+        Start and Finish roles are not blocks hit (the same rule the run's
+        first/last block follows, see _handle_block_contacts), so they never
+        break a streak.
 
         Multi-marble runs share ONE streak: it follows the run's contact
         sequence, exactly like the previous-block trail Echo reads.
@@ -81,14 +81,13 @@ class ContactMixin:
         if block.shape not in PIPE_GROUP_SHAPES:
             self.pipe_streak_blocks = []
             return
-        if block in self.pipe_streak_blocks:
-            return
         self.pipe_streak_blocks.append(block)
         if len(self.pipe_streak_blocks) >= FOUNTAIN_STREAK_LENGTH:
-            # Three different pipe blocks in a row: one group paid. The next
-            # group starts from scratch (the marble has to rack up another
-            # three different blocks after these).
-            self.pipe_streak_blocks = []
+            # A group of three touches just completed. Keep the newest two so
+            # the next pipe touch pays the overlapping group (1,2,3 -> 2,3,4).
+            keep = max(0, FOUNTAIN_STREAK_LENGTH - 1)
+            self.pipe_streak_blocks = (self.pipe_streak_blocks[-keep:]
+                                       if keep else [])
             self.pipe_streak_run_units += 1
 
     def _marble_overlaps_cell(self, marble, gx, gy):
@@ -202,6 +201,40 @@ class ContactMixin:
                 rect.centerx, rect.centery,
                 f"{sign}{self._particle_amount_text(amount)}", BLUE)
 
+    def _check_astronaut(self, dt):
+        """Astronaut: every 0.1s, pay its mult if a marble was pulled.
+
+        User request: "make astronaut give +2 mult if, in the last 0.1s, any
+        marble was pulled by a black hole (it checks every 0.1s)." The flag is
+        set by every marble's own ``under_black_hole`` this frame, and cleared
+        after each check, so a pull during a window is worth exactly one check.
+        """
+        interval = MAGNITUDES.ASTRONAUT_CHECK_INTERVAL
+        self.astronaut_timer += dt
+        if any(getattr(marble, "under_black_hole", False)
+               for marble in self.marbles):
+            self.astronaut_pulled = True
+        while self.astronaut_timer >= interval:
+            self.astronaut_timer -= interval
+            pulled = self.astronaut_pulled
+            self.astronaut_pulled = False
+            if pulled:
+                self._pay_astronaut()
+
+    def _pay_astronaut(self):
+        """Pay one Astronaut check's mult on the live card copies."""
+        amount = self.card_magnitude(Card.ASTRONAUT, "mult")
+        if not amount:
+            return False
+        self.score_mult += amount
+        card = next((c for c in self.cards
+                     if c.value == Card.ASTRONAUT and self._card_live(c)), None)
+        if card is not None:
+            sign = "+" if amount >= 0 else ""
+            self._spawn_card_particle(
+                card, f"{sign}{self._particle_amount_text(amount)}", BLUE)
+        return True
+
     def _count_inside_time(self, marble):
         """Accumulate the time a marble spends inside a block, and in a lock.
 
@@ -220,12 +253,12 @@ class ContactMixin:
         "Inside a locked board unit" is the same rule against the unit's own
         solid — a locked square is a board wall (see _board_wall_blocks), and the
         only way into one is phasing through it too — and the two are counted
-        apart: a placed block pays the block rate, a locked unit the higher
-        locked rate.
+        apart: a placed block pays the block rate, a locked unit its own locked
+        rate (see cards._apply_named_card).
 
         Both are banked for the marble that is there, so two marbles inside a
-        block bank twice as fast, exactly as the plane card's air time and the
-        astronaut's black-hole time accumulate (see update).
+        block bank twice as fast, exactly as the plane card's air time
+        accumulates (see update).
         """
         for block in self.board_blocks():
             if marble.physics.overlaps_block(marble, block):
@@ -745,10 +778,9 @@ class ContactMixin:
                 return
             # The end-of-run steps settle the run before the total is worked
             # out: the Spirit tokens whose payoff is a MULTIPLIER fire first,
-            # then the cards that read a finished run (Explorer's visited
-            # units, Astronaut's black-hole mult, Plane's air time, Skater's
-            # slippery blocks, Fountain's pipe streaks, Island's groups,
-            # Stencil's free slots, Connoisseur's rarities), and
+            # then the cards that read a finished run (Plane's air time,
+            # Skater's slippery blocks, Fountain's pipe streaks, Island's
+            # groups, Stencil's free slots, Connoisseur's rarities), and
             # finally the xMult those cards banked lands at once (see
             # _flush_run_xmult).
             self._apply_end_tokens()

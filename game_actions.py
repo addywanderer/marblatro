@@ -873,6 +873,11 @@ class ActionsMixin:
         a block or sells anything, reset the roll"; see _reset_roll_for_edit). A
         refused target resets nothing.
         """
+        if self.is_hoarded(subject):
+            self._set_shop_message(
+                f"Hoard protects {self._item_name(subject)} — it cannot be "
+                "destroyed or discarded this level")
+            return False
         if self._unsellable(subject):
             if self.is_enemy_item(subject):
                 self._set_shop_message(
@@ -1941,6 +1946,11 @@ class ActionsMixin:
         it does ("discard selected item").
         """
         target = subject
+        if self.is_hoarded(target):
+            self._set_shop_message(
+                f"Hoard protects {self._item_name(target)} — it cannot be "
+                "destroyed or discarded this level")
+            return False
         if isinstance(target, Block):
             if (getattr(target, "is_level_prop", False)
                     or getattr(target, "is_enemy", False)
@@ -2355,6 +2365,11 @@ class ActionsMixin:
                 return False
         else:
             self._set_shop_message("Spirit targets a block")
+            return False
+        if self.is_hoarded(subject):
+            self._set_shop_message(
+                f"Hoard protects {self._item_name(subject)} — it cannot be "
+                "destroyed or sacrificed this level")
             return False
         if self.is_enemy_item(subject):
             self._set_shop_message(
@@ -2998,7 +3013,7 @@ class ActionsMixin:
         notes = []
         home = self.item_cell(tool)
         spent = self._spend_exhaust_use(tool)
-        if not Keyword.survives(tool):
+        if not Keyword.survives(tool) and not self.is_hoarded(tool):
             name = self._item_name(tool)
             if spent or Keyword.has(tool, Keyword.CONSUME):
                 self._discard_item(tool)
@@ -3076,14 +3091,12 @@ class ActionsMixin:
             self.structures_opened = getattr(
                 self, "structures_opened", 0) + 1
             self._discover_structure(structure.value)
+        self._release_hoard(structure)
         self._forget_item(structure)
         if self.toolbox.contains(structure):
             self.toolbox.remove(structure)
         if structure in self.shop.items:
             self.shop.items.remove(structure)
-            slot = self.hold_key(structure)
-            if slot in self.shop.locked:
-                self.shop.locked.remove(slot)
         if cell is not None:
             self.set_item_cell(structure, None)
         self.assigned_toolbox_indexes.pop(structure, None)

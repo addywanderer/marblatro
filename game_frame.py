@@ -66,6 +66,7 @@ class FrameMixin:
                 or self.upgrades_open or self.collection_open):
             return
         self._tick_autosave(DT)
+        self._check_modifier_tutorial()
         # The board's drifting dust runs on the game's own clock (see
         # ui._draw_dust): a frame that was played moves it on, a redraw does
         # not.
@@ -162,10 +163,6 @@ class FrameMixin:
                 # linearly, so it falls ever faster as the run drags on.
                 if self._has_trial(Trial.SINGULARITY):
                     marble.mass += SINGULARITY_MASS_GROWTH * DT
-                # The astronaut card grants mult for every second a marble is
-                # pulled by a black hole, so accumulate that pull time per run.
-                if getattr(marble, "under_black_hole", False):
-                    self.black_hole_time += DT
                 # The plane card grants chips for every second the marble is
                 # in the air, so accumulate air time (no block contact) per run.
                 # The airball scorer reads each marble's own airborne streak
@@ -203,6 +200,9 @@ class FrameMixin:
                         max(1.5, marble.radius * TRAIL_RADIUS_SCALE),
                         marble.color, fire=np.log(7*self.fire_intensity + 1),
                         velocity=marble.velocity))
+            # Astronaut: every 0.1s, pays its mult if any marble was pulled by
+            # a black hole during that window.
+            self._check_astronaut(DT)
             # Split marbles share the board: separate any that overlap, so a
             # splitter's copy can collide with the marble it came from (a
             # phasing marble passes through the others too).
@@ -363,13 +363,28 @@ class FrameMixin:
             if achievement is not None:
                 self._show_achievement_popup(achievement)
 
+    def _release_doppelganger_marbles(self, start_block):
+        """Release the extra marbles the Doppelganger card adds to a Start block.
+
+        Its magnitude is the number of extra marbles every Start block releases
+        (1 by default), so the card is a count of marbles rather than a drift
+        speed. Rounded half away from zero and never negative; a Blueprint copy
+        or a second copy stacks through Game.card_magnitude.
+        """
+        if not self._has_card(Card.DOPPELGANGER):
+            return
+        amount = self.card_magnitude(Card.DOPPELGANGER, "marbles")
+        extra = max(0, int(float(amount) + 0.5)) if amount > 0 else 0
+        for _ in range(extra):
+            self._release_start_marble(start_block)
+
     def _release_start_marble(self, start_block, vx=0.0):
         """Release one marble from a Start block and return it.
 
         The marble starts at the Start block's centre with no velocity (or the
-        given sideways drift, which the Doppelganger card uses for its second
-        marble). The trial modifiers and the save's marble type are applied
-        here so every marble a run releases is configured identically.
+        given sideways drift, for callers that want one). The trial modifiers
+        and the save's marble type are applied here so every marble a run
+        releases is configured identically.
         """
         marble = Marble(start_block.rect.centerx, start_block.rect.centery)
         marble.set_history_frames(self._procrastination_history_frames())

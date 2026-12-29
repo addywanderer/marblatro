@@ -759,23 +759,24 @@ class ShopTests(GameTestCase):
         self.assertEqual(self.game.cash, 100 - main.BOARD_UNIT_PRICE)
 
 
-    def test_mineshaft_makes_board_units_cost_five(self):
+    def test_mineshaft_makes_board_units_cost_60_percent(self):
         self.assertEqual(self.game._board_unit_price(), main.BOARD_UNIT_PRICE)
+        self.assertEqual(main.MAGNITUDES.MINESHAFT_PRICE_FACTOR, 0.6)
 
         self.game.cards.append(main.CardItem(main.Card.MINESHAFT, 28))
         self._seat_cards()
 
-        self.assertEqual(self.game._board_unit_price(),
-                         main.MINESHAFT_BOARD_UNIT_PRICE)
-        self.game.cash = 5
+        price = int(main.BOARD_UNIT_PRICE * 0.6 + 0.5)
+        self.assertEqual(self.game._board_unit_price(), price)
+        self.game.cash = price
         self.game._buy_board_unit()
         self.assertEqual(self.game.board_units, 1)
         self.assertEqual(self.game.cash, 0)
-        # And $4 is no longer enough.
-        self.game.cash = 4
+        # One dollar short is no longer enough.
+        self.game.cash = price - 1
         self.game._buy_board_unit()
         self.assertEqual(self.game.board_units, 1)
-        self.assertEqual(self.game.cash, 4)
+        self.assertEqual(self.game.cash, price - 1)
 
 
     def test_market_raises_the_sale_refund_to_three_quarters(self):
@@ -3016,25 +3017,57 @@ class ShopTests(GameTestCase):
         self.assertEqual(main.component_weight(item.kind, item.value), before)
 
 
-    def test_trigger_upgrade_cost_is_the_scorers_shop_price_plus_ten_percent(self):
-        # The upgrade is priced off the block's SCORER, not the whole block:
-        # 10% more than the shop would charge for that scorer component now.
+    def test_trigger_upgrade_cost_is_a_flat_hundred_dollars(self):
+        # User request: "make raising a block's trigger limit cost 100$." The
+        # block's own shape, effects, scorer and price no longer matter.
+        self.assertEqual(main.TRIGGER_UPGRADE_COST, 100)
         cheap = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.NONE, 0, 10, "cheap")
         chips = main.BlockItem(0, 0, main.Shape.CURVED_SLOPE, main.Effect.PORTAL,
                               main.Scorer.CHIPS_ADD, 0, 100, "chips")
-        component = main.Component.scorer_component(main.Scorer.CHIPS_ADD)
-        expected = int(self.game._buy_price(component) * main.TRIGGER_UPGRADE_MARKUP)
-
-        self.assertEqual(self.game._trigger_upgrade_cost(chips), expected)
-        self.assertEqual(self.game._trigger_upgrade_cost(cheap),
-                         int(self.game._buy_price(
-                             main.Component.scorer_component(main.Scorer.NONE))
-                             * main.TRIGGER_UPGRADE_MARKUP))
-        # The block's own shape/effects/price no longer matter at all.
         plain_shape = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                      main.Scorer.CHIPS_ADD, 0, 10, "plain")
-        self.assertEqual(self.game._trigger_upgrade_cost(plain_shape), expected)
+
+        for block in (cheap, chips, plain_shape):
+            with self.subTest(block=block.name):
+                self.assertEqual(self.game._trigger_upgrade_cost(block), 100)
+
+
+    def test_the_upgrade_tile_raises_a_selected_blocks_trigger_limit(self):
+        # User request: "add a button below the trial box when a block is
+        # selected that raises that block's trigger limit." The tile under the
+        # trial box is ACTION_UPGRADE_RECT (see ui.draw_action_upgrade_button).
+        block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.CHIPS_ADD, 10, 50, "Rect +Chips")
+        self.game.toolbox.items.append(block)
+        self.game.selected_toolbox_item = block
+        self.game.cash = main.TRIGGER_UPGRADE_COST
+
+        self._click(main.ACTION_UPGRADE_RECT.center)
+
+        self.assertEqual(block.trigger_limit, 2)
+        self.assertEqual(self.game.cash, 0)
+        self.assertIn("Trigger limit now", self.game.shop_message)
+
+    def test_the_upgrade_tile_is_drawn_for_a_selected_block_only(self):
+        block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                               main.Scorer.CHIPS_ADD, 10, 50, "Rect +Chips")
+        self.game.toolbox.items.append(block)
+        self.game.cash = 1000
+        self.game.selected_toolbox_item = None
+        self.game.draw()
+        before = pygame.image.tostring(
+            self.game.screen.subsurface(main.ACTION_UPGRADE_RECT), "RGB")
+
+        self.game.selected_toolbox_item = block
+        self.game.draw()
+        after = pygame.image.tostring(
+            self.game.screen.subsurface(main.ACTION_UPGRADE_RECT), "RGB")
+
+        self.assertNotEqual(before, after)
+        # The tile's own price is drawn from the current upgrade cost (so a
+        # Coupon discount would show too; see _trigger_upgrade_cost).
+        self.assertEqual(self.game._trigger_upgrade_cost(block), 100)
 
 
     def test_upgrading_a_trigger_counts_as_buying_the_scorers_component(self):
@@ -3043,24 +3076,18 @@ class ShopTests(GameTestCase):
         self.game.toolbox.items.append(block)
         self.game.selected_toolbox_item = block
         self.game.cash = 1000
-        # The upgrade is priced off the block's OWN scorer magnitude, so the
-        # comparison piece must carry the same amount (a +Chips block with 10
-        # chips is priced as the 10-chip scorer component).
         component = main.Component.scorer_component(main.Scorer.CHIPS_ADD, 10)
         before_price = self.game._buy_price(component)
-        before_cost = self.game._trigger_upgrade_cost(block)
 
         self.game._upgrade_trigger_limit()
 
-        # The scorer's shop price rose exactly as if it had been bought.
+        # The scorer's shop price rose exactly as if it had been bought...
         self.assertEqual(self.game.component_purchases
                          [(main.Component.SCORER, main.Scorer.CHIPS_ADD)], 1)
         self.assertGreater(self.game._buy_price(component), before_price)
-        # ...and so did the next upgrade (10% over the new price).
-        after_price = self.game._buy_price(component)
+        # ...while the upgrade itself stays the flat $100.
         self.assertEqual(self.game._trigger_upgrade_cost(block),
-                         int(after_price * main.TRIGGER_UPGRADE_MARKUP))
-        self.assertGreater(self.game._trigger_upgrade_cost(block), before_cost)
+                         main.TRIGGER_UPGRADE_COST)
 
 
     def test_shop_effect_pieces_always_carry_a_real_magnitude(self):
@@ -3175,16 +3202,23 @@ class ShopTests(GameTestCase):
         block = main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
                                main.Scorer.CHIPS_ADD, 10, 50, "Rect +Chips")
         base = self.game._trigger_upgrade_cost(block)
+        self.assertEqual(base, 100)
 
-        self.game.cards.append(main.CardItem(main.Card.COUPON, 46))
+        # User request: "make the 'coupon' card multiply this cost by 0.75,
+        # where 0.75 is a magnitude and 'coupon' is inverted and positive
+        # keywords."
+        coupon = main.CardItem(main.Card.COUPON, 46)
+        self.assertAlmostEqual(coupon.magnitude("multiplier"), 0.75)
+        self.assertIn(main.Keyword.INVERTED, main.Keyword.of(coupon))
+        self.assertIn(main.Keyword.POSITIVE, main.Keyword.of(coupon))
+        self.game.cards.append(coupon)
         self._seat_cards()
-        with_coupon = self.game._trigger_upgrade_cost(block)
-        self.assertLess(with_coupon, base)  # Coupon discounts it like any buy
+        self.assertEqual(self.game._trigger_upgrade_cost(block), 75)
 
         self.game.cards.clear()
         self.game.trials_enabled = True
         self.game.current_trial = main.Trial.INFLATION
-        self.assertGreater(self.game._trigger_upgrade_cost(block), base)
+        self.assertEqual(self.game._trigger_upgrade_cost(block), 150)
         self.game.current_trial = None
 
 
@@ -3706,7 +3740,7 @@ class EarthquakeTests(GameTestCase):
         self.assertEqual(main.Card.PRICES[main.Card.EARTHQUAKE], 38)
         self.assertEqual(main.Card.rarity_name(main.Card.EARTHQUAKE), "Unusual")
         self.assertTrue(main.Card.comment(main.Card.EARTHQUAKE))
-        self.assertIn("10%", main.Card.description(main.Card.EARTHQUAKE))
+        self.assertIn("0.1", main.Card.description(main.Card.EARTHQUAKE))
         self.assertIn(main.Card.EARTHQUAKE, main.Card.COLORS)
         self.assertIn(main.Card.EARTHQUAKE, main.Card.GLYPHS)
         # A passive utility card like Coupon's: the roller owns the mechanic and

@@ -1046,7 +1046,7 @@ def _save_data(game):
         # they stand on (see main.Game.hold_key): the structures themselves are
         # already in the key above, so this is what keeps them hoarded through a
         # load rather than merely on the board.
-        "shop_locked": [list(slot) for slot in game.shop.locked],
+        "shop_locked": [int(slot) for slot in game.shop.locked],
         "component_purchases": [[k, v, c] for (k, v), c in game.component_purchases.items()],
         # Fragile Breaks (Wrecking Ball) permanent bonuses, one per unit scorer
         # (chips/mult add; the xMult bonus is a multiplicative factor).
@@ -1592,14 +1592,23 @@ def _load_save_data(game, data, slot):
     # offers back in cells this layout does not have, drawn over the cash header
     # or past the panel's edge (see Shop.reseat).
     reseated = game.shop.reseat()
-    # The Hoard card's pins come back with the board: a save written before the
-    # card pinned structures holds shop panel cells instead, which match no
-    # board square and so pin nothing. The pins are clipped once the cards are
-    # back, so a pin can never outlive the Hoard that pays for it (see
+    # Hoard's pins are item uids, so they come back once the items themselves
+    # are restored. Older saves stored board cells instead; map those to the
+    # item standing there if one still is. The pins are clipped once the cards
+    # are back, so a pin can never outlive the Hoard that pays for it (see
     # Game.shop_lock_cap / Game.hold_key).
-    held = [(int(slot[0]), int(slot[1]))
-            for slot in data.get("shop_locked", [])]
-    game.shop.locked = [reseated.get(cell, cell) for cell in held]
+    owned_by_cell = {game.item_cell(item): item for item in game.owned_items()}
+    held = []
+    for slot in data.get("shop_locked", []):
+        if isinstance(slot, int):
+            held.append(slot)
+        elif isinstance(slot, (list, tuple)) and len(slot) == 2:
+            cell = reseated.get((int(slot[0]), int(slot[1])),
+                                (int(slot[0]), int(slot[1])))
+            item = owned_by_cell.get(cell)
+            if item is not None:
+                held.append(game.hold_key(item))
+    game.shop.locked = held
     game._clip_shop_locks()
     # A pack the player was choosing from comes back open, with the options it
     # had left (it is saved on its own — see Game.open_pack).

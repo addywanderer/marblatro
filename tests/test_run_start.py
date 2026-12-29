@@ -360,3 +360,38 @@ class StartBlockPlacementTests(RunStartCase):
         g.reset_run(False)
 
         self.assertEqual(self._start_cell(g), moved)
+
+
+class DoppelgangerTests(RunStartCase):
+    """Doppelganger releases extra marbles instead of drifting a second one."""
+
+    def _run_with(self, magnitude=None):
+        g = self.game
+        g.grid = {(5, 1): main.Block(5, 1, scorer=main.Scorer.START)}
+        card = main.CardItem(main.Card.DOPPELGANGER,
+                             main.Card.PRICES[main.Card.DOPPELGANGER])
+        if magnitude is not None:
+            card.set_magnitude("marbles", magnitude)
+        g.cards = [card]
+        self._seat_cards()
+        self.assertTrue(g.reset_run(False))
+        return card
+
+    def test_its_magnitude_is_one_extra_marble(self):
+        card = self._run_with()
+        self.assertEqual(card.magnitude("marbles"), 1)
+        self.assertEqual(len(self.game.marbles), 2)
+        # No x-velocity drift is applied to the extra marble any more.
+        for marble in self.game.marbles:
+            self.assertEqual(marble.velocity[0], 0.0)
+        self.assertIn("extra marble", main.Card.description(main.Card.DOPPELGANGER))
+
+    def test_a_higher_magnitude_releases_more_marbles(self):
+        self._run_with(magnitude=3)
+        self.assertEqual(len(self.game.marbles), 4)
+
+    def test_without_the_card_one_marble_is_released(self):
+        g = self.game
+        g.grid = {(5, 1): main.Block(5, 1, scorer=main.Scorer.START)}
+        self.assertTrue(g.reset_run(False))
+        self.assertEqual(len(g.marbles), 1)

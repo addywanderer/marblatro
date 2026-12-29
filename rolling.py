@@ -168,15 +168,14 @@ def roll_magnitude_deviation(limit=None):
     (MAGNITUDE_SCALE, the square root of the spread). So drawing one uniform
     angle, scaling it and taking its tangent IS an exact draw of it: no
     rejection loop, no lookup table, and no grid of steps. The spread is the
-    dial on how wild rolls get — at 4 the middle is flatter and the tail much
-    fatter than the 1 it started at, so a roll far from the average is routine
-    rather than a near-impossible outlier.
+    dial on how wild rolls get — at 4/9 (scale 2/3, one third of the old scale)
+    the rolls cluster three times closer to the average.
 
     User request: "remove the cap on magnitudes and allow them to be negative."
     With no cap the angle runs the whole way to +/- pi/2 and the tangent to the
-    whole real line, so the deviation is never clamped: 6.3% of draws land more
-    than ten steps BELOW the average — a magnitude that is written as a negative
-    number (see roll_magnitude). ``limit`` truncates the draw to +/-limit steps
+    whole real line, so the deviation is never clamped: about 2.1% of draws land
+    more than ten steps BELOW the average — a magnitude that is written as a
+    negative number (see roll_magnitude). ``limit`` truncates the draw to +/-limit steps
     (the angle is drawn in +/-atan(limit / MAGNITUDE_SCALE), so the truncated
     curve is the same 1/(x^2 + spread) distribution renormalised). That is what
     a PRICE rolls to (see roll_price): a price is not a magnitude.
@@ -199,7 +198,7 @@ def roll_magnitude(average, floor=None, limit=None):
 
     User request: "remove the cap on magnitudes and allow them to be negative."
     There is NO cap and NO floor on a magnitude: a roll lands wherever the
-    Cauchy draw puts it, which is below zero 6.3% of the time (see
+    Cauchy draw puts it, which is below zero about 2.1% of the time (see
     roll_magnitude_deviation). ``floor`` and ``limit`` exist for the one caller
     that is not a magnitude at all — roll_price, which is a price tag and keeps
     its $1 floor and its +/- 80% cap. A value with no average to speak of (a
@@ -286,7 +285,7 @@ def catalogue_magnitude(item, slot):
     return components.magnitude_base(item, slot)
 
 
-def roll_item_magnitudes(item, factor=1.0):
+def roll_item_magnitudes(item, factor=1.0, given=()):
     """Roll EVERY magnitude ``item`` declares, around the average it is built from.
 
     User request: "randomize the magnitudes of all items using the same
@@ -304,6 +303,9 @@ def roll_item_magnitudes(item, factor=1.0):
     applied to the ROLL, so what the player is handed keeps the raised number for
     good. An item with nothing to roll — a shape, a structure, a pack, a slot
     whose average is 0 — is left exactly as it was and draws nothing.
+
+    ``given`` names slot keys whose number the caller already set: they are
+    kept and logged as the roll's deviation rather than drawn again.
     """
     for slot in components.item_magnitude_slots(item):
         average = catalogue_magnitude(item, slot)
@@ -312,10 +314,18 @@ def roll_item_magnitudes(item, factor=1.0):
         # IS the rolled value (see components.magnitude_chain_base) — the
         # deviation is only ever a clean number if both are at the same scale.
         base = components.magnitude_chain_base(item, slot)
-        value = roll_magnitude(average)
-        if factor != 1.0:
-            value = round(value * factor, precision)
-        value = round(value, precision)
+        if slot.key in given:
+            value = round(components.item_magnitude(item, slot.key), precision)
+        else:
+            value = roll_magnitude(average)
+            if factor != 1.0:
+                value = round(value * factor, precision)
+            value = round(value, precision)
+        if getattr(slot, "positive", False):
+            # A POSITIVE magnitude must stay above zero (see
+            # ItemMagnitude.positive): a roll that lands on nothing or below is
+            # lifted to the smallest positive number its precision can mean.
+            value = max(value, components.positive_magnitude_floor(average))
         components.set_item_magnitude(item, slot.key, value)
         # ...and the FIRST stage of that number's calculation: the base it
         # rolled around and how far the roll moved it (user request: "in any
@@ -640,17 +650,19 @@ def random_prebuilt_card_value():
     return match_group_card(random_match_group(), _random_card_scorer())
 
 
-def prebuilt_card_pool(grid_combos=10):
+def prebuilt_card_pool(grid_combos=10, endless=False):
     """Distinct candidate cards for a random-card grant.
 
     The cards that are not built on a match group (the Card.ORDER catalog)
     plus ``grid_combos`` random (group x scorer) cards, so a granted card can
-    carry any scorer.
+    carry any scorer. An ENDLESS save's pool leaves out the ADVENTUROUS cards
+    (see Card.obtainable / Keyword.ADVENTUROUS).
     """
-    pool = list(Card.ORDER)
+    pool = [value for value in Card.ORDER if Card.obtainable(value, endless)]
     seen = set(pool)
+    base = len(pool)
     tries = 0
-    while len(pool) - len(Card.ORDER) < grid_combos and tries < grid_combos * 8:
+    while len(pool) - base < grid_combos and tries < grid_combos * 8:
         tries += 1
         value = random_prebuilt_card_value()
         if value is not None and value not in seen:
@@ -659,14 +671,16 @@ def prebuilt_card_pool(grid_combos=10):
     return pool
 
 
-def card_offer_entries():
+def card_offer_entries(endless=False):
     """The entries a card pack draws from: whole cards + the match groups.
 
     Every one of them has a tier of its own (see Card.rarity — a match group's
     card is Common, a whole card reads Card.RARITIES), which is what the pack's
-    draw weights by (see random_card_option_value).
+    draw weights by (see random_card_option_value). An ENDLESS save's entries
+    leave out the ADVENTUROUS whole cards (see Card.obtainable).
     """
-    return list(Card.ORDER) + list(MATCH_GROUPS)
+    whole = [value for value in Card.ORDER if Card.obtainable(value, endless)]
+    return whole + list(MATCH_GROUPS)
 
 
 # How many cards an offer tries before the slot gives up: a card the player owns
@@ -686,7 +700,7 @@ def _card_option_value(entry):
     return entry
 
 
-def random_card_option_value(excluded=()):
+def random_card_option_value(excluded=(), endless=False):
     """A random card for a pack: drawn by RARITY, item for item.
 
     User request: "make the frequency of finding an item in a pack higher if it
@@ -701,30 +715,32 @@ def random_card_option_value(excluded=()):
     already owns. A collision is re-drawn by the same weighted rule, so the odds
     hold for a whole pack, not just for a lone draw. None is returned only when
     every card of every tier is excluded (a player who owns the whole
-    catalogue); the caller then deals something else.
+    catalogue); the caller then deals something else. An ENDLESS save's pool
+    leaves out the ADVENTUROUS cards (see Card.obtainable).
     """
     taken = set(excluded)
     for _ in range(CARD_OFFER_TRIES):
-        entry = rarity_weighted_choice(card_offer_entries(), Card.rarity)
+        entry = rarity_weighted_choice(card_offer_entries(endless), Card.rarity)
         value = _card_option_value(entry)
         if value is not None and value not in taken:
             return value
     return None
 
 
-def random_card_option_values(count, excluded=()):
+def random_card_option_values(count, excluded=(), endless=False):
     """``count`` packed cards: distinct, and away from ``excluded``.
 
     Each one is a rarity-weighted draw (see random_card_option_value); a slot
     that can only be filled by dropping the exclusions falls back to an
-    unrestricted one, which is the only way a card is ever repeated.
+    unrestricted one, which is the only way a card is ever repeated. ``endless``
+    keeps ADVENTUROUS cards out of both draws (see Card.obtainable).
     """
     values = []
     taken = set(excluded)
     for _ in range(count):
-        value = random_card_option_value(taken)
+        value = random_card_option_value(taken, endless=endless)
         if value is None:
-            value = random_card_option_value()
+            value = random_card_option_value(endless=endless)
         values.append(value)
         taken.add(value)
     return values

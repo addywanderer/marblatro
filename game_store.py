@@ -103,16 +103,17 @@ class StoreMixin:
         return self._inflated(int(base * (1 + DUPLICATE_PRICE_INCREMENT * math.sqrt(bought))))
 
     def _shop_discount(self, amount):
-        """A shop price after the Coupon card's discount.
+        """A shop price after the Coupon card's multiplier.
 
-        Coupon takes 25% off every shop OPTION — the components, blocks, cards
-        and actions on offer. The inflation trial then applies on top (see
+        Coupon multiplies every shop OPTION — the components, blocks, cards and
+        actions on offer — and the trigger-limit upgrade by its own magnitude
+        (0.75 by default). The inflation trial then applies on top (see
         _inflated).
         """
-        discount = self.card_magnitude(Card.COUPON, "discount")
-        if not discount:
+        multiplier = self.card_magnitude(Card.COUPON, "multiplier")
+        if not multiplier:
             return amount
-        return int(amount * max(0.0, 1.0 - discount))
+        return int(amount * max(0.0, multiplier))
 
     def _consume_shop_offer(self, item, keep_cell=False):
         """Take a bought offer off the shelf — it was never the player's stock.
@@ -184,16 +185,14 @@ class StoreMixin:
             # The joke card never joins the area itself: it grants a random card
             # instead, drawn from the cards the area can actually hold (Essence
             # and its missing slot included, see _card_capacity_for).
-            pool = [v for v in rolling.prebuilt_card_pool()
-                    if v != Card.ERR_404
-                    and len(self.cards) < self._card_capacity_for(v)]
+            pool = self._card_grant_pool()
             if not pool:
                 self._set_shop_message(f"You can only hold {self.max_cards} cards")
                 return
             # Drawn by rarity, the same way a card pack deals one (see
             # Card.RARITIES): the joke card pays out a cheap card far more often
             # than a Legendary one.
-            value = rarity_weighted_choice(pool, Card.rarity)
+            value = rolling.rarity_weighted_choice(pool, Card.rarity)
             # ERR 404 grants a different card, so it cannot be unlocked in place
             # itself; the card it pays out takes the tile's square instead.
             home = self.item_cell(item)

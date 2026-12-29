@@ -250,17 +250,18 @@ class ItemKeywordTests(GameTestCase):
                          "persistent, unsized")
         self.assertEqual(main.Keyword.of(None), ())
         self.assertEqual(main.Keyword.of(main.CardItem(main.Card.JOKER, 24)),
-                         (main.Keyword.UNPLAYABLE, main.Keyword.PERSISTENT))
+                         (main.Keyword.UNPLAYABLE, main.Keyword.PERSISTENT,
+                          main.Keyword.NONNEGATIVE))
         self.assertEqual(
             main.Keyword.of(main.ActionItem(main.Action.DEATH,
                                             main.Action.PRICES[main.Action.DEATH])),
-            (main.Keyword.CONSUME,))
+            (main.Keyword.CONSUME, main.Keyword.NONNEGATIVE))
         # A card that charges energy says nothing about its fate (see
-        # Action.states_fate), so it has no words at all.
+        # Action.states_fate), though its magnitude still makes it nonnegative.
         self.assertEqual(
             main.Keyword.of(main.ActionItem(main.Action.EYEBALL,
                                             main.Action.PRICES[main.Action.EYEBALL])),
-            ())
+            (main.Keyword.NONNEGATIVE,))
 
     def test_the_sidebar_prints_the_keywords(self):
         brick = self._tool(main.Tool.BRICK)
@@ -353,11 +354,11 @@ class UnsizedAndSpecialKeywordTests(GameTestCase):
                          "special")
         deepseek = main.ActionItem(main.Action.DEEPSEEK, 24)
         self.assertEqual(dict(self.game._describe_item(deepseek))["Keywords"],
-                         "consume, special")
+                         "consume, special, nonnegative")
         dig = main.ActionItem(main.Action.PLUS_DIG,
                               main.Action.PRICES[main.Action.PLUS_DIG])
         self.assertEqual(dict(self.game._describe_item(dig))["Keywords"],
-                         "consume, special")
+                         "consume, special, nonnegative")
 
     def test_every_special_item_explains_its_modifier_rule(self):
         items = [
@@ -393,6 +394,132 @@ class UnsizedAndSpecialKeywordTests(GameTestCase):
         structure_rule = dict(self.game._describe_item(
             main.StructureItem(main.Structure.PIT, 0)))["Special"]
         self.assertIn("reward", structure_rule)
+
+
+class NonnegativeKeywordTests(GameTestCase):
+    """The word for items whose magnitudes double when they are negative."""
+
+    def test_the_word_is_in_the_vocabulary(self):
+        self.assertEqual(main.Keyword.name(main.Keyword.NONNEGATIVE),
+                         "nonnegative")
+        self.assertIn(main.Keyword.NONNEGATIVE, main.Keyword.ORDER)
+        self.assertIn(main.Keyword.NONNEGATIVE, main.Keyword.NAMES)
+        self.assertIn(main.Keyword.NONNEGATIVE, main.Keyword.DESCRIPTIONS)
+        description = main.Keyword.description(
+            main.Keyword.NONNEGATIVE).lower()
+        self.assertIn("multiplied by 2", description)
+        self.assertIn("instead of -6", description)
+        order = main.Keyword.ORDER
+        self.assertLess(order.index(main.Keyword.POSITIVE),
+                        order.index(main.Keyword.NONNEGATIVE))
+        self.assertLess(order.index(main.Keyword.NONNEGATIVE),
+                        order.index(main.Keyword.ADVENTUROUS))
+
+    def test_unsigned_magnitudes_wear_the_word(self):
+        items = [
+            main.CardItem(main.Card.JOKER,
+                          main.Card.PRICES.get(main.Card.JOKER, 20)),
+            main.CardItem(main.Card.WATCH,
+                          main.Card.PRICES.get(main.Card.WATCH, 20)),
+            main.ActionItem(main.Action.DEEPSEEK, 24),
+            main.ToolItem(main.Tool.CHISEL,
+                          main.Tool.PRICES.get(main.Tool.CHISEL, 0)),
+            main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                           main.Scorer.PARTS, 1, 20, "Parts"),
+            main.Component.effect_component(main.Effect.BOUNCY,
+                                            magnitude=200),
+        ]
+        for item in items:
+            with self.subTest(kind=getattr(item, "kind", None)):
+                self.assertTrue(main.Keyword.nonnegative(item))
+                self.assertIn(main.Keyword.NONNEGATIVE, main.Keyword.of(item))
+                self.assertIn("nonnegative", main.Keyword.line(item))
+
+    def test_signed_and_mixed_magnitudes_do_not(self):
+        items = [
+            main.CardItem(main.Card.BOUNTY,
+                          main.Card.PRICES.get(main.Card.BOUNTY, 20)),
+            main.CardItem(main.Card.ESSENCE,
+                          main.Card.PRICES.get(main.Card.ESSENCE, 20)),
+            main.PassiveItem(main.Passive.CONCRETE,
+                             main.Passive.PRICES.get(main.Passive.CONCRETE,
+                                                     0)),
+            main.BlockItem(0, 0, main.Shape.RECT, main.Effect.NONE,
+                           main.Scorer.LUCKY, 0, 20, "Lucky"),
+            main.Component.scorer_component(main.Scorer.CHIPS_ADD, 30),
+            main.Component.shape_component(main.Shape.PIPE),
+        ]
+        for item in items:
+            with self.subTest(kind=getattr(item, "kind", None)):
+                self.assertFalse(main.Keyword.nonnegative(item))
+                self.assertNotIn(main.Keyword.NONNEGATIVE,
+                                 main.Keyword.of(item))
+                self.assertNotIn("nonnegative", main.Keyword.line(item))
+
+    def test_the_negative_modifier_doubles_a_nonnegative_item(self):
+        chisel = main.ToolItem(main.Tool.CHISEL,
+                               main.Tool.PRICES.get(main.Tool.CHISEL, 0))
+        slot = main.components.item_magnitude_slots(chisel)[0]
+        before = main.components.item_magnitude(chisel, slot.key)
+        main.negate_item_magnitudes(chisel)
+        after = main.components.item_magnitude(chisel, slot.key)
+        self.assertEqual(
+            after,
+            main.components.scale_magnitude(
+                before, main.NEGATIVE_DOUBLE_FACTOR))
+        # An inverse nonnegative magnitude (Watch) is divided by the same 2
+        # instead of being flipped to a negative number.
+        watch = main.CardItem(main.Card.WATCH,
+                              main.Card.PRICES.get(main.Card.WATCH, 20))
+        slot = main.components.item_magnitude_slots(watch)[0]
+        before = main.components.item_magnitude(watch, slot.key)
+        main.negate_item_magnitudes(watch)
+        after = main.components.item_magnitude(watch, slot.key)
+        self.assertAlmostEqual(after, before / main.NEGATIVE_DOUBLE_FACTOR)
+
+
+class AdventurousKeywordTests(GameTestCase):
+    """The word for items only obtainable in Adventure mode."""
+
+    def test_the_word_is_in_the_vocabulary(self):
+        self.assertEqual(main.Keyword.name(main.Keyword.ADVENTUROUS),
+                         "adventurous")
+        self.assertIn(main.Keyword.ADVENTUROUS, main.Keyword.ORDER)
+        self.assertIn(main.Keyword.ADVENTUROUS, main.Keyword.NAMES)
+        self.assertIn(main.Keyword.ADVENTUROUS, main.Keyword.DESCRIPTIONS)
+        description = main.Keyword.description(
+            main.Keyword.ADVENTUROUS).lower()
+        self.assertIn("adventure", description)
+        self.assertIn("endless", description)
+
+    def test_the_fight_cards_wear_the_word(self):
+        for value in (main.Card.BOUNTY, main.Card.BLUNT_INSTRUMENT,
+                      main.Card.ANCHOR):
+            with self.subTest(card=main.Card.name(value)):
+                item = main.CardItem(value, main.Card.PRICES[value])
+                self.assertTrue(main.Card.adventurous(value))
+                self.assertTrue(main.Keyword.adventurous(item))
+                self.assertIn(main.Keyword.ADVENTUROUS,
+                              main.Keyword.of(item))
+                self.assertIn("adventurous", main.Keyword.line(item))
+        joker = main.CardItem(main.Card.JOKER, main.Card.PRICES[main.Card.JOKER])
+        self.assertFalse(main.Keyword.adventurous(joker))
+        self.assertNotIn(main.Keyword.ADVENTUROUS, main.Keyword.of(joker))
+
+    def test_other_kinds_and_the_info_box_read_the_same_word(self):
+        self.assertFalse(main.Keyword.adventurous(None))
+        self.assertFalse(main.Keyword.adventurous(
+            main.ToolItem(main.Tool.SHOVEL, main.Tool.PRICES[main.Tool.SHOVEL])))
+        bounty = main.CardItem(main.Card.BOUNTY,
+                               main.Card.PRICES[main.Card.BOUNTY])
+        self.assertEqual(
+            dict(self.game._describe_item(bounty))["Keywords"],
+            "unplayable, persistent, adventurous")
+        self.assertIn("adventurous",
+                      dict(self.game._describe_item(
+                          main.CardItem(main.Card.ANCHOR,
+                                        main.Card.PRICES[main.Card.ANCHOR])))
+                      ["Keywords"])
 
 
 class ConcreteTests(GameTestCase):

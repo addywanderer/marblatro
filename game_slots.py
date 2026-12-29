@@ -15,6 +15,7 @@ from components import (
     Shape,
     Trial,
     item_magnitude,
+    item_uid,
 )
 from config import *
 from items import (
@@ -149,18 +150,12 @@ class SlotsMixin:
     def _trigger_upgrade_cost(self, item):
         """Cash to raise a block's trigger limit by one.
 
-        The upgrade is priced off the block's SCORER: it costs
-        TRIGGER_UPGRADE_MARKUP (10%) more than buying that scorer component from
-        the shop right now, so it follows the scorer's duplicate-price rise, the
-        Coupon discount and the inflation trial exactly as that purchase would.
-        Upgrading also COUNTS as a purchase of the scorer (see
-        _upgrade_trigger_limit), so the next upgrade — and the scorer's shop
-        price — climb by the usual duplicate-price step.
+        Every block costs TRIGGER_UPGRADE_COST ($100). The Coupon whole card
+        multiplies that cost by its own magnitude (0.75 by default, inverse and
+        positive), and the inflation trial applies on top exactly as it does to
+        every other purchase (see _inflated).
         """
-        component = Component.scorer_component(
-            getattr(item, "scorer", Scorer.NONE),
-            amount=getattr(item, "scorer_amount", 0))
-        return int(self._buy_price(component) * TRIGGER_UPGRADE_MARKUP)
+        return self._inflated(self._shop_discount(TRIGGER_UPGRADE_COST))
 
     def _sync_portal_pair_limits(self, item):
         """Give every portal partner the same (upgraded) trigger limit.
@@ -182,8 +177,9 @@ class SlotsMixin:
     def _upgrade_trigger_limit(self):
         """Pay cash to raise the selected block's trigger limit by one.
 
-        The cost grows with the current limit and with the block's total cost.
-        The cash paid is tracked on the block and refunded when it is sold.
+        Every upgrade costs TRIGGER_UPGRADE_COST ($100), adjusted by Coupon and
+        Inflation (see _trigger_upgrade_cost). The cash paid is tracked on the
+        block and refunded when it is sold.
         """
         item = self.selected_toolbox_item
         if item is None or not isinstance(item, (Block, BlockItem)):
@@ -206,8 +202,8 @@ class SlotsMixin:
         item.trigger_limit += 1
         item.trigger_paid += cost
         # The upgrade counts as one purchase of the block's scorer, so that
-        # scorer's shop price (and therefore the next upgrade) climbs by the
-        # same duplicate-price step a real purchase causes.
+        # scorer's shop price climbs by the same duplicate-price step a real
+        # purchase causes.
         self._record_component_purchases(
             Component.scorer_component(item.scorer,
                                        amount=getattr(item, "scorer_amount", 0)))
@@ -338,7 +334,7 @@ class SlotsMixin:
         """True when an owned card's EFFECT applies right now (e.g. Showman).
 
         A card disabled for the run (Card cutter) counts as not
-        owned, so every passive whole-card effect it drives — Coupon's discount,
+        owned, so every passive whole-card effect it drives — Coupon's multiplier,
         Market's resale, Inferno's exponent, Watch's time factor, ... — stops
         with it. Use _owns_card when the question is ownership, not effect.
 
@@ -371,7 +367,7 @@ class SlotsMixin:
         copies that apply right now, so:
 
         * a card that stacks per copy pays for each one (a second Battery is
-          another point of energy, a second Smelly Socks another 15 chips);
+          another point of energy, a second Smelly Socks another 30 chips);
         * each copy carries its OWN value (see components.item_magnitude), so a
           Strength aimed at one card never touches the other;
         * a card the trial silenced contributes nothing, exactly as _has_card
@@ -419,40 +415,67 @@ class SlotsMixin:
                 and cards.effective_card_value(self, i) == value]
 
     def shop_lock_cap(self):
-        """How many structures the player may hoard, and how many hold pins.
+        """How many items the player may hoard, and how many hold pins.
 
-        The Hoard whole card hoards one structure per copy — none at all without
-        it — so the cap is simply the card's own count: a second Hoard pins a
-        second structure. See Game._toggle_shop_lock and Game.is_hoarded.
+        The Hoard whole card hoards one item per copy — none at all without it
+        — so the cap is simply the card's own count: a second Hoard pins a
+        second item. See Game._toggle_shop_lock and Game.is_hoarded.
         """
         return int(self.card_magnitude(Card.HOARD, "offers"))
 
-    def hold_key(self, item):
-        """How the Hoard card names the thing it pins: the square it stands on.
+    def _hoard_target(self, item):
+        """The stable item a hoard pin names (a placed block's source item)."""
+        if isinstance(item, Block):
+            source = getattr(item, "source_item", None)
+            if source is not None:
+                return source
+        return item
 
-        Structures are the only thing left to hoard, and a structure lies on a
-        board square — that square is its identity for as long as the level
-        lays it out. A shop panel cell (see Shop.slot_key) said the same thing
-        back when the shelf still sold offers.
+    def hold_key(self, item):
+        """The identity key a Hoard pin stores for ``item``.
+
+        A pin follows the item itself — its uid — rather than the square it
+        stands on, so moving or rebuilding the item does not drop its
+        protection. A placed block and the inventory item it came from are one
+        existence, so the pin names that item.
         """
-        cell = self.item_cell(item)
-        if cell is None:
+        target = self._hoard_target(item)
+        if target is None:
             return None
-        return (int(cell[0]), int(cell[1]))
+        return item_uid(target)
 
     def is_hoarded(self, item):
-        """True when the Hoard card is pinning ``item`` (see _toggle_shop_lock).
+        """True when the Hoard card is protecting ``item`` for this level.
 
-        A hoarded structure is never the one a card pulls down at random (see
-        takeable_structures), so the pin is how the player protects the door
-        they mean to open later. The pin lives in the same Shop.locked set the
-        hold has always used, so a Hoard the Card cutter cuts releases its pins
-        with it (see _clip_shop_locks).
+        A hoarded item cannot be destroyed or discarded while the level lasts:
+        Death, Recycling, Spirit, Toad Juice, Wasteful, the Horseshoe/Jug sweep
+        and the roll boundary all leave it in place. The pin lives in the same
+        Shop.locked list the hold has always used, so a Hoard the Card cutter
+        cuts releases its pins with it (see _clip_shop_locks).
         """
         if self.shop_lock_cap() <= 0:
             return False
         key = self.hold_key(item)
         return key is not None and key in self.shop.locked
+
+    def _prune_hoard_pins(self):
+        """Forget pins for items that have left the player's ownership."""
+        held = getattr(getattr(self, "shop", None), "locked", None)
+        if not held:
+            return
+        live = {getattr(item, "uid", None) for item in self.owned_items()}
+        for block in self.board_blocks():
+            if getattr(block, "source_item", None) is None:
+                live.add(getattr(block, "uid", None))
+        live.discard(None)
+        held[:] = [key for key in held if key in live]
+
+    def _release_hoard(self, item):
+        """Drop ``item``'s hoard pin, if it has one."""
+        held = getattr(getattr(self, "shop", None), "locked", None)
+        key = self.hold_key(item)
+        if held and key in held:
+            held.remove(key)
 
     def takeable_structures(self):
         """The level's structures a card may pull down at random.

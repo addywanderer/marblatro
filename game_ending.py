@@ -330,7 +330,7 @@ class EndingMixin:
                 self._set_shop_message(
                     f"1000-handed grants {self._item_name(granted)}")
         # Odyssey: every item the card put away for the finished run comes back
-        # into the inventory here, and pays a fraction of its sell price. It is
+        # into the inventory here, and pays 7x its sell price. It is
         # part of committing the run (see _return_inaccessible), and the
         # board-expansion messages
         # above are already out of the way.
@@ -345,7 +345,7 @@ class EndingMixin:
         self.awaiting_after_run = False
         self.run_complete = False
         self.run_cleared = False
-        tutorial.ensure_reached("farewell")
+        tutorial.ensure_reached("score")
         self._sync_tutorial_message()
         # The LEVEL that just finished has had its rolls. The next one has rolled
         # NOTHING yet, and saying so is what makes its first T a first roll: that

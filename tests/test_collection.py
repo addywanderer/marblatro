@@ -561,117 +561,92 @@ class MarbleCodexTests(GameTestCase):
         self.assertEqual(duplicates, [], "two marbles share one picture")
 
 
-class CollectionGroupBoxTests(GameTestCase):
-    """Every codex cell says which GROUP its entry is in, and says it short.
+class CollectionIconOnlyTests(GameTestCase):
+    """Each codex entry shows ONLY the item's icon, packed together.
 
-    User request: "add a box in each entry of the collection that shows which
-    group that item is in (without the group's description)." The box lives in
-    the cell's bottom corner and carries the family's name ALONE
-    (ui.draw_collection_group) — the info box's badge names the family and hands
-    out what it is for on hover (ui._draw_group_badge), and a cell is no hover
-    target.
+    User request: "In the collection, make each collection entry only show the
+    item's icon, nothing else. Move each entry closer together appropriately."
+    The name, rarity, group and description remain available in the hover/click
+    info box.
     """
 
-    def _index_of(self, kind, value):
-        for index, entry in enumerate(self.game._collection_entries()):
-            if entry[0] == kind and entry[1] == value:
-                return index
-        self.fail(f"no {kind} entry for {value}")
+    class _SpyFont:
+        def __init__(self, font):
+            self._font = font
+            self.rendered = []
 
-    def _drawn_box(self, cell, group, discovered=True):
-        """Draw one box on a blank screen and return (its rect, the surface)."""
-        self.game.screen.fill((0, 0, 0))
-        main.ui.draw_collection_group(self.game, cell, group, discovered)
-        return main.ui.collection_group_rect(self.game, cell, group)
+        def render(self, text, *args, **kwargs):
+            self.rendered.append(text)
+            return self._font.render(text, *args, **kwargs)
 
-    def test_every_entry_shows_a_box(self):
-        kinds = {entry[0] for entry in self.game._collection_entries()}
-        for kind in kinds:
-            with self.subTest(kind=kind):
-                self.assertIn(main.ui.collection_entry_group(kind),
-                              main.Group.ORDER)
-        # A trial is a way to play a run, not an item: its box says so...
-        self.assertEqual(main.ui.collection_entry_group("trial"),
-                         main.Group.TRIAL)
-        # ...and something that is neither has no box at all.
-        self.assertIsNone(main.ui.collection_entry_group("nonsense"))
+        def __getattr__(self, name):
+            return getattr(self._font, name)
 
-    def test_the_cards_and_the_tools_wear_a_box_each(self):
-        # User request: "merge actions and tools into one group, called
-        # tools": a card (and a match-group entry, the cards built on that
-        # group) names the CARDS family, and an action and a tool name the one
-        # TOOLS family.
-        groups = {kind: main.ui.collection_entry_group(kind)
-                  for kind in ("card", "match_group", "action", "tool")}
-
-        self.assertEqual(groups["card"], main.Group.CARDS)
-        self.assertEqual(groups["match_group"], main.Group.CARDS)
-        self.assertEqual(groups["action"], main.Group.TOOLS)
-        self.assertEqual(groups["tool"], main.Group.TOOLS)
-        self.assertEqual(main.Group.name(main.Group.CARDS), "Cards")
-        self.assertEqual(main.Group.name(main.Group.TOOLS), "Tools")
-
-    def test_the_box_carries_the_name_and_not_the_family_line(self):
+    def test_cells_are_icon_sized_and_packed_closely(self):
         cell = main.ui.collection_entry_rect(0)
-        group = main.Group.CARDS
+        self.assertEqual(cell.size, (main.ui.COLLECTION_CARD_W,
+                                     main.ui.COLLECTION_CARD_H))
+        self.assertLessEqual(main.ui.COLLECTION_CARD_W, 48)
+        self.assertLessEqual(main.ui.COLLECTION_CARD_H, 48)
+        self.assertLessEqual(main.ui.COLLECTION_GAP, 6)
+        # Adjacent cells are exactly one gap apart, both across and down.
+        right = main.ui.collection_entry_rect(1)
+        below = main.ui.collection_entry_rect(main.ui.COLLECTION_COLS)
+        self.assertEqual(right.left - cell.right, main.ui.COLLECTION_GAP)
+        self.assertEqual(below.top - cell.bottom, main.ui.COLLECTION_GAP)
+        # The icon nearly fills the cell and sits centred inside it.
+        icon = pygame.Rect(cell.left + main.ui.COLLECTION_ICON_INSET,
+                           cell.top + main.ui.COLLECTION_ICON_TOP,
+                           main.ui.COLLECTION_ICON_SIZE,
+                           main.ui.COLLECTION_ICON_SIZE)
+        self.assertTrue(cell.contains(icon))
+        self.assertEqual(icon.center, cell.center)
+        # The whole grid fits the screen width.
+        last_in_row = main.ui.collection_entry_rect(
+            main.ui.COLLECTION_COLS - 1)
+        self.assertLessEqual(last_in_row.right, main.SCREEN_WIDTH)
+        self.assertGreaterEqual(cell.left, 0)
 
-        box = self._drawn_box(cell, group)
+    def test_a_discovered_cell_draws_no_name_rarity_or_group_text(self):
+        self.game._unlock_entire_collection()
+        self.game.collection_scroll = 0
+        small = self._SpyFont(self.game.small_font)
+        tiny = self._SpyFont(self.game.tiny_font)
+        self.game.small_font = small
+        self.game.tiny_font = tiny
+        main.ui.draw_collection(self.game)
 
-        # Only the name fits: the cell's box is no taller than the info box's
-        # badge needs just to write the name.
-        self.assertEqual(box.height, main.ui.COLLECTION_GROUP_H)
-        self.assertLessEqual(box.height,
-                             main.ui.group_badge_height("CARDS"))
-        # ...and what it drew is the name in the family's colour, with none of
-        # the grey a description would have been drawn in.
-        colour = main.Group.color(group)
-        inside = [(x, y) for x in range(box.left + 2, box.right - 2)
-                  for y in range(box.top + 2, box.bottom - 2)]
-        name_pixels = [pos for pos in inside
-                       if tuple(self.game.screen.get_at(pos))[:3] == colour]
-        self.assertGreater(len(name_pixels), 10, "the group's name was not drawn")
-        grey = (214, 214, 214)      # the badge's description ink
-        self.assertEqual(
-            [pos for pos in inside
-             if tuple(self.game.screen.get_at(pos))[:3] == grey], [],
-            "the box printed the group's description")
+        entries = self.game._collection_entries()
+        forbidden = set()
+        for entry in entries:
+            if not entry[5]:
+                continue
+            forbidden.add(entry[2])
+            forbidden.add(main.Rarity.name(main.Rarity.of_kind(
+                entry[0], entry[1])))
+            group = main.ui.collection_entry_group(entry[0])
+            if group is not None:
+                forbidden.add(main.Group.name(group).upper())
+        drawn = set(small.rendered) | set(tiny.rendered)
+        self.assertEqual(forbidden & drawn, set())
 
-    def test_the_box_sits_in_the_cells_corner_in_the_groups_colour(self):
-        value = main.Tool.BRICK
-        collection.discover_tool(value)        # so the cell is not dimmed
-        index = self._index_of("tool", value)
-        cell = main.ui.collection_entry_rect(index)
-        # The tool entries sit far down the list, so scroll them into view (the
-        # codex skips a cell that is off-screen entirely).
-        self.game.collection_scroll = max(0, cell.top - 200)
+    def test_a_locked_cell_still_shows_the_question_mark_icon(self):
+        entries = self.game._collection_entries()
+        locked_index = next(index for index, entry in enumerate(entries)
+                            if not entry[5])
+        cell = main.ui.collection_entry_rect(locked_index)
+        self.game.collection_scroll = max(0, cell.top - 300)
         main.ui.draw_collection(self.game)
         cell = cell.move(0, -self.game.collection_scroll)
-        group = main.Group.TOOLS
-        colour = main.Group.color(group)
-        box = main.ui.collection_group_rect(self.game, cell, group)
-
-        # The border wears the family's colour, on a dark tint of it...
+        icon = pygame.Rect(cell.left + main.ui.COLLECTION_ICON_INSET,
+                           cell.top + main.ui.COLLECTION_ICON_TOP,
+                           main.ui.COLLECTION_ICON_SIZE,
+                           main.ui.COLLECTION_ICON_SIZE)
+        # The locked icon's black field is inside the cell's own dark fill
+        # (sampled in a corner, clear of the centred "???").
         self.assertEqual(
-            tuple(self.game.screen.get_at((box.centerx, box.top)))[:3], colour)
-        # ...(sampled inside the border, clear of the centred name)...
-        self.assertEqual(
-            tuple(self.game.screen.get_at((box.left + 2, box.centery)))[:3],
-            components.shade(colour, -0.72))
-        # ...and it is wholly inside the cell, below the icon/name/rarity row
-        # and clear of the tier tag the cards print beside it.
-        self.assertGreaterEqual(box.left, cell.left)
-        self.assertLessEqual(box.right, cell.right)
-        self.assertLessEqual(box.bottom, cell.bottom)
-        self.assertGreaterEqual(box.top, cell.top + 44)
-
-    def test_an_unseen_entry_wears_a_dimmed_box(self):
-        box = self._drawn_box(main.ui.collection_entry_rect(0),
-                              main.Group.STRUCTURE, discovered=False)
-
-        border = tuple(self.game.screen.get_at((box.centerx, box.top)))[:3]
-
-        self.assertEqual(border, (110, 110, 120))
-        self.assertNotEqual(border, main.Group.color(main.Group.STRUCTURE))
+            tuple(self.game.screen.get_at((icon.left + 3, icon.top + 3)))[:3],
+            (0, 0, 0))
 
 
 class CardsAreaTests(GameTestCase):

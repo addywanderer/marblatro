@@ -38,6 +38,8 @@ from typing import ClassVar
 GRAY = (128, 128, 128)
 ORANGE = (255, 165, 0)
 WHITE = (255, 255, 255)
+# The Cozy card pays while the board has this many unlocked units or fewer.
+COZY_BOARD_UNIT_LIMIT = 30
 
 
 def shade(color, factor):
@@ -1528,7 +1530,7 @@ class Card:
       which never was a named condition, is measured exactly the same way, so
       it sits with them.
     * the utility cards (ERR 404's random grant, Blueprint's copy, Showman's
-      duplicate rule, Garden's seeds, Coupon's discount, ...), which work
+      duplicate rule, Garden's seeds, Coupon's multiplier, ...), which work
       through a passive rule read with Game._has_card or through the code that
       owns the mechanic, and
     * the MATCH GROUP cards, whose ids are no constants here at all: the
@@ -1551,17 +1553,17 @@ class Card:
     # one does, and how it is measured, is in Card.NAMED below.
     JOKER = 0          # +0.02 to the height bonus blocks get per row above the Start
     EXPLORER = 1       # +0.2 mult per board unit a marble enters first this roll
-    ASTRONAUT = 2      # +20 mult per second pulled by a black hole, at the end
+    ASTRONAUT = 2      # +2 mult every 0.1s while a marble is pulled by a black hole
     PLANE = 3          # +15 chips per second in the air, at the end
     PILLAR = 4         # +2 mult per block in the fullest column, at the start
     BANKER = 5         # +0.3 chips per $1 held, at the start
     WRECKING_BALL = 6  # +10 mult per fragile break, permanent
     SKATER = 7         # x1.2 per slippery block owned, at the end
     GLITCH = 8         # +0..24 mult at random, at the start
-    RIPPED_CARD = 11   # +120 chips at the start, on a board of 5 blocks or fewer
+    RIPPED_CARD = 11   # +120 chips at the start, with 5 of the player's blocks or fewer
     COZY = 79          # +90 chips at the start, while 10 units or fewer are unlocked
     PAINTING = 92      # +0.7 chips per $1 of the board's sell value, at the start
-    SYNTHESIZER = 93   # +3 mult per card in the card area, at the start
+    SYNTHESIZER = 93   # +3 mult per card on the board, at the start
     ISLAND = 99        # +0.5 xMult per unconnected group of units, at the end
     # The measured family's newest member, and the first one that never was a
     # named condition: a whole card whose payoff is a per-run MEASUREMENT,
@@ -1569,7 +1571,7 @@ class Card:
     # the same start/end machinery. It takes the first free id in the 12..77
     # band: the named conditions' ids are all taken, and Fountain was never one
     # of them.
-    FOUNTAIN = 12      # +0.25 xMult per 3 different pipe-group blocks in a row
+    FOUNTAIN = 12      # +0.25 xMult per sliding window of 3 pipe-group blocks
     # The second measured card that never was a named condition: it pays mult
     # for the TIME a marble spends inside things (see Card.NAMED).
     INTANGIBLE = 13    # +15 mult a second inside a block, +0.5 inside a locked unit
@@ -1596,11 +1598,11 @@ class Card:
     # are the free ones.
     PEDESTAL = 83  # retriggers the scorer of the first 3 blocks touched per run
     INFERNO = 84  # +0.07 to the total-score exponent
-    DOPPELGANGER = 85  # each Start block releases a second marble
+    DOPPELGANGER = 85  # each Start block releases extra marbles
     COMPOUND_INTEREST = 86  # doubles the run's interest
-    COUPON = 87  # raising a block's trigger limit costs 25% less
+    COUPON = 87  # raising a block's trigger limit costs a multiple of its price
     FACTORY = 88  # resource conversions need half as many points
-    MINESHAFT = 89  # board units cost $5 (instead of BOARD_UNIT_PRICE)
+    MINESHAFT = 89  # board units cost a fraction of their original price
     MARKET = 90  # selling refunds 75% of the price instead of 50%
     WATCH = 91  # the time score decays 80% less than it otherwise would
     # The newest whole cards. Their ids continue the shared band upward;
@@ -1609,11 +1611,11 @@ class Card:
     TESSERACT = 94  # permanently +0.1 xMult for every Reroll card used
     THOUSAND_HANDED = 95  # creates a random tool after every run
     PROCRASTINATION = 96  # ends the run a second late: rewinds it once per copy and refills triggers
-    ESSENCE = 97  # $10 a run, 2 permanent tokens when sold
+    ESSENCE = 97  # $50 a run, 2 permanent tokens when sold
     CONCERT = 98  # +1 trigger per run for every block that is not a plain rect
     # The two newest whole cards. Hoard takes the first free id of the 12..77
     # band (nothing has claimed 14 yet); Infinity takes the next one.
-    HOARD = 14  # middle-click a structure to hoard it: no card pulls it down at random
+    HOARD = 14  # middle-click an item to hoard it for the level: cannot be destroyed or discarded
     INFINITY = 15  # the distance and uniqueness score factors never level off
     # The two measured cards added after them. Both read a BUILD-state number
     # — the cards' own sell value, and the slots no OTHER card is filling — so
@@ -1634,7 +1636,7 @@ class Card:
     CLAUSTROPHOBIA = 19  # +3 mult at the start of a run for each plain wall
     EARTHQUAKE = 20      # everything a pack deals rolls 10% higher
     CHALLENGER = 21      # changing or disabling a trial costs half as much
-    ODYSSEY = 22         # press G to bank an item for a run, for half its value
+    ODYSSEY = 22         # press G to bank an item for a run, for 7x its sell price
     # The two newest whole cards, taking the next free ids in the 12..77 band.
     # Matrix is a measured card (an end-phase one: it counts seconds inside a
     # locked board unit, which is only final once the marbles have stopped), so
@@ -1647,7 +1649,7 @@ class Card:
     # itself — see Game._discard_item) and pays MAGNITUDES.TRASH_CAN_CHIPS a
     # unit for them. It takes the next free id in the 12..77 band.
     TRASH_CAN = 25  # +20 chips per item discarded this run
-    # Smelly Socks pays in TWO currencies at once (+15 chips and +2 mult at the
+    # Smelly Socks pays in TWO currencies at once (+30 chips and +4 mult at the
     # start of a run), which no measured row can express — Card.NAMED pays one
     # scorer — so it is a FIXED-payoff card read where its mechanic lives, like
     # Gate's chips and Essence's cash (see cards._apply_smelly_socks). Its other
@@ -1876,43 +1878,44 @@ class Card:
         PLANE: "Adds 15 chips at the end of the level for each second the marble was in the air",
         SKATER: "Multiplies the multiplier by 1.2 at the end of the level for each slippery block you own",
         GLITCH: "Adds a random 0 to 24 mult at the start of the level",
-        RIPPED_CARD: "Adds 120 chips at the start of the level while the board holds 5 blocks or fewer",
-        COZY: "Adds 90 chips at the start of the level while 10 or fewer board units are unlocked",
+        RIPPED_CARD: "Adds 120 chips at the start of the level while you have 5 blocks or fewer on the board",
+        COZY: (f"Adds 90 chips at the start of the level while "
+               f"{COZY_BOARD_UNIT_LIMIT} or fewer board units are unlocked"),
         # PAINTING is written out below, from MAGNITUDES.PAINTING_CHIPS.
-        SYNTHESIZER: "Adds 3 mult at the start of the level for each card in your card area",
+        SYNTHESIZER: "Adds 3 mult at the start of the level for each card on your board",
         ISLAND: "Adds 0.125 xMult at the end of the level for each unconnected group of unlocked board units",
-        FOUNTAIN: "Adds 0.25 xMult at the end of the level for every 3 different Pipe, Drain or Pipe Bend blocks the marble touches in a row",
+        FOUNTAIN: "Adds 0.25 xMult at the end of the level for every 3 Pipe, Drain or Pipe Bend blocks the marble touches in a row",
         # INTANGIBLE is written out below, from MAGNITUDES.INTANGIBLE_MULT.
         ERR_404: r"\marblatro\main.py, line 2339: 'self._return_card()' CardNotFoundError: Card was not found [FATAL]",
-        BLUEPRINT: "Copies the function of the card to its immediate left in the card area",
+        BLUEPRINT: "Copies the function of the card to its immediate left on the board",
         SHOWMAN: "1 in 10 shop or pack options is not rolled at all: it is replaced with a copy of a random item you own",
         GARDEN: "Seed blocks give +8 mult per seed on the board instead of +4 — x2 seed payout",
         RIGGED_CASINO: "Random blocks give +xMult 3x more often and +chips 3x less often",
         CONQUISTADOR: "After each level, gives 4 Board Units — each one opens a locked board square you pick",
         PEDESTAL: "Retriggers the scorer of the first 3 blocks the marble touches in a level",
         INFERNO: "Adds 0.07 to the exponent the total score is raised to",
-        DOPPELGANGER: "Each Start block releases a second marble, which starts with an x-velocity of 1",
+        DOPPELGANGER: "Each Start block releases 1 extra marble",
         COMPOUND_INTEREST: "Multiplies the interest on your cash by 2: $2 for every $10 you hold at the end of a level",
-        COUPON: "Raising a block's trigger limit costs 25% less",
-        FACTORY: "Resource conversions need 50% as many points (half, rounded up)",
-        MINESHAFT: "Board units cost $5 instead of $16",
-        MARKET: "Selling a card, block, or tool refunds 75% of its price instead of 50%",
-        WATCH: "The level's time score goes down 80% more slowly: a long level pays a fifth of the time penalty it would",
+        COUPON: "Raising a block's trigger limit costs 0.75x as much",
+        FACTORY: "Resource conversions need 0.5 as many points (rounded up)",
+        MINESHAFT: "Board units cost 0.6 of their original price",
+        MARKET: "Selling a card, block, or tool refunds 0.75 of its price instead of 0.5",
+        WATCH: "The level's time penalties are multiplied by 0.2",
         TESSERACT: "Every Reroll card you use permanently adds +0.1 xMult, applied at the end of each level",
         THOUSAND_HANDED: "Creates 1 random tool after every level",
         PROCRASTINATION: "Rewinds the roll 1 second each time it finishes, refilling every trigger — one rewind per copy",
-        ESSENCE: "Gives $10 at the end of every level, and selling it leaves 2 random permanent Spirit tokens",
+        ESSENCE: "Gives $50 at the end of every level, and selling it leaves 2 random permanent Spirit tokens",
         CONCERT: "Every block that is not a plain rect and has both an effect and a scorer can score 1 more time per level",
-        HOARD: "Middle-click a structure to hoard it: no card pulls it down at random — 1 per copy",
+        HOARD: "Middle-click one of your items to hoard it for the level: it cannot be destroyed or discarded — 1 per copy",
         INFINITY: "Distance and uniqueness rise in straight lines instead of levelling off, meeting the usual curve at 0.75",
         SWASHBUCKLER: "Adds mult at the start of the level equal to 0.2 of the total sell price of your cards",
         STENCIL: ("Gives +1 xMult at the end of the level for each of the 5 card "
                   "slots no other card fills, counting its own"),
         BRAIN_LOOP: "Gives a 0.33 chance of a random tool each time a marble collides with a sticky block",
         CLAUSTROPHOBIA: "Adds 3 mult at the start of the level for each plain Rect block on your board",
-        EARTHQUAKE: "Everything a pack deals rolls 10% higher: every magnitude it rolls, and the points a resource option pays",
-        CHALLENGER: "Changing or disabling this level's trial costs 50% as much (half)",
-        ODYSSEY: "Press G to put a selected item away for a level; it returns with 50% of its sell price in cash (one per copy)",
+        EARTHQUAKE: "Everything a pack deals rolls 0.1 higher: every magnitude it rolls, and the points a resource option pays",
+        CHALLENGER: "Changing or disabling this level's trial costs 0.5 as much",
+        ODYSSEY: "Press G to put a selected item away for a level; it returns with 7x its sell price in cash (one per copy)",
         MATRIX: "Adds 45 chips at the end of the level for each second a marble is inside a locked board unit, not phasing",
         GATE: "Adds 30 chips each time a marble that collected a key passes through its opened lock",
         # The ten new cards state their own numbers from MAGNITUDES, where they
@@ -1966,7 +1969,7 @@ class Card:
                                         PROCRASTINATION: 46, ESSENCE: 48,
                                         CONCERT: 44,
                                         # Hoard is priced as a cheap utility
-                                        # (next to Coupon's discount) and
+                                        # (next to Coupon's multiplier) and
                                         # Infinity above Inferno: it rewrites
                                         # two of the three factors the total
                                         # score's exponent is made of, and it
@@ -2301,6 +2304,14 @@ class Card:
     # used or collided with (see Trigger.DRAWN): their pair reads "(drawn ->
     # ...)" instead of the "(always -> ...)" every other utility card wears.
     DRAWN: ClassVar[tuple[int, ...]] = (COMPULSIVE_GAMBLER,)
+    # The cards only obtainable in ADVENTURE mode (keyword ADVENTUROUS, see
+    # Keyword.adventurous): every one of them reaches the FIGHT, and an ENDLESS
+    # wave deals no enemies (see Game._roll_endless_plan). Every random card
+    # door filters through Card.obtainable, so an ENDLESS save can never be
+    # offered, dealt or granted one of them.
+    ADVENTUROUS: ClassVar[frozenset[int]] = frozenset({
+        BOUNTY, BLUNT_INSTRUMENT, ANCHOR,
+    })
     # The measured whole cards' effects (id -> phase, scorer, ratio, measure)
     # live in the MAGNITUDES section below, where the ratio is the card's own
     # magnitude: see MAGNITUDES.CARD_RATIOS and the Card.NAMED table bound
@@ -2358,6 +2369,16 @@ class Card:
         # border.
         return WHITE if color_gap(WHITE, border) >= color_gap((0, 0, 0), border) else (0, 0, 0)
 
+
+    @classmethod
+    def adventurous(cls, card):
+        """True when ``card`` is only obtainable in Adventure mode."""
+        return card in cls.ADVENTUROUS
+
+    @classmethod
+    def obtainable(cls, card, endless=False):
+        """True when an ENDLESS save's card pools may deal ``card``."""
+        return not (endless and cls.adventurous(card))
 
     @classmethod
     def rarity_weight(cls, card):
@@ -2527,13 +2548,13 @@ class MAGNITUDES:
     PAINTING_CHIPS = 0.7        # Painting: chips per $1 of board sell value
     PILLAR_MULT = 2             # Pillar: mult per block in the fullest column
     WRECKING_BALL_MULT = 10     # Wrecking Ball: mult per fragile break
-    ASTRONAUT_MULT = 20         # Astronaut: mult per second pulled by a black hole
+    ASTRONAUT_MULT = 2          # Astronaut: mult per check while a marble is pulled
+    ASTRONAUT_CHECK_INTERVAL = 0.1  # Astronaut: seconds between checks
     # Intangible pays per second at the end of the run (user request: "reverse
     # the intangible card's values: 15 mult per second in a block, 0.5 mult per
-    # second in a locked board unit"): the block rate is the card's magnitude and
-    # the locked rate is the same clock's second figure, so the measure weighs a
-    # locked second by INTANGIBLE_LOCKED_MULT / INTANGIBLE_MULT (see
-    # cards._named_card_units).
+    # second in a locked board unit"): the block rate is its ratio magnitude and
+    # the locked rate its own `locked` magnitude (see Card.MAGNITUDES and
+    # cards._apply_named_card).
     INTANGIBLE_MULT = 15
     INTANGIBLE_LOCKED_MULT = 0.5
     # The four newest whole cards' numbers, each read where its mechanic lives.
@@ -2566,10 +2587,10 @@ class MAGNITUDES:
     # (a price, a chance, a count of things). They are magnitudes like any other
     # — a Strength makes them bigger — so their numbers live here with the rest,
     # and config.py aliases the ones it used to own.
-    MINESHAFT_PRICE = 5             # Mineshaft: board units cost this instead of the base
+    MINESHAFT_PRICE_FACTOR = 0.6    # Mineshaft: board units cost this share of the base
     MARKET_SELL_FRACTION = 0.75     # Market: the share of a price a sale refunds
     CHALLENGER_FACTOR = 0.5         # Challenger: what a trial change/disable costs
-    DOPPELGANGER_VX = 1             # Doppelganger: the second marble's x-velocity
+    DOPPELGANGER_MARBLES = 1        # Doppelganger: extra marbles per Start block
     CONCERT_TRIGGERS = 1            # Concert: the extra score a qualifying block gets
     HOARD_OFFERS = 1                # Hoard: shop offers one copy holds in place
     THOUSAND_HANDED_ACTIONS = 1     # 1000-handed: actions fetched after a run
@@ -2578,7 +2599,7 @@ class MAGNITUDES:
     RIGGED_CASINO_ODDS = 3          # Rigged Casino: how much likelier each step is
     COMPOUND_CASH = 2               # Compound Interest: cash per INTEREST_PER held
     INTEREST_PER = 10               # ...and the block of cash it is paid on
-    COUPON_DISCOUNT = 0.25          # Coupon: off a trigger-limit upgrade
+    COUPON_MULTIPLIER = 0.75        # Coupon: multiplier on the trigger-limit upgrade cost
     FACTORY_FACTOR = 0.5            # Factory: the resource points a conversion needs
     # Brain Loop: the chance of a random action (user request: "for all fractions
     # that an item contains ..., convert that fraction into a decimal and make
@@ -2638,6 +2659,9 @@ class MAGNITUDES:
     # Compulsive Gambler: the Reroll cards it deals per point of energy.
     COMPULSIVE_GAMBLER_REROLLS = 1
 
+    # The Cozy card's gate: it pays while this many board units or fewer are
+    # unlocked (see cards._named_card_units).
+    COZY_UNLOCKED_UNITS = COZY_BOARD_UNIT_LIMIT
     # The measured whole cards' per-unit ratio. Each card fires once per run (or
     # once per fragile break) and pays a fixed amount, built by
     # components.magnitude_payoff(scorer, ratio, units): the standard bases above
@@ -2653,7 +2677,6 @@ class MAGNITUDES:
     # pays one standard unit per matching collision and carries its scorer's
     # rolled magnitude instead.
     CARD_RATIOS: ClassVar[dict[int, float]] = {
-        Card.ASTRONAUT: ASTRONAUT_MULT / MULT_PER_UNIT,
         Card.PLANE: 0.5,
         Card.PILLAR: PILLAR_MULT / MULT_PER_UNIT,
         Card.BANKER: BANKER_CHIPS / CHIPS_PER_UNIT,
@@ -2839,15 +2862,15 @@ class MAGNITUDES:
     # --- Fixed whole-card payoffs --------------------------------------------
     # Cards whose payoff is one fixed number, read where their mechanic lives.
     GATE_PASS_CHIPS = 30  # Gate: per pass through a lock whose key was collected
-    ESSENCE_RUN_CASH = 10  # Essence: at the end of every run
+    ESSENCE_RUN_CASH = 50  # Essence: at the end of every run
     TESSERACT_REROLL_XMULT = 0.1  # Tesseract: permanent xMult per shop reroll
     INFERNO_EXPONENT_BONUS = 0.07  # Inferno: added to the total-score exponent
-    ODYSSEY_CASH_FRACTION = 0.5  # Odyssey: fraction of a banked item's sell price
+    ODYSSEY_SELL_MULTIPLIER = 7.0  # Odyssey: multiple of a banked item's sell price
     # Smelly Socks pays BOTH of these at the start of every run (see
     # cards._apply_smelly_socks), and charges for it by handing a card drawn
     # with it back to the deck.
-    SMELLY_SOCKS_CHIPS = 15
-    SMELLY_SOCKS_MULT = 2
+    SMELLY_SOCKS_CHIPS = 30
+    SMELLY_SOCKS_MULT = 4
     # The Conquistador whole card hands over this many Board Units after every
     # run (user request: "make conquistador give 4x board square when used").
     # The Drill scorer's own magnitude (SCORERS[Scorer.DRILL] = 2) is the number
@@ -2912,8 +2935,8 @@ Card.NAMED = {
     # marble enters a unit the roll has not seen yet (see
     # MAGNITUDES.EXPLORER_MULT and Game._note_visited_cell), rather than paying
     # a run-scoped total at the start or the end.
-    Card.ASTRONAUT: ("end", Scorer.MULT_ADD,
-                     MAGNITUDES.CARD_RATIOS[Card.ASTRONAUT], "black_hole"),
+# ASTRONAUT is not measured here either: it pays during a roll every 0.1s
+# while a marble was pulled by a black hole (see Game._check_astronaut).
     Card.PLANE: ("end", Scorer.CHIPS_ADD,
                  MAGNITUDES.CARD_RATIOS[Card.PLANE], "air_time"),
     Card.PILLAR: ("start", Scorer.MULT_ADD,
@@ -2943,10 +2966,10 @@ Card.NAMED = {
     # 1.0, which is what makes one unit +0.25 xMult.
     Card.FOUNTAIN: ("end", Scorer.MULT_MUL,
                     MAGNITUDES.CARD_RATIOS[Card.FOUNTAIN], "pipe_streak"),
-    # Intangible pays +0.5 mult an inside second (ratio 0.125 = 4 x 0.125), with
-    # a second clause 30x that rate, and the measure it reads is weighted to
-    # match: one second inside a locked unit counts as 30 ordinary seconds, so
-    # the single ratio serves both (see cards._named_card_units).
+    # Intangible pays +15 mult a block second (ratio 3.75 x 4) and its own
+    # locked-unit rate (the card's second magnitude, 0.5 mult a second); the
+    # block measure and the locked magnitude are both read by
+    # cards._apply_named_card.
     Card.INTANGIBLE: ("end", Scorer.MULT_ADD,
                       MAGNITUDES.CARD_RATIOS[Card.INTANGIBLE], "inside_time"),
     # Swashbuckler is NOT here: the fraction of the card area's sell value it
@@ -3110,11 +3133,11 @@ Card.DESCRIPTIONS[Card.THOUSAND_HANDED] = (
     f"tool{'' if MAGNITUDES.THOUSAND_HANDED_ACTIONS == 1 else 's'} after "
     f"every level")
 Card.DESCRIPTIONS[Card.HOARD] = (
-    f"Middle-click a structure to hoard it: no card pulls it down at random — "
-    f"{MAGNITUDES.HOARD_OFFERS:g} per copy")
+    f"Middle-click one of your items to hoard it for the level: it cannot be "
+    f"destroyed or discarded — {MAGNITUDES.HOARD_OFFERS:g} per copy")
 Card.DESCRIPTIONS[Card.ODYSSEY] = (
     f"Press G to put a selected item away for a level; it returns with "
-    f"{MAGNITUDES.ODYSSEY_CASH_FRACTION:.0%} of its sell price in cash "
+    f"x{MAGNITUDES.ODYSSEY_SELL_MULTIPLIER:g} its sell price in cash "
     f"(one per copy)")
 Card.DESCRIPTIONS[Card.DEALER] = (
     f"Draws {_plural(MAGNITUDES.DEALER_DRAWS, 'more item')} each roll")
@@ -3126,6 +3149,12 @@ Card.DESCRIPTIONS[Card.MARBLE_BAG] = (
 Card.DESCRIPTIONS[Card.ATTRITION] = (
     f"Adds {MAGNITUDES.ATTRITION_MULT:g} mult at the end of the level for each "
     f"marble the level has spent")
+Card.DESCRIPTIONS[Card.MINESHAFT] = (
+    f"Board units cost {MAGNITUDES.MINESHAFT_PRICE_FACTOR:g} of their "
+    f"original price")
+Card.DESCRIPTIONS[Card.DOPPELGANGER] = (
+    f"Each Start block releases "
+    f"{_plural(MAGNITUDES.DOPPELGANGER_MARBLES, 'extra marble')}")
 
 # The six measured cards whose rates are not a whole number of the standard
 # bases state them from MAGNITUDES as well, so the line, the payoff and the
@@ -3137,8 +3166,9 @@ Card.DESCRIPTIONS[Card.ATTRITION] = (
 # of +1", "wrecking ball: +10 mult instead of +3", "astronaut: +20 instead of
 # +4").
 Card.DESCRIPTIONS[Card.ASTRONAUT] = (
-    f"Adds {MAGNITUDES.ASTRONAUT_MULT:g} mult at the end of the level for each "
-    f"second the marble was pulled by a black hole")
+    f"Adds {MAGNITUDES.ASTRONAUT_MULT:g} mult if, in the last "
+    f"{MAGNITUDES.ASTRONAUT_CHECK_INTERVAL:g}s, any marble was pulled by a "
+    f"black hole (checks every {MAGNITUDES.ASTRONAUT_CHECK_INTERVAL:g}s)")
 Card.DESCRIPTIONS[Card.PILLAR] = (
     f"Adds {MAGNITUDES.PILLAR_MULT:g} mult at the start of the level for each "
     f"block in the fullest column of the board")
@@ -3161,16 +3191,16 @@ Card.DESCRIPTIONS[Card.TINKERER] = (
     f"The first {MAGNITUDES.TINKERER_FREE_USES:g} tool uses of each level "
     f"cost no energy — {MAGNITUDES.TINKERER_FREE_USES:g} free uses")
 Card.DESCRIPTIONS[Card.WHOLESALER] = (
-    f"Upgrading a pack's size costs {MAGNITUDES.WHOLESALER_DISCOUNT:.0%} less")
+    f"Upgrading a pack's size costs {MAGNITUDES.WHOLESALER_DISCOUNT:g} less")
 # Factory and Challenger are fractions where a SMALLER number is the better
 # card (fewer points a conversion needs, a smaller share of the trial fee):
 # inverse magnitudes whose lines state their own bases.
 Card.DESCRIPTIONS[Card.FACTORY] = (
-    f"Resource conversions need {MAGNITUDES.FACTORY_FACTOR:.0%} as many points "
-    f"(half, rounded up)")
+    f"Resource conversions need {MAGNITUDES.FACTORY_FACTOR:g} as many points "
+    f"(rounded up)")
 Card.DESCRIPTIONS[Card.CHALLENGER] = (
     f"Changing or disabling this level's trial costs "
-    f"{MAGNITUDES.CHALLENGER_FACTOR:.0%} as much (half)")
+    f"{MAGNITUDES.CHALLENGER_FACTOR:g} as much")
 Card.DESCRIPTIONS[Card.SHOPKEEPER] = (
     f"The shop counter deals {_plural(MAGNITUDES.SHOPKEEPER_OFFERS, 'more offer')}, "
     f"and its first reroll each level is free — "
@@ -3257,7 +3287,7 @@ class Condition:
     # with that card's canonical scorer (recreating it exactly).
     START = 0          # Joker (start of run, +Mult) — one unit
     DISTANCE = 1       # Explorer (end of run, xMult) — 4 units per full board
-    BLACK_HOLE = 2     # Astronaut (end of run, +Mult) — one unit per second
+    BLACK_HOLE = 2     # legacy Astronaut condition (Astronaut checks every 0.1s now)
     AIR_TIME = 3       # Plane (end of run, +Chips) — one unit per air second
     FULLEST_COLUMN = 4 # Pillar (start of run, +Mult) — one unit per column block
     CASH_HELD = 5      # Banker (start of run, +Chips) — one unit per $10 held
@@ -3346,10 +3376,11 @@ class Condition:
         FRAGILE_BREAKS: "each time a fragile block breaks",
         SLIPPERY: "at the end of the run, for each slippery block you own",
         RANDOM: "at the start of the run, choosing a random magnitude",
-        FEW_BLOCKS: "at the start of the run, when there are 5 blocks or fewer in the board",
-        COZY: "at the start of the run, when the board has 10 unlocked units or fewer",
+        FEW_BLOCKS: "at the start of the run, when you have 5 blocks or fewer on the board",
+        COZY: (f"at the start of the run, when the board has "
+               f"{COZY_BOARD_UNIT_LIMIT} unlocked units or fewer"),
         PAINTING: "at the start of the run, for each $1 of the total sell price of the blocks on your board",
-        SYNTHESIZER: "at the start of the run, for each card in your card area",
+        SYNTHESIZER: "at the start of the run, for each card on your board",
         ISLAND: "at the start of the run, for each unconnected group of unlocked board units",
     }
     # The same phrase for a FLAT card (a generic scorer: Cash, Sharp, Parts,
@@ -4458,7 +4489,7 @@ Action.DESCRIPTIONS[Action.MULTICARD] = (
 # instead of typing the same figure in two places.
 Card.DESCRIPTIONS[Card.TESSERACT] = (
     f"Every Reroll card you use permanently adds "
-    f"+{MAGNITUDES.TESSERACT_REROLL_XMULT:g} xMult, applied at the start of "
+    f"+{MAGNITUDES.TESSERACT_REROLL_XMULT:g} xMult, applied at the end of "
     "each level")
 
 
@@ -4750,17 +4781,17 @@ SHAPE_PICK_PACK = "shape"
 # User request: "remove the cap on magnitudes and allow them to be negative."
 # The draw is UNCAPPED: the angle runs all the way to +/- 90 degrees and the
 # tangent to the whole real line, so a magnitude can land below its average by
-# more than the whole of it — 6.3% of rolls come out NEGATIVE — and there is no
-# floor to catch them (see rolling.roll_magnitude).
+# more than the whole of it — about 2.1% of rolls come out NEGATIVE — and there
+# is no floor to catch them (see rolling.roll_magnitude).
 MAGNITUDE_STEP_FRACTION = 0.1
 MAGNITUDE_STEP_DIVISOR = 10  # 1 / MAGNITUDE_STEP_FRACTION, as a whole number
                              # for exact step arithmetic (average / 10)
 # The "spread" in the deviation's 1/(x^2 + spread) falloff, and the Cauchy
-# scale it implies (the scale is its square root: 4 -> 2). This is the one dial
-# on how wild the rolls are: at a spread of 1 the widest roll is about 1/65 as
-# likely as landing right on the average, at 4 it is 1/17, so the extremes that
-# used to be near-impossible now come up routinely.
-MAGNITUDE_SPREAD = 4
+# scale it implies (the scale is its square root). User request: "make the
+# cauchy distribution 3x as strict (closer to average)." The old scale of 2 is
+# now 2/3, so the squared spread is 4/9 and rolls cluster three times closer to
+# the average.
+MAGNITUDE_SPREAD = 4 / 9
 MAGNITUDE_SCALE = math.sqrt(MAGNITUDE_SPREAD)
 # The widest deviation a PRICE rolls to, in steps (see rolling.roll_price): a
 # price is not a magnitude — nothing in the run is built from it — so it keeps
@@ -4794,9 +4825,11 @@ MAGNITUDE_ATAN_LIMIT = math.atan(MAGNITUDE_MAX_STEPS / MAGNITUDE_SCALE)
 #
 # NEGATIVE_FACTOR is -6 for balance (user request: "set NEGATIVE_FACTOR to -6,
 # keep NEGATIVE_DOUBLE_FACTOR the same"). The run's score is the PRODUCT of its
-# chips and its mult, floored at nothing, so a pivot to two negatives is
-# all-or-nothing: one axis negative scores 1 (see Game._compute_total_score),
-# and the pivot only beats playing the same items positive once the flipped
+# chips and its mult; a negative product keeps its sign and raises its
+# magnitude to the score exponent (-|chips * mult|^exponent, since a negative
+# number cannot be raised to a fractional power — see Game._compute_total_score),
+# so a pivot to two negatives is all-or-nothing: one axis negative sinks the
+# run, and the pivot only beats playing the same items positive once the flipped
 # magnitudes have cancelled the base (30 chips / 4 mult) with something left
 # over. That break-even is n = 2/(|f| - 1) negative items per axis — 6× needs
 # one per axis to already pay (30*6 - 30 = 150 chips, 4*6 - 4 = 20 mult, 3000
@@ -5024,28 +5057,44 @@ class ItemMagnitude:
                  such as watch, blunt instrument, and infinity, make magnitude
                  modifiers improve the magnitude without making it cross the
                  threshold: ... 0.2/1.5 = 0.1333 ... 0.75/1.5 = 0.5").
+    ``positive``  True for a magnitude that must stay above zero. Every inverse
+                 magnitude is positive, and a multiplier such as Mineshaft's
+                 price factor can be positive without being inverted. The
+                 keyword of the same name is printed for it (see Keyword.of).
 
     The stage a card's numbers are declared on is the CATALOGUE (the entry every
     copy is born from); what a copy currently carries lives on the item itself
     (see components.item_magnitude), which is what makes one copy of the One Die
     stronger than another.
     """
-    __slots__ = ("base", "inverse", "key", "label", "unit")
+    __slots__ = ("base", "inverse", "positive", "key", "label", "unit")
 
-    def __init__(self, key, label, base, unit="count", inverse=False):
+    def __init__(self, key, label, base, unit="count", inverse=False,
+                 positive=False):
         self.key = key
         self.label = label
         self.base = base
         self.unit = unit
         self.inverse = inverse
+        # An inverse magnitude is a fraction that must stay above nothing, and
+        # a slot may be positive without being inverse (Mineshaft's price
+        # factor). Either way the value can never be zero or negative.
+        self.positive = bool(positive or inverse)
 
     def text(self, value=None):
-        """The value written the way its unit is written: "4", "x1.5", "25%"."""
+        """The value written the way its unit is written: "4", "x1.5", "0.5".
+
+        Fractions are written as DECIMALS in an info box (user request: "convert
+        all fractions (ex factory's 50%) into decimals in their info boxes"):
+        a "percent" slot already stores a fraction (0.5 is "0.5"), while a "%"
+        slot stores whole percent points (Bouncy's 100) and is written as the
+        fraction it means (1).
+        """
         value = self.base if value is None else value
         if self.unit == "percent":
-            return f"{value:.0%}"
+            return f"{value:g}"
         if self.unit == "%":
-            return f"{value:g}%"
+            return f"{value / 100:g}"
         if self.unit == "ratio":
             # A measured card pays a RATIO of its unit base (see
             # magnitude_payoff), so it is read as a multiplier of its own.
@@ -5053,16 +5102,23 @@ class ItemMagnitude:
         return f"{value:g}"
 
     def deviation(self, value):
-        """The "(+2)" token a value rolled away from the catalogue's base wears."""
+        """The "(+2)" token a value rolled away from the catalogue's base wears.
+
+        A "%" slot's deviation is written as the fraction it belongs to too
+        (100 -> 1, a +10 roll -> (+0.1)).
+        """
+        if self.unit == "%":
+            return magnitude_deviation(self.base / 100, value / 100)
         return magnitude_deviation(self.base, value)
 
     def __repr__(self):  # pragma: no cover - debugging aid
         return f"ItemMagnitude({self.key!r}, base={self.base!r})"
 
 
-def _slot(key, label, base, unit="count", inverse=False):
+def _slot(key, label, base, unit="count", inverse=False, positive=False):
     """Shorthand for the catalogue tables below (see ItemMagnitude)."""
-    return ItemMagnitude(key, label, base, unit, inverse=inverse)
+    return ItemMagnitude(key, label, base, unit, inverse=inverse,
+                         positive=positive)
 
 
 def effect_time_key(effect):
@@ -5107,7 +5163,17 @@ def item_magnitude_slots(item):
     """
     kind = getattr(item, "kind", None)
     if kind == "card":
-        return tuple(Card.MAGNITUDES.get(getattr(item, "value", None), ()))
+        slots = tuple(Card.MAGNITUDES.get(getattr(item, "value", None), ()))
+        if slots:
+            return slots
+        meta = match_group_card_meta(getattr(item, "value", None))
+        if meta is not None:
+            scorer = meta[1]
+            base = Scorer.DEFAULT_AMOUNT.get(scorer, 0)
+            if base:
+                return (_slot("amount", "Magnitude", base,
+                              match_group_magnitude_unit(scorer)),)
+        return ()
     if kind == "action":
         return tuple(Action.MAGNITUDES.get(getattr(item, "value", None), ()))
     # A block standing on the board carries no kind of its own (see
@@ -5288,6 +5354,57 @@ MAGNITUDE_STAGE_SCALE = "x"
 MAGNITUDE_STAGE_DIVIDE = "\u00f7"
 MAGNITUDE_ROLL_LABEL = "rolled"
 MAGNITUDE_NEGATIVE_LABEL = "negative"
+# How many signs a rolled magnitude can show beside its option or calculation
+# (see roll_signs_text): extreme Cauchy draws are uncapped, so the display
+# groups anything past this many steps at the full run of signs.
+MAGNITUDE_SIGN_LIMIT = 5
+
+
+def roll_signs_text(steps):
+    """The green "+" / red "-" run for a signed deviation in STEP units.
+
+    One sign for any deviation within a step of the average, another for each
+    whole further step (capped at MAGNITUDE_SIGN_LIMIT), so a roll that is far
+    above normal reads "+++" while a small wobble reads "+".
+    """
+    if not steps or not math.isfinite(steps):
+        return ""
+    count = min(MAGNITUDE_SIGN_LIMIT, max(1, int(abs(steps) + 1e-9)))
+    return ("+" if steps > 0 else "-") * count
+
+
+def magnitude_roll_signs(average, deviation):
+    """The sign run for one rolled magnitude, from its average and deviation."""
+    step = magnitude_step(average)
+    if not step or deviation is None:
+        return ""
+    return roll_signs_text(float(deviation) / step)
+
+
+def item_roll_signs(item):
+    """The combined roll sign run for an option's magnitudes (or "").
+
+    Every rolled slot contributes its signed deviation in steps; the sum is
+    what the option tile reads, so a card whose numbers all rolled high shows
+    more plus signs than one that only edged above its average. An unrolled
+    item, a structure or a pack has no roll stage and shows nothing.
+    """
+    if getattr(item, "kind", None) == "resource":
+        average = Scorer.DEFAULT_AMOUNT.get(getattr(item, "scorer", None), 0)
+        return magnitude_roll_signs(
+            average, (getattr(item, "amount", 0) or 0) - average)
+    steps = 0.0
+    rolled = False
+    for slot in item_magnitude_slots(item):
+        average = magnitude_base(item, slot)
+        step = magnitude_step(average)
+        if not step:
+            continue
+        for op, value, label in magnitude_stages(item, slot.key):
+            if op == MAGNITUDE_STAGE_ADD and label == MAGNITUDE_ROLL_LABEL:
+                steps += float(value) / step
+                rolled = True
+    return roll_signs_text(steps) if rolled else ""
 # What a scale with no name of its own is called: the magnifiers every caller
 # names ("Strength"), and this for anything else (a test's bare scale).
 MAGNITUDE_MODIFIER_LABEL = "modifier"
@@ -5404,15 +5521,19 @@ def _ratio_magnitude_calculation(item, slot, stages):
         if op == MAGNITUDE_STAGE_ADD and label == MAGNITUDE_ROLL_LABEL:
             raw += value
             target = ratio_display_magnitude(item, raw)
+            signs = magnitude_roll_signs(magnitude_base(item, slot), value)
             if display:
                 relative = (target - display) / display
                 sign = "+" if relative >= 0 else "-"
+                rolled = f"rolled ({signs})" if signs else "rolled"
                 parts.append(
-                    f"\u00d7 (1 {sign} {_stage_number(abs(relative))} rolled)")
+                    f"\u00d7 (1 {sign} {_stage_number(abs(relative))} "
+                    f"{rolled})")
             else:
+                rolled = f"{label} ({signs})" if signs else label
                 parts.append(
                     f"+{_stage_number(ratio_display_magnitude(item, value))} "
-                    f"{label}")
+                    f"{rolled}")
             display = target
             continue
         if op == MAGNITUDE_STAGE_ADD:
@@ -5459,9 +5580,18 @@ def magnitude_calculation(item, slot):
         return None
     if slot.key == "ratio":
         return _ratio_magnitude_calculation(item, slot, stages)
-    parts = [_stage_number(magnitude_chain_base(item, slot))]
+
+    def _shown(value):
+        # A "%" slot holds whole percent points (Bouncy's 100); the chain is
+        # shown in the same decimal fraction the slot's own text uses.
+        return value / 100.0 if getattr(slot, "unit", None) == "%" else value
+
+    parts = [_stage_number(_shown(magnitude_chain_base(item, slot)))]
     for op, value, label in stages:
-        number = _stage_number(value)
+        if op == MAGNITUDE_STAGE_ADD:
+            number = _stage_number(_shown(value))
+        else:
+            number = _stage_number(value)
         if op == MAGNITUDE_STAGE_DIVIDE:
             # ...an inverse magnitude's improving factor reads as a division:
             # "0.2 ÷1.5 Strength"
@@ -5471,10 +5601,15 @@ def magnitude_calculation(item, slot):
             # ...a multiplier keeps its own sign inside the factor: "x-6"
             parts.append(f"\u00d7{number} {label}")
             continue
-        # ...and a sum keeps ONE sign ("-3.71 rolled", never "+-3.71")
-        parts.append(f"{number} {label}" if number.startswith("-")
-                      else f"+{number} {label}")
-    parts.append(f"= {_stage_number(item_magnitude(item, slot.key))}")
+        # ...and a sum keeps ONE sign ("-3.71 rolled", never "+-3.71").
+        # A rolled stage also carries its compact grade: "(++)" green,
+        # "(--)" red, more signs for a more extreme roll.
+        signs = (magnitude_roll_signs(magnitude_base(item, slot), value)
+                 if label == MAGNITUDE_ROLL_LABEL else "")
+        rolled = f"{label} ({signs})" if signs else label
+        parts.append(f"{number} {rolled}" if number.startswith("-")
+                      else f"+{number} {rolled}")
+    parts.append(f"= {_stage_number(_shown(item_magnitude(item, slot.key)))}")
     return " ".join(parts)
 
 
@@ -5484,6 +5619,20 @@ def magnitude_calculation(item, slot):
 # (0.1 + 0.2 = 0.30000000000000004). A roll keeps the coarser
 # magnitude_precision of the average it drew from; a stage keeps this.
 MAGNITUDE_DUST = 9
+
+
+def positive_magnitude_floor(average=0):
+    """The smallest value a POSITIVE magnitude (see ItemMagnitude.positive) may
+    hold: one unit at the precision its rolls are written at.
+
+    A roll of Watch's 0.2 averages carries four decimals, so the least positive
+    number it can mean is 0.0001 — the same figure Infinity's anchor and
+    Mineshaft's 0.6 use. A magnitude with no average (or an integer one) falls
+    back to 1.
+    """
+    if not average:
+        return 0.0001
+    return 10 ** (-max(magnitude_precision(average), 0))
 
 
 def scale_magnitude(value, factor):
@@ -5519,8 +5668,12 @@ def scale_slot_magnitude(slot, value, factor):
     number stops helping. Returns the stage operation to record.
     """
     if slot is not None and getattr(slot, "inverse", False) and factor > 0:
-        return scale_magnitude(value, 1.0 / factor), MAGNITUDE_STAGE_DIVIDE
-    return scale_magnitude(value, factor), MAGNITUDE_STAGE_SCALE
+        after, op = scale_magnitude(value, 1.0 / factor), MAGNITUDE_STAGE_DIVIDE
+    else:
+        after, op = scale_magnitude(value, factor), MAGNITUDE_STAGE_SCALE
+    if slot is not None and getattr(slot, "positive", False):
+        after = max(after, positive_magnitude_floor(getattr(slot, "base", 0)))
+    return after, op
 
 
 def combine_slot_magnitude(slot, before, extra):
@@ -5536,7 +5689,10 @@ def combine_slot_magnitude(slot, before, extra):
         factor = (before + extra) / before
         after, op = scale_slot_magnitude(slot, before, factor)
         return after, op, factor
-    return before + extra, MAGNITUDE_STAGE_ADD, extra
+    after = before + extra
+    if slot is not None and getattr(slot, "positive", False):
+        after = max(after, positive_magnitude_floor(getattr(slot, "base", 0)))
+    return after, MAGNITUDE_STAGE_ADD, extra
 
 
 def _scorer_of_item(item):
@@ -5627,7 +5783,7 @@ def magnitude_number_texts(item):
     """The numbers an item's magnitudes are WRITTEN as, for underlining them.
 
     User request: "in any item's info box, underline that item's magnitude
-    number." A slot is written the way its unit is written — "4", "25%", "x1.5"
+    number." A slot is written the way its unit is written — "4", "0.25", "x1.5"
     — and a measured card's RATIO is written as the payoff it buys, so a ratio of
     1 on a mult card is the "+4" its line states (see magnitude_payoff). The info
     box underlines any word in the box that matches one of these, which is why
@@ -5657,10 +5813,10 @@ def magnitude_number_texts(item):
                 texts.add(f"{factor - 1:g}")
             continue
         if slot.unit == "percent":
-            texts.add(f"{value:.0%}")
+            texts.add(f"{value:g}")
             continue
         if slot.unit == "%":
-            texts.add(f"{value:g}%")
+            texts.add(f"{value / 100:g}")
             continue
         texts.add(f"{value:g}")
     return frozenset(texts)
@@ -5755,7 +5911,7 @@ def effect_description(effect, magnitude=None, item=None):
         Effect.NONE: "No special effect.",
         # The scaleable effects state their own magnitude — the final number and
         # nothing else beside it.
-        Effect.BOUNCY: f"Bounces marbles back at {magnitude:g}% of their impact speed",
+        Effect.BOUNCY: f"Bounces marbles back at {magnitude / 100:g} of their impact speed",
         Effect.ACCELERATOR: f"Pushes marbles in the direction of its arrow at {magnitude:g} px/s^2",
         Effect.PISTON: f"Launches marbles at {magnitude:g} px/s along its surface",
         Effect.GRAVITY: (f"Redirects gravity to the direction of its arrow for "
@@ -5772,7 +5928,7 @@ def effect_description(effect, magnitude=None, item=None):
         Effect.GROWING: "Doubles the marble's radius when touched.",
         Effect.SHRINKING: "Halves the marble's radius when touched.",
         Effect.STICKY: (f"Holds marbles for {magnitude:g} s, then throws them back "
-                        f"the way they came at {eject * 100:g}% of their entering "
+                        f"the way they came at {eject:g} of their entering "
                         f"speed"),
         Effect.REPULSOR: f"Pushes marbles away from it with {magnitude:g} px/s^2 of force"
                          ", harder the closer they get",
@@ -8348,6 +8504,12 @@ class Keyword:
         unplayable               -- it cannot be used: it acts on its own
         immobile                 -- the player cannot move it (see below)
         unique                   -- only one copy of it can be owned (see below)
+        inverted                 -- a magnitude that would be increased by a
+                                    factor is decreased by it instead
+        positive                 -- its magnitude must stay above zero
+        nonnegative              -- when negative, its magnitude is multiplied
+                                    by 2 instead of -6
+        adventurous              -- only obtainable in Adventure mode
 
     IMMOBILE is a promise about the PLAYER's hands (user request: "add a keyword,
     'immobile': cannot be moved by the player"): a block wearing it refuses to be
@@ -8364,6 +8526,13 @@ class Keyword:
     "Give the start block both keywords" and "give the finish block the 'unique'
     keyword"), and so does a START/FINISH scorer component, which could be
     assembled into a second role block.
+
+    ADVENTUROUS is a promise about ACQUISITION (user request: "add a keyword,
+    'adventurous': only obtainable in adventure mode. add this keyword to the
+    appropriate items (ex. bounty)"): the card belongs to Adventure's enemies,
+    and an ENDLESS save has no enemies to fight, so its card pools leave it out
+    (see Card.ADVENTUROUS / Card.obtainable). Bounty, Blunt Instrument and
+    Anchor are the cards that reach the fight and wear it.
 
     Every CARD is written with these words now (user request: "make all cards
     homogenous, and treat them the same way"). The three kinds of card in the
@@ -8432,13 +8601,19 @@ class Keyword:
     UNIQUE = 12
     UNSIZED = 13
     SPECIAL = 14
+    INVERTED = 15
+    POSITIVE = 16
+    NONNEGATIVE = 17
+    ADVENTUROUS = 18
 
     NAMES: ClassVar[dict[int, str]] = {
         DIG: "dig", REVEAL: "reveal", FIX: "fix", BREAK: "break",
         CONSUME: "consume", DRAW: "draw", UNPLAYABLE: "unplayable",
         TEMPORARY: "temporary", REUSABLE: "reusable", EXHAUST: "exhaust",
         PERSISTENT: "persistent", IMMOBILE: "immobile", UNIQUE: "unique",
-        UNSIZED: "unsized", SPECIAL: "special",
+        UNSIZED: "unsized", SPECIAL: "special", INVERTED: "inverted",
+        POSITIVE: "positive", NONNEGATIVE: "nonnegative",
+        ADVENTUROUS: "adventurous",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         DIG: "Opens a structure by digging it up",
@@ -8466,6 +8641,13 @@ class Keyword:
                   "golden, or diamond"),
         SPECIAL: ("Has a special rule when it is golden, negative, or diamond "
                   "instead of simply changing a magnitude"),
+        INVERTED: ("When its magnitude is supposed to be increased by a factor, "
+                   "it is decreased by that factor instead"),
+        POSITIVE: "Its magnitude must be positive",
+        NONNEGATIVE: ("When it is negative, its magnitude is multiplied by 2 "
+                      "instead of -6"),
+        ADVENTUROUS: ("Only obtainable in Adventure mode: never offered, "
+                      "dealt or granted in an Endless save"),
     }
     # The keyword each Verb is written with.
     VERB_KEYWORDS: ClassVar[dict[int, int]] = {
@@ -8473,7 +8655,8 @@ class Keyword:
     }
     ORDER: ClassVar[list[int]] = [DIG, REVEAL, FIX, BREAK, CONSUME, DRAW,
                                   UNPLAYABLE, PERSISTENT, IMMOBILE, UNIQUE,
-                                  TEMPORARY, REUSABLE, EXHAUST, UNSIZED, SPECIAL]
+                                  TEMPORARY, REUSABLE, EXHAUST, UNSIZED, SPECIAL,
+                                  INVERTED, POSITIVE, NONNEGATIVE, ADVENTUROUS]
 
     @classmethod
     def for_verb(cls, verb):
@@ -8652,6 +8835,21 @@ class Keyword:
             words.append(cls.UNSIZED)
         if cls.special(item) and cls.SPECIAL not in words:
             words.append(cls.SPECIAL)
+        # ...and the two words about HOW a magnitude may be changed: one whose
+        # magnitude is inverted says "inverted", and one whose magnitude must
+        # stay above zero says "positive" (see Keyword.inverted / positive).
+        if cls.inverted(item) and cls.INVERTED not in words:
+            words.append(cls.INVERTED)
+        if cls.positive(item) and cls.POSITIVE not in words:
+            words.append(cls.POSITIVE)
+        # ...and one whose magnitudes never flip negative under the NEGATIVE
+        # modifier says "nonnegative" (see Keyword.nonnegative).
+        if cls.nonnegative(item) and cls.NONNEGATIVE not in words:
+            words.append(cls.NONNEGATIVE)
+        # ...and one only obtainable in Adventure mode says "adventurous" (see
+        # Keyword.adventurous / Card.obtainable).
+        if cls.adventurous(item) and cls.ADVENTUROUS not in words:
+            words.append(cls.ADVENTUROUS)
         # ...and the two are opposites: an item that is not thrown away when it
         # is used says "reusable", not "consume", whatever its table says.
         if cls.REUSABLE in words and cls.CONSUME in words:
@@ -8714,6 +8912,60 @@ class Keyword:
         if getattr(item, "kind", None) == Component.SCORER:
             return item.value
         return getattr(item, "scorer", None)
+
+    @classmethod
+    def inverted(cls, item):
+        """True when ``item`` carries an INVERTED magnitude (see the keyword).
+
+        The word follows the same rule the magnitude system already obeys: any
+        slot marked ``inverse`` (see ItemMagnitude.inverse) is divided by an
+        improving factor instead of multiplied by it. Watch and Infinity are
+        the examples; Blunt Instrument, Factory, Challenger, Mineshaft and
+        Recognition's price factor are the rest.
+        """
+        return any(getattr(slot, "inverse", False)
+                   for slot in item_magnitude_slots(item))
+
+    @classmethod
+    def positive(cls, item):
+        """True when ``item``'s magnitude must stay above zero.
+
+        Every inverse magnitude is positive (a shrinking fraction can never
+        reach zero or cross negative), and a multiplier such as Mineshaft's
+        price factor is positive without being inverted. A roll or a factor can
+        therefore never take one of these magnitudes to nothing.
+        """
+        return any(getattr(slot, "positive", False)
+                   for slot in item_magnitude_slots(item))
+
+    @classmethod
+    def nonnegative(cls, item):
+        """True when NEGATIVE scales every magnitude by 2 instead of flipping it.
+
+        User request: "add a keyword, 'nonnegative': when it is negative, its
+        magnitude is multiplied by 2 instead of -6. give this keyword to all
+        appropriate items." An item qualifies when it has a magnitude and none
+        of its slots is a signed score payoff (see magnitude_is_signed): a
+        count, chance, percentage, energy/seconds, effect strength or other
+        nonnegative number is multiplied by NEGATIVE_DOUBLE_FACTOR rather than
+        NEGATIVE_FACTOR, and an inverse slot is divided by that factor.
+        """
+        if not has_magnitude(item):
+            return False
+        slots = item_magnitude_slots(item)
+        return bool(slots) and all(
+            not magnitude_is_signed(item, slot) for slot in slots)
+
+    @classmethod
+    def adventurous(cls, item):
+        """True when ``item`` is only obtainable in Adventure mode.
+
+        The keyword names the items whose rules reach Adventure's fight —
+        Bounty, Blunt Instrument and Anchor (see Card.ADVENTUROUS) — and an
+        ENDLESS save's card pools leave them out (see Card.obtainable).
+        """
+        return (getattr(item, "kind", None) == "card"
+                and Card.adventurous(item.value))
 
     @classmethod
     def special(cls, item):
@@ -9881,12 +10133,15 @@ def _format_amount(scorer, ratio, scale=1.0, dev=""):
     so it is always empty.
     """
     if scorer == Scorer.CHIPS_ADD:
-        n = int(MAGNITUDES.CHIPS_PER_UNIT * scale * ratio + 0.5)
+        raw = MAGNITUDES.CHIPS_PER_UNIT * scale * ratio
+        n = int(raw + 0.5) if raw >= 0 else int(raw - 0.5)
+        if n < 0:
+            return f"{n} chip{dev}" if n == -1 else f"{n} chips{dev}"
         return f"+{n} chips{dev}" if n != 1 else f"+1 chip{dev}"
     if scorer == Scorer.MULT_ADD:
         n = MAGNITUDES.MULT_PER_UNIT * scale * ratio
         s = f"{n:.3f}".rstrip("0").rstrip(".")
-        return f"+{s} mult{dev}"
+        return f"{s} mult{dev}" if n < 0 else f"+{s} mult{dev}"
     factor = 1 + MAGNITUDES.XMULT_PER_UNIT * scale * ratio
     s = f"{factor:.3f}".rstrip("0").rstrip(".")
     return f"x{s} mult{dev}"
@@ -11967,8 +12222,8 @@ Card.MAGNITUDES.update({
                               MAGNITUDES.BOARD_UNITS_PER_CONQUISTADOR),),
     Card.INFERNO: (_slot("exponent", "Time exponent",
                          MAGNITUDES.INFERNO_EXPONENT_BONUS, "xmult"),),
-    Card.ODYSSEY: (_slot("fraction", "Sell price",
-                         MAGNITUDES.ODYSSEY_CASH_FRACTION, "percent"),),
+    Card.ODYSSEY: (_slot("multiplier", "Sell price multiplier",
+                         MAGNITUDES.ODYSSEY_SELL_MULTIPLIER),),
     # The One Die: the card the user named, with every number it states.
     Card.THE_ONE_DIE: (_slot("gain_cost", "Rerolls taken on a gain",
                              MAGNITUDES.ONE_DIE_GAIN_COST),
@@ -11983,17 +12238,17 @@ Card.MAGNITUDES.update({
     # refund, a likelier random action), which is what makes them magnitudes a
     # magnifier can safely raise.
     Card.MINESHAFT: (_slot("price", "Board unit price",
-                           MAGNITUDES.MINESHAFT_PRICE, "cash"),),
+                           MAGNITUDES.MINESHAFT_PRICE_FACTOR, inverse=True),),
     Card.MARKET: (_slot("fraction", "Sale refund",
                         MAGNITUDES.MARKET_SELL_FRACTION, "percent"),),
     Card.CHALLENGER: (_slot("factor", "Trial fee",
                             MAGNITUDES.CHALLENGER_FACTOR, "percent",
                             inverse=True),),
-    Card.DOPPELGANGER: (_slot("vx", "Second marble's speed",
-                              MAGNITUDES.DOPPELGANGER_VX),),
+    Card.DOPPELGANGER: (_slot("marbles", "Extra marbles",
+                              MAGNITUDES.DOPPELGANGER_MARBLES),),
     Card.CONCERT: (_slot("triggers", "Extra score",
                          MAGNITUDES.CONCERT_TRIGGERS),),
-    Card.HOARD: (_slot("offers", "Held offers", MAGNITUDES.HOARD_OFFERS),),
+    Card.HOARD: (_slot("offers", "Hoarded items", MAGNITUDES.HOARD_OFFERS),),
     Card.THOUSAND_HANDED: (_slot("actions", "Actions per level",
                                  MAGNITUDES.THOUSAND_HANDED_ACTIONS),),
     Card.PEDESTAL: (_slot("blocks", "Blocks retriggered",
@@ -12004,8 +12259,8 @@ Card.MAGNITUDES.update({
                                MAGNITUDES.RIGGED_CASINO_ODDS),),
     Card.COMPOUND_INTEREST: (_slot("multiplier", "Interest multiplier",
                                    MAGNITUDES.COMPOUND_CASH, "mult"),),
-    Card.COUPON: (_slot("discount", "Trigger-limit discount",
-                        MAGNITUDES.COUPON_DISCOUNT, "percent"),),
+    Card.COUPON: (_slot("multiplier", "Trigger-limit cost",
+                        MAGNITUDES.COUPON_MULTIPLIER, inverse=True),),
     Card.FACTORY: (_slot("factor", "Conversion points",
                          MAGNITUDES.FACTORY_FACTOR, "percent",
                          inverse=True),),
@@ -12023,6 +12278,7 @@ Card.MAGNITUDES.update({
     # magnitude 0.2", "make infinity's magnitude 0.75"). The last three are
     # INVERSE — smaller is better — together with Factory and Challenger below.
     Card.EXPLORER: (_slot("mult", "Mult", MAGNITUDES.EXPLORER_MULT, "mult"),),
+    Card.ASTRONAUT: (_slot("mult", "Mult", MAGNITUDES.ASTRONAUT_MULT, "mult"),),
     Card.SHOWMAN: (_slot("chance", "Replacement chance",
                          MAGNITUDES.SHOWMAN_CHANCE),),
     Card.PROCRASTINATION: (_slot("seconds", "Rewind",
@@ -12036,6 +12292,14 @@ Card.MAGNITUDES.update({
                        MAGNITUDES.WATCH_TIME_PENALTY, inverse=True),),
     Card.INFINITY: (_slot("anchor", "Curve anchor",
                           MAGNITUDES.INFINITY_ANCHOR, inverse=True),),
+    # Intangible's locked-unit rate is its own magnitude, apart from the block
+    # rate its ratio buys: 0.5 mult a second inside a locked board unit.
+    Card.INTANGIBLE: (
+        _slot("ratio", "Payoff",
+              MAGNITUDES.CARD_RATIOS[Card.INTANGIBLE], "ratio"),
+        _slot("locked", "Locked-unit mult",
+              MAGNITUDES.INTANGIBLE_LOCKED_MULT, "mult"),
+    ),
 })
 
 # --- The numbers a whole card's own text writes ------------------------------
@@ -12054,19 +12318,22 @@ Card.MAGNITUDES.update({
 # catalogue text.
 Card.TEXT_TEMPLATES = {
     # The measured (ratio) cards: {ratio} is the payoff the ratio buys.
-    Card.ASTRONAUT: "Adds {ratio} mult at the end of the level for each second the marble was pulled by a black hole",
+    Card.ASTRONAUT: (f"Adds {{mult}} mult if, in the last "
+                     f"{MAGNITUDES.ASTRONAUT_CHECK_INTERVAL:g}s, any marble was pulled by a "
+                     f"black hole (checks every {MAGNITUDES.ASTRONAUT_CHECK_INTERVAL:g}s)"),
     Card.PLANE: "Adds {ratio} chips at the end of the level for each second the marble was in the air",
     Card.PILLAR: "Adds {ratio} mult at the start of the level for each block in the fullest column of the board",
     Card.BANKER: "Adds {ratio} chips at the start of the level for every $1 you hold",
     Card.WRECKING_BALL: "Adds {ratio} mult for each fragile block that breaks, permanently (the gains are kept only if the level is continued)",
     Card.SKATER: "Multiplies the multiplier by {ratio_factor} at the end of the level for each slippery block you own",
     Card.GLITCH: "Adds a random 0 to {ratio} mult at the start of the level",
-    Card.RIPPED_CARD: "Adds {ratio} chips at the start of the level while the board holds 5 blocks or fewer",
-    Card.COZY: "Adds {ratio} chips at the start of the level while 10 or fewer board units are unlocked",
+    Card.RIPPED_CARD: "Adds {ratio} chips at the start of the level while you have 5 blocks or fewer on the board",
+    Card.COZY: (f"Adds {{ratio}} chips at the start of the level while "
+                f"{COZY_BOARD_UNIT_LIMIT} or fewer board units are unlocked"),
     Card.PAINTING: "Adds {ratio} chips at the start of the level for each $1 of the total sell price of the blocks on your board",
-    Card.SYNTHESIZER: "Adds {ratio} mult at the start of the level for each card in your card area",
+    Card.SYNTHESIZER: "Adds {ratio} mult at the start of the level for each card on your board",
     Card.ISLAND: "Adds {ratio} xMult at the end of the level for each unconnected group of unlocked board units",
-    Card.FOUNTAIN: "Adds {ratio} xMult at the end of the level for every 3 different Pipe, Drain or Pipe Bend blocks the marble touches in a row",
+    Card.FOUNTAIN: "Adds {ratio} xMult at the end of the level for every 3 Pipe, Drain or Pipe Bend blocks the marble touches in a row",
     Card.INTANGIBLE: "Adds, at the end of the level, {ratio} mult a second inside a block and {locked} a second inside a locked board unit",
     Card.STENCIL: "Gives {ratio_signed} xMult at the end of the level for each of the 5 card slots no other card fills, counting its own",
     Card.CLAUSTROPHOBIA: "Adds {ratio} mult at the start of the level for each plain Rect block on your board",
@@ -12086,19 +12353,19 @@ Card.TEXT_TEMPLATES = {
     Card.WHOLESALER: "Upgrading a pack's size costs {discount} less",
     Card.SHOPKEEPER: "The shop counter deals {offers} more offers, and its first reroll each level is free — {rerolls} free reroll{rerolls_s}",
     Card.SATORU_GOJO: "You can hold any number of marbles (the column is never full), and every marble you obtain is multiplied by {multiplier}",
-    Card.TESSERACT: "Every Reroll card you use permanently adds {xmult_signed} xMult, applied at the start of each level",
+    Card.TESSERACT: "Every Reroll card you use permanently adds {xmult_signed} xMult, applied at the end of each level",
     Card.GATE: "Adds {chips} chips each time a marble that collected a key passes through its opened lock",
     Card.ESSENCE: "Gives ${cash} at the end of every level, and selling it leaves {tokens} random permanent Spirit token{tokens_s}",
     Card.CONQUISTADOR: "After each level, gives {units} Board Units — each one opens a locked board square you pick",
     Card.INFERNO: "Adds {exponent} to the exponent the total score is raised to",
     Card.THE_ONE_DIE: "Gain a reroll: lose {gain_cost}. Lose one while holding {cap} or fewer: gain {loss_gain}. Level start: {mult_signed} mult per reroll you have",
-    Card.MINESHAFT: "Board units cost ${price} instead of $16",
-    Card.MARKET: "Selling a card, block, or tool refunds {fraction} of its price instead of 50%",
-    Card.DOPPELGANGER: "Each Start block releases a second marble, which starts with an x-velocity of {vx}",
+    Card.MINESHAFT: "Board units cost {price} of their original price",
+    Card.MARKET: "Selling a card, block, or tool refunds {fraction} of its price instead of 0.5",
+    Card.DOPPELGANGER: "Each Start block releases {marbles} extra marble{marbles_s}",
     Card.CONCERT: "Every block that is not a plain rect and has both an effect and a scorer can score {triggers} more time{triggers_s} per level",
     Card.PEDESTAL: "Retriggers the scorer of the first {blocks} blocks the marble touches in a level",
     Card.RIGGED_CASINO: "Random blocks give +xMult {odds}x more often and +chips {odds}x less often",
-    Card.COUPON: "Raising a block's trigger limit costs {discount} less",
+    Card.COUPON: "Raising a block's trigger limit costs {multiplier}x as much",
     Card.BRAIN_LOOP: "Gives a {chance} chance of a random tool each time a marble collides with a sticky block",
     Card.SWASHBUCKLER: "Adds mult at the start of the level equal to {fraction} of the total sell price of your cards",
     Card.EARTHQUAKE: "Everything a pack deals rolls {bonus} higher: every magnitude it rolls, and the points a resource option pays",
@@ -12114,16 +12381,16 @@ Card.TEXT_TEMPLATES = {
     Card.PROCRASTINATION: "Rewinds the roll {seconds} second{seconds_s} each time it finishes, refilling every trigger — one rewind per copy",
     Card.COMPULSIVE_GAMBLER: "Creates {rerolls} Reroll card{rerolls_s} for each point of energy you have when this card is drawn",
     Card.BLUNT_INSTRUMENT: "A marble's blow on a foe makes it lose {loss}x of its chips and mult instead of being halved",
-    Card.FACTORY: "Resource conversions need {factor} as many points (half, rounded up)",
-    Card.CHALLENGER: "Changing or disabling this level's trial costs {factor} as much (half)",
+    Card.FACTORY: "Resource conversions need {factor} as many points (rounded up)",
+    Card.CHALLENGER: "Changing or disabling this level's trial costs {factor} as much",
     # ...and the word-written cards: Garden's seed payout, Compound Interest's
-    # multiplier, 1000-handed's tools, Hoard's held structures, Odyssey's cash
-    # fraction, Prospector's pack size and Tinkerer's free uses.
+    # multiplier, 1000-handed's tools, Hoard's held structures, Odyssey's sell
+    # multiplier, Prospector's pack size and Tinkerer's free uses.
     Card.GARDEN: "Seed blocks give {seed_paid} mult per seed on the board instead of {seed_base} — x{multiplier} seed payout",
     Card.COMPOUND_INTEREST: "Multiplies the interest on your cash by {multiplier}: ${multiplier} for every $10 you hold at the end of a level",
     Card.THOUSAND_HANDED: "Creates {actions} random tool{actions_s} after every level",
-    Card.HOARD: "Middle-click a structure to hoard it: no card pulls it down at random — {offers} per copy",
-    Card.ODYSSEY: "Press G to put a selected item away for a level; it returns with {fraction} of its sell price in cash (one per copy)",
+    Card.HOARD: "Middle-click one of your items to hoard it for the level: it cannot be destroyed or discarded — {offers} per copy",
+    Card.ODYSSEY: "Press G to put a selected item away for a level; it returns with x{multiplier} its sell price in cash (one per copy)",
     Card.PROSPECTOR: "The ball pack a level deals is {size_word} size{size_s} bigger — {size} size{size_s}",
     Card.TINKERER: "The first {uses_prefix}tool use{uses_s} of each level cost{uses_cost} no energy — {uses} free use{uses_s}",
 }
@@ -12135,9 +12402,10 @@ def card_text_values(card, magnitudes=None):
     ``magnitudes`` is the item's own slots ({key: value}); a key it does not
     carry (or None, for the catalogue's own text) reads the slot's base. Every
     number is written the way that card's own sentence writes it: a measured
-    card's ratio as the PAYOFF it buys (a 5x Astronaut is "20 mult", an Island's
-    0.5 is the "0.125 xMult" it adds), a percent as a percentage ("75%"), and
-    everything else as its unit prints it (see ItemMagnitude.text). A
+    card's ratio as the PAYOFF it buys (a 5x Pillar is "10 mult", an Island's
+    0.5 is the "0.125 xMult" it adds), a percent as a decimal ("0.75"), and
+    everything else as its unit prints it (see ItemMagnitude.text; fractions
+    are decimals in the box, so 0.75 rather than "75%"). A
     "{key}_s" entry is the plural "s" of a count, so a doubled Dealer reads
     "Draws 2 more items each run".
     """
@@ -12161,8 +12429,6 @@ def card_text_values(card, magnitudes=None):
                 values["ratio"] = f"{factor - 1:g}"
                 values["ratio_signed"] = signed_amount(factor - 1)
                 values["ratio_factor"] = f"{factor:g}"
-            if card == Card.INTANGIBLE:
-                values["locked"] = f"{mult * (MAGNITUDES.INTANGIBLE_LOCKED_MULT / MAGNITUDES.INTANGIBLE_MULT):g}"
             continue
         values[slot.key] = slot.text(value)
         values[slot.key + "_s"] = _plural(value)
@@ -12235,7 +12501,7 @@ Effect.MAGNITUDES = {
     # the speed the marble arrived with (user request: "the marble ejection
     # speed is its second magnitude apart from the amount of time the marble is
     # held"). The unit is "percent" because that is how the block reads it out:
-    # 0.5 is "50%".
+    # 0.5 is "0.5".
     Effect.STICKY: (_slot(effect_eject_key(Effect.STICKY), "Eject speed",
                           MAGNITUDES.STICKY_EJECT_FRACTION, "percent"),),
 }
@@ -12284,7 +12550,8 @@ Scorer.MAGNITUDES = {
 # subtracts what a positive one adds, which is the whole point of the modifier —
 # a negative +Chips block and a negative +Mult block multiply back to a positive
 # number, while one of them alone drives the score under water (see
-# Game._compute_total_score, which floors a negative product at nothing).
+# Game._compute_total_score, which keeps a negative product negative as
+# -|chips * mult|^exponent).
 SIGNED_MAGNITUDE_UNITS = frozenset({"chips", "mult", "xmult", "cash", "ratio"})
 
 # The SCORERS whose own amount is a score payoff (see Scorer.DEFAULT_AMOUNT and
@@ -12300,6 +12567,27 @@ Scorer.NEGATIVE_SIGNED = frozenset({
     Scorer.FRONTIER, Scorer.GILDED, Scorer.CLUSTER, Scorer.COLOSSUS,
     Scorer.UNDERTAKER, Scorer.DEBT,
 })
+
+
+def match_group_magnitude_unit(scorer):
+    """The unit a match-group card's scorer-half magnitude carries.
+
+    The unit decides how the number is written and whether NEGATIVE flips it as
+    a score payoff (see magnitude_is_signed): a +Chips/+Mult/xMult/Cash half
+    is a payoff, while a count (Parts, Fresh, Drill, ...) is doubled.
+    """
+    if scorer == Scorer.CHIPS_ADD:
+        return "chips"
+    if scorer == Scorer.MULT_ADD:
+        return "mult"
+    if scorer in (Scorer.MULT_MUL, Scorer.EFFECTIVE):
+        return "xmult"
+    if scorer == Scorer.CASH:
+        return "cash"
+    if scorer in Scorer.NEGATIVE_SIGNED:
+        return "chips"
+    return "count"
+
 
 # The CARD magnitudes whose unit reads like a payoff but is not one: a multiplier
 # on something that is not the score (Satoru Gojo doubles the MARBLES you obtain,

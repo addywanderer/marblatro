@@ -261,23 +261,26 @@ class CardRarityTests(GameTestCase):
             components.color_gap(moved, main.Card.rarity_color(main.Card.GARDEN)),
             main.Card.FACE_GAP)
 
-    def test_the_codex_names_the_tier_of_a_revealed_card(self):
-        # The collection entry prints the tier in the tier's own colour under the
-        # entry's name: the codex is where the border on a card is explained.
-        index = main.Card.ORDER.index(main.Card.INFERNO)
-        cell = main.ui.collection_entry_rect(index)
+    def test_the_codex_cell_shows_only_the_icon_for_a_revealed_card(self):
+        # User request: "In the collection, make each collection entry only show
+        # the item's icon, nothing else." The card's tier stays on its face and
+        # in its info pop-up; the codex cell itself is just the icon.
         collection.discover_card(main.Card.INFERNO)
-        main.ui.draw_collection(self.game)
-        gold = components.Rarity.COLORS[components.Rarity.LEGENDARY]
-        found = any(
-            all(abs(a - b) <= 30 for a, b in
-                zip(tuple(self.game.screen.get_at((px, py)))[:3], gold))
-            for px in range(cell.left + main.ui.COLLECTION_TEXT_LEFT,
-                            cell.right - 6)
-            for py in range(cell.top + main.ui.COLLECTION_RARITY_TOP,
-                            cell.top + main.ui.COLLECTION_RARITY_TOP + 16))
-        self.assertTrue(found, "no legendary tier tag drawn on the card entry")
-        # With every entry revealed, every kind's tier tag draws without raising.
+        entries = self.game._collection_entries()
+        index = next(i for i, entry in enumerate(entries)
+                     if entry[0] == "card" and entry[1] == main.Card.INFERNO)
+        cell = main.ui.collection_entry_rect(index)
+        self.game.collection_scroll = max(0, cell.top - 240)
+        with mock.patch.object(main.ui, "draw_collection_icon") as draw:
+            main.ui.draw_collection(self.game)
+        drawn = [call for call in draw.call_args_list
+                 if call.args[1] == "card" and call.args[2] == main.Card.INFERNO]
+        self.assertEqual(len(drawn), 1)
+        self.assertEqual(drawn[0].args[3].size,
+                         (main.ui.COLLECTION_ICON_SIZE,
+                          main.ui.COLLECTION_ICON_SIZE))
+        self.assertEqual(cell.height, main.ui.COLLECTION_CARD_H)
+        # With every entry revealed, every kind's icon draws without raising.
         self.game._unlock_entire_collection()
         self.assertTrue(all(entry[5] for entry in self.game._collection_entries()))
         main.ui.draw_collection(self.game)

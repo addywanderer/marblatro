@@ -484,11 +484,11 @@ DISASSEMBLE_COST = 30  # Cash cost to break a block back into its parts (user re
 DUPLICATE_PRICE_INCREMENT = 0.5  # per-purchase price factor: each copy of a component
                                  # bought (directly or inside a block) raises its price
                                  # by this fraction of the base, with diminishing returns
-# Raising a block's trigger limit costs this much more than the shop price of
-# the block's SCORER component (see _trigger_upgrade_cost). Each upgrade also
-# counts as a purchase of that scorer, so both its shop price and the next
-# upgrade rise by the same duplicate-price step a real purchase would cause.
-TRIGGER_UPGRADE_MARKUP = 1.1
+# Raising a block's trigger limit costs this flat price (see
+# _trigger_upgrade_cost). The Coupon card multiplies it by its own magnitude
+# (0.75 by default) and the inflation trial marks it up afterwards; each upgrade
+# still counts as a purchase of the block's scorer for that scorer's shop price.
+TRIGGER_UPGRADE_COST = 100
 # A portal pair can be travelled through at most this many times per ROLL (a
 # marble teleporting through either portal counts once); once the pair is used
 # up it stops teleporting until the next roll hands the budget back (see
@@ -506,12 +506,17 @@ REQUIRED_RUNS_TO_WIN = 22  # Meet the score target in at least 22 of the 24 runs
 # Game._finish_run), so this is also the cap on the "runs failed" stat box's bar.
 FAILURES_ALLOWED = TOTAL_RUNS - REQUIRED_RUNS_TO_WIN + 1
 # Marble-box fire: when the player's score passes the required score during
-# a run, flames rise along the screen's BOTTOM edge (like Balatro). The
-# fire is larger the more the score beats the target and gradually dies down
-# once the run is over.
+# a run, flat solid-colour flames (see fire.py) rise along the screen's
+# BOTTOM edge. The fire is larger the more the score beats the target and
+# gradually dies down once the run is over.
 FIRE_MAX_INTENSITY = 3.0  # cap on the fire's strength (score-excess ratio)
 FIRE_RISE_SPEED = 2.0  # fire strength gained per second while passing the run
 FIRE_DECAY_SPEED = 1.5  # fire strength lost per second after the run ends
+# The two flat colours every fire in the game is drawn with: an orange body
+# with a hotter yellow core. The board fire and a burning marble's halo/trail
+# share these so their art never drifts apart.
+FIRE_BODY_COLOR = (255, 105, 8)
+FIRE_CORE_COLOR = (255, 225, 110)
 # Screen shake: while the fire burns, the whole frame is thrown off-centre, and
 # the size of the throw follows the fire (user request: "Add screen shake with a
 # shake amount proportional to fire intensity"). At FIRE_MAX_INTENSITY the screen
@@ -662,10 +667,10 @@ MARBLE_UPGRADES_TOGGLE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 190, 492, 380, 46)
 # is picked.
 MARBLE_MODE_ADVENTURE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 232, 214, 220, 44)
 MARBLE_MODE_ENDLESS_RECT = pygame.Rect(SCREEN_WIDTH // 2 + 12, 214, 220, 44)
-# Action-upgrade button: a tile drawn over the board just under the bar's right
-# panel while an action is selected, upgrading it from v1 to v2 for
-# ACTION_UPGRADE_COST. It sits left of the HOME button, which took the column
-# under the board-square row (see HOME_BUTTON_RECT).
+# The upgrade button: a tile drawn over the board just under the trial box (the
+# left half of the bar's right panel) for the selected action (v1 -> v2), pack
+# (one size step) or block (one trigger limit). It sits left of the HOME button,
+# which took the column under the board-square row (see HOME_BUTTON_RECT).
 ACTION_UPGRADE_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 4,
                                   TOP_BAR_RIGHT_RECT.bottom + 4, 144, 36)
 # --- What the two former "slot" actions give instead (Inaction, Foresight) -----
@@ -684,11 +689,11 @@ EARTHQUAKE_MAGNITUDE_FACTOR = 1.1
 # The Challenger whole card: the factor the trial display's two fees are
 # charged at (see Game.trial_change_cost / trial_disable_cost).
 CHALLENGER_COST_FACTOR = 0.5
-# The Odyssey whole card: the fraction of an item's SELL price the banked item
+# The Odyssey whole card: the multiple of an item's SELL price the banked item
 # pays when it comes back after a run, and the column its banked items are
 # shown in. That column is an area of its own, at the right-hand end of the top
 # bar, because those items are put AWAY for the run rather than carried.
-ODYSSEY_CASH_FRACTION = MAGNITUDES.ODYSSEY_CASH_FRACTION
+ODYSSEY_SELL_MULTIPLIER = MAGNITUDES.ODYSSEY_SELL_MULTIPLIER
 INACCESSIBLE_COORDS = (1160, 8, GRID_SIZE, GRID_SIZE * 4)
 BLOCK_INTERIOR_COLOR = BLACK
 MARBLE_COLOR = WHITE
@@ -734,13 +739,13 @@ MIN_HEIGHT_FACTOR = 0.05
 # Unlocking one locked board square costs this much (user request: "make board
 # squares cost $7").
 BOARD_UNIT_PRICE = 7
-# The Mineshaft whole card makes Board Units cost this instead.
-MINESHAFT_BOARD_UNIT_PRICE = 5
-# The Coupon whole card discounts the price of raising a block's trigger limit
-# (see Game._trigger_upgrade_cost, which prices the upgrade off a shop scorer
-# component) to this fraction of it; the Market whole card refunds this fraction
-# of an item's price when it is sold (the plain sale is a half).
-COUPON_PRICE_FACTOR = 0.75
+# The Mineshaft whole card makes Board Units cost this share of their original
+# price (the card's own magnitude).
+MINESHAFT_BOARD_UNIT_FACTOR = MAGNITUDES.MINESHAFT_PRICE_FACTOR
+# The Coupon whole card multiplies the price of raising a block's trigger limit
+# (and shop options) by this share of it; the Market whole card refunds this
+# fraction of an item's price when it is sold (the plain sale is a half).
+COUPON_PRICE_FACTOR = MAGNITUDES.COUPON_MULTIPLIER
 MARKET_SELL_FRACTION = 0.75
 # The Pedestal whole card retriggers the scorer of the first this-many blocks
 # the marble touches in a run, and the Watch whole card lets only the first
@@ -758,10 +763,11 @@ BRAIN_LOOP_ACTION_CHANCE = MAGNITUDES.BRAIN_LOOP_CHANCE
 # unit (+30 chips), paid by Game._gate_key_and_lock every time a marble that
 # collected the lock's Key passes through it.
 GATE_PASS_CHIPS = MAGNITUDES.GATE_PASS_CHIPS
-# The Fountain whole card pays +0.25 xMult for every this-many PIPE-GROUP blocks
-# (Pipe, Drain, Pipe Bend — see components.PIPE_GROUP_SHAPES) a marble touches in
-# a row without touching anything else; the run's sightings are counted in
-# Game._count_pipe_streak and read at the end of the run.
+# The Fountain whole card pays +0.25 xMult for every sliding window of
+# this-many PIPE-GROUP touches (Pipe, Drain, Pipe Bend — see
+# components.PIPE_GROUP_SHAPES) a marble makes in a row without touching
+# anything else. Repeats count and consecutive windows overlap (1, 2, 3, 4
+# pays twice); Game._count_pipe_streak counts them, read at the end of the run.
 FOUNTAIN_STREAK_LENGTH = 3
 # The Inferno whole card adds this to the total-score exponent.
 INFERNO_EXPONENT_BONUS = MAGNITUDES.INFERNO_EXPONENT_BONUS
@@ -769,10 +775,7 @@ INFERNO_EXPONENT_BONUS = MAGNITUDES.INFERNO_EXPONENT_BONUS
 # reroll (saved with the game; banked at the start of each run and applied when
 # the run ends).
 TESSERACT_REROLL_XMULT = MAGNITUDES.TESSERACT_REROLL_XMULT
-# The Doppelganger whole card's extra marble leaves the Start block with this
-# sideways drift (px/s), so the two marbles separate instead of overlapping.
-DOPPELGANGER_START_VX = 1.0
-# The Essence whole card: $10 at the end of every run, one card slot fewer in
+# The Essence whole card: $50 at the end of every run, one card slot fewer in
 # the area while it is owned, and this many random permanent Spirit tokens when
 # it is sold (see Game._card_sold_message / _grant_permanent_tokens).
 ESSENCE_RUN_CASH = MAGNITUDES.ESSENCE_RUN_CASH

@@ -544,7 +544,7 @@ class BoardTests(unittest.TestCase):
     @unittest.skipUnless(hasattr(main, "Condition"), CONDITIONS_COMMENTED_OUT)
     def test_cozy_magnitude_card_fires_3x_base_on_a_small_board(self):
         g = self._start_locked_game()
-        # A start region is 10 or fewer unlocked units, so a Cozy +Mult card
+        # A start region is 30 or fewer unlocked units, so a Cozy +Mult card
         # fires at the start of the run with its 3x base (+12 mult).
         value = main.condition_scorer_card(main.Condition.COZY, main.Scorer.MULT_ADD)
         g.cards.append(main.CardItem(value, 50))
@@ -560,10 +560,14 @@ class BoardTests(unittest.TestCase):
         g.cards.append(main.CardItem(value, 50))
         g.grid[self._start_cell()] = main.Block(*self._start_cell(),
                                                 scorer=main.Scorer.START)
-        # Expand the board past 10 unlocked units; Cozy no longer fires.
-        for x, y in ((0, 0), (0, 1), (0, 2), (0, 3), (0, 4)):
-            g._unlock_cell(x, y)
-        self.assertGreater(len(g.unlocked_cells), 10)
+        # Expand the board past 30 unlocked units; Cozy no longer fires.
+        for y in range(7):
+            for x in range(5):
+                if len(g.unlocked_cells) > main.MAGNITUDES.COZY_UNLOCKED_UNITS:
+                    break
+                g._unlock_cell(x, y)
+        self.assertGreater(len(g.unlocked_cells),
+                           main.MAGNITUDES.COZY_UNLOCKED_UNITS)
         self.assertTrue(g.reset_run(False))
         self.assertAlmostEqual(g.score_mult, 1)
 

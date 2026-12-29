@@ -17,6 +17,8 @@ import sys
 import numpy as np
 import pygame
 
+import fire
+
 # main.py defines the constants/classes/modules these helpers draw and the
 # modules the screens need; bind whatever module is actually running main.py at
 # import time (the physics.py sys.modules pattern).
@@ -217,6 +219,7 @@ from components import (
     Trial,
     Verb,
     item_energy_cost,
+    item_roll_signs,
     magnitude_number_texts,
     marble_pack_copies,
     marble_rarity,
@@ -2098,6 +2101,35 @@ def pack_option_progress(game, index):
     return elapsed / PACK_DEAL_SECONDS
 
 
+ROLL_SIGN_MARGIN = 5
+
+
+def _roll_sign_run_color(signs):
+    """Green for a rolled-up magnitude, red for a rolled-down one."""
+    return GREEN if signs.startswith("+") else RED
+
+
+def draw_option_roll_signs(game, item, rect, surface=None, lift=0):
+    """Paint an option's rolled-magnitude signs in its top-right corner.
+
+    The marks sit on loaded options in the packs and the shop counter: green
+    "+" signs for an above-average roll, red "-" signs below it, with the run
+    growing as the roll moves further from the average (see
+    components.item_roll_signs). Returns the rect drawn, or None without a
+    roll to show.
+    """
+    signs = item_roll_signs(item)
+    if not signs:
+        return None
+    target = game.screen if surface is None else surface
+    label = font("tiny").render(signs, True, _roll_sign_run_color(signs))
+    box = pygame.Rect(rect.right - ROLL_SIGN_MARGIN - label.get_width(),
+                      rect.top + ROLL_SIGN_MARGIN + lift,
+                      label.get_width(), label.get_height())
+    target.blit(label, box.topleft)
+    return box
+
+
 def _draw_pack_option_cell(game, option, rect, mouse):
     """One option of the open pack, drawn onto a surface of its own cell.
 
@@ -2134,6 +2166,7 @@ def _draw_pack_option_cell(game, option, rect, mouse):
         text = font("tiny").render(line, True, (235, 235, 235))
         cell.blit(text, text.get_rect(midtop=(box.centerx, y)))
         y += text.get_height() + 1
+    draw_option_roll_signs(game, option, box, surface=cell, lift=lift)
     return cell
 
 
@@ -2349,6 +2382,7 @@ def draw_shop_overlay(game):
                          rect, 2, border_radius=6)
         inner = pygame.Rect(rect.x + 46, rect.y + 10, GRID_SIZE, GRID_SIZE)
         draw_shop_item(game.screen, offer, inner)
+        draw_option_roll_signs(game, offer, rect)
         lines = game._wrap_text(game._item_name(offer), font("tiny"),
                                 rect.width - 10)[:2]
         y = rect.y + 58
@@ -5845,8 +5879,8 @@ def draw_block_shape_only(block, surface):
 # The fire's palette — the ONE pair of colours the board fire and a burning
 # marble's own flames are drawn with (see draw_fire and _draw_trail_flame), so
 # the two can never drift apart: an orange body with a hotter yellow core.
-FIRE_BODY_COLOR = (255, 120, 20)
-FIRE_CORE_COLOR = (255, 205, 55)
+FIRE_BODY_COLOR = _ui_source.FIRE_BODY_COLOR
+FIRE_CORE_COLOR = _ui_source.FIRE_CORE_COLOR
 
 # The fire's drawn size stops growing at this strength. The intensity itself
 # keeps climbing to main.FIRE_MAX_INTENSITY, so a monstrous score makes the fire
@@ -6767,50 +6801,18 @@ def _hud_layer(size):
 
 
 def draw_fire(game):
-    """Draw the fire along the screen's BOTTOM edge while the run is clear.
+    """Draw the flat, solid-colour marble-box fire along the board's BOTTOM edge.
 
-    Flames rise from the bottom edge of the screen, sized by the current fire
-    intensity (which grows with how much the score beat the required score and
-    dies down after the run). Each flame flickers so the fire dances, and the
-    marbles burn along with it (see draw_marble). The flames are kept inside the
-    board's width, so a strong fire burns along the bottom edge rather than over
-    the sides, and they are drawn BEFORE the HUD, so the plates, the marble column
-    and the message line stay readable over them.
+    The animation lives in fire.py and uses the same two solid fire colours as
+    a burning marble's halo/trail (see FIRE_BODY_COLOR / FIRE_CORE_COLOR). The
+    fire rises from the bottom edge of the board, stays inside the board's
+    width, and sits UNDER the HUD so the plates and message line stay readable.
 
     The fire used to rise from the top edge of the screen (user request: "Move
     the fire, which is currently on the top edge of the screen, to the bottom
     edge of the screen").
     """
-    if game.fire_intensity <= 0.01:
-        return
-    intensity = game.fire_intensity
-    # The flames rise from the board's BOTTOM edge — the last row of the surface
-    # the board is drawn into — and burn upward into the board, so nothing is
-    # painted outside the window.
-    view = game.render_rect()
-    x0, y0 = view.left, view.bottom - 1
-    width = view.width
-    now = pygame.time.get_ticks() / 1000.0
-    scale = min(intensity, FIRE_VISUAL_CAP)
-    base = 8 + 10 * scale  # half a flame's base at this strength
-    flames = 16
-    for i in range(flames):
-        cx = x0 + (i + 0.5) / flames * width + math.sin(now * 8 + i * 2.1) * 2
-        flick = 0.7 + 0.3 * math.sin(now * 11 + i * 1.7)
-        outer_h = (5 + 30 * scale) * flick
-        inner_h = outer_h * 0.55
-        # A strong fire's flames are as wide as they are tall, so the flames at
-        # the two ends are narrowed to the room they actually have: the fire
-        # hugs the board's bottom edge instead of burning over its left and right
-        # sides. The board's own pixels span x0 .. x0 + width - 1, so the base
-        # stops on the last of them.
-        w = max(0.0, min(base, cx - x0, x0 + width - 1 - cx))
-        # Outer orange flame with a smaller yellow core (the fire's palette,
-        # shared with the marbles' own fire — see FIRE_BODY_COLOR).
-        pygame.draw.polygon(game.screen, FIRE_BODY_COLOR,
-                            [(cx - w, y0), (cx + w, y0), (cx, y0 - outer_h)])
-        pygame.draw.polygon(game.screen, FIRE_CORE_COLOR,
-                            [(cx - w * 0.5, y0), (cx + w * 0.5, y0), (cx, y0 - inner_h)])
+    fire.draw(game)
 
 
 def shake_amount(intensity):
@@ -7103,6 +7105,22 @@ SCORE_BOXES = (
     ("unique_score", "UNIQUE", BLUE),
 )
 
+# The filled score boxes: background and the contrasting ink for both their
+# caption and number. User request: "make the background of the CHIPS box
+# green, the MULT box blue, the TOTAL white, and the REQUIRED red. change the
+# color of the text inside so they are still visible."
+SCORE_BOX_STYLES = {
+    "required": (RED, BLACK),
+    "chips": (GREEN, BLACK),
+    "total": (WHITE, BLACK),
+    "mult": (BLUE, WHITE),
+}
+
+
+def score_box_style(key):
+    """(background, text) for a filled score box, or None for a plain one."""
+    return SCORE_BOX_STYLES.get(key)
+
 
 def score_box_key(index):
     """The reading a score box shows (see SCORE_BOXES)."""
@@ -7182,12 +7200,18 @@ def draw_score_box(game, index):
     """Draw one of the middle section's nine score boxes."""
     key, label, colour = SCORE_BOXES[index]
     rect = pygame.Rect(SCORE_BOX_RECTS[index])
-    pygame.draw.rect(game.screen, (34, 34, 42), rect, border_radius=4)
-    pygame.draw.rect(game.screen, (64, 64, 78), rect, 1, border_radius=4)
-    caption_text = label
-    caption = game.tiny_font.render(caption_text, True, (150, 150, 166))
+    style = score_box_style(key)
+    if style is None:
+        fill, border, caption_colour = (34, 34, 42), (64, 64, 78), (150, 150, 166)
+    else:
+        fill, text_colour = style
+        border = shade(fill, -0.45)
+        caption_colour = colour = text_colour
+    pygame.draw.rect(game.screen, fill, rect, border_radius=4)
+    pygame.draw.rect(game.screen, border, rect, 1, border_radius=4)
+    caption = game.tiny_font.render(label, True, caption_colour)
     if caption.get_width() > rect.width - 4:
-        caption = font("mini").render(caption_text, True, (150, 150, 166))
+        caption = font("mini").render(label, True, caption_colour)
     game.screen.blit(caption, caption.get_rect(midtop=(rect.centerx, rect.top + 1)))
     text = _score_box_text(game, key)
     value = _fit_font(game, text, rect.width - 6).render(text, True, colour)
@@ -7260,8 +7284,21 @@ def draw_tokens(game):
             draw_token(game.screen, token, rect)
 
 
+def _draw_upgrade_tile(game, rect, label_text, cost):
+    """The shared look of the upgrade button under the trial box."""
+    pygame.draw.rect(game.screen, (60, 60, 90), rect)
+    pygame.draw.rect(game.screen, WHITE, rect, 2)
+    label = game.tiny_font.render(label_text, True, WHITE)
+    game.screen.blit(label, label.get_rect(
+        center=(rect.centerx, rect.centery - 6)))
+    price = game.tiny_font.render(f"${cost}", True,
+                                  WHITE if game.cash >= cost else RED)
+    game.screen.blit(price, price.get_rect(
+        center=(rect.centerx, rect.centery + 7)))
+
+
 def draw_action_upgrade_button(game):
-    """Draw the UPGRADE button for the selected action or pack.
+    """Draw the UPGRADE button for the selected action, pack or block.
 
     The action row it used to sit beside is gone — actions lie on the board now
     — so the button keeps its own small tile in the right-hand column, and it is
@@ -7277,33 +7314,29 @@ def draw_action_upgrade_button(game):
     pack's size for a certain price"): it shows what one size step costs and
     what it buys, and nothing is drawn once the pack is at the top of its ladder
     (a ball pack's top is its max level).
+
+    A selected BLOCK gets it too (user request: "add a button below the trial
+    box when a block is selected that raises that block's trigger limit"): the
+    tile names the trigger upgrade and its price (see Game._trigger_upgrade_cost,
+    so Coupon and Inflation show the real cost). An unowned shop offer gets no
+    tile, since the upgrade would be refused anyway.
     """
     action = game.selected_action
     rect = ACTION_UPGRADE_RECT
     if action is None:
-        pack = getattr(game, "selected_toolbox_item", None)
-        if getattr(pack, "kind", None) == "pack" and game.pack_next_size(pack):
-            cost = game.pack_upgrade_cost(pack)
-            pygame.draw.rect(game.screen, (60, 60, 90), rect)
-            pygame.draw.rect(game.screen, WHITE, rect, 2)
-            label = game.tiny_font.render("UPGRADE PACK", True, WHITE)
-            game.screen.blit(
-                label, label.get_rect(center=(rect.centerx, rect.centery - 4)))
-            price = game.tiny_font.render(f"${cost}", True,
-                                          WHITE if game.cash >= cost else RED)
-            game.screen.blit(
-                price, price.get_rect(center=(rect.centerx, rect.centery + 9)))
+        selected = getattr(game, "selected_toolbox_item", None)
+        if getattr(selected, "kind", None) == "pack" and game.pack_next_size(selected):
+            _draw_upgrade_tile(game, rect, "UPGRADE PACK",
+                               game.pack_upgrade_cost(selected))
+            return
+        if (isinstance(selected, (Block, BlockItem))
+                and not game.is_shop_offer(selected)):
+            _draw_upgrade_tile(game, rect, "TRIGGER +1",
+                               game._trigger_upgrade_cost(selected))
         return
     if not game.can_buy_action_upgrade(action):
         return
-    pygame.draw.rect(game.screen, (60, 60, 90), rect)
-    pygame.draw.rect(game.screen, WHITE, rect, 2)
-    label = game.tiny_font.render("UP", True, WHITE)
-    game.screen.blit(label, label.get_rect(center=(rect.centerx, rect.centery - 4)))
-    cost = game._action_upgrade_cost(action)
-    price = game.tiny_font.render(f"${cost}", True,
-                                  WHITE if game.cash >= cost else RED)
-    game.screen.blit(price, price.get_rect(center=(rect.centerx, rect.centery + 9)))
+    _draw_upgrade_tile(game, rect, "UP", game._action_upgrade_cost(action))
 
 
 def draw_inaccessible(game):
@@ -7956,6 +7989,11 @@ KEYWORD_CHIP_HEIGHT = 16
 KEYWORD_CHIP_PAD = 5        # pixels either side of the word, inside the chip
 KEYWORD_CHIP_GAP = 4        # between two chips
 KEYWORD_ROW_GAP = 4         # between two rows of chips, when they wrap
+# The gap above the first row of chips. A description line's underline sits on
+# its own bottom pixel row, exactly where the chips would otherwise start, so
+# without this the chip boxes paint over the underlined magnitude (user report:
+# "the underlines are blocked by the keyword display").
+KEYWORD_ROW_TOP_GAP = 3
 KEYWORD_CHIP_COLOR = (120, 210, 235)
 # The box a hovered keyword's rule is read in.
 KEYWORD_TOOLTIP_PAD = 6
@@ -8068,12 +8106,16 @@ def info_description_rows(game, item, rect, source):
             y += 20
     rows = []
     for line, kind in desc_lines:
-        rows.append((line, kind, y))
         if kind == "label" and line == KEYWORD_ROW_LABEL:
+            # Leave room for the underline of the line above the chips (see
+            # KEYWORD_ROW_TOP_GAP).
+            y += KEYWORD_ROW_TOP_GAP
+            rows.append((line, kind, y))
             _chips, chips_height = keyword_chip_layout(game, item,
                                                        INFO_TEXT_MAX_WIDTH)
             y += chips_height
         else:
+            rows.append((line, kind, y))
             y += 17
     return rows
 
@@ -8484,9 +8526,10 @@ def info_layout(game, item, source):
         if game._total_price(item) is not None:
             height += 20
     # A keyword row is drawn as chips rather than as a line of text, so it
-    # counts for the height of its chips instead of one 17px line.
+    # counts for the height of its chips instead of one 17px line (and keeps the
+    # gap above it that clears the previous line's underline).
     if chips_height:
-        height += (len(desc_lines) - 1) * 17 + chips_height
+        height += (len(desc_lines) - 1) * 17 + chips_height + KEYWORD_ROW_TOP_GAP
     else:
         height += len(desc_lines) * 17
     height += len(rows) * 6  # the gap under each row
@@ -8933,6 +8976,46 @@ def _deviation_color(word):
     return GRAY if inner == "0" else None
 
 
+def _roll_sign_color(word):
+    """The colour for a repeated roll-sign token like "(++)" or "(--)", or None.
+
+    A ratio card's calculation closes the outer factor right after the token
+    ("... rolled (++))"), so only the token's own closing parenthesis is
+    required.
+    """
+    if not word.startswith("("):
+        return None
+    inner = word[1:]
+    count = 0
+    while count < len(inner) and inner[count] in "+-":
+        count += 1
+    if not count or count >= len(inner) or inner[count] != ")":
+        return None
+    return GREEN if inner[0] == "+" else RED
+
+
+def _description_word_colors(line):
+    """Per-word colours for a description line (None where the caller's applies).
+
+    A magnitude calculation prints its roll grade after "rolled" ("+1.0 rolled
+    (++)"), and the whole rolled clause shares the grade's green/red tint.
+    """
+    words = line.split()
+    colors = [None] * len(words)
+    for index, word in enumerate(words):
+        roll_tint = _roll_sign_color(word)
+        if roll_tint is None:
+            continue
+        colors[index] = roll_tint
+        if index >= 1 and words[index - 1].rstrip(".,;:") == "rolled":
+            colors[index - 1] = roll_tint
+            if index >= 2:
+                colors[index - 2] = roll_tint
+                if index >= 3 and words[index - 3] in ("+", "-"):
+                    colors[index - 3] = roll_tint
+    return words, colors
+
+
 def _draw_description_line(game, line, color, x, y, font=None, magnitudes=None):
     """Draw one description line, colouring any deviation token in it.
 
@@ -8946,8 +9029,9 @@ def _draw_description_line(game, line, color, x, y, font=None, magnitudes=None):
     """
     font = font or game.small_font
     space = font.size(" ")[0]
-    for word in line.split():
-        tint = _deviation_color(word) or color
+    words, roll_colors = _description_word_colors(line)
+    for index, word in enumerate(words):
+        tint = roll_colors[index] or _deviation_color(word) or color
         surface = font.render(word, True, tint)
         game.screen.blit(surface, (x, y))
         if _is_magnitude_word(word, magnitudes):
@@ -9267,46 +9351,24 @@ def draw_collection_icon(game, kind, value, rect, item=None):
         draw_block_shape_only(block, game.screen)
 
 
-# The collection's entry cells. A cell shows only its icon, name, rarity and
-# group box; the description lives in the hover/click info box. The cells are
-# compact now that the description is gone: six small cells per row.
-COLLECTION_CARD_W, COLLECTION_CARD_H = 180, 68
+# The collection's entry cells. A cell shows ONLY its icon now (user request:
+# "make each collection entry only show the item's icon, nothing else"); the
+# name, rarity, group and description live in the hover/click info box. The
+# cells are therefore icon-sized and packed closely together.
+COLLECTION_CARD_W, COLLECTION_CARD_H = 48, 48
 COLLECTION_DESC_LINES = 5
 COLLECTION_DESC_WIDTH = 150    # the width the catalogue descriptions were written for
-COLLECTION_COLS = 6        # entries per row
-COLLECTION_GAP = 10        # space between cells, both ways
+COLLECTION_COLS = 18       # entries per row
+COLLECTION_GAP = 6         # space between cells, both ways
 COLLECTION_TOP = 110       # the top of the first row
 COLLECTION_ICON_SIZE = 40
-COLLECTION_ICON_INSET = 6
+COLLECTION_ICON_INSET = 4
 COLLECTION_ICON_TOP = 4
-COLLECTION_TEXT_LEFT = 50
-COLLECTION_NAME_TOP = 4
-COLLECTION_RARITY_TOP = 25
 # The bands the page paints over its own cells — the heading at the top and the
 # RETURN button's row at the bottom. A cursor over either reads nothing (see
 # Game.collection_entry_at), because no cell is really showing there.
 COLLECTION_HOVER_TOP = 110
 COLLECTION_HOVER_BOTTOM = 96
-
-
-def collection_entry_rect(index):
-    """The rect of the collection's ``index``th entry cell, before scrolling."""
-    column = index % COLLECTION_COLS
-    row = index // COLLECTION_COLS
-    x0 = (SCREEN_WIDTH - (COLLECTION_COLS * COLLECTION_CARD_W
-                          + (COLLECTION_COLS - 1) * COLLECTION_GAP)) // 2
-    return pygame.Rect(
-        x0 + column * (COLLECTION_CARD_W + COLLECTION_GAP),
-        COLLECTION_TOP + row * (COLLECTION_CARD_H + COLLECTION_GAP),
-        COLLECTION_CARD_W, COLLECTION_CARD_H)
-
-
-# The box naming an entry's GROUP, in the bottom-right corner of its cell (user
-# request: "add a box in each entry of the collection that shows which group
-# that item is in (without the group's description)").
-COLLECTION_GROUP_H = 16       # the box's height
-COLLECTION_GROUP_MARGIN = 4   # pixels between it and the cell's edges
-COLLECTION_GROUP_PAD = 5      # pixels inside it, either side of the name
 
 # Codex entry kinds that are not item kinds (see Game._collection_entries): a
 # match-group entry stands for the cards built on that group, so it belongs to
@@ -9323,29 +9385,16 @@ def collection_entry_group(kind):
     return Group.of_kind(kind)
 
 
-def collection_group_rect(game, cell, group):
-    """The box an entry's group name is written in (see draw_collection)."""
-    width = (game.tiny_font.size(Group.name(group).upper())[0]
-             + 2 * COLLECTION_GROUP_PAD)
+def collection_entry_rect(index):
+    """The rect of the collection's ``index``th entry cell, before scrolling."""
+    column = index % COLLECTION_COLS
+    row = index // COLLECTION_COLS
+    x0 = (SCREEN_WIDTH - (COLLECTION_COLS * COLLECTION_CARD_W
+                          + (COLLECTION_COLS - 1) * COLLECTION_GAP)) // 2
     return pygame.Rect(
-        cell.right - COLLECTION_GROUP_MARGIN - width,
-        cell.bottom - COLLECTION_GROUP_MARGIN - COLLECTION_GROUP_H,
-        width, COLLECTION_GROUP_H)
-
-
-def draw_collection_group(game, cell, group, discovered=True):
-    """Draw a codex entry's group as a box in the family's colour, name only.
-
-    The info box's badge (see _draw_group_badge) says the family's NAME too, and
-    hands out what the family is for on hover; a codex cell is no hover target,
-    so this box carries the name alone.
-    """
-    box = collection_group_rect(game, cell, group)
-    color = Group.color(group) if discovered else (110, 110, 120)
-    pygame.draw.rect(game.screen, shade(color, -0.72), box, border_radius=4)
-    pygame.draw.rect(game.screen, color, box, 1, border_radius=4)
-    name = game.tiny_font.render(Group.name(group).upper(), True, color)
-    game.screen.blit(name, name.get_rect(center=box.center))
+        x0 + column * (COLLECTION_CARD_W + COLLECTION_GAP),
+        COLLECTION_TOP + row * (COLLECTION_CARD_H + COLLECTION_GAP),
+        COLLECTION_CARD_W, COLLECTION_CARD_H)
 
 
 # The pack-style pop-up that opens when an entry in the collection is clicked:
@@ -9442,9 +9491,9 @@ def draw_collection(game):
     """Draw the COLLECTION tab: every card, component, pack, marble and trial the
     player can encounter. Entries are revealed only once bought (cards,
     components and packs), held (marbles) or beaten (trials); the rest show \"???\"
-    with a black question-mark icon. Each cell names the entry's group in a box in
-    its bottom corner (see draw_collection_group). Scrollable with the mouse
-    wheel."""
+    with a black question-mark icon. Each cell shows only the entry's icon; its
+    name, rarity, group and description are in the hover/click info box.
+    Scrollable with the mouse wheel."""
     game.screen.fill(BG_COLOR)
     entries = game._collection_entries()
     rows = (len(entries) + COLLECTION_COLS - 1) // COLLECTION_COLS
@@ -9469,7 +9518,7 @@ def draw_collection(game):
     # as it was.
     negative_view = getattr(game, "collection_negative", False)
     for i, entry in enumerate(entries):
-        kind, value, name, _desc, has_icon, discovered = entry
+        kind, value, _name, _desc, has_icon, discovered = entry
         negative_item = None
         if negative_view and discovered:
             negative_item = game._collection_negative_item(entry)
@@ -9506,28 +9555,6 @@ def draw_collection(game):
             pygame.draw.rect(game.screen, (90, 90, 100), icon_rect, 1)
             q = game.tiny_font.render("???", True, WHITE)
             game.screen.blit(q, q.get_rect(center=icon_rect.center))
-        name_color = WHITE if discovered else (140, 140, 150)
-        name_surf = game.small_font.render(name, True, name_color)
-        game.screen.blit(name_surf, (cell.left + COLLECTION_TEXT_LEFT,
-                                     cell.top + COLLECTION_NAME_TOP))
-        # ...and its RARITY tier under the name, in the tier's own colour (the
-        # same colour a card's face wears — see draw_card), so the codex is where
-        # a player learns what the stripe means. Every item has a tier (user
-        # request: "give all items a rarity" — see components.Rarity.of_kind), so
-        # every entry states one: a part, an action, a tool, a pack, a structure,
-        # a passive, a marble and a card alike. A match-group entry's value is the
-        # GROUP's index, not a card id, and every card built on a group is Common.
-        rarity = Rarity.of_kind(kind, value) if discovered else None
-        if rarity is not None:
-            tag = game.tiny_font.render(
-                Rarity.name(rarity), True, Rarity.color(rarity))
-            game.screen.blit(tag, (cell.left + COLLECTION_TEXT_LEFT,
-                                   cell.top + COLLECTION_RARITY_TOP))
-        # ...and, in the cell's bottom corner, the box naming its GROUP (user
-        # request). Every entry has one — a trial's box says it is a trial.
-        group = collection_entry_group(kind)
-        if group is not None:
-            draw_collection_group(game, cell, group, discovered)
     pygame.draw.rect(game.screen, BG_COLOR, (0, 0, SCREEN_WIDTH, 110))
     pygame.draw.rect(game.screen, BG_COLOR, (0, SCREEN_HEIGHT - 96, SCREEN_WIDTH, 96))
     heading = game.main_title_font.render("COLLECTION", True, (255, 215, 0))

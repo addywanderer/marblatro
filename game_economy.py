@@ -137,53 +137,64 @@ class EconomyMixin:
                 f"(a free ${saving})")
 
     def _clip_shop_locks(self):
-        """Release hoarded structures past what the player can hoard right now.
+        """Release hoarded items past what the player can hoard right now.
 
         The cap is the Hoard card count, so it falls when a Hoard is sold or
-        cut by the Card cutter; the structure pinned LAST gives way first, so
-        what the player pinned first is what stays hoarded.
+        cut by the Card cutter; the item pinned LAST gives way first, so what
+        the player pinned first is what stays hoarded. Pins for items that are
+        no longer owned are pruned first.
         """
+        self._prune_hoard_pins()
         cap = self.shop_lock_cap()
         if len(self.shop.locked) > cap:
             del self.shop.locked[cap:]
 
     def _toggle_shop_lock(self, pos):
-        """Hoard: hoard (or release) the structure under the mouse.
+        """Hoard: hoard (or release) the item under the mouse.
 
-        Returns True when the click was this card's business — the structure is
-        now hoarded, or released, or the player is told why it cannot be.
+        Returns True when the click was this card's business — the item is now
+        hoarded, or released, or the player is told why it cannot be.
         Middle-click is this card's alone (user request: right-click BUYS an
         offer now), so nothing falls through to the board; a middle-click on an
-        EMPTY square simply does nothing. A hoarded structure is the one no card
-        pulls down at random (see Game.is_hoarded / takeable_structures).
+        EMPTY square simply does nothing. A hoarded item cannot be destroyed or
+        discarded for the rest of the level (see Game.is_hoarded).
         """
-        item = self.shop.item_at(pos)
+        item = self.item_at_cell(self.screen_to_cell(pos))
         if item is None:
             return False
         self._clip_shop_locks()
+        target = self._hoard_target(item)
+        if (getattr(item, "is_level_prop", False)
+                or self.is_enemy_item(item)
+                or not (self.owns_item(target)
+                        or isinstance(item, Block))):
+            self._set_shop_message(
+                "Hoard only protects one of your own items")
+            return True
         slot = self.hold_key(item)
         if slot is None:
             return False
         if slot in self.shop.locked:
             self.shop.locked.remove(slot)
             self._set_shop_message(
-                f"Released {item.name} — a card may pull it down again")
+                f"Released {self._item_name(item)} — it can be destroyed or "
+                "discarded again")
             return True
         cap = self.shop_lock_cap()
         if cap <= 0:
             self._set_shop_message(
-                "Hoard pins a structure so no card pulls it down at random — "
-                "you do not own it")
+                "Hoard protects one of your items from being destroyed or "
+                "discarded — you do not own it")
             return True
         if len(self.shop.locked) >= cap:
             self._set_shop_message(
-                f"Hoard is already holding {cap} structure"
+                f"Hoard is already holding {cap} item"
                 f"{'' if cap == 1 else 's'} — release one first")
             return True
         self.shop.locked.append(slot)
         self._set_shop_message(
-            f"Hoarding {item.name} ({len(self.shop.locked)}/{cap}) — no card "
-            "will pull it down at random")
+            f"Hoarding {self._item_name(item)} ({len(self.shop.locked)}/{cap})"
+            " — it cannot be destroyed or discarded this level")
         sounds.play_mech()
         return True
 
@@ -641,19 +652,16 @@ class EconomyMixin:
 
         Duplicates are freely allowed now (the one-copy rule is gone — user
         request: "remove the one-copy rule"), so what is left out is the joke
-        card, a card the area has no room for, and anything in ``exclude`` —
-        which is how a Cleansweep keeps its OWN cards apart (one sweep never
-        sweeps two of the same card; see _action_cleansweep).
+        card, a card the area has no room for, an ADVENTUROUS card in an ENDLESS
+        save, and anything in ``exclude`` — which is how a Cleansweep keeps its
+        OWN cards apart (one sweep never sweeps two of the same card; see
+        _action_cleansweep).
         """
         if len(self.cards) >= self.max_cards:
             return None
-        pool = [v for v in rolling.prebuilt_card_pool()
-                if v != Card.ERR_404 and v not in exclude
-                and len(self.cards) < self._card_capacity_for(v)]
+        pool = self._card_grant_pool(exclude)
         if not pool:
-            pool = [v for v in rolling.prebuilt_card_pool()
-                    if v != Card.ERR_404
-                    and len(self.cards) < self._card_capacity_for(v)]
+            pool = self._card_grant_pool()
         if not pool:
             return None
         # Drawn by rarity (see Card.RARITIES): the cheap utility cards come up
@@ -951,6 +959,8 @@ class EconomyMixin:
         Returns True when the item is gone.
         """
         if item is None:
+            return False
+        if self.is_hoarded(item):
             return False
         if self.is_enemy_item(item):
             # The level's enemies are not the player's items, so nothing that

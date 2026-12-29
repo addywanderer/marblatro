@@ -498,8 +498,11 @@ class Shop:
         if source == Pack.CARD:
             # Duplicates are freely allowed: a card the player already owns is
             # just another card on the shelf (the one-copy rule is gone — user
-            # request: "remove the one-copy rule").
-            value = rolling.random_card_option_value()
+            # request: "remove the one-copy rule"). An ENDLESS save's pool
+            # leaves out the ADVENTUROUS cards (see Card.obtainable).
+            endless = (self.game is not None
+                       and self.game.is_endless())
+            value = rolling.random_card_option_value(endless=endless)
             return make_card_item(value, col=col, row=row)
         if source == Pack.RESOURCE:
             return self._roll_resource_option()

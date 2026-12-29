@@ -84,9 +84,8 @@ def apply_cards(game):
     """Apply the start-of-run card effects.
 
     A Fragile Breaks (Wrecking Ball) card first applies its permanent, saved
-    bonus (the +3 mult a break has banked across the game), then Tesseract's
-    reroll bonus (which, like every xMult a card pays, is BANKED for the run's
-    end), then every card ON THE BOARD whose effect fires at the START
+    bonus (the +3 mult a break has banked across the game), then every card ON
+    THE BOARD whose effect fires at the START
     of a run (Joker's +4 mult, Pillar's fullest column, Banker's cash, Glitch's
     random mult, Ripped Card, Cozy, Painting, Synthesizer, Smelly Socks' two
     currencies) in card-area order,
@@ -98,7 +97,6 @@ def apply_cards(game):
     """
     if _owns_wrecking_ball_card(game):
         _apply_wrecking_bonus(game)
-    _apply_tesseract_bonus(game)
     for i, card in enumerate(game.cards):
         if not _card_live(game, card):
             continue
@@ -223,6 +221,20 @@ def _apply_wrecking_bonus(game):
         game._apply_xmult(factor)
 
 
+def few_blocks_count(game):
+    """How many blocks the player has BUILT on the board (Ripped Card).
+
+    The board's role blocks (START/FINISH), the level's own props and its cast
+    of enemies are not the player's build: every board carries them, so counting
+    them would make "5 blocks or fewer" almost impossible. An enemy the player
+    rebuilt is theirs (no plan entry, see Game.is_level_enemy) and counts.
+    """
+    return sum(1 for block in game.board_blocks()
+               if block.scorer not in (Scorer.START, Scorer.FINISH)
+               and not getattr(block, "is_level_prop", False)
+               and not game.is_level_enemy(block))
+
+
 def _named_card_units(game, measure):
     """A named card's magnitude in card-scorer units this run.
 
@@ -235,27 +247,26 @@ def _named_card_units(game, measure):
 
     * start = 1 (the card simply fires);
     * distance = 4 x the fraction of the board the marble(s) travelled;
-    * black_hole / air_time = seconds pulled by a black hole / spent airborne;
+    * air_time = seconds spent airborne;
     * fullest_column = the blocks in the fullest column;
     * cash_held = whole dollars held;  slippery = slippery blocks owned;
     * random = the run RNG's 0..6 (so replaying a run pays the same amount —
       see Game.run_rng, the same rule every random output follows);
-    * few_blocks = 1 while the board holds 5 blocks or fewer;
-    * cozy = 1 while 10 or fewer board units are unlocked;
+    * few_blocks = 1 while the player has 5 blocks or fewer built on the board
+      (see few_blocks_count: role blocks, level props and enemies do not count);
+    * cozy = 1 while 30 or fewer board units are unlocked;
     * painting = the board's total sell price in whole dollars;
     * synthesizer = the cards in the card area;  island = the groups the
       unlocked board units form;
     * pipe_streak = the groups of PIPE-GROUP blocks the run's contacts
       completed (counted live by Game._count_pipe_streak, see
-      FOUNTAIN_STREAK_LENGTH — three different Pipe/Drain/Pipe Bend blocks in a
-      row, anything else breaking the run);
+      FOUNTAIN_STREAK_LENGTH — a sliding window of three Pipe/Drain/Pipe Bend
+      touches in a row, repeats included, anything else breaking the run);
     * inside_time = the seconds the marbles spent INSIDE a block (any part of
       the marble overlapping the block's hitbox — a position only the phase
-      effect can put it in, see PhysicsEngine.overlaps_block), with a second
-      inside a locked board unit counting a THIRTIETH of one: the Intangible
-      card pays 15 mult a block second and 0.5 a locked-unit second, and 0.5/15
-      is that rate ratio (MAGNITUDES.INTANGIBLE_LOCKED_MULT /
-      INTANGIBLE_MULT), so one ratio serves both clauses (see
+      effect can put it in, see PhysicsEngine.overlaps_block). The Intangible
+      card's locked-unit rate is its own magnitude (`locked`, 0.5 mult a
+      second), paid beside this measure in _apply_named_card (see
       Card.NAMED[Card.INTANGIBLE] and Game._count_inside_time).
       (Swashbuckler's measure — the card area's total sell price, see
       card_sell_total — is not one of these: the card pays its own magnitude's
@@ -281,8 +292,6 @@ def _named_card_units(game, measure):
     """
     if measure == "start":
         return 1.0
-    if measure == "black_hole":
-        return getattr(game, "black_hole_time", 0.0)
     if measure == "air_time":
         return getattr(game, "air_time", 0.0)
     if measure == "fullest_column":
@@ -302,9 +311,10 @@ def _named_card_units(game, measure):
     if measure == "fragile_breaks":
         return 1.0
     if measure == "few_blocks":
-        return 1.0 if len(game.board_blocks()) <= 5 else 0.0
+        return 1.0 if few_blocks_count(game) <= 5 else 0.0
     if measure == "cozy":
-        return 1.0 if len(getattr(game, "unlocked_cells", set())) <= 10 else 0.0
+        return (1.0 if len(getattr(game, "unlocked_cells", set()))
+                <= MAGNITUDES.COZY_UNLOCKED_UNITS else 0.0)
     if measure == "painting":
         return board_sell_total(game)
     if measure == "synthesizer":
@@ -318,16 +328,9 @@ def _named_card_units(game, measure):
         # (see Game.reset_run).
         return getattr(game, "pipe_streak_run_units", 0)
     if measure == "inside_time":
-        # Seconds inside a block, with a locked-unit second worth a THIRTIETH of
-        # one: the ratio between the Intangible card's two rates — 15 mult a
-        # block second and 0.5 a locked-unit second (user request: "reverse the
-        # intangible card's values: 15 mult per second in a block, 0.5 mult per
-        # second in a locked board unit"), so the locked rate over the block rate
-        # is what a locked second is counted at.
-        return (getattr(game, "inside_block_time", 0.0)
-                + getattr(game, "inside_locked_time", 0.0)
-                * (MAGNITUDES.INTANGIBLE_LOCKED_MULT
-                   / MAGNITUDES.INTANGIBLE_MULT))
+        # Seconds inside a block. The locked-unit seconds are paid separately
+        # through Intangible's own `locked` magnitude (see _apply_named_card).
+        return getattr(game, "inside_block_time", 0.0)
     if measure == "stencil_slots":
         return stencil_units(game)
     if measure == "plain_rects":
@@ -375,7 +378,15 @@ def _apply_named_card(game, card, value, fx=None, fy=None, units=None):
     ratio = components.item_magnitude(card, "ratio") or ratio
     if units is None:
         units = _named_card_units(game, measure)
-    if not units:
+    locked_units = 0.0
+    locked_rate = 0.0
+    if value == Card.INTANGIBLE:
+        # Intangible's locked-unit rate is its own magnitude, so it scales and
+        # rolls apart from the block rate the ratio buys.
+        locked_units = getattr(game, "inside_locked_time", 0.0)
+        locked_rate = (components.item_magnitude(card, "locked")
+                       or MAGNITUDES.INTANGIBLE_LOCKED_MULT)
+    if not units and not locked_units:
         return False
     # The three standard bases, at scale 1.0 (a whole card has no scorer half to
     # roll) — the same arithmetic _apply_unit_card pays for a unit card. A
@@ -391,6 +402,8 @@ def _apply_named_card(game, card, value, fx=None, fy=None, units=None):
         game.score_chips += gained
     elif scorer == Scorer.MULT_ADD:
         gained = MAGNITUDES.MULT_PER_UNIT * ratio * units
+        if value == Card.INTANGIBLE:
+            gained += locked_rate * locked_units
         text, color = game._particle_amount_text(gained), BLUE
         game.score_mult += gained
     else:  # Scorer.MULT_MUL
@@ -420,16 +433,14 @@ def apply_card_start(game, card, value):
 
 
 def _apply_tesseract_bonus(game):
-    """Bank the permanent Tesseract bonus for the end of the run.
+    """Apply the permanent Tesseract bonus at the end of the level.
 
     The Tesseract whole card permanently gains +0.1 xMult for every shop
     reroll the player makes while owning it (saved with the game, see
-    Game._tesseract_reroll_note). The accumulated factor is an xMult an
-    unplayable card gives, so it is BANKED and lands when the run settles
-    (user request: "make all unplayable cards that give xmult apply their xmult
-    at the end of the run") — the one door every card xMult goes through (see
-    Game._apply_xmult / _flush_run_xmult) — instead of multiplying the
-    multiplier at the start, where it could only ever scale the base mult.
+    Game._tesseract_reroll_note). The accumulated factor is paid at the end of
+    the level (user request: "make tesseract apply its xmult at end of level"),
+    through the one door every card xMult goes through (Game._apply_xmult /
+    _flush_run_xmult), instead of changing the multiplier at the start.
     """
     if not game._has_card(Card.TESSERACT):
         return
@@ -1150,11 +1161,12 @@ def apply_card_on_collision(game, block, marble=None):
 
 # ---------------------------------------------------------------------------
 # The moments that are NOT a collision: the end of the run and a fragile block
-# breaking. The named cards that fire then are Astronaut, Plane, Skater and the
+# breaking. The named cards that fire then are Plane, Skater and the
 # other measured cards (at the end) and Wrecking Ball (on each break); main.py
 # calls apply_cards_on_finish once the run is over and on_fragile_broken from the
 # block-shatter path. (Explorer is not one of them: it pays as a marble enters a
-# unit, mid-roll — see Game._note_visited_cell.)
+# unit, mid-roll — see Game._note_visited_cell. Astronaut is not either: it
+# checks every 0.1s while a marble is pulled by a black hole.)
 # ---------------------------------------------------------------------------
 def run_finish_pos(game):
     """A screen position where the run ended, for the end-of-run popup.
@@ -1173,15 +1185,17 @@ def run_finish_pos(game):
 def apply_cards_on_finish(game):
     """Apply the end-of-run card effects.
 
-    The named cards whose phase is "end" pay here — Astronaut's black-hole mult,
-    Plane's air-time chips, Skater's slippery xMult, Fountain's pipe streaks,
+    The named cards whose phase is "end" pay here — Plane's air-time chips,
+    Skater's slippery xMult, Fountain's pipe streaks,
     Island's groups, Stencil's free card slots and Connoisseur's marble rarities
     — because their measures are only final once the marbles have stopped (and,
     for the xMult ones, because a CARD's xMult is a run-end calculation, which
     is every xMult card there is: user request: "make all unplayable cards that
     give xmult apply their xmult at the end of the run" — the finish path
     flushes the whole banked product right after this, see
-    Game._flush_run_xmult). A Blueprint copies the card to its immediate left;
+    Game._flush_run_xmult). Tesseract's permanent reroll xMult is paid here too
+    (user request: "make tesseract apply its xmult at end of level"), not at the
+    start of the level. A Blueprint copies the card to its immediate left;
     a card that is not ON THE BOARD (in the deck) or is cut by the Card cutter
     trial is skipped, and cannot be copied either (see Game._card_live). Their
     popups appear where the run ended (on the
@@ -1189,6 +1203,7 @@ def apply_cards_on_finish(game):
     card area.
     """
     fx, fy = run_finish_pos(game)
+    _apply_tesseract_bonus(game)
     for i, card in enumerate(game.cards):
         if not _card_live(game, card):
             continue
