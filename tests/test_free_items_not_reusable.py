@@ -177,7 +177,7 @@ class TheUseStillSpendsItTests(FreeItemCase):
         self.game._consume_action(free)
 
         self.assertNotIn(free, self.game.actions)
-        self.assertEqual(self.game.discarded_items_run, discarded + 1)
+        self.assertEqual(self.game.discarded_items_run, discarded)
 
     def test_a_free_consume_tool_is_thrown_away(self):
         brick = self._tool(main.Tool.BRICK)
@@ -185,7 +185,7 @@ class TheUseStillSpendsItTests(FreeItemCase):
 
         note = self.game._use_up_tool(brick)
 
-        self.assertIn("is thrown away", note)
+        self.assertIn("is destroyed", note)
         self.assertFalse(self.game.owns_item(brick))
 
 
@@ -201,7 +201,7 @@ class SheerLuckTests(FreeItemCase):
         self.assertNotIn(main.Keyword.CONSUME, main.Keyword.of(sheer))
         # Its own line says where a use leaves it, which is why the word is not
         # needed: a tool is discarded back into the deck, never consumed.
-        self.assertIn("goes back in the deck",
+        self.assertIn("discarded back into the deck",
                       main.Tool.description(main.Tool.SHEER_LUCK))
 
     def test_it_cannot_be_made_reusable_either(self):

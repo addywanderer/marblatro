@@ -1,7 +1,11 @@
 """What a marble touching a block does: the counters, the key/lock gate, the
 split a marble takes, and the contact that scores a block."""
 
+import copy
+
 import numpy as np
+
+import components
 
 import sounds
 import tutorial
@@ -9,6 +13,7 @@ from components import (
     PIPE_GROUP_SHAPES,
     Card,
     Effect,
+    Quality,
     Scorer,
     Shape,
     Trial,
@@ -235,7 +240,7 @@ class ContactMixin:
                 card, f"{sign}{self._particle_amount_text(amount)}", BLUE)
         return True
 
-    def _count_inside_time(self, marble):
+    def _count_inside_time(self, marble, dt=None):
         """Accumulate the time a marble spends inside a block, and in a lock.
 
         The Intangible whole card's two measures (see
@@ -260,18 +265,20 @@ class ContactMixin:
         block bank twice as fast, exactly as the plane card's air time
         accumulates (see update).
         """
+        if dt is None:
+            dt = DT
         for block in self.board_blocks():
             if marble.physics.overlaps_block(marble, block):
-                self.inside_block_time += DT
+                self.inside_block_time += dt
                 break
         if not self.board_locked():
             return
         for wall in self._board_wall_blocks():
             if marble.physics.overlaps_block(marble, wall):
-                self.inside_locked_time += DT
+                self.inside_locked_time += dt
                 break
 
-    def _count_locked_no_phase_time(self, marble):
+    def _count_locked_no_phase_time(self, marble, dt=None):
         """Accumulate the time a marble spends inside a locked unit unphased.
 
         The Matrix whole card's measure (see cards._named_card_units), which is
@@ -298,9 +305,11 @@ class ContactMixin:
         """
         if marble.phase_timer > 0:
             return
+        if dt is None:
+            dt = DT
         for gx, gy in self._overlapped_cells(marble):
             if self.is_cell_locked(gx, gy):
-                self.inside_locked_no_phase_time += DT
+                self.inside_locked_no_phase_time += dt
                 return
 
     def _gate_key_and_lock(self, marble, block):
@@ -383,37 +392,7 @@ class ContactMixin:
             getattr(marble, "contact_incoming", {}).get(block, marble.velocity),
             dtype=float)
         reflected = incoming - 2.0 * float(np.dot(incoming, normal)) * normal
-        copy = Marble(float(marble.position[0]), float(marble.position[1]))
-        copy.set_history_frames(self._procrastination_history_frames())
-        # The copy inherits the marble's look and behavior (type, colors, mass,
-        # bounciness, radius, size changes) and this run's trial state, so the
-        # two halves stay identical apart from their velocity.
-        copy.marble_type = marble.marble_type
-        copy.color = marble.color
-        copy.color2 = marble.color2
-        copy.bouncy = marble.bouncy
-        copy.restitution = marble.restitution
-        copy.mass = marble.mass
-        copy.radius = marble.radius
-        copy.dead_zone = getattr(marble, "dead_zone", False)
-        copy.dead_zone_row = getattr(marble, "dead_zone_row", None)
-        copy.bouncy_castle = getattr(marble, "bouncy_castle", False)
-        copy.effect_mass_mult = getattr(marble, "effect_mass_mult", 1.0)
-        copy.start_block = getattr(marble, "start_block", None)
-        # Both halves are worth what the whole marble was worth: a split copy
-        # carries its parent's chips and mult and scores on from there.
-        copy.chips = marble.chips
-        copy.mult = marble.mult
-        # The keys the half came from its parent carrying: a split copy is a full
-        # marble, so a key one half collected still opens its lock for it (see
-        # _gate_key_and_lock).
-        copy.collected_keys = set(marble.collected_keys)
-        copy.velocity = -reflected
-        self.marbles.append(copy)
-        self._spawn_score_particle(marble.position[0], marble.position[1],
-                                   "Split", ORANGE)
-        sounds.play_mech()
-        return copy
+        return self._spawn_marble_copy(marble, -reflected, particle="Split")
 
     def _apply_marble_touch(self, marble, block):
         """What the MARBLE itself does on a fresh contact (see MARBLE_STATS).
@@ -440,6 +419,237 @@ class ContactMixin:
         if getattr(marble, "splits_once", False) and not marble.split_done:
             marble.split_done = True
             self._split_marble(marble, block)
+        gild_period = int(getattr(marble, "gild_period", 0) or 0)
+        if (gild_period and block.scorer not in (Scorer.START, Scorer.FINISH)
+                and not getattr(block, "is_enemy", False)):
+            marble.gild_touches += 1
+            if marble.gild_touches % gild_period == 0:
+                self._gild_block_for_level(block)
+        if (getattr(marble, "mimic", False)
+                and not getattr(marble, "mimic_done", False)
+                and block.scorer not in (Scorer.START, Scorer.FINISH)
+                and not getattr(block, "is_enemy", False)):
+            marble.mimic_done = True
+            self._mimic_block_effects(marble, block)
+        collision_cash = int(getattr(marble, "collision_cash", 0) or 0)
+        if (collision_cash
+                and block.scorer not in (Scorer.START, Scorer.FINISH)):
+            self.cash += collision_cash
+            self.run_cash_gained += collision_cash
+            self._spawn_block_particle(
+                block, f"${collision_cash:g}", YELLOW)
+        hex_period = int(getattr(marble, "hex_period", 0) or 0)
+        if (hex_period and block.scorer not in (Scorer.START, Scorer.FINISH)
+                and not getattr(block, "is_enemy", False)):
+            marble.hex_hits += 1
+            if marble.hex_hits % hex_period == 0:
+                self._hex_block_magnitudes(block)
+
+    def _hex_block_magnitudes(self, block):
+        """Hex Ball: multiply every magnitude on ``block`` by -1.5.
+
+        All parts are scaled — the scorer's amount and extra scorer numbers, and
+        each effect's strength (and any second effect magnitude) — as a plain
+        raw multiply, so even a normally-positive magnitude turns negative.
+        """
+        for slot in components.item_magnitude_slots(block):
+            before = components.item_magnitude(block, slot.key)
+            after = components.scale_magnitude(before, -1.5)
+            if after == before:
+                continue
+            components.set_item_magnitude(block, slot.key, after)
+            components.record_magnitude_stage(
+                block, slot.key, components.MAGNITUDE_STAGE_SCALE, -1.5, "hex")
+        self._spawn_block_particle(block, "Hex", (170, 80, 220))
+        return True
+
+    def _mimic_block_effects(self, marble, block):
+        """Mimic Ball: copy every effect of ``block`` for the rest of the roll.
+
+        The copied effect ids live on the marble in ``mimic_effects`` (all of
+        them, including the block-bound ones) and their rolled values in
+        ``mimic_magnitudes``. The effects that read as marble STATE are applied
+        immediately here — a Bouncy block makes the marble bouncy, a Phase block
+        keeps it phasing for the rest of the roll, Gravity keeps its redirected
+        gravity, a Piston/Sticky/Slippery/Rotate/Accelerator/Conveyor/Growing/
+        Shrinking/Splitter effect changes how the marble behaves on every later
+        contact — while the rest stay recorded as copied effects.
+        """
+        effects = [effect for effect in (getattr(block, "effects", ()) or ())
+                   if effect != Effect.NONE]
+        marble.mimic_effects = set(effects)
+        marble.mimic_magnitudes = {}
+        for effect in effects:
+            if Effect.MAGNITUDE.get(effect, 0):
+                marble.mimic_magnitudes[effect] = (
+                    block.effective_effect_magnitude(effect))
+        if Effect.BOUNCY in effects:
+            marble.bouncy = True
+            marble.mimic_bouncy = (
+                block.effective_effect_magnitude(Effect.BOUNCY) / 100.0)
+        if Effect.PHASE in effects:
+            marble.phase_timer = float("inf")
+            marble.phase_block = None
+        if Effect.GRAVITY in effects:
+            marble.gravity_dir_override = block.get_gravity_direction
+            marble.gravity_timer = float("inf")
+        if Effect.STICKY in effects:
+            marble.mimic_sticky_eject = (
+                block.effective_effect_eject_fraction(Effect.STICKY))
+        if Effect.ACCELERATOR in effects:
+            marble.mimic_acceleration = (
+                block._get_angle_vector()
+                * block.effective_effect_magnitude(Effect.ACCELERATOR))
+        if Effect.CONVEYOR in effects:
+            marble.mimic_belt = (
+                block.get_belt_direction,
+                block.effective_effect_magnitude(Effect.CONVEYOR))
+        self._spawn_score_particle(marble.position[0], marble.position[1],
+                                   "Mimic", ORANGE)
+        return effects
+
+    def _gild_block_for_level(self, block):
+        """Midas Ball: make one block temporarily golden for this level.
+
+        The block is doubled exactly as a golden item is (see
+        Game._raise_item_quality / scale_item_magnitudes), and the effect is
+        applied BEFORE this touch's scoring reads the block, so the fifth touch
+        already pays golden. A block that is already golden, diamond, or already
+        temporarily golden is left alone, and the temporary state is undone at
+        the level boundary (see Game._end_midas_golden) or when the block is
+        lifted off the board (see Game._refund_block).
+        """
+        if block is None or getattr(block, "midas_golden", False):
+            return False
+        if Quality.of(block) != Quality.NORMAL:
+            return False
+        block._midas_golden_state = {
+            "scorer_amount": block.scorer_amount,
+            "effect_amounts": dict(getattr(block, "effect_amounts", None) or {}),
+            "_magnitudes": copy.deepcopy(getattr(block, "_magnitudes", None)),
+            "_magnitude_steps": copy.deepcopy(
+                getattr(block, "_magnitude_steps", None)),
+            "quality": Quality.of(block),
+        }
+        self.scale_item_magnitudes(
+            block, 2, label=Quality.name(Quality.GOLDEN).lower())
+        block.quality = Quality.GOLDEN
+        block.midas_golden = True
+        self._spawn_block_particle(
+            block, "Golden", Quality.color(Quality.GOLDEN) or YELLOW)
+        return True
+
+    def _restore_midas_golden_block(self, block):
+        """Undo one block's temporary Midas gilding (see _gild_block_for_level)."""
+        if not getattr(block, "midas_golden", False):
+            return False
+        state = getattr(block, "_midas_golden_state", None) or {}
+        if "scorer_amount" in state:
+            block.scorer_amount = state["scorer_amount"]
+        block.effect_amounts = dict(state.get("effect_amounts") or {})
+        block._magnitudes = copy.deepcopy(state.get("_magnitudes"))
+        block._magnitude_steps = copy.deepcopy(state.get("_magnitude_steps"))
+        block.quality = state.get("quality", Quality.NORMAL)
+        block.midas_golden = False
+        block._midas_golden_state = None
+        return True
+
+    def _end_midas_golden(self):
+        """The LEVEL boundary ends every temporary Midas golden block."""
+        for block in list(self.grid.values()):
+            self._restore_midas_golden_block(block)
+
+    def _spawn_marble_copy(self, marble, velocity, particle="Copy",
+                           sound=True):
+        """Add a full copy of ``marble`` flying at ``velocity``.
+
+        Both the Splitter and bbaallll's timed duplicate build their copy
+        through this one door, so the copy inherits the same look, type rules
+        and score as its parent (see Game._split_marble).
+        """
+        if len(self.marbles) >= MAX_MARBLES:
+            return None
+        copy_marble = Marble(float(marble.position[0]),
+                             float(marble.position[1]))
+        copy_marble.set_history_frames(self._procrastination_history_frames())
+        # The copy inherits the marble's look and behavior (type, colors, mass,
+        # bounciness, radius, size changes) and this run's trial state, so the
+        # two stay identical apart from their velocity.
+        copy_marble.marble_type = marble.marble_type
+        copy_marble.color, copy_marble.color2 = marble.base_colors()
+        copy_marble.bouncy = marble.bouncy
+        copy_marble.restitution = marble.restitution
+        copy_marble.mass = marble.mass
+        copy_marble.size = marble.size
+        copy_marble.dead_zone = getattr(marble, "dead_zone", False)
+        copy_marble.dead_zone_row = getattr(marble, "dead_zone_row", None)
+        copy_marble.bouncy_castle = getattr(marble, "bouncy_castle", False)
+        copy_marble.effect_mass_mult = getattr(marble, "effect_mass_mult", 1.0)
+        copy_marble.start_block = getattr(marble, "start_block", None)
+        copy_marble.retrigger_chance = getattr(marble, "retrigger_chance", 0.0)
+        copy_marble.retrigger_period = getattr(marble, "retrigger_period", 0)
+        copy_marble.retrigger_touches = 0
+        copy_marble.duplicate_period = getattr(marble, "duplicate_period", 0.0)
+        copy_marble.duplicate_timer = 0.0
+        copy_marble.gild_period = getattr(marble, "gild_period", 0)
+        copy_marble.gild_touches = 0
+        copy_marble.mimic = getattr(marble, "mimic", False)
+        copy_marble.mimic_done = getattr(marble, "mimic_done", False)
+        copy_marble.mimic_effects = set(
+            getattr(marble, "mimic_effects", ()) or ())
+        copy_marble.mimic_magnitudes = dict(
+            getattr(marble, "mimic_magnitudes", None) or {})
+        copy_marble.mimic_sticky_eject = getattr(
+            marble, "mimic_sticky_eject", 0.0)
+        copy_marble.mimic_bouncy = getattr(marble, "mimic_bouncy", None)
+        copy_marble.mimic_acceleration = getattr(
+            marble, "mimic_acceleration", None)
+        copy_marble.mimic_belt = getattr(marble, "mimic_belt", None)
+        copy_marble.collision_cash = getattr(marble, "collision_cash", 0)
+        copy_marble.hex_period = getattr(marble, "hex_period", 0)
+        copy_marble.hex_hits = 0
+        if Effect.PHASE in copy_marble.mimic_effects:
+            copy_marble.phase_timer = float("inf")
+        if Effect.GRAVITY in copy_marble.mimic_effects:
+            copy_marble.gravity_dir_override = getattr(
+                marble, "gravity_dir_override", None)
+            copy_marble.gravity_timer = float("inf")
+        # Both halves are worth what the whole marble was worth: a split copy
+        # carries its parent's chips and mult and scores on from there.
+        copy_marble.chips = marble.chips
+        copy_marble.mult = marble.mult
+        # The keys the half came from its parent carrying: a split copy is a full
+        # marble, so a key one half collected still opens its lock for it (see
+        # _gate_key_and_lock).
+        copy_marble.collected_keys = set(marble.collected_keys)
+        copy_marble.velocity = np.array(velocity, dtype=float)
+        self.marbles.append(copy_marble)
+        self._spawn_score_particle(marble.position[0], marble.position[1],
+                                   particle, ORANGE)
+        if sound:
+            sounds.play_mech()
+        return copy_marble
+
+    def _update_marble_duplication(self, dt):
+        """bbaallll: every rolling copy makes another copy every 3 seconds.
+
+        Each marble's own clock is advanced; at the period it spawns a full copy
+        (the new copy starts its own clock at zero) and carries the remainder.
+        The board's MAX_MARBLES cap still applies.
+        """
+        for marble in list(self.marbles):
+            period = float(getattr(marble, "duplicate_period", 0.0) or 0.0)
+            if period <= 0 or getattr(marble, "finished", False):
+                continue
+            marble.duplicate_timer += max(0.0, float(dt))
+            while marble.duplicate_timer + 1e-9 >= period:
+                if len(self.marbles) >= MAX_MARBLES:
+                    marble.duplicate_timer = period
+                    break
+                marble.duplicate_timer = max(0.0, marble.duplicate_timer - period)
+                if self._spawn_marble_copy(
+                        marble, marble.velocity, particle="Duplicate") is None:
+                    break
 
     def _shatter_marble(self, marble):
         """A Glass Ball's one big blow is spent: it breaks and is gone.
@@ -727,7 +937,9 @@ class ContactMixin:
                     self._sync_portal_pair_triggers(block, blocks, marble=marble)
                     # A splitter splits the marble once per trigger: the copy is
                     # flung out along -reflect(v, n) (see _split_marble).
-                    if block.has_effect(Effect.SPLITTER):
+                    if (block.has_effect(Effect.SPLITTER)
+                            or Effect.SPLITTER in getattr(
+                                marble, "mimic_effects", ())):
                         self._split_marble(marble, block)
                     # The Pedestal whole card retriggers the scorer of the first
                     # few blocks the marble touches each run: a free second

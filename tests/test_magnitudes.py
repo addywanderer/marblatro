@@ -614,6 +614,65 @@ class LuckyMagnitudeTests(GameTestCase):
                          ["amount", "chance"])
 
 
+class MatchGroupRandomLuckyMagnitudeTests(GameTestCase):
+    """Random/Lucky match-group cards carry the scorer's own numbers."""
+
+    def _card(self, scorer, group=None):
+        group = main.MATCH_GROUPS[0] if group is None else group
+        return main.make_card_item(main.match_group_card(group, scorer))
+
+    def test_every_match_group_card_declares_the_scorers_numbers(self):
+        for group in main.MATCH_GROUPS:
+            with self.subTest(group=group):
+                random_card = self._card(main.Scorer.RANDOM, group)
+                self.assertEqual(
+                    [slot.key for slot in
+                     main.components.item_magnitude_slots(random_card)],
+                    ["chips", "mult", "xmult"])
+                lucky_card = self._card(main.Scorer.LUCKY, group)
+                self.assertEqual(
+                    [slot.key for slot in
+                     main.components.item_magnitude_slots(lucky_card)],
+                    ["mult", "cash", "chance_mult", "chance_cash"])
+
+    def test_the_description_states_the_cards_own_numbers(self):
+        card = self._card(main.Scorer.RANDOM)
+        main.components.set_item_magnitude(card, "chips", 123)
+        text = main.card_description(
+            card.value, card.amount,
+            main.components.item_magnitude_values(card), item=card)
+        self.assertIn("+123 chips", text)
+
+        lucky = self._card(main.Scorer.LUCKY)
+        main.components.set_item_magnitude(lucky, "mult", 77)
+        lucky_text = main.card_description(
+            lucky.value, lucky.amount,
+            main.components.item_magnitude_values(lucky), item=lucky)
+        self.assertIn("+77 mult", lucky_text)
+
+    def test_firing_the_cards_pays_their_own_numbers(self):
+        random_card = self._card(main.Scorer.RANDOM)
+        main.components.set_item_magnitude(random_card, "chips", 123)
+        before_chips = self.game.score_chips
+        with mock.patch.object(self.game, "_run_random_result",
+                               return_value={"reward": 0}):
+            main.cards._fire_flat_scorer(
+                self.game, random_card, main.Scorer.RANDOM)
+        self.assertEqual(self.game.score_chips, before_chips + 123)
+
+        lucky_card = self._card(main.Scorer.LUCKY)
+        main.components.set_item_magnitude(lucky_card, "mult", 77)
+        main.components.set_item_magnitude(lucky_card, "cash", 88)
+        before_mult = self.game.score_mult
+        before_cash = self.game.card_cash_run_gain
+        with mock.patch.object(self.game, "_run_random_result",
+                               return_value={"mult": True, "cash": True}):
+            main.cards._fire_flat_scorer(
+                self.game, lucky_card, main.Scorer.LUCKY)
+        self.assertEqual(self.game.score_mult, before_mult + 77)
+        self.assertEqual(self.game.card_cash_run_gain, before_cash + 88)
+
+
 class MagnitudeSaveTests(GameTestCase):
     """A magnified item is the same item after a save."""
 

@@ -125,7 +125,8 @@ class MimeInfoBoxTests(GameTestCase):
         self.assertEqual(rows["Ability - Draw"],
                          f"{main.Ability.usage(main.Ability.DRAW_TOOL)}.")
         # User request: "When a block with the 'mime' effect is used to draw a
-        # tool, discard that block" — so the row and the effect text both say it.
+        # tool, discard that block" — the block goes back into the deck, so the
+        # row and the effect text both say it is discarded.
         self.assertIn("discards the block", rows["Ability - Draw"])
         self.assertIn("discarded",
                       main.effect_description(main.Effect.MIME))
@@ -287,11 +288,11 @@ class MimeUseTests(GameTestCase):
         self.assertIsNotNone(self.game.item_cell(tool))
         self.assertIn("Mime drew", self.game.shop_message)
         self.assertIn("discarded", self.game.shop_message)
-        # The block is used UP: it leaves the player's items and the run counts
-        # the discard (the Trash Can card pays for those).
-        self.assertFalse(self.game.owns_item(mime))
-        self.assertIsNone(self.game.item_cell(mime))
-        self.assertEqual(len(self.game.owned_items()), owned - 1)
+        # The block is DISCARDED back into the deck: it stays the player's and
+        # the run counts the discard (the Trash Can card pays for those).
+        self.assertTrue(self.game.owns_item(mime))
+        self.assert_discarded(mime)
+        self.assertEqual(len(self.game.owned_items()), owned)
         self.assertEqual(self.game.discarded_items_run, discards + 1)
 
     def test_it_cannot_be_used_twice(self):
@@ -301,9 +302,10 @@ class MimeUseTests(GameTestCase):
         energy = self.game.energy
 
         self.assertTrue(self._use(mime))
-        # The block is gone, so a second S has nothing to fire: the discard takes
-        # it out of the selection and the handler refuses it (see _use_mime).
-        self.assertFalse(self.game.owns_item(mime))
+        # The block is in the deck, so a second S has nothing to fire: the
+        # discard takes it out of the selection and the handler refuses it (see
+        # _use_mime).
+        self.assert_discarded(mime)
         self.game._use_ability()
 
         # One tool came out of the deck and the other is still waiting in it, and
@@ -355,7 +357,7 @@ class MimeUseTests(GameTestCase):
         # up (the Wasteful rule), so the board does not shuffle.
         self.assertNotIn((3, 3), self.game.grid)
         self.assertEqual(self.game.item_cell(tool), (3, 3))
-        self.assertFalse(self.game.owns_item(placed))
+        self.assert_discarded(mime)
         self.assertEqual(self.game.energy,
                          main.MAX_ENERGY - main.Ability.energy(
                              main.Ability.DRAW_TOOL))
@@ -368,4 +370,4 @@ class MimeUseTests(GameTestCase):
         self._press(main.pygame.K_s)
 
         self.assertIsNotNone(self.game.item_cell(tool))
-        self.assertFalse(self.game.owns_item(mime))
+        self.assert_discarded(mime)

@@ -375,6 +375,55 @@ class ProfilePointerTests(SaveIntegrityCase):
              mock.patch.object(profiles, "_last_profile", "Dev"):
             self.assertEqual(profiles.current_profile(), "Dev")
 
+    def test_a_fresh_launch_with_an_unreadable_pointer_creates_no_profile(self):
+        # Regression: a transient pointer read failure on a new process used
+        # to fall back to the default profile and CREATE profile_1 beside the
+        # player's real profiles.
+        profiles._last_profile = None
+        with mock.patch.object(profiles, "_read_pointer", return_value=None):
+            name = profiles.activate_saved_profile()
+
+        self.assertIn(name, ("Dev", "Other"))
+        self.assertFalse(os.path.exists(
+            profiles.profile_dir(profiles.DEFAULT_PROFILE)),
+            "a launch created a stray profile_1")
+        self.assertEqual(sorted(profiles.list_profiles()), ["Dev", "Other"])
+        self.assertEqual(profiles._read_pointer(), "Dev")
+        self.assertEqual(save_system.SAVES_DIR,
+                         profiles.profile_saves_dir(name))
+
+    def test_a_launch_gives_the_pointer_more_patient_retries(self):
+        profiles._last_profile = None
+
+        def flaky(attempts=3):
+            return "Dev" if attempts >= 10 else None
+
+        with mock.patch.object(profiles, "_read_pointer", side_effect=flaky):
+            name = profiles.activate_saved_profile()
+
+        self.assertEqual(name, "Dev")
+        self.assertFalse(os.path.exists(
+            profiles.profile_dir(profiles.DEFAULT_PROFILE)))
+
+    def test_a_pointer_to_a_missing_folder_falls_back_to_an_existing_profile(self):
+        self._write_raw(profiles.current_file(), "Gone")
+        profiles._last_profile = None
+        name = profiles.activate_saved_profile()
+
+        self.assertIn(name, ("Dev", "Other"))
+        self.assertFalse(os.path.exists(profiles.profile_dir("Gone")))
+        self.assertFalse(os.path.exists(
+            profiles.profile_dir(profiles.DEFAULT_PROFILE)))
+        self.assertEqual(profiles._read_pointer(), "Gone",
+                         "a launch wrote the profile pointer")
+
+    def test_an_unreadable_pointer_prefers_the_most_recently_active_profile(self):
+        os.utime(profiles.profile_dir("Dev"), (1_000_000, 1_000_000))
+        os.utime(profiles.profile_dir("Other"), (2_000_000, 2_000_000))
+        profiles._last_profile = None
+        with mock.patch.object(profiles, "_read_pointer", return_value=None):
+            self.assertEqual(profiles.current_profile(), "Other")
+
     def test_the_last_profile_beats_the_default_when_the_folder_is_missing(self):
         os.rmdir(profiles.profile_dir("Dev"))
         profiles._last_profile = "Dev"

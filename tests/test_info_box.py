@@ -922,3 +922,69 @@ class LevelRollTerminologyTests(InfoBoxCase):
         self.assertIn("of the roll", main.Trial.description(main.Trial.PHANTOM))
         self.assertIn("every roll",
                       main.Modifier.description(main.Modifier.TOKEN))
+
+
+class DiscardDestroyTerminologyTests(InfoBoxCase):
+    """Discard sends an item back to the deck; destroy deletes it."""
+
+    def test_no_info_popup_says_throw_away(self):
+        texts = []
+        tables = (
+            main.Card.DESCRIPTIONS, main.Card.TEXT_TEMPLATES,
+            main.Action.DESCRIPTIONS, main.Action.MAGNITUDE_TEXT,
+            main.Action.V2_DESCRIPTIONS, main.Tool.DESCRIPTIONS,
+            main.Passive.DESCRIPTIONS, main.Modifier.DESCRIPTIONS,
+            main.Keyword.DESCRIPTIONS, main.Group.DESCRIPTIONS,
+            main.Structure.CODEX,
+        )
+        for table in tables:
+            texts.extend(str(value) for value in table.values())
+        texts.extend(main.effect_description(e)
+                     for e in main.Effect.ORDER)
+        texts.extend(main.scorer_description(s)
+                     for s in main.Scorer.ORDER)
+        texts.extend(main.Structure.description(v)
+                     for v in main.Structure.ORDER)
+        texts.extend(main.Structure.codex_description(v)
+                     for v in main.Structure.ORDER)
+        for text in texts:
+            with self.subTest(text=text):
+                self.assertNotRegex(
+                    text.lower(),
+                    r"\bthrow(?:s|n)?\b[^.]*\baway\b|\bthrew\b[^.]*\baway\b")
+
+    def test_wasteful_and_mime_say_discard(self):
+        wasteful = main.effect_description(main.Effect.WASTEFUL)
+        self.assertIn("discard", wasteful)
+        self.assertNotIn("throw", wasteful)
+        self.assertIn("discard",
+                      main.Ability.usage(main.Ability.DISCARD).lower())
+        mime = main.effect_description(main.Effect.MIME)
+        self.assertIn("discarded", mime)
+        self.assertIn("discards",
+                      main.Ability.usage(main.Ability.DRAW_TOOL))
+
+    def test_back_to_deck_is_discard_and_deletion_is_destroy(self):
+        self.assertIn("discards this card",
+                      main.Action.description(main.Action.LANTERN, 1))
+        self.assertIn("destroys this card",
+                      main.Action.description(main.Action.REROLL, 1))
+        self.assertIn("discard",
+                      main.Action.description(main.Action.RECYCLING, 1).lower())
+        for tool in (main.Tool.BRICK, main.Tool.GLOWSTICK, main.Tool.SPARK):
+            with self.subTest(tool=main.Tool.name(tool)):
+                self.assertIn("destroyed", main.Tool.description(tool))
+        for tool in (main.Tool.MATCH, main.Tool.PRY_BAR,
+                     main.Tool.SHEER_LUCK):
+            with self.subTest(tool=main.Tool.name(tool)):
+                self.assertIn("discarded back into the deck",
+                              main.Tool.description(tool))
+        self.assertIn("destroying",
+                      main.Structure.description(main.Structure.SINKHOLE))
+        self.assertIn("discarded",
+                      main.Card.description(main.Card.TRASH_CAN))
+        self.assertIn("destroyed",
+                      main.Keyword.description(main.Keyword.CONSUME).lower())
+        reusable = main.Keyword.description(main.Keyword.REUSABLE).lower()
+        self.assertIn("discard", reusable)
+        self.assertIn("destroy", reusable)

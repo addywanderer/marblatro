@@ -24,9 +24,9 @@ class Marble:
     def __init__(self, x, y):
         self.position = np.array([x, y], dtype=float)
         self.velocity = np.array([0.0, 0.0])
-        self.radius = MARBLE_RADIUS
-        self.color = MARBLE_COLOR
-        self.color2 = self.color  # second half-color for two-tone marbles
+        self._size = MARBLE_RADIUS
+        self._color = MARBLE_COLOR
+        self._color2 = self._color  # second half-color for two-tone marbles
         # The marble type chosen for this save (see MarbleType); it drives the
         # marble's appearance and special behavior (8-ball retriggers scoring,
         # rubber ball bounces off blocks and borders).
@@ -50,6 +50,28 @@ class Marble:
         # a phase block can't re-arm the phase forever.
         self.phase_timer = 0.0
         self.phase_block = None
+        # bbaallll's duplication clock and Midas Ball's touch counter (see
+        # MARBLE_STATS and Game._update_marble_duplication /
+        # _apply_marble_touch). Defaults keep a hand-built marble harmless.
+        self.duplicate_period = 0.0
+        self.duplicate_timer = 0.0
+        self.gild_period = 0
+        self.gild_touches = 0
+        # Mimic Ball: the first block it touches lends it every effect it has
+        # for the rest of the roll (see Game._mimic_block_effects).
+        self.mimic = False
+        self.mimic_done = False
+        self.mimic_effects = set()
+        self.mimic_magnitudes = {}
+        self.mimic_sticky_eject = 0.0
+        self.mimic_bouncy = None
+        self.mimic_acceleration = None
+        self.mimic_belt = None
+        # Moneyball: dollars paid each time this marble collides with a block.
+        self.collision_cash = 0
+        # Hex Ball: every N-th hit block has its magnitudes scaled by -1.5.
+        self.hex_period = 0
+        self.hex_hits = 0
         # How many times a Growing block has doubled this marble's radius this
         # run. Growing stops at GROW_MAX_TRIGGERS (see physics.update).
         self.grow_triggers = 0
@@ -145,6 +167,53 @@ class Marble:
         # rewinds further than that (see set_history_frames).
         self.history = deque(maxlen=PROCRASTINATION_REWIND_FRAMES + 1)
 
+    @property
+    def size(self):
+        """The marble's signed size: negative size inverts it (see radius)."""
+        return self._size
+
+    @size.setter
+    def size(self, value):
+        self._size = value
+
+    @property
+    def radius(self):
+        """The marble's actual (absolute) size, as used by physics and drawing."""
+        return abs(self._size)
+
+    @radius.setter
+    def radius(self, value):
+        self._size = value
+
+    @property
+    def magnitude_sign(self):
+        """1.0 for a normal marble, -1.0 while its size is negative."""
+        return -1.0 if self._size < 0 else 1.0
+
+    def base_colors(self):
+        """The marble's raw colors, before any negative-size inversion."""
+        return self._color, self._color2
+
+    @property
+    def color(self):
+        if self._size < 0:
+            return tuple(255 - c for c in self._color)
+        return self._color
+
+    @color.setter
+    def color(self, value):
+        self._color = value
+
+    @property
+    def color2(self):
+        if self._size < 0:
+            return tuple(255 - c for c in self._color2)
+        return self._color2
+
+    @color2.setter
+    def color2(self, value):
+        self._color2 = value
+
     def set_history_frames(self, frames):
         """Keep the last ``frames`` snapshots (plus the current one) of motion.
 
@@ -172,7 +241,7 @@ class Marble:
         a replay never un-earns progress.
         """
         sticky_velocity = self.sticky_velocity
-        return (self.position.copy(), self.velocity.copy(), self.radius,
+        return (self.position.copy(), self.velocity.copy(), self.size,
                 self.mass, self.angular_velocity, self.spin_angle,
                 self._move_dir.copy(), self.sticky_timer,
                 None if sticky_velocity is None else sticky_velocity.copy(),
@@ -181,12 +250,12 @@ class Marble:
 
     def restore_motion_state(self, state):
         """Put this marble back into a state captured by motion_state."""
-        (position, velocity, radius, mass, angular_velocity, spin_angle,
+        (position, velocity, size, mass, angular_velocity, spin_angle,
          move_dir, sticky_timer, sticky_velocity, phase_timer, phase_block,
          grounded, on_slope, under_black_hole) = state
         self.position = position.copy()
         self.velocity = velocity.copy()
-        self.radius = radius
+        self.size = size
         self.mass = mass
         self.angular_velocity = angular_velocity
         self.spin_angle = spin_angle
@@ -226,7 +295,7 @@ def _configure_marble_type(marble, marble_type, colors=None):
     marble.bouncy = stats["bounce"]
     marble.mass = MARBLE_MASS * stats["mass"]
     marble.restitution = stats["restitution"]
-    marble.radius *= stats["scale"]
+    marble.size *= stats["scale"]
     # The trial's own weight factor is already on the marble (see
     # Game._release_start_marble), so the type's push scales it rather than
     # replacing it.
@@ -237,6 +306,21 @@ def _configure_marble_type(marble, marble_type, colors=None):
     marble.retrigger_chance = stats["retrigger"]
     marble.retrigger_period = int(stats["period"])
     marble.retrigger_touches = 0
+    marble.duplicate_period = float(stats["duplicate_period"])
+    marble.duplicate_timer = 0.0
+    marble.gild_period = int(stats["gild_period"])
+    marble.gild_touches = 0
+    marble.mimic = bool(stats["mimic"])
+    marble.mimic_done = False
+    marble.mimic_effects = set()
+    marble.mimic_magnitudes = {}
+    marble.mimic_sticky_eject = 0.0
+    marble.mimic_bouncy = None
+    marble.mimic_acceleration = None
+    marble.mimic_belt = None
+    marble.collision_cash = int(stats["collision_cash"])
+    marble.hex_period = int(stats["hex_period"])
+    marble.hex_hits = 0
     marble.splits_once = stats["splits"]
     marble.split_done = False
     marble.keeps_value = stats["keeps"]

@@ -183,11 +183,14 @@ MARBLE_BOX_COORDS = (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
 # board"): how many SCREEN pixels one world pixel takes up. 1.0 is the board as
 # it has always been drawn, 0.5 shows twice as much of it at half size and 2.0
 # twice as little at double. It is CONTINUOUS — the mouse wheel multiplies it by
-# ZOOM_STEP a notch, and anything between ZOOM_MIN and ZOOM_MAX is a zoom the
-# board can stand at (user request: "make zoom continuous instead of discrete").
+# ZOOM_STEP a notch, with NO zoom-in or zoom-out limit (user requests: "make
+# zoom continuous instead of discrete" and "remove the zoom in/out limits
+# (infinite zoom in or out)"). ZOOM_FLOOR / ZOOM_CEIL are not limits the wheel
+# stops at: they are only the point where a float zoom could no longer name a
+# number of pixels (or would overflow one), so no reachable zoom is refused.
 ZOOM_DEFAULT = 1.0
-ZOOM_MIN = 0.5
-ZOOM_MAX = 2.0
+ZOOM_FLOOR = 1e-6
+ZOOM_CEIL = 1e6
 # How much one mouse-wheel notch zooms: multiplying rather than adding keeps a
 # notch the same SIZE of change wherever the zoom happens to be.
 ZOOM_STEP = 1.1
@@ -231,6 +234,13 @@ UNLOCK_BUTTON_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 230,
 # rows and no more.
 HOME_BUTTON_RECT = pygame.Rect(TOP_BAR_RIGHT_RECT.x + 156,
                                TOP_BAR_RIGHT_RECT.bottom + 4, 144, 30)
+# The roll-speed toggle: cycles the physics/simulation rate of a roll through
+# these values, under the HOME button.
+ROLL_SPEED_VALUES = (0.25, 0.5, 1.0, 2.0, 3.0)
+DEFAULT_ROLL_SPEED = 1.0
+ROLL_SPEED_BUTTON_RECT = pygame.Rect(HOME_BUTTON_RECT.x,
+                                     HOME_BUTTON_RECT.bottom + 4,
+                                     HOME_BUTTON_RECT.width, 30)
 SHOP_GRID_COLS = SHOP_COORDS[2] // GRID_SIZE
 SHOP_GRID_ROWS = SHOP_COORDS[3] // GRID_SIZE
 
@@ -328,20 +338,23 @@ RECENT_SPEED_DECAY = 0.9
 # precisely what its scorer says; a strong roll pays more and a weak one less, and
 # carrying several strong effects adds their deviations up, which is what makes
 # "build one block out of several parts" a decision instead of decoration. On/off
-# effects (Fragile, Portal, Slippery, Zipper, Growing, Shrinking, Splitter,
-# Gravity) have no magnitude to compare, so they neither help nor hurt. The
-# SHARE is the dial: 0 switches the whole rule off.
+# effects (Fragile, Slippery, Zipper, Splitter) have no magnitude to compare,
+# so they neither help nor hurt. The SHARE is the dial: 0 switches the whole
+# rule off.
 RESONANCE_SHARE = 0.5
 # The factor never falls below this. A roll can land at 0.2x its average and a
 # block can carry several effects, so the raw sum can go well under -1 — a floor
 # keeps a pile of weak effects WEAK instead of turning its payoff negative (or
 # letting a bad roll silence a block entirely).
 RESONANCE_MIN = 0.25
-# Growing/Shrinking blocks multiply the marble's radius by these factors on
-# each fresh touch. Shrinking clamps at MIN_MARBLE_RADIUS so a marble never
+# Growing/Shrinking blocks multiply the marble's signed size by their own
+# magnitude factors on each fresh touch (2 and 0.5 at the catalogue average).
+# Shrinking clamps the absolute size at MIN_MARBLE_RADIUS so a marble never
 # shrinks to nothing, and Growing stops after GROW_MAX_TRIGGERS touches (user
 # request: "make the growing effect trigger a maximum of 4 times") so a marble
-# cannot grow without bound.
+# cannot grow without bound. Shrinking may roll a negative factor: the marble's
+# size then goes negative, which inverts its colors and negates the magnitudes
+# of the blocks it touches.
 GROW_RADIUS_FACTOR = 2.0
 GROW_MAX_TRIGGERS = 4
 SHRINK_RADIUS_FACTOR = 0.5
@@ -420,19 +433,18 @@ SHOP_OVERLAY_COLS = 5
 # An ITEM pack walks components.Pack.SIZE_ORDER (Normal -> Giga) and an upgrade
 # costs what the bigger pack's own price costs extra (see items.pack_price), so
 # the step is priced exactly like the goods.
-# A BALL pack has a ladder of its own: its SIZE is how many options the marble
-# packs it deals offer (3..5), and the top of the ladder also lets the player
-# keep TWO marbles instead of one (user request: "upgrading a ball pack with 5
-# options allows the player to choose 2 marble types instead of 1, and this is a
-# ball pack's max level"). A fresh ball pack is dealt at BALL_PACK_BASE_SIZE.
-BALL_PACK_BASE_SIZE = 3
-BALL_PACK_MIN_SIZE = 3
+# A BALL pack gives marbles directly: it offers MarbleItems of any rarity, not
+# marble packs. Its base pack size is 4 options and it keeps 1 (user request:
+# "the ball pack should have a pack size of 4, keep 1"). A size step adds one
+# more option (4 -> 5, the top of the ladder) and it still keeps one.
+BALL_PACK_BASE_SIZE = 4
+BALL_PACK_MIN_SIZE = 4
 BALL_PACK_MAX_SIZE = 5
 BALL_PACK_KEEP = 1
-BALL_PACK_TOP_KEEP = 2
+BALL_PACK_TOP_KEEP = 1
 # What one step up the ball pack's ladder costs, keyed by the size it upgrades
-# FROM: reaching 4 options costs $45, and reaching the top (5 options and the
-# second marble) costs $80.
+# FROM. The old 3-option rung is kept so an old save can still be priced when
+# it steps up to the 4-option base.
 BALL_PACK_UPGRADE_COSTS = {3: 45, 4: 80}
 # The marker pack_type of the SHAPE pop-up S opens with nothing selected — a
 # pack of every shape a plain block can be built with (user request: "when the
@@ -660,6 +672,10 @@ MARBLE_BACK_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 100, 658, 200, 44)
 # run (see config.MARBLE_COLUMN_RECT and Game._place_ball_pack).
 MARBLE_START_BUTTON_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 160, 568, 320, 60)
 MARBLE_UPGRADES_TOGGLE_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 190, 492, 380, 46)
+# The new-save screen's optional SEED text field: typed text seeds the whole
+# save's random stream; leaving it blank generates a random seed.
+MARBLE_SEED_INPUT_RECT = pygame.Rect(SCREEN_WIDTH // 2 - 190, 444, 380, 34)
+SEED_MAX_LENGTH = 32
 # The new-save screen's GAME MODE picker (user request: "make saves have 2
 # different modes: endless and adventure"): two centred buttons above the
 # difficulty row, one per components.Mode. The chosen one is filled gold, so
@@ -880,7 +896,15 @@ MARBLE_PALETTE: dict[int, tuple] = {
     MarbleType.SUPER_BALL: ((255, 90, 160), (255, 220, 60)),
     MarbleType.BOULDER: ((140, 120, 100), (80, 66, 54)),
     MarbleType.ANTIGRAVITY_BALL: ((200, 225, 255), (120, 150, 255)),
+    MarbleType.BBAALLLL: ((255, 175, 92), (108, 72, 210)),
+    MarbleType.MIDAS_BALL: ((250, 210, 90), (142, 96, 28)),
+    MarbleType.MIMIC_BALL: ((160, 120, 250), (255, 130, 190)),
+    MarbleType.MONEYBALL: ((120, 220, 145), (30, 95, 65)),
+    MarbleType.HEX_BALL: ((190, 70, 220), (70, 20, 80)),
 }
+# The "|" whole card rewrites the total score as |x| ^ 1.11. The exponent is a
+# plain rule constant, not a magnitude (user request: "1.11 is NOT a magnitude").
+ABS_CARD_EXPONENT = 1.11
 # How long a DISPLAYED marble (a codex cell, a pack's option, the new-save
 # screen's ladder) takes for one full turn. A displayed marble is not being
 # played, so nothing moves it: it turns slowly instead, which is what shows its

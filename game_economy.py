@@ -971,7 +971,6 @@ class EconomyMixin:
             block = self.grid.pop((item.x, item.y), item)
             self._forget_item(block)
             self._release_block_item(block)
-            self._count_discard()
             return True
         # A STRUCTURE is the player's item like any other (user request: "treat
         # structures as if the player owns them, with no exceptions. The player
@@ -984,7 +983,6 @@ class EconomyMixin:
             if not self.owns_item(item):
                 return False
             self._consume_structure(item, discover=False)
-            self._count_discard()
             return True
         kind = getattr(item, "kind", None)
         if kind == "card" and item in self.cards:
@@ -1011,7 +1009,6 @@ class EconomyMixin:
         # nothing reading the item can be told it still stands somewhere (see
         # _use_mime, which spends the block it used).
         self.set_item_cell(item, None)
-        self._count_discard()
         if getattr(item, "value", None) == Action.REROLL:
             self._settle_one_die_loss(1)
         return True
@@ -1043,17 +1040,17 @@ class EconomyMixin:
         self._on_item_gained(pack)
         return pack
 
-    def _count_discard(self):
-        """Note one item thrown away FOR GOOD this run.
+    def _count_discard(self, count=1):
+        """Note items DISCARDED back into the deck this run.
 
-        Every item that leaves the game through _discard_item is counted here:
-        Wasteful throwing its pair, a Lantern burning itself out (see
-        Game._action_lantern), a golem folding one item into another, a used
-        action. A used TOOL is not one of these — it is discarded to the DECK and
-        can be dealt again (see Game._use_up_tool), so nothing was thrown away.
-        The Trash Can whole card pays for what this counts.
+        A discard is a return to the deck (see Game._discard_to_deck), not a
+        destruction: a Mime block or Lantern used, a tool spent by its opening,
+        an exhausted card on its last use, a Recycled or Horseshoe/Jug item, a
+        Smelly Socks victim and the like. The Trash Can whole card pays for what
+        this counts.
         """
-        self.discarded_items_run = getattr(self, "discarded_items_run", 0) + 1
+        self.discarded_items_run = (getattr(self, "discarded_items_run", 0)
+                                    + max(0, int(count)))
 
     def _delete_pairing_partners(self, item):
         """Delete the halves a removed block leaves with nothing to pair with.

@@ -19,6 +19,7 @@ from components import (
     card_scorer,
     points_text,
     resource_points_for,
+    signed_amount,
 )
 from config import *
 from rolling import *
@@ -215,10 +216,11 @@ class PayoffsMixin:
         Scorer.MAGNITUDES), read off the block that rolls them — user request:
         "for all fractions that an item contains ..., convert that fraction
         into a decimal and make that decimal a magnitude"; they were 1/3 and
-        1/9. A composed card whose scorer half is Lucky carries no such slot,
-        so it rolls the catalogue chances. The block's HEIGHT multiplies them
-        like every other magnitude it carries (see _scorer_slot_amount), so a
-        Lucky block up high rolls its two chances more often.
+        1/9. A composed Lucky card carries those slots too (see
+        item_magnitude_slots), so it rolls the chances it carries. The block's
+        HEIGHT multiplies them like every other magnitude it carries (see
+        _scorer_slot_amount), so a Lucky block up high rolls its two chances
+        more often.
 
         The dice are the RUN's own (Game.run_rng, seeded from ``run_seed`` and
         re-seeded whenever the run is laid out again) — user request: "make sure
@@ -324,14 +326,15 @@ class PayoffsMixin:
         history is sized for the longest (see Marble.set_history_frames). A run
         with no Procrastination keeps the catalogue's one second.
         """
-        frames = PROCRASTINATION_REWIND_FRAMES
+        step = self._roll_dt()
+        frames = max(1, round(PROCRASTINATION_REWIND_SECONDS / step))
         for index in self._card_activations(Card.PROCRASTINATION):
             source = cards._card_effect_source(self, index)
             seconds = (components.item_magnitude(source, "seconds")
                        if source is not None
                        else MAGNITUDES.PROCRASTINATION_REWIND_SECONDS)
             if seconds > 0:
-                frames = max(frames, round(seconds / DT))
+                frames = max(frames, round(seconds / step))
         return frames
 
     def _procrastination_rewind(self):
@@ -379,7 +382,7 @@ class PayoffsMixin:
                    else MAGNITUDES.PROCRASTINATION_REWIND_SECONDS)
         seconds = max(0.0, float(seconds))
         self.procrastination_rewinds += 1
-        frames = max(1, round(seconds / DT))
+        frames = max(1, round(seconds / self._roll_dt()))
         # Every block can score its trigger limit again — the Concert card's
         # bonus and the Hands tied trial's cap included, exactly as a fresh run
         # would set it (see _trigger_limit).
@@ -540,11 +543,12 @@ class PayoffsMixin:
         contributes exactly 0, so a block built with plain parts pays precisely
         what its scorer says; a strong roll pays more, a weak one less, and
         several strong effects add up (see config.RESONANCE_SHARE / MIN). An
-        ON/OFF effect (Fragile, Slippery, Zipper, Growing, Shrinking,
-        Splitter, Gravity) has no magnitude to compare, so it neither helps nor
-        hurts — which is what keeps every block's payout finite and honest. A
-        Portal's magnitude is the rows apart its pair still reaches, so it
-        resonates like any other number the block carries.
+        ON/OFF effect (Fragile, Slippery, Zipper, Splitter) has no magnitude to
+        compare, so it neither helps nor hurts — which is what keeps every
+        block's payout finite and honest. A Portal's magnitude is the rows apart
+        its pair still reaches, a Gravity's is its redirect time and a
+        Growing/Shrinking's is its size factor, so they resonate like any other
+        number the block carries.
 
         The floor is RESONANCE_MIN: a pile of weak effects makes a block WEAK,
         never silent or negative.
@@ -662,7 +666,10 @@ class PayoffsMixin:
         # the same resonant magnitude -- and a retrigger (the 8 ball, an Echo)
         # reads it again for the block that is actually paying. ``magnitude`` is
         # what an ECHO passes down: the factor its magnitude puts on the copy.
-        amount = self._resonant_amount(block) * magnitude
+        # A negative-size marble multiplies every magnitude of a block it
+        # touches by -1, so the scorer pays the other way.
+        sign = getattr(marble, "magnitude_sign", 1.0)
+        amount = self._resonant_amount(block) * magnitude * sign
         if block.scorer == Scorer.CHIPS_ADD:
             self.score_chips += amount
             self._spawn_block_particle(
@@ -679,7 +686,7 @@ class PayoffsMixin:
             # the Start's own row adds 0, and every row further up adds 0.75.
             rows_above = self._summit_units(block)
             gained = amount * rows_above
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -692,7 +699,7 @@ class PayoffsMixin:
             # marble that just touched something else has 0 air and grants
             # nothing (the trigger is still spent).
             gained = amount * getattr(marble, "air_streak", 0.0)
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -723,7 +730,7 @@ class PayoffsMixin:
             # A block with no amount to read (a hand-built or older one) pays the
             # catalogue rate, exactly as an unrolled effect pays its average.
             gained = speed * (amount or Scorer.DEFAULT_AMOUNT.get(Scorer.QUICK, 0))
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -766,8 +773,9 @@ class PayoffsMixin:
             # NOT handed over now: the run's bank is granted only when the
             # player continues the run (see _continue_run), so a replayed
             # run cannot walk off with free parts.
-            self.parts_run_gain += 1
-            self._spawn_block_particle(block, "Component", ORANGE)
+            self.parts_run_gain += -1 if sign < 0 else 1
+            self._spawn_block_particle(
+                block, "-Component" if sign < 0 else "Component", ORANGE)
             return True
         if block.scorer == Scorer.FRESH:
             # Fresh deals Reroll cards onto the board (user request: "make all
@@ -775,7 +783,7 @@ class PayoffsMixin:
             # instead of banking a free shop reroll, which nothing spends any
             # more. What it dealt is remembered, so a roll reset deals it back
             # with the run (see Game._take_back_run_rerolls).
-            self._spawn_reroll_cards(block.scorer_amount, run_granted=True)
+            self._spawn_reroll_cards(block.scorer_amount * sign, run_granted=True)
             self._spawn_block_particle(block, "Reroll", ORANGE)
             return True
         if block.scorer == Scorer.VOYAGER:
@@ -784,7 +792,7 @@ class PayoffsMixin:
             # magnitude IS the mult per pixel (0.01 at the average), so 55 px of
             # travel at 0.01 pays +0.55 mult, kept as a float.
             gained = amount * getattr(marble, "distance", 0.0)
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -800,21 +808,22 @@ class PayoffsMixin:
             # Rigged Casino card rigs the odds of that pre-roll
             # (chips:mult:xMult = 1:3:9, instead of the even thirds).
             reward = self._run_random_result(block, Scorer.RANDOM)["reward"]
+            slot_scale = magnitude * sign
             if reward == 0:
                 chips = self._scorer_slot_amount(
-                    block, "chips", MAGNITUDES.RANDOM_CHIPS, magnitude)
+                    block, "chips", MAGNITUDES.RANDOM_CHIPS, slot_scale)
                 self.score_chips += chips
                 self._spawn_block_particle(
                     block, self._particle_amount_text(chips), GREEN)
             elif reward == 1:
                 mult = self._scorer_slot_amount(
-                    block, "mult", MAGNITUDES.RANDOM_MULT, magnitude)
+                    block, "mult", MAGNITUDES.RANDOM_MULT, slot_scale)
                 self.score_mult += mult
                 self._spawn_block_particle(
                     block, self._particle_amount_text(mult), BLUE)
             else:
                 xmult = self._scorer_slot_amount(
-                    block, "xmult", MAGNITUDES.RANDOM_XMULT, magnitude)
+                    block, "xmult", MAGNITUDES.RANDOM_XMULT, slot_scale)
                 factor = 1 + xmult
                 gained = self._apply_xmult_now(factor)
                 self._spawn_block_particle(
@@ -828,7 +837,7 @@ class PayoffsMixin:
             per_seed = amount * (self.card_magnitude(Card.GARDEN,
                                                      "multiplier") or 1)
             gained = per_seed * seed_count
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -840,6 +849,8 @@ class PayoffsMixin:
             # the SQUARE COUNT is rounded to a whole square — never 0 — because
             # the run-end grant slices along a list of candidates.
             units = max(1, round(block.scorer_amount))
+            if sign < 0:
+                units = -units
             self.drill_run_units += units
             self._spawn_block_particle(
                 block, self._particle_amount_text(units), ORANGE)
@@ -854,9 +865,11 @@ class PayoffsMixin:
             # 1, and a taller one buys more, rounded and never 0 (the magnitude
             # rolls in tenths).
             extra = max(1, round(block.scorer_amount))
+            if sign < 0:
+                extra = -extra
             self.next_roll_energy += extra
             self._spawn_block_particle(
-                block, f"+{self._particle_amount_text(extra)}", ORANGE)
+                block, f"{signed_amount(extra)}", ORANGE)
             return True
         if block.scorer == Scorer.LUCKY:
             # Lucky makes two INDEPENDENT rolls: a 0.33 chance to add 20 mult and
@@ -869,15 +882,16 @@ class PayoffsMixin:
             # chosen BEFORE the run (see _roll_run_random_outputs), so a replay
             # plays the same outcome.
             result = self._run_random_result(block, Scorer.LUCKY)
+            slot_scale = magnitude * sign
             if result["mult"]:
                 mult = self._scorer_slot_amount(
-                    block, "mult", MAGNITUDES.LUCKY_MULT, magnitude)
+                    block, "mult", MAGNITUDES.LUCKY_MULT, slot_scale)
                 self.score_mult += mult
                 self._spawn_block_particle(
                     block, self._particle_amount_text(mult), BLUE)
             if result["cash"]:
                 cash = round(self._scorer_slot_amount(
-                    block, "cash", MAGNITUDES.LUCKY_CASH, magnitude))
+                    block, "cash", MAGNITUDES.LUCKY_CASH, slot_scale))
                 self.cash += cash
                 self.run_cash_gained += cash
                 self._spawn_block_particle(block, f"${cash}", YELLOW)
@@ -886,7 +900,7 @@ class PayoffsMixin:
             # Roomy: +scorer_amount chips for each currently-unlocked board
             # unit (the bigger the unlocked region, the more the marble earns).
             gained = amount * self._roomy_units()
-            if gained > 0:
+            if gained != 0:
                 self.score_chips += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), GREEN)
@@ -896,7 +910,7 @@ class PayoffsMixin:
             # before this one. Re-touches count; this block's own touch is
             # already in run_fresh_touches, so subtract it.
             gained = amount * max(0, self.run_fresh_touches - 1)
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -927,7 +941,7 @@ class PayoffsMixin:
             # (including itself).
             row_count = self._powerline_units(block)
             gained = amount * row_count
-            if gained > 0:
+            if gained != 0:
                 self.score_chips += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), GREEN)
@@ -941,7 +955,7 @@ class PayoffsMixin:
             # touches two).
             units = self._frontier_units(block)
             gained = amount * units
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -952,7 +966,7 @@ class PayoffsMixin:
             # cell is not a neighbour). A wall or a pillar pays well.
             adjacent = self._cluster_units(block)
             gained = amount * adjacent
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -964,7 +978,7 @@ class PayoffsMixin:
             # 32) turns +0.1 into +2.4 xMult. A marble at (or below) its base
             # size gains nothing, but its trigger is still spent.
             gained = max(0.0, marble.radius - MARBLE_RADIUS) * amount
-            if gained > 0:
+            if gained != 0:
                 applied = self._apply_xmult_now(1 + gained)
                 self._spawn_block_particle(
                     block, self._particle_amount_text(applied), RED)
@@ -974,7 +988,7 @@ class PayoffsMixin:
             # during this run before the touch — a fragile block breaking, or a
             # Satanic block dying (see run_blocks_destroyed).
             gained = amount * self.run_blocks_destroyed
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -995,7 +1009,7 @@ class PayoffsMixin:
             # magnitude"). ``amount`` carries the block's roll, its effects'
             # resonance and its height bonus (see _resonant_amount).
             gained = self.score_chips * amount
-            if gained > 0:
+            if gained != 0:
                 self.score_mult += gained
                 self._spawn_block_particle(
                     block, self._particle_amount_text(gained), BLUE)
@@ -1003,16 +1017,17 @@ class PayoffsMixin:
         if block.scorer == Scorer.BOMB:
             # Bomb: it goes off the instant the marble touches it (user
             # request: "make the 'bomb' scorer detonate immediately when the
-            # marble touches it"). The 1-cell blast (diagonals included) opens
-            # the units around it and the bomb destroys itself there and then,
-            # mid-roll — the player rolls on through the squares it opened (see
-            # Game._blast_bomb).
+            # marble touches it"). Its magnitude is the Chebyshev blast radius
+            # (1 at the catalogue average): the blast (diagonals included) opens
+            # every unit within that radius and the bomb destroys itself there
+            # and then, mid-roll — the player rolls on through the squares it
+            # opened (see Game._blast_bomb).
             self._spawn_block_particle(block, "Bomb", ORANGE)
             # The blast takes the bomb and the item it was built from with it, so
             # the roll's ledger is told first: R puts both back and locks the
             # squares the bang opened (see _undo_roll_changes).
             self._note_roll_undone_block(block)
-            self._blast_bomb(block.x, block.y)
+            self._blast_bomb(block.x, block.y, radius=amount)
             return True
         if block.scorer == Scorer.EFFECTIVE:
             # Effective pays +0.4 xMult (its own magnitude) for EACH real effect
@@ -1039,12 +1054,15 @@ class PayoffsMixin:
             # trigger upgrade are for). Roles and a bare block are skipped:
             # neither has a payoff to trigger again.
             gained = max(1, round(block.scorer_amount))
+            if sign < 0:
+                gained = -gained
             given = self._whistle_neighbours(block)
             for other in given:
                 other.triggers_left += gained
             if given:
                 self._spawn_block_particle(
-                    block, f"+{gained} trigger{_plural(gained)}", ORANGE)
+                    block, f"{signed_amount(gained)} trigger{_plural(gained)}",
+                    ORANGE)
             return True
         return False
 

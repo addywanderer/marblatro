@@ -1210,6 +1210,84 @@ class CollisionBehaviorTests(unittest.TestCase):
 
         self.assertEqual(fresh.grow_triggers, 0)
 
+    def test_gravity_magnitude_is_the_redirect_time(self):
+        self.assertEqual(main.Effect.MAGNITUDE[main.Effect.GRAVITY], 1)
+        block = main.Block(5, 8, shape=main.Shape.RECT,
+                           effect=main.Effect.GRAVITY,
+                           scorer=main.Scorer.NONE, angle=90)
+        block.effect_amounts[main.Effect.GRAVITY] = 2
+        marble = main.Marble(block.rect.centerx,
+                             block.rect.top - main.MARBLE_RADIUS - 1)
+        marble.physics.update(marble, main.DT, [block])
+        self.assertAlmostEqual(marble.gravity_timer, 2)
+
+    def test_size_effects_use_their_own_magnitude_factor(self):
+        self.assertEqual(main.Effect.MAGNITUDE[main.Effect.GROWING], 2)
+        self.assertEqual(main.Effect.MAGNITUDE[main.Effect.SHRINKING], 0.5)
+        grow = main.Block(5, 8, shape=main.Shape.RECT,
+                          effect=main.Effect.GROWING,
+                          scorer=main.Scorer.NONE)
+        grow.effect_amounts[main.Effect.GROWING] = 3
+        marble = main.Marble(grow.rect.centerx, grow.rect.centery)
+        marble.physics.update(marble, main.DT, [grow])
+        self.assertAlmostEqual(marble.radius, main.MARBLE_RADIUS * 3)
+
+        shrink = main.Block(5, 8, shape=main.Shape.RECT,
+                            effect=main.Effect.SHRINKING,
+                            scorer=main.Scorer.NONE)
+        shrink.effect_amounts[main.Effect.SHRINKING] = 0.25
+        marble2 = main.Marble(shrink.rect.centerx, shrink.rect.centery)
+        marble2.physics.update(marble2, main.DT, [shrink])
+        self.assertAlmostEqual(marble2.radius, main.MARBLE_RADIUS * 0.25)
+
+    def test_negative_shrinking_magnitude_makes_negative_size_and_inverts_colors(self):
+        shrink = main.Block(5, 8, shape=main.Shape.RECT,
+                            effect=main.Effect.SHRINKING,
+                            scorer=main.Scorer.NONE)
+        shrink.effect_amounts[main.Effect.SHRINKING] = -0.5
+        marble = main.Marble(shrink.rect.centerx, shrink.rect.centery)
+        marble.color, marble.color2 = (10, 20, 30), (40, 50, 60)
+        marble.physics.update(marble, main.DT, [shrink])
+        self.assertLess(marble.size, 0)
+        self.assertAlmostEqual(marble.radius, main.MARBLE_RADIUS * 0.5)
+        self.assertEqual(marble.color, (245, 235, 225))
+        self.assertEqual(marble.color2, (215, 205, 195))
+
+    def test_shrinking_has_no_positive_nonnegative_or_inverted_keyword(self):
+        shrink = main.Block(0, 0, shape=main.Shape.RECT,
+                            effect=main.Effect.SHRINKING,
+                            scorer=main.Scorer.NONE, origin=(0, 0))
+        words = main.Keyword.of(shrink)
+        self.assertNotIn(main.Keyword.POSITIVE, words)
+        self.assertNotIn(main.Keyword.NONNEGATIVE, words)
+        self.assertNotIn(main.Keyword.INVERTED, words)
+
+    def test_negative_size_marble_negates_touched_block_scorer_and_effect(self):
+        game = main.Game()
+        game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)
+        game.grid[(5, 9)] = main.Block(5, 9, scorer=main.Scorer.FINISH)
+        self.assertTrue(game.start_roll())
+        marble = game.marbles[0]
+        marble.size = -main.MARBLE_RADIUS
+        block = main.Block(5, 5, scorer=main.Scorer.CHIPS_ADD,
+                           scorer_amount=30)
+        game.grid[(5, 5)] = block
+        before = marble.chips
+        marble.collisions_this_tick = [block]
+        game._handle_block_contacts([block])
+        self.assertAlmostEqual(marble.chips, before - 30)
+
+        accel = main.Block(5, 8, shape=main.Shape.RECT,
+                           effect=main.Effect.ACCELERATOR,
+                           scorer=main.Scorer.NONE, angle=90)
+        pushed = main.Marble(accel.rect.centerx,
+                             accel.rect.top - main.MARBLE_RADIUS - 1)
+        pushed.size = -main.MARBLE_RADIUS
+        pushed.velocity = np.zeros(2)
+        for _ in range(20):
+            pushed.physics.update(pushed, main.DT, [accel])
+        self.assertLess(pushed.position[0], accel.rect.centerx)
+
     def test_size_effect_icons_render_without_raising(self):
         for effect in (main.Effect.GROWING, main.Effect.SHRINKING):
             surface = main.pygame.Surface((main.GRID_SIZE, main.GRID_SIZE))

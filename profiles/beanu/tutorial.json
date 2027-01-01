@@ -1,0 +1,11 @@
+{
+  "started": true,
+  "active": false,
+  "step": 14,
+  "completed": true,
+  "modifier_queue": [],
+  "modifier_seen": [
+    "golden",
+    "negative"
+  ]
+}

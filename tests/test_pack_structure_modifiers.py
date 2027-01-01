@@ -74,11 +74,11 @@ class PackStructureChanceTests(GameTestCase):
                 self.assertEqual(main.Quality.of(item), main.Quality.DIAMOND)
                 self.assertTrue(main.Modifier.has(
                     item, main.Modifier.NEGATIVE))
+        # A ball pack's options are plain marbles until the pack is opened;
+        # opening it hands the pack's modifiers down (see _apply_pack_modifiers).
         for option in ball.options:
             with self.subTest(ball_option=option.name):
-                self.assertEqual(main.Quality.of(option), main.Quality.DIAMOND)
-                self.assertTrue(main.Modifier.has(
-                    option, main.Modifier.NEGATIVE))
+                self.assertEqual(option.kind, "marble")
 
     def test_golden_and_diamond_never_share_an_item(self):
         pack = _pack()
@@ -137,21 +137,16 @@ class PackContentsModifierTests(GameTestCase):
                 main.MAGNITUDES.CONCRETE_CHIPS * 2,
                 main.NEGATIVE_FACTOR))
 
-    def test_a_golden_ball_pack_makes_its_marble_packs_golden(self):
+    def test_a_golden_ball_pack_makes_its_marbles_golden(self):
         with mock.patch.object(main.rolling.random, "random", return_value=0.5):
             ball = main.roll_ball_pack()
         ball.quality = main.Quality.GOLDEN
+        before = [option.amount for option in ball.options]
         self.game._open_pack(ball, 0)
         self.assertTrue(ball.options)
-        for marble_pack in ball.options:
-            self.assertEqual(main.Quality.of(marble_pack),
+        for option, copies in zip(ball.options, before):
+            self.assertEqual(main.Quality.of(option),
                              main.Quality.GOLDEN)
-        marble_pack = ball.options[0]
-        before = [option.amount for option in marble_pack.options]
-        self.game.open_pack = None
-        self.game._open_pack(marble_pack, 0)
-        for option, copies in zip(marble_pack.options, before):
-            self.assertEqual(main.Quality.of(option), main.Quality.GOLDEN)
             self.assertEqual(option.amount, copies * 2)
 
     def test_opening_the_same_pack_twice_does_not_double_twice(self):

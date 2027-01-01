@@ -9,7 +9,7 @@ game had rewards with no door (a marble, a reroll, cash, Board Units) and
 because no door had ever asked the player for anything, cared WHICH verb opened
 it, or needed the marble:
 
-* **Spring** — dig it and a marble pack comes up (the run's fuel, and the one
+* **Spring** — dig it and a ball pack comes up (the run's fuel, and the one
   reward no pack door could reach: Pack.RANDOM_SOURCES holds no marbles);
 * **Dice Tower** — reveal it for 3-4 Reroll cards;
 * **Chest** — break it for $20-30;
@@ -94,7 +94,7 @@ class NewStructureTableTests(NewStructureCase):
 
     def test_each_pays_in_its_own_currency(self):
         self.assertEqual(main.Structure.result(main.Structure.SPRING,
-                                               main.Verb.DIG)[0], "marble")
+                                               main.Verb.DIG)[0], "ball")
         self.assertEqual(main.Structure.result(main.Structure.DICE_TOWER,
                                                main.Verb.REVEAL)[0], "rerolls")
         self.assertEqual(main.Structure.result(main.Structure.CHEST,
@@ -171,13 +171,17 @@ class NewStructureTableTests(NewStructureCase):
 class CurrencyDoorTests(NewStructureCase):
     """The four doors that pay in what the game runs on."""
 
-    def test_the_spring_hands_over_a_marble_pack(self):
+    def test_the_spring_hands_over_a_ball_pack(self):
         self.assertTrue(self._open(self._door(main.Structure.SPRING),
                                    main.Verb.DIG))
 
         packs = self._packs()
         self.assertEqual(len(packs), 1)
-        self.assertEqual(packs[0].options[0].kind, "marble")
+        self.assertEqual(packs[0].pack_type, "ball")
+        self.assertEqual(len(packs[0].options), main.BALL_PACK_BASE_SIZE)
+        self.assertEqual(packs[0].keep, 1)
+        self.assertTrue(all(option.kind == "marble"
+                            for option in packs[0].options))
 
     def test_the_dice_tower_hands_over_three_or_four_rerolls(self):
         for _ in range(6):

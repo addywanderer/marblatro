@@ -18,6 +18,7 @@ import numpy as np
 import pygame
 
 import fire
+import scaled_canvas
 
 # main.py defines the constants/classes/modules these helpers draw and the
 # modules the screens need; bind whatever module is actually running main.py at
@@ -55,6 +56,8 @@ BORD_WIDTH = _ui_source.BORD_WIDTH
 BOARD_UNIT_BUTTON_RECT = _ui_source.BOARD_UNIT_BUTTON_RECT
 UNLOCK_BUTTON_RECT = _ui_source.UNLOCK_BUTTON_RECT
 HOME_BUTTON_RECT = _ui_source.HOME_BUTTON_RECT
+ROLL_SPEED_BUTTON_RECT = _ui_source.ROLL_SPEED_BUTTON_RECT
+DEFAULT_ROLL_SPEED = _ui_source.DEFAULT_ROLL_SPEED
 BOARD_UNIT_PRICE = _ui_source.BOARD_UNIT_PRICE
 ACTION_UPGRADE_COST = _ui_source.ACTION_UPGRADE_COST
 ACTION_UPGRADE_RECT = _ui_source.ACTION_UPGRADE_RECT
@@ -65,6 +68,10 @@ GRAY = _ui_source.GRAY
 GREEN = _ui_source.GREEN
 GRID_HEIGHT = _ui_source.GRID_HEIGHT
 GRID_SIZE = _ui_source.GRID_SIZE
+FONT_SIZES = _ui_source.FONT_SIZES
+FONT_SCALE = _ui_source.FONT_SCALE
+GARET_FONT_PATH = _ui_source.GARET_FONT_PATH
+TITLE_FONT_PATH = _ui_source.TITLE_FONT_PATH
 GRID_WIDTH = _ui_source.GRID_WIDTH
 INACCESSIBLE_COORDS = _ui_source.INACCESSIBLE_COORDS
 MARBLE_BOX_COLOR = _ui_source.MARBLE_BOX_COLOR
@@ -122,6 +129,7 @@ MARBLE_BACK_BUTTON_RECT = _ui_source.MARBLE_BACK_BUTTON_RECT
 MARBLE_MODE_ADVENTURE_RECT = _ui_source.MARBLE_MODE_ADVENTURE_RECT
 MARBLE_MODE_ENDLESS_RECT = _ui_source.MARBLE_MODE_ENDLESS_RECT
 MARBLE_START_BUTTON_RECT = _ui_source.MARBLE_START_BUTTON_RECT
+MARBLE_SEED_INPUT_RECT = _ui_source.MARBLE_SEED_INPUT_RECT
 MARBLE_UPGRADES_TOGGLE_RECT = _ui_source.MARBLE_UPGRADES_TOGGLE_RECT
 RETURN_TO_MENU_BUTTON_RECT = _ui_source.RETURN_TO_MENU_BUTTON_RECT
 # COMMENTED OUT with shop rerolling (see config.py): the reroll button is gone.
@@ -177,11 +185,118 @@ def bind_fonts(fonts):
 
 
 def font(role):
-    """The shared font for a role (a key of main.FONT_SIZES, or "title")."""
+    """The shared font for a role (a key of main.FONT_SIZES, or "title").
+
+    While the zoomed board is being drawn the role is handed back as a
+    _WorldFont instead: the board is drawn at the window's own resolution (see
+    scaled_canvas), so text drawn into it is rendered at the zoom's own pixel
+    size rather than stretched up from its unzoomed size.
+    """
     if role not in FONTS:
         raise KeyError(f"ui.font({role!r}) was asked for before the fonts were "
                        "bound — a Game has to exist before anything draws")
-    return FONTS[role]
+    face = FONTS[role]
+    canvas = scaled_canvas.ACTIVE
+    if canvas is None:
+        return face
+    return _WorldFont(face, role, canvas.scale)
+
+
+# Fonts built for the board's zoom (see _WorldFont), and the runs of text they
+# have already rendered. Both are cleared once they grow past their limits,
+# since the zoom is continuous and could otherwise keep one of each forever.
+_SCALED_FONTS = {}
+_SCALED_FONTS_LIMIT = 64
+_SCALED_TEXT_CACHE = {}
+_SCALED_TEXT_LIMIT = 512
+
+
+def _scaled_font_size(role, scale):
+    """The pixel size a role's typeface is drawn at on a board at ``scale``."""
+    if role == "title":
+        return max(1, round(90 * scale))
+    base = FONT_SIZES.get(role, FONT_SIZES.get("font"))
+    return max(1, round(base * FONT_SCALE * scale))
+
+
+def _scaled_font_face(role, px_size):
+    """A font of ROLE's typeface ``px_size`` pixels tall (cached)."""
+    key = (role, px_size)
+    face = _SCALED_FONTS.get(key)
+    if face is None:
+        if role == "title":
+            face = pygame.font.Font(TITLE_FONT_PATH, px_size)
+        else:
+            face = pygame.font.Font(GARET_FONT_PATH, px_size)
+            if role == "italic":
+                face.set_italic(True)
+        if len(_SCALED_FONTS) >= _SCALED_FONTS_LIMIT:
+            _SCALED_FONTS.clear()
+        _SCALED_FONTS[key] = face
+    return face
+
+
+def _render_scaled_text(role, px_size, text, antialias, color, background=None):
+    """TEXT in a role's typeface at ``px_size`` pixels, cached by all of it."""
+    key = (role, px_size, text, antialias, tuple(color), background)
+    surface = _SCALED_TEXT_CACHE.get(key)
+    if surface is None:
+        face = _scaled_font_face(role, px_size)
+        surface = face.render(text, antialias, color, background)
+        if len(_SCALED_TEXT_CACHE) >= _SCALED_TEXT_LIMIT:
+            _SCALED_TEXT_CACHE.clear()
+        _SCALED_TEXT_CACHE[key] = surface
+    return surface
+
+
+def _font_role(face):
+    """The role a shared font table entry was bound for, or None."""
+    for role, known in FONTS.items():
+        if known is face:
+            return role
+    return None
+
+
+# The biggest a glyph run is rasterised at, in pixels: the zoom has no limit,
+# so a very close zoom would otherwise ask the font engine for letters tens of
+# thousands of pixels tall. Past this the run is rendered at the cap and the
+# canvas stretches it to the world pixels it stands for (see _crisp_run and
+# scaled_canvas.ScaledCanvas._blit_text).
+FONT_PIXEL_LIMIT = 1024
+
+
+def _crisp_run(role, text, antialias, color, background, scale):
+    """A run of TEXT in ROLE's typeface rendered for a canvas at ``scale``."""
+    px_size = _scaled_font_size(role, scale)
+    render_scale, stretched = scale, False
+    if px_size > FONT_PIXEL_LIMIT:
+        px_size = FONT_PIXEL_LIMIT
+        render_scale = px_size / _scaled_font_size(role, 1.0)
+        stretched = True
+    surface = _render_scaled_text(role, px_size, text, antialias, color,
+                                  background)
+    return scaled_canvas.CrispText(surface, render_scale, stretched)
+
+
+class _WorldFont:
+    """A shared font rendered at the zoomed board's own pixel size (see font).
+
+    Everything other than ``render`` is the real font's, so code that measures
+    with it keeps working; a rendered run comes back as a scaled_canvas.CrispText
+    — glyphs at window resolution, measured in world pixels.
+    """
+
+    def __init__(self, face, role, scale):
+        self._face = face
+        self._role = role
+        self._scale = float(scale)
+
+    def __getattr__(self, name):
+        return getattr(self._face, name)
+
+    def render(self, text, antialias, color, background=None):
+        return _crisp_run(self._role, text, antialias, color, background,
+                          self._scale)
 
 
 # NOTE: ``_ui_source`` is kept (not deleted) so block_borders_on() can read
@@ -403,6 +518,16 @@ def _draw_block_flash(screen, block):
         return
     t = min(flash / juice.BLOCK_FLASH_SECONDS, 1.0)
     rect = block.rect.inflate(-4, -4)
+    if isinstance(screen, scaled_canvas.ScaledCanvas):
+        # The flash is a picture of the block's own square, so it is drawn at
+        # the zoom's resolution rather than enlarged with the board.
+        surf, layer = screen.layer(rect.size)
+        pygame.draw.rect(layer, (255, 250, 210),
+                         pygame.Rect(0, 0, rect.width, rect.height), 2,
+                         border_radius=4)
+        surf.set_alpha(int(230 * t))
+        screen.blit_layer(surf, rect)
+        return
     surf = pygame.Surface(rect.size, pygame.SRCALPHA)
     pygame.draw.rect(surf, (255, 250, 210), surf.get_rect(), 2, border_radius=4)
     surf.set_alpha(int(230 * t))
@@ -468,7 +593,14 @@ def draw_board(game, border_color=(30, 30, 30)):
     # used to paint it in the finish colour, because every border touched
     # finished the marble; that trial puts finish BLOCKS on the board now, so
     # the frame is just a frame again (see Game._place_trial_finishes).
-    pygame.draw.rect(game.screen, border_color, view, BORD_WIDTH)
+    if isinstance(game.screen, scaled_canvas.ScaledCanvas):
+        # The frame hugs the window itself, whatever fraction of world pixels
+        # the rounded view happens to cover at this zoom.
+        canvas = game.screen
+        pygame.draw.rect(canvas.target, border_color, canvas.target.get_rect(),
+                         max(1, round(BORD_WIDTH * canvas.scale)))
+    else:
+        pygame.draw.rect(game.screen, border_color, view, BORD_WIDTH)
 
 
 # How far the board's thin grid darkens the square it is drawn on. A fraction of
@@ -494,46 +626,21 @@ def _draw_grid_lines(game, view):
     are the board's own fill, barely darkened (see grid_line_color), instead of
     the near-black they used to be.
 
-    Lines are drawn as RUNS of consecutive squares, so a screenful of board costs
-    a couple of dozen draws rather than one per square.
+    Every edge of every unlocked square in view is drawn, so the playable region
+    is what the grid is built from: a zoomed-out view spans far more squares
+    than the player has opened, and only the opened ones can have any lines.
     """
-
-    def edge_runs(indexes, on_edge):
-        """(first, last) runs of consecutive index whose edge is drawn."""
-        first = last = None
-        for index in indexes:
-            if on_edge(index):
-                if first is None:
-                    first = index
-                last = index
-            elif first is not None:
-                yield first, last
-                first = None
-        if first is not None:
-            yield first, last
-
     color = grid_line_color(game)
-    gx0, gy0 = game.screen_to_cell(view.topleft)
-    gx1, gy1 = game.screen_to_cell((view.right - 1, view.bottom - 1))
-    # One square past the window on every side, so its edge squares are framed.
-    columns = range(gx0 - 1, gx1 + 2)
-    rows = range(gy0 - 1, gy1 + 2)
-    for gy in rows:
-        for first, last in edge_runs(
-                columns,
-                lambda gx, gy=gy: (not game.is_cell_locked(gx, gy - 1)
-                                   or not game.is_cell_locked(gx, gy))):
-            x, y = game.cell_to_screen(first, gy)
-            pygame.draw.line(game.screen, color, (x, y),
-                             (x + (last - first + 1) * GRID_SIZE - 1, y), 1)
-    for gx in columns:
-        for first, last in edge_runs(
-                rows,
-                lambda gy, gx=gx: (not game.is_cell_locked(gx - 1, gy)
-                                   or not game.is_cell_locked(gx, gy))):
-            x, y = game.cell_to_screen(gx, first)
-            pygame.draw.line(game.screen, color, (x, y),
-                             (x, y + (last - first + 1) * GRID_SIZE - 1), 1)
+    for gx, gy in game.visible_cells(margin=1):
+        x, y = game.cell_to_screen(gx, gy)
+        right = x + GRID_SIZE - 1
+        bottom = y + GRID_SIZE - 1
+        pygame.draw.line(game.screen, color, (x, y), (right, y), 1)
+        pygame.draw.line(game.screen, color, (x, y + GRID_SIZE),
+                         (right, y + GRID_SIZE), 1)
+        pygame.draw.line(game.screen, color, (x, y), (x, bottom), 1)
+        pygame.draw.line(game.screen, color, (x + GRID_SIZE, y),
+                         (x + GRID_SIZE, bottom), 1)
 
 
 # --- Item shadows -----------------------------------------------------------
@@ -659,12 +766,15 @@ def _square_shadow():
 def _silhouette_mask(item):
     """ITEM's own art, drawn once into a square of its own as a mask."""
     mask = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
-    if isinstance(item, Block):
-        _draw_block_shape(_local_shadow_block(item), mask,
-                          outline=(255, 255, 255, 255),
-                          fill=(255, 255, 255, 255))
-    else:
-        draw_shop_item(mask, item, mask.get_rect())
+    # The mask is drawn at the item's own 40px size whatever the board's zoom,
+    # so it is drawn with the fonts' ordinary faces (see scaled_canvas.paused).
+    with scaled_canvas.paused():
+        if isinstance(item, Block):
+            _draw_block_shape(_local_shadow_block(item), mask,
+                              outline=(255, 255, 255, 255),
+                              fill=(255, 255, 255, 255))
+        else:
+            draw_shop_item(mask, item, mask.get_rect())
     return mask
 
 
@@ -823,21 +933,24 @@ def draw_item_shadows(game, items=None):
                     source)
 
     # The locked region casts too, so the playable region reads as a platform
-    # sunk into it. One square wider than the window on each side: a square just
-    # out of view still casts onto the edge of it.
-    gx0, gy0 = game.screen_to_cell(view.topleft)
-    gx1, gy1 = game.screen_to_cell((view.right - 1, view.bottom - 1))
+    # sunk into it. Only the locked squares standing above, to the left or up-left
+    # of an OPEN square the window shows can lay a shadow in view, and those are
+    # read off the open region: the zoom has no limit, so the locked void around
+    # it cannot be walked square by square.
     cam = game.view_camera()
     # Nothing lands on the window's own frame (drawn inside the viewport's edge
     # by draw_board), so the border stays one flat colour all the way round.
     previous_clip = game.screen.get_clip()
     game.screen.set_clip(view.inflate(-2 * BORD_WIDTH, -2 * BORD_WIDTH))
     try:
-        for gx in range(gx0 - 1, gx1 + 2):
-            for gy in range(gy0 - 1, gy1 + 2):
-                if game.is_cell_locked(gx, gy):
-                    cast(game._board_item_rect(gx, gy), (gx, gy),
-                         _square_shadow(), False)
+        casters = set()
+        for gx, gy in game.visible_cells(margin=1):
+            for cell in ((gx, gy - 1), (gx - 1, gy), (gx - 1, gy - 1)):
+                if game.is_cell_locked(*cell):
+                    casters.add(cell)
+        for gx, gy in sorted(casters):
+            cast(game._board_item_rect(gx, gy), (gx, gy),
+                 _square_shadow(), False)
         for item in items:
             shadow = _shadow_overlay(item)
             # An item with no silhouette of its own — a foe, a rolled tile, a
@@ -890,6 +1003,11 @@ def _draw_locked_backdrop(game, view):
     reads as one surface rather than a mosaic of tiles.
     """
     source, value = game.tile_source
+    if isinstance(game.screen, scaled_canvas.ScaledCanvas):
+        # The locked squares cover the whole window, so their backdrop is the
+        # window's tiled background itself (see _draw_scaled_tiles).
+        _draw_scaled_tiles(game, source, value)
+        return
     if source is None:
         pygame.draw.rect(game.screen, BG_COLOR, view)
         return
@@ -989,17 +1107,54 @@ def draw_item_tile(screen, item, rect, face, icon_of=None):
     answers the square the item's own art sits in for that tile's box. An
     ordinary item is simply drawn by its own ``face``; a NEGATIVE one is painted
     into a tile-sized scratch surface instead, colour-inverted, and its icon put
-    through the CRT filter before the finished tile is blitted into place.
+    through the CRT filter before the finished tile is blitted into place. When
+    the board is zoomed the scratch tile is painted at the zoom's resolution (see
+    scaled_canvas), so the CRT filter runs on the sharp tile.
     """
     if not is_negative(item):
         face(screen, rect)
         return
-    tile = pygame.Surface(rect.size, pygame.SRCALPHA)
     box = pygame.Rect(0, 0, rect.width, rect.height)
+    if isinstance(screen, scaled_canvas.ScaledCanvas):
+        tile, layer = screen.layer(rect.size)
+        face(layer, box)
+        _invert_tile(tile)
+        crt.apply_icon(tile, None if icon_of is None
+                       else screen.pixel_rect(icon_of(box)))
+        screen.blit_layer(tile, rect)
+        return
+    tile = pygame.Surface(rect.size, pygame.SRCALPHA)
     face(tile, box)
     _invert_tile(tile)
     crt.apply_icon(tile, None if icon_of is None else icon_of(box))
     screen.blit(tile, rect.topleft)
+
+
+def _wash(screen, rect, color):
+    """Lay a translucent flat colour over ``rect`` (a shade or a wash).
+
+    Drawn at the zoom's own resolution on a zoomed board (see scaled_canvas),
+    so the wash is the same flat film however far the board is zoomed.
+    """
+    if isinstance(screen, scaled_canvas.ScaledCanvas):
+        pixels, _canvas = screen.layer(rect.size)
+        pixels.fill(color)
+        screen.blit_layer(pixels, rect)
+        return
+    wash = pygame.Surface(rect.size, pygame.SRCALPHA)
+    wash.fill(color)
+    screen.blit(wash, rect.topleft)
+
+
+def _fit_surface(picture, size):
+    """Scale a picture — a rendered surface or zoomed text — to ``size`` world px.
+
+    A scaled_canvas.CrispText re-renders its glyphs at the fitted size rather
+    than resampling them (see CrispText.fitted).
+    """
+    if hasattr(picture, "fitted"):
+        return picture.fitted(size[0], size[1])
+    return pygame.transform.smoothscale(picture, size)
 
 
 def _draw_effect_component(screen, item, rect):
@@ -1190,8 +1345,7 @@ def draw_modifier(screen, item, rect, label=True):
     centre = (rect.centerx, rect.centery - (3 if label else 0))
     glyph = font("glyph").render(Modifier.glyph(item.value), True, WHITE)
     if glyph.get_width() > icon_size or glyph.get_height() > icon_size:
-        glyph = pygame.transform.smoothscale(
-            glyph, (max(1, icon_size), max(1, icon_size)))
+        glyph = _fit_surface(glyph, (max(1, icon_size), max(1, icon_size)))
     screen.blit(glyph, glyph.get_rect(center=centre))
     if label and rect.height >= 26:
         text = font("tiny").render(item.name.upper(), True, (238, 232, 246))
@@ -1311,10 +1465,55 @@ def draw_structure_verbs(screen, item, rect):
         if label.get_width() > inner[0] or label.get_height() > inner[1]:
             ratio = min(inner[0] / label.get_width(),
                         inner[1] / label.get_height())
-            label = pygame.transform.smoothscale(
+            label = _fit_surface(
                 label, (max(1, int(label.get_width() * ratio)),
                         max(1, int(label.get_height() * ratio))))
         screen.blit(label, label.get_rect(center=plate.center))
+
+
+def preview_pack_type(kind, value):
+    """The pack type an opening previews, or None when it gives no pack.
+
+    A "pack" result names its components.Pack type, a "trade" names the pack
+    it pays for the item sunk into it, and "ball"/"marble" are the two marker
+    packs (see ui.MARKER_PACK_COLORS) — all of them drawn as a sealed bundle by
+    draw_pack_bundle. Everything else (cash, squares, a shop counter, a
+    merge/gild) is not a pack and keeps its structure face.
+    """
+    if kind == "pack":
+        return value
+    if kind in ("ball", "marble"):
+        return kind
+    if kind == "trade":
+        return value
+    return None
+
+
+def draw_structure_reward_preview(screen, item, rect, preview):
+    """Draw a structure as the reward the selected tool would open it for.
+
+    User request: "when a tool that can break, fix, dig, or reveal is selected,
+    change the icon of all structures that can be unlocked with that tool to
+    the icon of the pack that they give when that tool is used on them, and box
+    them in a blue color." A pack-opening door wears that pack's normal sealed
+    bundle in the structure's square; a door that pays an action (a mirror's
+    Recognition or Strength, the dice tower's Rerolls) wears that action's card
+    face; the rest keep their own structure icon.
+    """
+    _verb, kind, value = preview
+    pack_type = preview_pack_type(kind, value)
+    if pack_type is not None:
+        draw_pack_bundle(screen, pack_type, rect)
+        return True
+    if kind == "action":
+        draw_action(screen, ActionItem(value, Action.PRICES.get(value, 24)), rect)
+        return True
+    if kind == "rerolls":
+        draw_action(screen, ActionItem(Action.REROLL,
+                                       Action.PRICES.get(Action.REROLL, 26)), rect)
+        return True
+    draw_structure(screen, item, rect)
+    return False
 
 
 def _draw_structure_icon(screen, value, rect):
@@ -1755,8 +1954,15 @@ def home_button_label(game):
 
 
 def _fmt_zoom(zoom):
-    """A zoom level as the button prints it: "1x", "1.25x", "0.8x"."""
-    text = f"{float(zoom):.2f}".rstrip("0").rstrip(".")
+    """A zoom level as the button prints it: "1x", "1.25x", "0.8x", "0.004x".
+
+    The zoom has no zoom-out limit, so a zoomed-far-out view is printed to two
+    significant figures instead of rounding away to "0".
+    """
+    zoom = float(zoom)
+    if 0.0 < zoom < 0.1:
+        return f"{zoom:.2g}"
+    text = f"{zoom:.2f}".rstrip("0").rstrip(".")
     return text or "1"
 
 
@@ -1779,6 +1985,30 @@ def draw_home_button(game):
                     text_color=YELLOW if away else WHITE,
                     border_color=YELLOW if away else WHITE,
                     border_width=2 if away else 1, radius=4)
+
+
+def roll_speed_label(game):
+    """The text on the roll-speed toggle, e.g. ``SPEED 0.25x``."""
+    speed = float(getattr(game, "roll_speed", DEFAULT_ROLL_SPEED))
+    return f"SPEED {_fmt_zoom(speed)}x"
+
+
+def draw_roll_speed_button(game):
+    """Draw the roll-speed toggle under HOME (see Game.toggle_roll_speed)."""
+    rect = ROLL_SPEED_BUTTON_RECT
+    speed = float(getattr(game, "roll_speed", DEFAULT_ROLL_SPEED))
+    normal = abs(speed - DEFAULT_ROLL_SPEED) < 1e-9
+    if normal:
+        fill, hover, pressed = (52, 52, 62), (70, 70, 80), (40, 40, 50)
+        text_color = border_color = WHITE
+        border_width = 1
+    else:
+        fill, hover, pressed = (48, 82, 120), (66, 108, 154), (36, 62, 92)
+        text_color = border_color = YELLOW
+        border_width = 2
+    draw_button(game, rect, roll_speed_label(game), fill, hover, pressed,
+                    text_color=text_color, border_color=border_color,
+                    border_width=border_width, radius=4)
 
 
 def draw_resource_option(screen, option, rect):
@@ -1824,10 +2054,10 @@ def pack_rule_text(game, pack):
     """The one-line rule under a pack's name: what it deals and what is kept.
 
     A shelf pack reads from its SIZE (see Pack.options / Pack.size_description);
-    a ball pack is always one pick of the whole ladder, and a marble pack hands
-    over the copies its own tier is worth (see components.MARBLE_PACK_COPIES) —
-    halved in an endless save (see Game.marble_pack_grant), so the line and the
-    pick agree.
+    a ball pack is a choice of marbles of any rarity and keeps one, and a marble
+    pack hands over the copies its own tier is worth (see
+    components.MARBLE_PACK_COPIES) — halved in an endless save (see
+    Game.marble_pack_grant), so the line and the pick agree.
 
     The SHAPE pop-up (see Game._open_shape_pick) is not dealt at all: every shape
     in the game is on the table for the player to pick the block's shape from.
@@ -1835,8 +2065,7 @@ def pack_rule_text(game, pack):
     pack_type = getattr(pack, "pack_type", None)
     count = len(getattr(pack, "options", ()) or ())
     if pack_type == "ball":
-        return (f"{count} options, keep 1 — each one a marble pack of its own "
-                f"rarity")
+        return (f"{count} options, keep 1 — any marble type, of any rarity")
     if pack_type == "marble":
         copies = marble_pack_copies(pack.rarity) if pack.rarity is not None else 1
         copies = game.marble_pack_grant(copies)
@@ -2440,12 +2669,24 @@ def _draw_condition_mini(screen, shape, effect, center, size):
     effect as its black icon — both read clearly on the light condition-tile
     and card faces that used to carry a letter glyph.
     """
-    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
     block = Block(0, 0,
                   shape=(Shape.RECT if effect is not None else shape),
                   effect=(effect if effect is not None else Effect.NONE),
                   scorer=Scorer.NONE,
                   origin=(0, 0))
+    if isinstance(screen, scaled_canvas.ScaledCanvas):
+        # Drawn at the zoom's resolution: the 40px icon space is mapped onto the
+        # world pixels the miniature is shown at (the layer copes with a zoom so
+        # close the shown size would be enormous — see ScaledCanvas.layer).
+        art, _sized = screen.layer((size, size))
+        layer = scaled_canvas.ScaledCanvas(art, art.get_width() / GRID_SIZE)
+        if effect is not None:
+            _draw_block_effect_icon(block, layer, color=BLACK)
+        else:
+            _draw_block_shape(block, layer, outline=BLACK, fill=BLACK)
+        screen.blit_layer_centered(art, (size, size), center)
+        return
+    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
     if effect is not None:
         _draw_block_effect_icon(block, art, color=BLACK)
     else:
@@ -2494,6 +2735,27 @@ def _icon_art_drawers(art, ink=_ICON_INK):
         pygame.draw.arc(art, ink, (x, y, w, h), math.radians(start),
                         math.radians(end), width)
     return circle, rect, outline, line, polygon, arc
+
+
+def _art_canvas(scale=1.0):
+    """The surface an icon-art builder draws on.
+
+    At scale 1 it is the plain 40x40 art surface the icon has always been (see
+    _ICON_ART_CACHE). At a larger scale it is a scaled_canvas.ScaledCanvas over
+    a bigger surface: the very same drawing code then rasterises the icon at
+    that resolution with vector-sharp shapes, which is how a zoomed-in board
+    draws its icons instead of enlarging the 40px art (see _icon_art_at).
+    """
+    size = max(1, round(GRID_SIZE * scale))
+    surface = pygame.Surface((size, size), pygame.SRCALPHA)
+    if size == GRID_SIZE:
+        return surface
+    return scaled_canvas.ScaledCanvas(surface, scale)
+
+
+def _art_result(art):
+    """The finished picture of an art builder's canvas (see _art_canvas)."""
+    return art.target if isinstance(art, scaled_canvas.ScaledCanvas) else art
 
 
 # ---------------------------------------------------------------------------
@@ -2612,7 +2874,7 @@ def _build_named_condition_art(condition):
 # --- end of the commented-out named-condition art ----------------------------
 
 
-def _build_action_art(action):
+def _build_action_art(action, scale=1.0):
     """Draw the icon art for an action (a fresh, white-ink surface).
 
     Action faces are saturated colours, so these icons are drawn in WHITE like
@@ -2620,7 +2882,7 @@ def _build_action_art(action):
     lighter face. Each action gets a picture of what it does rather than a
     letter.
     """
-    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    art = _art_canvas(scale)
     # The line drawer is used by the eyelashes and the knuckle cuts below.
     c, r, rr, l, p, arc = _icon_art_drawers(art, WHITE)
 
@@ -2956,7 +3218,7 @@ def _build_action_art(action):
         elif action == Action.PLUS_CASH:
             rr(18, 25, 14, 10, 2)       # a banknote...
             punch_circle(25, 30, 2)     # ...and the hole a coin sits in
-    return art
+    return _art_result(art)
 
 
 # --- Tile art: tessellations, not icons ---------------------------------------
@@ -3463,7 +3725,7 @@ _TILE_TESSELLATIONS = {
 _TILE_SOURCES = {"trial": Trial}
 
 
-def _build_tile(source, value):
+def _build_tile(source, value, size=TILE_SIZE):
     """Draw one run modifier's tile: a seamless tessellation in its colours.
 
     ``source`` is the class the art belongs to (components.Trial) and the
@@ -3474,29 +3736,34 @@ def _build_tile(source, value):
     its shapes and its hue at once, at 40px (the collection icon) and at 80px
     (the background) alike.
 
+    ``size`` is how many pixels a side the tile is drawn at. The tessellations
+    are drawn in proportion to it, so the zoomed board's background is built at
+    the pixel size it is shown at and stays sharp (see _pixel_tile) instead of
+    enlarging an 80px tile.
+
     ``value`` may be a TUPLE of trial ids: a run playing two trials at once
     (difficulty 5) wears their merged tile instead (see _build_combined_tile).
     """
     if isinstance(value, tuple):
-        return _build_combined_tile(source, value)
+        return _build_combined_tile(source, value, size)
     palette = source.palette(value)
-    art = pygame.Surface((TILE_SIZE, TILE_SIZE))
+    art = pygame.Surface((size, size))
     art.fill(palette["base"])
     style = source.TILE_STYLES.get(value, "triangles")
-    _TILE_TESSELLATIONS[style](art, TILE_SIZE, palette)
+    _TILE_TESSELLATIONS[style](art, size, palette)
     return art
 
 
-def _pattern_art(source, value, palette):
+def _pattern_art(source, value, palette, size=TILE_SIZE):
     """One trial's tessellation drawn edge to edge, in ``palette``."""
-    art = pygame.Surface((TILE_SIZE, TILE_SIZE))
+    art = pygame.Surface((size, size))
     art.fill(palette["base"])
     style = source.TILE_STYLES.get(value, "triangles")
-    _TILE_TESSELLATIONS[style](art, TILE_SIZE, palette)
+    _TILE_TESSELLATIONS[style](art, size, palette)
     return art
 
 
-def _build_combined_tile(source, values):
+def _build_combined_tile(source, values, size=TILE_SIZE):
     """Two trials' tiles MERGED into one — the tile a difficulty-5 run wears.
 
     User request: "For their backgrounds, combine the background of each one
@@ -3513,13 +3780,15 @@ def _build_combined_tile(source, values):
     every tile, each in a cell the player can see whole.
     """
     palette = source.palette(values)
-    art = pygame.Surface((TILE_SIZE, TILE_SIZE))
+    art = pygame.Surface((size, size))
     art.fill(palette["base"])
-    patterns = [_pattern_art(source, value, palette) for value in values]
-    half = TILE_SIZE // 2
+    patterns = [_pattern_art(source, value, palette, size) for value in values]
+    half = size // 2
     for row in range(2):
         for col in range(2):
-            cell = pygame.Rect(col * half, row * half, half, half)
+            cell = pygame.Rect(col * half, row * half,
+                               half if col == 0 else size - half,
+                               half if row == 0 else size - half)
             art.blit(patterns[(row + col) % len(patterns)], cell.topleft, cell)
     return art
 
@@ -3570,12 +3839,12 @@ _TILE_BACKGROUND_CACHE = {}
 def _tile_background(source, value, size=None):
     """The cached tiled background for a modifier: its tile edge to edge.
 
-    Built once per modifier and SIZE (the window never changes size, but the
-    board's zoomed render surface does — see Game.render_size) instead of every
-    frame, because it is 15x10 tile blits. The tile size divides the surface, so
-    no partial tile is left at the edges and no shading pass is needed on top:
-    the tessellation IS the background (the panels drawn over it echo it in a
-    lighter shade — see panel_fill).
+    Built once per modifier and SIZE instead of every frame, because it is 15x10
+    tile blits; the unzoomed window uses it (a zoomed board builds its own at
+    the zoom's tile size — see _pixel_background). The tile size divides the
+    surface, so no partial tile is left at the edges and no shading pass is
+    needed on top: the tessellation IS the background (the panels drawn over it
+    echo it in a lighter shade — see panel_fill).
 
     It is built one tile WIDER and TALLER than the surface, so the whole surface
     can still be covered by one blit when the pattern is scrolled by up to a tile
@@ -3594,6 +3863,131 @@ def _tile_background(source, value, size=None):
                           pygame.Rect(x, y, TILE_SIZE, TILE_SIZE))
         _TILE_BACKGROUND_CACHE[(source, value, size)] = background
     return background
+
+
+_PIXEL_TILE_CACHE = {}
+_PIXEL_TILE_LIMIT = 12
+_PIXEL_BACKGROUND_CACHE = {}
+PIXEL_BACKGROUND_CACHE = 4
+
+
+def _pixel_tile(source, value, size):
+    """A modifier's tile rasterised ``size`` pixels a side (see _build_tile).
+
+    The zoomed board's background is built from these instead of from the 80px
+    tile (see draw_background), so the pattern's shapes are drawn at the size
+    the window shows them and never look grain or blurred.
+    """
+    key = (source, value, size)
+    tile = _PIXEL_TILE_CACHE.get(key)
+    if tile is None:
+        if len(_PIXEL_TILE_CACHE) >= _PIXEL_TILE_LIMIT:
+            _PIXEL_TILE_CACHE.clear()
+        tile = _build_tile(source, value, size)
+        _PIXEL_TILE_CACHE[key] = tile
+    return tile
+
+
+def _pixel_background(source, value, size, tile_px):
+    """The tiled background at ``tile_px`` pixels a tile, one tile over-wide."""
+    key = (source, value, size, tile_px)
+    background = _PIXEL_BACKGROUND_CACHE.get(key)
+    if background is None:
+        while len(_PIXEL_BACKGROUND_CACHE) >= PIXEL_BACKGROUND_CACHE:
+            _PIXEL_BACKGROUND_CACHE.pop(next(iter(_PIXEL_BACKGROUND_CACHE)))
+        width, height = size[0] + tile_px, size[1] + tile_px
+        background = pygame.Surface((width, height))
+        tile = _pixel_tile(source, value, tile_px)
+        for y in range(0, height, tile_px):
+            for x in range(0, width, tile_px):
+                background.blit(tile, (x, y))
+        _PIXEL_BACKGROUND_CACHE[key] = background
+    return background
+
+
+def _draw_scaled_tiles(game, source, value):
+    """Fill the window with the run's tessellation at the zoom's own tile size.
+
+    The tile is as many pixels as the zoom shows it at (TILE_SIZE * zoom) and
+    scrolls with the board in pixels, so the patterned background of a zoomed
+    board keeps its shapes sharp in either direction. A tile bigger than the
+    window (a close zoom) is painted straight onto the window one visible piece
+    of the tile at a time — building it whole would be an enormous surface.
+    """
+    screen = game.screen
+    surface = screen.target
+    width, height = surface.get_size()
+    if source is None:
+        surface.fill(BG_COLOR)
+        return
+    tile_px = max(1, round(TILE_SIZE * screen.scale))
+    if tile_px < 4:
+        # Zoomed so far out a tile is a pixel or two: the tessellation cannot
+        # be read at all, so the pattern is its own base colour.
+        surface.fill(source.palette(value)["base"])
+        return
+    camera = game.view_camera()
+    offset_x = round(-camera[0] * screen.scale) % tile_px
+    offset_y = round(-camera[1] * screen.scale) % tile_px
+    if tile_px >= max(width, height):
+        _paint_scaled_tiles(surface, source, value, tile_px, offset_x, offset_y)
+        return
+    background = _pixel_background(source, value, (width, height), tile_px)
+    surface.blit(background, (offset_x - tile_px, offset_y - tile_px))
+
+
+def _paint_scaled_tiles(surface, source, value, tile_px, offset_x, offset_y):
+    """Paint the tessellation onto ``surface`` when one tile fills the window.
+
+    The pattern is drawn straight onto the window (see _paint_scaled_tile) at
+    the few tile positions that cover it, so no surface bigger than the window
+    is ever built whatever the zoom is.
+    """
+    width, height = surface.get_size()
+    surface.fill(source.palette(value)["base"])
+    columns = []
+    x = offset_x - tile_px
+    while x < width:
+        columns.append(x)
+        x += tile_px
+    rows = []
+    y = offset_y - tile_px
+    while y < height:
+        rows.append(y)
+        y += tile_px
+    for y in rows:
+        for x in columns:
+            _paint_scaled_tile(surface, source, value, tile_px, x, y)
+
+
+def _paint_scaled_tile(surface, source, value, tile_px, x, y):
+    """Draw one tile of the run's tessellation with its corner at (x, y) px."""
+    palette = source.palette(value)
+    trials = value if isinstance(value, tuple) else (value,)
+    if len(trials) == 1:
+        style = source.TILE_STYLES.get(trials[0], "triangles")
+        canvas = scaled_canvas.ScaledCanvas(surface, 1.0, offset=(x, y))
+        _TILE_TESSELLATIONS[style](canvas, tile_px, palette)
+        return
+    # A merged tile is a 2x2 checkerboard of the trials' patterns (see
+    # _build_combined_tile): each cell is one quadrant of its own trial's
+    # pattern, clipped to that cell of the tile.
+    half = tile_px // 2
+    previous = surface.get_clip()
+    try:
+        for row in range(2):
+            for col in range(2):
+                cell = pygame.Rect(x + col * half, y + row * half,
+                                   half if col == 0 else tile_px - half,
+                                   half if row == 0 else tile_px - half)
+                surface.set_clip(previous.clip(cell))
+                trial = trials[(row + col) % len(trials)]
+                style = source.TILE_STYLES.get(trial, "triangles")
+                canvas = scaled_canvas.ScaledCanvas(
+                    surface, 1.0, offset=(x - col * half, y - row * half))
+                _TILE_TESSELLATIONS[style](canvas, tile_px, palette)
+    finally:
+        surface.set_clip(previous)
 
 
 def panel_fill(game):
@@ -3622,11 +4016,13 @@ def draw_background(game):
 
     The tessellation scrolls with the board (see background_scroll), so dragging
     the board carries the pattern along with it instead of sliding the world
-    under a fixed backdrop. It covers the surface the board is being drawn into
-    (see Game.render_size), so a zoomed-out board's larger view is painted edge
-    to edge too.
+    under a fixed backdrop. On a zoomed board the tiles are drawn at the size
+    the zoom shows them at, straight onto the window (see _draw_scaled_tiles).
     """
     source, value = game.tile_source
+    if isinstance(game.screen, scaled_canvas.ScaledCanvas):
+        _draw_scaled_tiles(game, source, value)
+        return
     if source is None:
         game.screen.fill(BG_COLOR)
         return
@@ -3690,20 +4086,25 @@ def _draw_dust(game):
     view = game.render_rect()
     base = panel_fill(game)
     now = float(getattr(game, "dust_time", 0.0))
+    screen = game.screen
+    # On a zoomed board a mote is kept the same size on SCREEN (its radius is
+    # divided by the zoom, which the canvas multiplies back), so the dust stays
+    # a faint speckle at any zoom instead of turning into a blot or vanishing.
+    zoom = screen.scale if isinstance(screen, scaled_canvas.ScaledCanvas) else 1.0
     for x, y, radius, shade_amount in _dust_motes(
             view, now, game.view_camera()):
-        pygame.draw.circle(game.screen, _shade(base, shade_amount),
-                           (int(x), int(y)), radius)
+        pygame.draw.circle(screen, _shade(base, shade_amount),
+                           (int(x), int(y)), radius / zoom)
 
 
-def _build_whole_card_art(card):
+def _build_whole_card_art(card, scale=1.0):
     """Draw the name-based icon art for an indivisible whole card.
 
     The named cards' art is the art their named conditions were drawn with (the
     Joker's jester hat, the Explorer's compass rose, the Pillar's column, ...),
     so the classic cards look the way they always did.
     """
-    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    art = _art_canvas(scale)
     c, r, rr, l, p, _arc = _icon_art_drawers(art)
 
     # Punching a fully transparent mark CUTS a hole in what has been drawn, so an
@@ -4269,7 +4670,27 @@ def _build_whole_card_art(card):
         p([(11, 32), (29, 32), (20, 22)])  # lower glass
         r(19, 17, 2, 6)                 # falling sand
         p([(13, 31), (27, 31), (20, 25)])  # sand pile
-    return art
+    elif card == Card.DIRECTORS_CUT:          # a film clapperboard
+        # A slate with its hinged clapper raised and the striped cut across it:
+        # the card that cuts the roll straight to the finish.
+        p([(5, 10), (35, 4), (36, 10), (6, 17)])   # the raised clapper
+        r(5, 17, 30, 17)                           # the slate
+        l(11, 20, 29, 20, 2)                       # writing lines
+        l(11, 24, 25, 24, 2)
+        l(11, 28, 29, 28, 2)
+        l(12, 12, 15, 15, 2)                       # stripes on the clapper
+        l(20, 10, 23, 13, 2)
+        l(28, 9, 31, 12, 2)
+    elif card == Card.ABS_CARD:               # absolute-value bars and a power
+        l(8, 6, 8, 34, 3)                       # left bar
+        l(20, 6, 20, 34, 3)                     # middle bar
+        l(32, 6, 32, 34, 3)                     # right bar
+        l(11, 24, 17, 16, 2)                    # the x
+        l(17, 24, 11, 16, 2)
+        l(24, 24, 29, 16, 2)                    # the little exponent
+        l(29, 24, 24, 16, 2)
+        c(35, 12, 1.5)
+    return _art_result(art)
 
 
 # COMMENTED OUT with the conditions: the cached-art and drawing wrappers for
@@ -4286,12 +4707,70 @@ def _build_whole_card_art(card):
 #     return art
 
 
+# How to rebuild an item's icon art bigger: id of the cached 40px art -> (that
+# art, a builder(scale)). Registered as each icon is first built (see
+# _cached_item_art / _whole_card_art / _action_art) and read by _icon_art_at.
+_ICON_ART_BUILDERS = {}
+# Icons rebuilt at a zoomed board's resolution: (art id, kind, size) -> (art,
+# picture). Holds the art beside the picture so its id cannot be reused.
+_ICON_ART_SCALED = {}
+_ICON_ART_SCALED_LIMIT = 128
+# The biggest an icon is rasterised at, in pixels per side: the zoom has no
+# limit, so a very close zoom would otherwise rebuild a small drawing at an
+# enormous size. Past this the capped raster is stretched to the size the icon
+# stands for (see _blit_icon_art).
+ICON_PIXEL_LIMIT = 512
+
+
+def _register_art_builder(art, builder):
+    """Remember how to rebuild ``art`` at another scale (see _icon_art_at)."""
+    _ICON_ART_BUILDERS[id(art)] = (art, builder)
+
+
+def _icon_art_at(art, pixels):
+    """The icon ``art`` rasterised for a ``pixels``-square on a zoomed board.
+
+    The 40px art is a small drawing; scaling it up is what made zoomed-in icons
+    look grainy, so the icon is REBUILT at a master scale that covers the size
+    it is shown at (see _art_canvas) and only then scaled to the exact pixel
+    size. Cached per size, since the zoom is continuous; capped at
+    ICON_PIXEL_LIMIT pixels a side.
+    """
+    pixels = max(1, min(ICON_PIXEL_LIMIT, int(pixels)))
+    key = (id(art), "pixels", pixels)
+    entry = _ICON_ART_SCALED.get(key)
+    if entry is not None and entry[0] is art:
+        return entry[1]
+    known = _ICON_ART_BUILDERS.get(id(art))
+    if known is None or known[0] is not art:
+        picture = pygame.transform.smoothscale(art, (pixels, pixels))
+    else:
+        builder = known[1]
+        master_scale = 1.0
+        while GRID_SIZE * master_scale < pixels:
+            master_scale *= 2.0
+        master_key = (id(art), "master", master_scale)
+        master = _ICON_ART_SCALED.get(master_key)
+        if master is None or master[0] is not art:
+            master = (art, builder(master_scale))
+            _ICON_ART_SCALED[master_key] = master
+        picture = master[1]
+        if picture.get_width() != pixels:
+            picture = pygame.transform.smoothscale(picture, (pixels, pixels))
+    if len(_ICON_ART_SCALED) >= _ICON_ART_SCALED_LIMIT:
+        _ICON_ART_SCALED.clear()
+    _ICON_ART_SCALED[key] = (art, picture)
+    return picture
+
+
 def _whole_card_art(card):
     """The cached 40x40 art icon for an indivisible whole card."""
     art = _ICON_ART_CACHE.get(("card", card))
     if art is None:
         art = _build_whole_card_art(card)
         _ICON_ART_CACHE[("card", card)] = art
+        _register_art_builder(art,
+                              lambda scale=1.0: _build_whole_card_art(card, scale))
     return art
 
 
@@ -4303,6 +4782,8 @@ def _action_art(action):
     if art is None:
         art = _build_action_art(action)
         _ICON_ART_CACHE[("action", action)] = art
+        _register_art_builder(art,
+                              lambda scale=1.0: _build_action_art(action, scale))
     return art
 
 
@@ -4315,9 +4796,24 @@ def _draw_action_icon(surface, action, center, size):
 
 
 def _blit_icon_art(surface, art, center, size):
-    """Blit a cached 40x40 art icon, scaled to ``size``, centered on surface."""
+    """Blit a cached 40x40 art icon, scaled to ``size``, centered on surface.
+
+    On a zoomed board (a scaled_canvas.ScaledCanvas) the icon is rebuilt at the
+    size the window shows it (see _icon_art_at) and blitted at its own
+    resolution, rather than enlarging the 40px drawing.
+    """
     if art is None:
         return False
+    if isinstance(surface, scaled_canvas.ScaledCanvas):
+        wanted = max(1, round(size * surface.scale))
+        pixels = _icon_art_at(art, wanted)
+        if pixels.get_width() == wanted:
+            surface.blit_pixels_centered(pixels, center)
+        else:
+            # A zoom so close the icon was capped (see ICON_PIXEL_LIMIT): it is
+            # stretched to the world pixels it stands for.
+            surface.blit_layer_centered(pixels, (size, size), center)
+        return True
     scaled = pygame.transform.smoothscale(art, (size, size))
     surface.blit(scaled, scaled.get_rect(center=center))
     return True
@@ -4333,11 +4829,17 @@ def _blit_icon_art(surface, art, center, size):
 
 
 def _cached_item_art(key, build):
-    """The cached 40x40 art for one item value, built on first use."""
+    """The cached 40x40 art for one item value, built on first use.
+
+    ``build(scale)`` draws the icon at that scale (see _art_canvas): the 40px
+    version is cached here, and the builder is remembered so a zoomed board can
+    rebuild the icon at the size it shows it at (see _icon_art_at).
+    """
     art = _ICON_ART_CACHE.get(key)
     if art is None:
         art = build()
         _ICON_ART_CACHE[key] = art
+        _register_art_builder(art, build)
     return art
 
 
@@ -4345,10 +4847,11 @@ def _tool_art(tool):
     """The 40x40 icon art for a tool, or None for a value with no art."""
     if tool not in Tool.NAMES:
         return None
-    return _cached_item_art(("tool", tool), lambda: _build_tool_art(tool))
+    return _cached_item_art(("tool", tool),
+                            lambda scale=1.0: _build_tool_art(tool, scale))
 
 
-def _build_tool_art(tool):
+def _build_tool_art(tool, scale=1.0):
     """Draw a tool's icon: what the tool IS, not its verb's letter.
 
     A tool used to wear one letter (d / r / f / b / k / m). Each now shows its
@@ -4356,7 +4859,7 @@ def _build_tool_art(tool):
     match -- drawn in WHITE because a tool's tile is a saturated colour (see
     draw_tool).
     """
-    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    art = _art_canvas(scale)
     c, r, _rr, l, p, _arc = _icon_art_drawers(art, WHITE)
 
     def punch(x, y, w, h):
@@ -4474,7 +4977,7 @@ def _build_tool_art(tool):
         pygame.draw.circle(art, WHITE, (20, 20), 14, 5)
         c(20, 20, 5)
         r(18, 3, 4, 5)
-    return art
+    return _art_result(art)
 
 
 def _passive_art(passive):
@@ -4482,16 +4985,16 @@ def _passive_art(passive):
     if passive not in Passive.NAMES:
         return None
     return _cached_item_art(("passive", passive),
-                            lambda: _build_passive_art(passive))
+                            lambda scale=1.0: _build_passive_art(passive, scale))
 
 
-def _build_passive_art(passive):
+def _build_passive_art(passive, scale=1.0):
     """Draw a passive item's icon: a poured slab, aggregate and all.
 
     Black ink, because a passive's tile is the pale grey of its material (see
     draw_passive).
     """
-    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    art = _art_canvas(scale)
     c, _r, rr, l, _p, _arc = _icon_art_drawers(art)
     if passive == Passive.CONCRETE:
         rr(4, 9, 32, 22, 3)                   # the slab
@@ -4501,28 +5004,29 @@ def _build_passive_art(passive):
         c(30, 24, 1)
         l(8, 21, 14, 26, 2)                   # a crack across it
         l(14, 26, 17, 22, 2)
-    return art
+    return _art_result(art)
 
 
 def _pack_art(pack_type):
     """The 40x40 icon art for a pack type, or None for a value with no art."""
     if isinstance(pack_type, str):
-        return _cached_item_art(("markerpackart", pack_type),
-                                lambda: _build_marker_pack_art(pack_type))
+        return _cached_item_art(
+            ("markerpackart", pack_type),
+            lambda scale=1.0: _build_marker_pack_art(pack_type, scale))
     if pack_type not in Pack.NAMES:
         return None
     return _cached_item_art(("packart", pack_type),
-                            lambda: _build_pack_art(pack_type))
+                            lambda scale=1.0: _build_pack_art(pack_type, scale))
 
 
-def _build_marker_pack_art(pack_type):
+def _build_marker_pack_art(pack_type, scale=1.0):
     """What a BALL or MARBLE pack holds: a marble, and a fan of them for a ball.
 
     Neither is a shelf pack (see items.OfferPack), so neither has a row in the
     Pack tables: a marble pack holds one marble of its own tier, and a ball pack
-    a choice of five marble packs — drawn as a fan of them.
+    a choice of marbles of any rarity — drawn as a fan of them.
     """
-    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    art = _art_canvas(scale)
     c, _r, rr, l, _p, _arc = _icon_art_drawers(art, WHITE)
     if pack_type == "ball":
         for index, cx in enumerate((10, 20, 30)):
@@ -4531,17 +5035,17 @@ def _build_marker_pack_art(pack_type):
     else:
         c(20, 20, 9, 2)
         l(20, 11, 20, 20, 2)
-    return art
+    return _art_result(art)
 
 
-def _build_pack_art(pack_type):
+def _build_pack_art(pack_type, scale=1.0):
     """Draw what a pack HOLDS: the one thing its bundle's letter used to say.
 
     The bundle and its band are the type's colour (see draw_pack_bundle); the
     icon on the box says what is inside -- shapes, effects, scorers, parts,
     blocks, cards, actions, resource points, anything at all, or tools.
     """
-    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    art = _art_canvas(scale)
     c, r, rr, l, p, _arc = _icon_art_drawers(art, WHITE)
     if pack_type == Pack.SHAPE:               # a square and a circle
         rr(5, 8, 15, 15, 3)
@@ -4587,7 +5091,7 @@ def _build_pack_art(pack_type):
     #     r(8, 17, 24, 6)
     #     for px, py in ((7, 7), (33, 7), (7, 33), (33, 33)):
     #         c(px, py, 2)
-    return art
+    return _art_result(art)
 
 
 def _scorer_art(scorer):
@@ -4600,10 +5104,10 @@ def _scorer_art(scorer):
                                                 Scorer.FINISH):
         return None
     return _cached_item_art(("scorerart", scorer),
-                            lambda: _build_scorer_art(scorer))
+                            lambda scale=1.0: _build_scorer_art(scorer, scale))
 
 
-def _build_scorer_art(scorer):
+def _build_scorer_art(scorer, scale=1.0):
     """Draw a scorer's icon: WHAT IT PAYS, as a small white drawing.
 
     A scorer component used to be a plain colour tile -- the colour is still its
@@ -4611,7 +5115,7 @@ def _build_scorer_art(scorer):
     scorers that sit near each other in hue are still told apart in the shop, on
     the board and in the collection.
     """
-    art = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+    art = _art_canvas(scale)
     c, r, rr, l, p, arc = _icon_art_drawers(art, WHITE)
     if scorer == Scorer.CHIPS_ADD:            # a coin with a plus
         c(20, 20, 14, 3)
@@ -4752,7 +5256,7 @@ def _build_scorer_art(scorer):
         c(14, 26, 4)                          # the pea
         r(25, 23, 12, 7)                      # the mouthpiece
         c(9, 9, 6, 3)                         # the lanyard ring
-    return art
+    return _art_result(art)
 
 
 def _draw_whole_card_icon(surface, card, center, size):
@@ -4847,8 +5351,19 @@ def draw_card(screen, item, rect, selected=False):
     turned over with the rest of it when the card is face down.
     """
     if getattr(item, "flipped", False):
+        box = pygame.Rect(0, 0, *rect.size)
+        if isinstance(screen, scaled_canvas.ScaledCanvas):
+            # The turned-over face is painted at the zoom's own resolution and
+            # only then rotated, so the turned card is as sharp as an upright one.
+            face, layer = screen.layer(rect.size)
+            _draw_card_face(layer, item, box, selected)
+            if is_negative(item):
+                _invert_tile(face)
+                crt.apply_icon(face, screen.pixel_rect(card_icon_rect(box)))
+            screen.blit_layer(pygame.transform.rotate(face, 180), rect)
+            return
         face = pygame.Surface(rect.size, pygame.SRCALPHA)
-        _draw_card_face(face, item, pygame.Rect(0, 0, *rect.size), selected)
+        _draw_card_face(face, item, box, selected)
         if is_negative(item):
             _invert_tile(face)
             crt.apply_icon(face, card_icon_rect(face.get_rect()))
@@ -5104,6 +5619,7 @@ class ScoreParticle:
         self.age = 0.0
         self.vy = -70.0  # px/s initial upward jump
         self.vx = random.uniform(-12.0, 12.0)  # slight sideways drift
+        self._font = font
         self._surf = font.render(text, True, color)
 
     def update(self, dt):
@@ -5132,6 +5648,21 @@ class ScoreParticle:
         t = min(self.age / self.life, 1.0)
         alpha = int(255 * (1.0 - t))
         scale = self.scale()
+        if isinstance(screen, scaled_canvas.ScaledCanvas):
+            # The number is rendered at the window's resolution, at the size the
+            # pop has it at, so a zoomed-in score reads sharp (see ui.font).
+            role = _font_role(self._font)
+            if role is not None:
+                run = _crisp_run(role, self.text, True, self.color, None,
+                                 screen.scale * scale)
+                picture = run.surface.copy()
+                picture.set_alpha(alpha)
+                where = (int(self.x - camera[0]), int(self.y - camera[1]))
+                if run.stretched:
+                    screen.blit_layer_centered(picture, run.world_size(), where)
+                else:
+                    screen.blit_pixels_centered(picture, where)
+                return
         surf = self._surf
         if abs(scale - 1.0) > 0.02:
             surf = pygame.transform.smoothscale(
@@ -5210,6 +5741,16 @@ def draw_block(block, screen, ghost=False):
         # solid foe tile — and a plain Block wearing one has no roster colour or
         # health to draw it with (user report: clicking an enemy crashed the
         # preview).
+        if isinstance(screen, scaled_canvas.ScaledCanvas):
+            # The ghost covers the whole window, so its layer is the window's
+            # own pixels, drawn through a canvas at the same zoom.
+            overlay = pygame.Surface(screen.target.get_size(), pygame.SRCALPHA)
+            layer = scaled_canvas.ScaledCanvas(overlay, screen.scale)
+            _draw_block_shape(block, layer, outline=(255, 255, 255, 200), fill=(255, 255, 255, 36))
+            _draw_block_effect_icon(block, layer, alpha=170)
+            _draw_block_pair_number(block, layer)
+            screen.blit_pixels(overlay, (0, 0))
+            return
         overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
         _draw_block_shape(block, overlay, outline=(255, 255, 255, 200), fill=(255, 255, 255, 36))
         _draw_block_effect_icon(block, overlay, alpha=170)
@@ -5302,6 +5843,23 @@ def _draw_negative_block(block, screen, outline, fill):
     moved with it and put back afterwards.
     """
     rect = pygame.Rect(block.rect)
+    if isinstance(screen, scaled_canvas.ScaledCanvas):
+        # The tile is painted at the zoom's own resolution: the block is moved
+        # to the tile's corner, drawn through the zoomed layer canvas, inverted
+        # and CRT-filtered at that resolution, and blitted back as it is.
+        tile, layer = screen.layer(rect.size)
+        block.rect.move_ip(-rect.x, -rect.y)
+        block.translate_geometry(-rect.x, -rect.y)
+        try:
+            _draw_block_face(block, layer, outline, fill)
+        finally:
+            block.rect.move_ip(rect.x, rect.y)
+            block.translate_geometry(rect.x, rect.y)
+        _invert_tile(tile)
+        crt.apply_icon(tile, screen.pixel_rect(
+            block_icon_rect(pygame.Rect(0, 0, rect.width, rect.height))))
+        screen.blit_layer(tile, rect)
+        return
     tile = pygame.Surface(rect.size, pygame.SRCALPHA)
     block.rect.move_ip(-rect.x, -rect.y)
     block.translate_geometry(-rect.x, -rect.y)
@@ -5482,15 +6040,24 @@ def _draw_block_shape(block, surface, outline, fill):
         # side), then the corner core inside the inner radius is re-filled.
         # Drawing the cutout circles at the rotated corner keeps the drawn
         # channel aligned with the (rotated) hitbox.
-        bend_fill = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
-        bend_fill.fill(fill)
         corner = block._rotate_point((block.rect.right, block.rect.top), block.angle)
         local_corner = (corner[0] - block.rect.left, corner[1] - block.rect.top)
-        pygame.draw.circle(bend_fill, (0, 0, 0, 0), local_corner,
-                           GRID_SIZE // 2 + MARBLE_RADIUS)
-        pygame.draw.circle(bend_fill, fill, local_corner,
-                           GRID_SIZE // 2 - MARBLE_RADIUS)
-        surface.blit(bend_fill, block.rect.topleft)
+        if isinstance(surface, scaled_canvas.ScaledCanvas):
+            bend_fill, bend_layer = surface.layer((GRID_SIZE, GRID_SIZE))
+            bend_fill.fill(fill)
+            pygame.draw.circle(bend_layer, (0, 0, 0, 0), local_corner,
+                               GRID_SIZE // 2 + MARBLE_RADIUS)
+            pygame.draw.circle(bend_layer, fill, local_corner,
+                               GRID_SIZE // 2 - MARBLE_RADIUS)
+            surface.blit_layer(bend_fill, block.rect)
+        else:
+            bend_fill = pygame.Surface((GRID_SIZE, GRID_SIZE), pygame.SRCALPHA)
+            bend_fill.fill(fill)
+            pygame.draw.circle(bend_fill, (0, 0, 0, 0), local_corner,
+                               GRID_SIZE // 2 + MARBLE_RADIUS)
+            pygame.draw.circle(bend_fill, fill, local_corner,
+                               GRID_SIZE // 2 - MARBLE_RADIUS)
+            surface.blit(bend_fill, block.rect.topleft)
         if block_borders_on():
             for pts in (block.get_pipe_bend_inner_arc, block.get_pipe_bend_outer_arc):
                 pygame.draw.lines(surface, outline, False, pts, 3)
@@ -5554,11 +6121,17 @@ def _draw_block_shape(block, surface, outline, fill):
         # touched this run the door opens: only the doorway's frame and the
         # hollow padlock remain.
         if getattr(block, "locked", True):
-            door = pygame.Surface((block.rect.width, block.rect.height),
-                                  pygame.SRCALPHA)
-            door.fill(fill)
-            _draw_padlock_glyph(block, door, fill, cut=True)
-            surface.blit(door, block.rect.topleft)
+            if isinstance(surface, scaled_canvas.ScaledCanvas):
+                door, door_layer = surface.layer(block.rect.size)
+                door.fill(fill)
+                _draw_padlock_glyph(block, door_layer, fill, cut=True)
+                surface.blit_layer(door, block.rect)
+            else:
+                door = pygame.Surface((block.rect.width, block.rect.height),
+                                      pygame.SRCALPHA)
+                door.fill(fill)
+                _draw_padlock_glyph(block, door, fill, cut=True)
+                surface.blit(door, block.rect.topleft)
             _draw_padlock_glyph(block, surface, outline)
             if block_borders_on():
                 pygame.draw.rect(surface, outline, block.rect, 3)
@@ -5916,6 +6489,11 @@ MARBLE_ART: dict[int, tuple] = {
     MarbleType.SUPER_BALL: ("sphere", "bolt"),
     MarbleType.BOULDER: ("pebble", "cracks"),
     MarbleType.ANTIGRAVITY_BALL: ("glass", "arrow"),
+    MarbleType.BBAALLLL: ("sphere", "double"),
+    MarbleType.MIDAS_BALL: ("metal", "crown"),
+    MarbleType.MIMIC_BALL: ("glass", "mask"),
+    MarbleType.MONEYBALL: ("sphere", "coin"),
+    MarbleType.HEX_BALL: ("glass", "hex"),
 }
 
 
@@ -5983,11 +6561,20 @@ def _draw_marble_base(marble, screen, pos, r, style):
         if r < 2:
             pygame.draw.circle(screen, color, pos, max(1, r))
             return
-        surf = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
-        pygame.draw.circle(surf, tuple(color) + (150,), (r, r), r)
-        pygame.draw.circle(surf, _shade(color, 0.55) + (170,), (r, r),
-                           max(1, int(r * 0.6)))
-        screen.blit(surf, surf.get_rect(center=pos))
+        if isinstance(screen, scaled_canvas.ScaledCanvas):
+            # The translucent body is a scratch layer painted at the zoom's own
+            # resolution (see scaled_canvas), so the glass stays round and sharp.
+            surf, layer = screen.layer((r * 2, r * 2))
+            pygame.draw.circle(layer, tuple(color) + (150,), (r, r), r)
+            pygame.draw.circle(layer, _shade(color, 0.55) + (170,), (r, r),
+                               max(1, int(r * 0.6)))
+            screen.blit_layer_centered(surf, (r * 2, r * 2), pos)
+        else:
+            surf = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+            pygame.draw.circle(surf, tuple(color) + (150,), (r, r), r)
+            pygame.draw.circle(surf, _shade(color, 0.55) + (170,), (r, r),
+                               max(1, int(r * 0.6)))
+            screen.blit(surf, surf.get_rect(center=pos))
         pygame.draw.circle(screen, _shade(color, 1.25), pos, r, 1)
     elif style == "pebble":
         _draw_marble_shaded_sphere(marble, screen, pos, r, color)
@@ -6014,11 +6601,10 @@ def _draw_marble_burn_glow(screen, pos, r, fire):
     if radius < 2:
         return
     alpha = int(45 + 35 * scale)
-    surf = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
-    pygame.draw.circle(surf, FIRE_BODY_COLOR + (alpha,), (radius, radius), radius)
-    pygame.draw.circle(surf, FIRE_CORE_COLOR + (alpha,), (radius, radius),
-                       max(1, radius - 3))
-    screen.blit(surf, surf.get_rect(center=pos))
+    _draw_round_layer(
+        screen, pos, (radius * 2, radius * 2),
+        ((FIRE_BODY_COLOR + (alpha,), (radius, radius), radius),
+         (FIRE_CORE_COLOR + (alpha,), (radius, radius), max(1, radius - 3))))
 
 
 def _draw_marble_burn_wash(screen, pos, r, fire):
@@ -6031,9 +6617,29 @@ def _draw_marble_burn_wash(screen, pos, r, fire):
     if r < 2:
         return
     scale = min(fire, FIRE_VISUAL_CAP)
-    surf = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
-    pygame.draw.circle(surf, FIRE_BODY_COLOR + (int(30 + 45 * scale),), (r, r), r)
-    screen.blit(surf, surf.get_rect(center=pos))
+    _draw_round_layer(
+        screen, pos, (r * 2, r * 2),
+        ((FIRE_BODY_COLOR + (int(30 + 45 * scale),), (r, r), r),))
+
+
+def _draw_round_layer(screen, center, size, discs):
+    """Blit a translucent scratch square of ``size`` world px centred on CENTER.
+
+    ``discs`` is a sequence of ``(color, (cx, cy), radius)`` circles painted onto
+    it in order. The layer is painted at the zoom's own resolution on a zoomed
+    board (see scaled_canvas), so a soft blob like a marble's heat halo stays
+    round instead of being enlarged.
+    """
+    if isinstance(screen, scaled_canvas.ScaledCanvas):
+        surf, layer = screen.layer(size)
+        for color, at, radius in discs:
+            pygame.draw.circle(layer, color, at, radius)
+        screen.blit_layer_centered(surf, size, center)
+        return
+    surf = pygame.Surface(size, pygame.SRCALPHA)
+    for color, at, radius in discs:
+        pygame.draw.circle(surf, color, at, radius)
+    screen.blit(surf, surf.get_rect(center=center))
 
 
 def _draw_trail_flame(screen, x, y, radius, direction, fire):
@@ -6138,10 +6744,10 @@ def _draw_marble_gloss(marble, screen, pos, r):
     hr = max(2, int(r * 0.3))
     hx = pos[0] - int(r * 0.35)
     hy = pos[1] - int(r * 0.4)
-    surf = pygame.Surface((hr * 2, hr * 2), pygame.SRCALPHA)
-    pygame.draw.circle(surf, (255, 255, 255, 120), (hr, hr), hr)
-    pygame.draw.circle(surf, (255, 255, 255, 70), (hr, hr), max(1, hr - 1))
-    screen.blit(surf, surf.get_rect(center=(hx, hy)))
+    _draw_round_layer(
+        screen, (hx, hy), (hr * 2, hr * 2),
+        (((255, 255, 255, 120), (hr, hr), hr),
+         ((255, 255, 255, 70), (hr, hr), max(1, hr - 1))))
 
 
 def _draw_marble_icon(surface, center, radius):
@@ -6151,27 +6757,46 @@ def _draw_marble_icon(surface, center, radius):
 
 
 def _blit_marble_rolling_feature(marble, screen, pos, r, md, sin_a, cos_a, pattern_fn):
-    """Blit a painted feature onto the sphere with 3D roll foreshortening.
+    """Blit a painted feature onto BOTH opposite sides of the rolling sphere.
 
-    The feature is drawn on a small transparent surface, squished along the
-    motion axis by ``cos_a`` (it thins as it turns toward the ball's side),
-    rotated to align with the motion direction, and slid along the motion axis
-    by the roll angle (``sin_a``). It is hidden once it rolls around to the
-    back of the ball (``cos_a <= 0``).
+    Each feature is painted once on the front hemisphere and once at the
+    antipode: while the front copy rolls around the back, the opposite copy
+    rolls into view, so a marble like the 8 ball always shows its design instead
+    of going blank for half a turn. Each copy is squished along the motion axis
+    by its own facing (``cos_a`` / ``-cos_a``), rotated to align with the motion
+    direction, and slid along that axis by ``sin_a`` / ``-sin_a``.
     """
-    if cos_a <= 0.0:
-        return
-    size = max(6, int(r * 2))
-    surf = pygame.Surface((size, size), pygame.SRCALPHA)
-    pattern_fn(marble, surf, size // 2, size // 2, size)
-    w = max(2, int(size * abs(cos_a)))
-    surf = pygame.transform.smoothscale(surf, (w, size))
-    ang = math.degrees(math.atan2(md[1], md[0]))
-    surf = pygame.transform.rotate(surf, -ang)
-    off = r * sin_a
-    px = int(marble.position[0] + off * md[0])
-    py = int(marble.position[1] + off * md[1])
-    screen.blit(surf, surf.get_rect(center=(px, py)))
+    for side in (1, -1):
+        facing = cos_a * side
+        if facing <= 0.0:
+            continue
+        size = max(6, int(r * 2))
+        ang = math.degrees(math.atan2(md[1], md[0]))
+        off = r * sin_a * side
+        px = int(marble.position[0] + off * md[0])
+        py = int(marble.position[1] + off * md[1])
+        if isinstance(screen, scaled_canvas.ScaledCanvas):
+            # The painted face is drawn at the zoom's own resolution, then
+            # foreshortened and turned as pixels: the marking keeps its edges.
+            surf, layer = screen.layer((size, size))
+            pattern_fn(marble, layer, size // 2, size // 2, size)
+            w = max(2, round(size * abs(facing) * layer.scale))
+            surf = pygame.transform.smoothscale(surf, (w, surf.get_height()))
+            surf = pygame.transform.rotate(surf, -ang)
+            if layer.scale < screen.scale:
+                # A deeply zoomed layer was drawn smaller (see ScaledCanvas.layer).
+                grow = screen.scale / layer.scale
+                surf = pygame.transform.smoothscale(
+                    surf, (max(1, round(surf.get_width() * grow)),
+                           max(1, round(surf.get_height() * grow))))
+            screen.blit_pixels_centered(surf, (px, py))
+            continue
+        surf = pygame.Surface((size, size), pygame.SRCALPHA)
+        pattern_fn(marble, surf, size // 2, size // 2, size)
+        w = max(2, int(size * abs(facing)))
+        surf = pygame.transform.smoothscale(surf, (w, size))
+        surf = pygame.transform.rotate(surf, -ang)
+        screen.blit(surf, surf.get_rect(center=(px, py)))
 
 
 _DIGIT_ART_CACHE = {}
@@ -6190,7 +6815,9 @@ def _eight_digit(nominal_size):
     """
     art = _DIGIT_ART_CACHE.get(nominal_size)
     if art is None:
-        source = font("glyph").render("8", True, BLACK)
+        # The shared table's own face, not font(): the digit is scaled here, so
+        # it must be a plain surface even while a zoomed board is being drawn.
+        source = FONTS["glyph"].render("8", True, BLACK)
         ink = source.get_bounding_rect()
         scale = max(3, round(nominal_size * 0.5)) / max(1, ink.height)
         size = (max(1, round(source.get_width() * scale)),
@@ -6347,6 +6974,73 @@ def _draw_marble_bolt_feature(marble, surf, cx, cy, size):
     pygame.draw.polygon(surf, bolt, pts)
 
 
+def _draw_marble_double_feature(marble, surf, cx, cy, size):
+    """bbaallll: two overlapping dots, the copy it keeps making."""
+    back = _shade(marble.color2, 1.1)
+    front = _shade(marble.color, 1.5)
+    r = max(2, int(size * 0.16))
+    pygame.draw.circle(surf, back, (int(cx - size * 0.12), int(cy)), r)
+    pygame.draw.circle(surf, front, (int(cx + size * 0.12), int(cy)), r)
+
+
+def _draw_marble_crown_feature(marble, surf, cx, cy, size):
+    """Midas Ball: a small crown for the golden touch."""
+    gold = _shade(marble.color, 1.35)
+    pts = [(int(cx - size * 0.25), int(cy + size * 0.16)),
+           (int(cx - size * 0.28), int(cy - size * 0.14)),
+           (int(cx - size * 0.1), int(cy + size * 0.02)),
+           (cx, int(cy - size * 0.22)),
+           (int(cx + size * 0.1), int(cy + size * 0.02)),
+           (int(cx + size * 0.28), int(cy - size * 0.14)),
+           (int(cx + size * 0.25), int(cy + size * 0.16))]
+    pygame.draw.polygon(surf, gold, pts)
+    pygame.draw.line(surf, _shade(marble.color2, 0.8),
+                     (int(cx - size * 0.24), int(cy + size * 0.18)),
+                     (int(cx + size * 0.24), int(cy + size * 0.18)),
+                     max(1, int(size * 0.06)))
+
+
+def _draw_marble_mask_feature(marble, surf, cx, cy, size):
+    """Mimic Ball: a little two-eyed mask, copying the face it meets."""
+    ink = _shade(marble.color2, 0.85)
+    w = max(2, int(size * 0.5))
+    h = max(2, int(size * 0.3))
+    mask = pygame.Rect(int(cx - w / 2), int(cy - h / 2), w, h)
+    pygame.draw.ellipse(surf, _shade(marble.color, 1.45), mask)
+    pygame.draw.ellipse(surf, ink, mask, max(1, int(size * 0.05)))
+    eye = max(1, int(size * 0.07))
+    for dx in (-0.12, 0.12):
+        pygame.draw.circle(surf, ink,
+                           (int(cx + dx * size), int(cy)), eye)
+
+
+def _draw_marble_coin_feature(marble, surf, cx, cy, size):
+    """Moneyball: a gold coin with a small dollar mark."""
+    coin = max(2, int(size * 0.22))
+    pygame.draw.circle(surf, _shade(marble.color2, 1.1), (cx, cy), coin)
+    pygame.draw.circle(surf, _shade(marble.color, 1.5), (cx, cy), coin,
+                       max(1, int(size * 0.05)))
+    mark = max(1, int(size * 0.12))
+    pygame.draw.line(surf, _shade(marble.color2, 0.7),
+                     (cx, int(cy - mark)), (cx, int(cy + mark)),
+                     max(1, int(size * 0.05)))
+
+
+def _draw_marble_hex_feature(marble, surf, cx, cy, size):
+    """Hex Ball: a stitched hexagon sigil."""
+    ink = _shade(marble.color2, 0.8)
+    light = _shade(marble.color, 1.45)
+    radius = max(2.0, size * 0.25)
+    pts = []
+    for step in range(6):
+        angle = math.radians(60 * step - 30)
+        pts.append((int(cx + radius * math.cos(angle)),
+                    int(cy + radius * math.sin(angle))))
+    pygame.draw.polygon(surf, light, pts)
+    pygame.draw.polygon(surf, ink, pts, max(1, int(size * 0.06)))
+    pygame.draw.circle(surf, ink, (cx, cy), max(1, int(size * 0.06)))
+
+
 # The painted features MARBLE_ART names, by key.
 MARBLE_PATTERNS = {
     "speck": _draw_marble_speck_feature,
@@ -6362,6 +7056,11 @@ MARBLE_PATTERNS = {
     "vane": _draw_marble_vane_feature,
     "bar": _draw_marble_bar_feature,
     "bolt": _draw_marble_bolt_feature,
+    "double": _draw_marble_double_feature,
+    "crown": _draw_marble_crown_feature,
+    "mask": _draw_marble_mask_feature,
+    "coin": _draw_marble_coin_feature,
+    "hex": _draw_marble_hex_feature,
 }
 
 
@@ -6474,47 +7173,25 @@ def draw(game):
     _draw_hud(game)
 
 
-_WORLD_SURFACES = {}
-# How many zoom surfaces are kept: the zoom is continuous (see Game.zoom), so
-# the wheel would otherwise keep a surface for every size it passed through.
-WORLD_SURFACE_CACHE = 4
-
-
-def _world_surface(size):
-    """A reusable surface of ``size`` for the board's zoomed render pass.
-
-    The board is drawn off-screen only while it is zoomed (see _draw_world), so
-    the surface a zoom needs is kept and drawn over every frame — a few of them,
-    since a continuous zoom can stop at any size (see WORLD_SURFACE_CACHE).
-    """
-    surface = _WORLD_SURFACES.get(size)
-    if surface is None:
-        while len(_WORLD_SURFACES) >= WORLD_SURFACE_CACHE:
-            _WORLD_SURFACES.pop(next(iter(_WORLD_SURFACES)))
-        surface = pygame.Surface(size)
-        _WORLD_SURFACES[size] = surface
-    return surface
-
-
 def _draw_world(game):
     """Draw the board and everything the board holds, at the run's zoom.
 
-    User request: "allow the player to zoom in and out of the board." The board
-    is drawn exactly as it always was — one render pixel per world pixel, through
-    the camera (see Game.world_pass) — into a surface of Game.render_size(); the
-    surface is then scaled to the window. Every block, marble, shadow, particle
-    and the fire therefore zoom TOGETHER, while the HUD drawn after them (the
+    User requests: "allow the player to zoom in and out of the board", and
+    "instead of rendering the board at a normal size and then resizing it,
+    render the board at the intended size so that the board does not look grainy
+    and made of pixels when zoomed in, or blurry when zoomed out."
+
+    The board's drawing code works in WORLD pixels (through the camera, see
+    Game.world_pass). While the board is zoomed it draws through a
+    scaled_canvas.ScaledCanvas over the window instead of onto the window
+    directly: every shape it draws is rasterised at the zoom's own resolution
+    and every picture it blits is either rebuilt at that size or scaled as it
+    lands, so the board IS drawn at the size the window shows it — nothing is
+    rendered at one size and resized afterwards. Every block, marble, shadow,
+    particle and the fire zoom together, while the HUD drawn after them (the
     bar, the marble column, the info box) keeps its own size.
 
-    The scale is a SMOOTH one (pygame.transform.smoothscale): the render is
-    drawn at one pixel per world pixel and enlarged to the window, so a hard
-    nearest-neighbour enlargement printed every world pixel as a block of screen
-    pixels — the board came out grainy as soon as it was zoomed in (user report:
-    "When you zoom in, pixels become very grainy, so fix this"). A smooth scale
-    interpolates between them instead, so the board's edges and its shading
-    stay smooth at any zoom on the continuous range.
-
-    With no zoom the board is drawn straight onto the screen, so an unzoomed
+    With no zoom the board is drawn straight onto the window, so an unzoomed
     frame is pixel for pixel what it was before there was a zoom at all.
     """
     zoom = game.zoom
@@ -6531,21 +7208,27 @@ def _draw_world(game):
                     + MARBLE_BOX_COORDS[0],
                     (mouse[1] - MARBLE_BOX_COORDS[1]) / zoom
                     + MARBLE_BOX_COORDS[1])
-    surface = _world_surface(game.render_size())
-    with game.world_pass(surface):
-        _draw_world_contents(game, render_mouse, inside_grid)
-    # Straight into the window: smoothscale into a destination surface skips a
-    # full-screen allocation (and the blit that would follow it) every frame.
-    pygame.transform.smoothscale(surface, game.screen.get_size(), game.screen)
+    canvas = scaled_canvas.ScaledCanvas(game.screen, zoom)
+    previous = scaled_canvas.ACTIVE
+    with game.world_pass(canvas):
+        # The shared fonts render at the canvas's resolution while the pass
+        # runs (see font).
+        scaled_canvas.ACTIVE = canvas
+        try:
+            _draw_world_contents(game, render_mouse, inside_grid)
+        finally:
+            scaled_canvas.ACTIVE = previous
 
 
 def _draw_world_contents(game, mouse_pos, inside_grid):
-    """Everything the board holds, drawn through the camera at 1:1.
+    """Everything the board holds, drawn through the camera in world pixels.
 
     ``mouse_pos`` is the pointer in the board's own pixels and ``inside_grid``
     says whether it is over the board at all (see _draw_world); the render pass
     hands both in so the ghost of the block in hand stands on the square the
-    player is pointing at however the board is zoomed.
+    player is pointing at however the board is zoomed. Whatever surface the
+    board is drawn on — the window at zoom 1, a ScaledCanvas when zoomed — the
+    coordinates here are world pixels.
     """
     draw_background(game)
     draw_board(game)
@@ -6584,6 +7267,9 @@ def _draw_world_contents(game, mouse_pos, inside_grid):
     if (inside_grid and game.in_hand
             and game._rotation_pending(game.selected_toolbox_item)):
         standing_in = (grid_x, grid_y)
+    # The structures the selected verb tool can open, so they can be boxed in
+    # blue after the ordinary selection frames are drawn (see below).
+    preview_rects = []
     for item in board_items:
         if isinstance(item, Block):
             if standing_in == (item.x, item.y):
@@ -6596,7 +7282,16 @@ def _draw_world_contents(game, mouse_pos, inside_grid):
             rect = game._board_item_rect(*cell)
             if not game.render_rect().colliderect(rect):
                 continue
-            draw_shop_item(game.screen, item, rect)
+            preview = (game.structure_reward_preview(item)
+                       if getattr(item, "kind", None) == "structure" else None)
+            if preview is not None:
+                # While a verb tool is selected, a structure it can open swaps
+                # its icon for the pack that opening gives (user request) and
+                # is boxed in blue below.
+                draw_structure_reward_preview(game.screen, item, rect, preview)
+                preview_rects.append(rect)
+            else:
+                draw_shop_item(game.screen, item, rect)
             if game.is_shop_offer(item) and not game.is_free_structure(item):
                 # A shop offer is not the player's yet: it wears a padlock and
                 # a chain until it is bought (user request: "add a lock-and
@@ -6609,28 +7304,22 @@ def _draw_world_contents(game, mouse_pos, inside_grid):
                     and game._card_disabled(item)):
                 # A card the Card cutter trial cut is dimmed, so the player can
                 # see which one stopped working for the run.
-                shade = pygame.Surface(rect.size, pygame.SRCALPHA)
-                shade.fill((0, 0, 0, 140))
-                game.screen.blit(shade, rect.topleft)
-    # A selected item wears a green frame, and the ACTOR — the first one selected,
-    # the item that gets used up — also wears a white inner frame, so one
-    # selection reads the same wherever the player clicked it (see
-    # Game._toggle_item_selection / Game.actor).
+                _wash(game.screen, rect, (0, 0, 0, 140))
+    # Selected items are colour-coded by their role in the selection (see
+    # Game.selection_color): green for the actor about to be used, red for the
+    # targets behind it, and yellow for an actor whose independent use needs no
+    # targets.
     for item in game.selection:
         cell = game.item_cell(item)
         if cell is None:
             continue
         rect = game._board_item_rect(*cell)
-        pygame.draw.rect(game.screen, GREEN, rect, 3)
-        if item is game.selected_toolbox_item:
-            pygame.draw.rect(game.screen, WHITE, rect.inflate(-8, -8), 1)
-
-    # The subject of an active action (a block or a card) is gold-outlined.
-    subject = game.selected_action_subject
-    subject_cell = game.item_cell(subject) if subject is not None else None
-    if game.selected_action is not None and subject_cell is not None:
-        pygame.draw.rect(game.screen, (255, 215, 0),
-                         game._board_item_rect(*subject_cell), 3)
+        pygame.draw.rect(game.screen, game.selection_color(item), rect, 3)
+    # Every structure the selected tool can open is boxed in blue, over the
+    # role frame above, so a door that tool reaches reads blue while its face
+    # shows the pack it holds (user request).
+    for rect in preview_rects:
+        pygame.draw.rect(game.screen, BLUE, rect, 3)
 
     # The board title used to sit at the top-left of the window; it is gone
     # (user request: "Remove the board's label").
@@ -6742,8 +7431,9 @@ def _draw_hud_bar_contents(game):
     draw_top_bar(game)
     # The HOME button hangs under the bar's board-square row, outside the panel
     # (see HOME_BUTTON_RECT), so it draws with the HUD rather than inside the
-    # panel's clip.
+    # panel's clip. The roll-speed toggle sits directly under it.
     draw_home_button(game)
+    draw_roll_speed_button(game)
     # The bar is the three sections and nothing else, so the game's message line
     # draws in the bottom-left corner of the screen (see draw_shop_message).
     draw_shop_message(game)
@@ -7490,9 +8180,7 @@ def draw_locked_marker(game, rect):
     """
     # A soft dark wash so the art behind the icon reads as pinned down, not
     # merely decorated.
-    shade = pygame.Surface(rect.size, pygame.SRCALPHA)
-    shade.fill((0, 0, 0, 90))
-    game.screen.blit(shade, rect.topleft)
+    _wash(game.screen, rect, (0, 0, 0, 90))
     # The chain: three links running corner to corner, plus the two end studs.
     start = (rect.left + 5, rect.bottom - 5)
     end = (rect.right - 5, rect.top + 5)
@@ -9124,11 +9812,13 @@ def draw_marble_select(game):
     game.screen.fill(BG_COLOR)
     heading = game.main_title_font.render("NEW SAVE", True, (255, 215, 0))
     game.screen.blit(heading, heading.get_rect(center=(SCREEN_WIDTH // 2, 90)))
-    sub = game.font.render("Pick a mode and a difficulty, then press START",
-                           True, WHITE)
+    sub = game.font.render(
+        "Pick a mode, a difficulty and an optional seed, then press START",
+        True, WHITE)
     game.screen.blit(sub, sub.get_rect(center=(SCREEN_WIDTH // 2, 150)))
     _draw_mode_picker(game)
     _draw_difficulty_picker(game)
+    _draw_seed_input(game)
     start = MARBLE_START_BUTTON_RECT
     start_color = ((40, 130, 65) if start.collidepoint(pygame.mouse.get_pos())
                    else (30, 96, 52))
@@ -9149,6 +9839,30 @@ def draw_marble_select(game):
         f"UPGRADE EFFECTS: {'ON' if game.upgrades_enabled else 'OFF'}",
         True, WHITE)
     game.screen.blit(label, label.get_rect(center=toggle.center))
+
+
+def _draw_seed_input(game):
+    """Draw the new-save screen's optional seed field."""
+    rect = MARBLE_SEED_INPUT_RECT
+    text = getattr(game, "seed_text", "")
+    hovered = rect.collidepoint(pygame.mouse.get_pos())
+    pygame.draw.rect(game.screen, (18, 22, 34), rect, border_radius=8)
+    pygame.draw.rect(game.screen, YELLOW if (hovered or text) else (120, 120, 140),
+                     rect, 2, border_radius=8)
+    label = game.tiny_font.render("SEED", True, WHITE)
+    game.screen.blit(label, label.get_rect(
+        midleft=(rect.x + 12, rect.centery)))
+    display = text or "leave blank for a random seed"
+    colour = WHITE if text else (150, 150, 160)
+    area = pygame.Rect(rect.x + 64, rect.y + 4,
+                       rect.width - 74, rect.height - 8)
+    previous_clip = game.screen.get_clip()
+    game.screen.set_clip(area)
+    try:
+        game.screen.blit(game.tiny_font.render(display, True, colour),
+                         (area.x, area.centery - game.tiny_font.get_height() // 2))
+    finally:
+        game.screen.set_clip(previous_clip)
 
 
 def _draw_mode_picker(game):

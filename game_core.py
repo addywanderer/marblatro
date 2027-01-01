@@ -2,6 +2,7 @@
 the meta-game buttons and the profile menu."""
 
 import contextlib
+import math
 import random
 
 import pygame
@@ -60,6 +61,12 @@ class CoreMixin:
         self._score_marble = None
         self._base_chips = RUN_BASE_CHIPS
         self._base_mult = RUN_BASE_MULT
+        # The save's master seed (a string, shown/entered on the new-save
+        # screen) and the text currently typed into that field. A plain Game
+        # starts unseeded; starting a new save always assigns a seed (typed, or
+        # generated when the field is left blank).
+        self.seed = None
+        self.seed_text = ""
 
         # The window, and the off-screen surface every frame is drawn into.
         # Drawing off-screen and presenting the finished frame in one blit (see
@@ -386,8 +393,8 @@ class CoreMixin:
         # marble and sticking with it for the entire game ...") --------------
         # The marbles the player owns, one entry per marble: its TYPE, and the
         # order they arrived in. A new save starts with MARBLE_START_COUNT plain
-        # Vanilla marbles, and every run deals a BALL PACK whose marble packs add
-        # more (see Game._place_ball_pack / _receive_pack_item).
+        # Vanilla marbles, and every run deals a BALL PACK whose marble options
+        # add more (see Game._place_ball_pack / _receive_pack_item).
         self.marbles_owned = [MarbleType.VANILLA] * MARBLE_START_COUNT
         # The COLUMN those marbles stand in (user request: "turn the marble area
         # into just a column of marbles, where the bottom one is used for the run
@@ -709,9 +716,12 @@ class CoreMixin:
         # scorer never banks — its multiplier lands with the touch that fired it
         # (see _apply_xmult_now).
         self.run_xmult_pending = 1.0
-        # Bomb-scorer blocks touched THIS RUN, keyed by their grid cell. They
-        # detonate after a run (unlock radius, then destroyed).
+        # Bomb cells primed THIS RUN, keyed by their grid cell, and the blast
+        # radius each card's Bomb magnitude carried (a plain set cell defaults
+        # to Scorer.blast_radius). A Bomb-scorer block detonates on touch; a
+        # Bomb card primes its reference cell for the run's end.
         self.bomb_cells = set()
+        self.bomb_radii = {}
         # Seconds the marble(s) spent airborne THIS RUN (plane card). A marble
         # is in the air when it has no block contact that frame.
         self.air_time = 0.0
@@ -764,6 +774,10 @@ class CoreMixin:
         # card measures the run's final block hit with it). Run-scoped.
         self._last_contact_speed = 0.0
         self.run_time = 0.0
+        # Director's Cut: seconds since this roll started, and whether its
+        # teleport has already fired this roll (see Game._update_directors_cut).
+        self.directors_cut_timer = 0.0
+        self.directors_cut_fired = False
         # Astronaut: seconds since its last 0.1s check, and whether any marble
         # was pulled by a black hole during that window.
         self.astronaut_timer = 0.0
@@ -817,7 +831,7 @@ class CoreMixin:
         # How big the board is drawn: SCREEN pixels per world pixel (user
         # request: "allow the player to zoom in and out of the board"). 1.0 is
         # the board at its own size, and the mouse wheel moves it continuously
-        # between ZOOM_MIN and ZOOM_MAX (see zoom_by).
+        # with no zoom-in or zoom-out limit (see zoom_by).
         self.zoom = ZOOM_DEFAULT
         # The VIEW the save was created with — where its HOME button puts the
         # camera and the zoom back to (user request: "add a home button below
@@ -1034,6 +1048,9 @@ class CoreMixin:
         self.pan_from = (0, 0)
         self.pan_moved = False
         self.paused = False
+        # The roll-speed toggle's current multiplier (see toggle_roll_speed and
+        # FrameMixin.update): 1.0 is the normal physics rate.
+        self.roll_speed = DEFAULT_ROLL_SPEED
         # Seconds of play since the last autosave (see _tick_autosave). Reset
         # with every game, and only ever counted while the game is being
         # played — a save needs a slot, and the autosave skips the states it
@@ -1486,8 +1503,9 @@ class CoreMixin:
         zooming (see zoom_by) scales it, and every square it brings into view is
         drawn from here.
 
-        Inside the board's own render pass this is the 1:1 position the board is
-        drawn at — one render pixel per world pixel (see world_pass).
+        Inside the board's own render pass this is the view position the board
+        is drawn at — one world pixel per board pixel, which the pass's canvas
+        multiplies by the zoom to reach the window (see world_pass).
 
         The camera read here is ``view_camera`` (the pan plus this frame's mouse
         parallax), NOT the pan itself: the world slides a few pixels with the
@@ -1582,19 +1600,26 @@ class CoreMixin:
         factor = PARALLAX_HUD_PIXELS / PARALLAX_WORLD_PIXELS
         return (round(par[0] * factor), round(par[1] * factor))
 
-    def visible_cells(self):
-        """Every board square the window shows right now, in reading order.
+    def visible_cells(self, margin=0):
+        """Every UNLOCKED board square the window shows right now, in reading order.
 
-        A zoomed-OUT board shows more of it than the window holds squares (see
-        render_size), so the count comes from the view's own size rather than
-        from the window's.
+        Only the squares the player has opened ever hold anything: every other
+        square is the locked void. The zoom has no limit, so a zoomed-out window
+        can span a million squares and enumerating the rectangle would be
+        impossible — the list is taken from the unlocked region instead (a few
+        dozen squares, however far out the view is).
+
+        ``margin`` widens the window by that many squares on every side, for the
+        drawing that reaches past the window's edge (the grid's edge lines, the
+        shadows a square just out of view casts onto one in it).
         """
-        width, height = self.render_size()
-        gx0, gy0 = self.screen_to_cell((MARBLE_BOX_COORDS[0],
-                                        MARBLE_BOX_COORDS[1]))
-        return [(gx0 + dx, gy0 + dy)
-                for dy in range(height // GRID_SIZE + 2)
-                for dx in range(width // GRID_SIZE + 2)]
+        view = self.render_rect()
+        if margin:
+            view = view.inflate(2 * margin * GRID_SIZE, 2 * margin * GRID_SIZE)
+        gx0, gy0 = self.screen_to_cell(view.topleft)
+        gx1, gy1 = self.screen_to_cell((view.right - 1, view.bottom - 1))
+        return sorted((gx, gy) for gx, gy in self.unlocked_cells
+                      if gx0 <= gx <= gx1 and gy0 <= gy <= gy1)
 
     def pan_board(self, dx, dy):
         """Drag the board by a screen delta: it moves WITH the cursor.
@@ -1626,16 +1651,22 @@ class CoreMixin:
     def zoom_by(self, steps, anchor=None):
         """Zoom the board IN (positive steps) or OUT, one ZOOM_STEP each.
 
-        User request: "allow the player to zoom in and out of the board", and
-        "make zoom continuous instead of discrete": there is no ladder of zoom
-        levels to snap to — the wheel MULTIPLIES the zoom by ``ZOOM_STEP`` a
-        notch (so a notch is the same size of change at any zoom), anywhere
-        between ``ZOOM_MIN`` and ``ZOOM_MAX``, and a step past either end stops
-        there. Returns the zoom it settled on, which is unchanged when the board
-        is already at that end.
+        User request: "allow the player to zoom in and out of the board", "make
+        zoom continuous instead of discrete" and "remove the zoom in/out limits
+        (infinite zoom in or out)": there is no ladder of zoom levels to snap to
+        and NO end to stop at — the wheel MULTIPLIES the zoom by ``ZOOM_STEP`` a
+        notch (so a notch is the same size of change at any zoom) for as far as
+        the player keeps scrolling. The board is drawn at the zoom it lands on,
+        so any zoom is a zoom it can be shown at (see ui._draw_world).
+
+        Only a value that is no longer a usable number at all (a float overflow)
+        is refused: the zoom then stays where it was. Returns the zoom it
+        settled on.
         """
-        zoom = self.zoom * (ZOOM_STEP ** int(steps))
-        zoom = max(ZOOM_MIN, min(ZOOM_MAX, zoom))
+        factor = ZOOM_STEP ** int(steps)
+        zoom = self.zoom * factor
+        if not math.isfinite(zoom):
+            return self.zoom
         self.set_zoom(zoom, anchor)
         return self.zoom
 
@@ -1644,12 +1675,17 @@ class CoreMixin:
 
         The world point under ``anchor`` (a screen position; the window's centre
         by default) stays under it, so the board zooms about the cursor instead
-        of sliding away from it. The zoom is clamped to ``ZOOM_MIN..ZOOM_MAX``
-        and kept at four decimal places: the view is a number the save carries
-        (see remember_home_view), so it must not drift by the last bit of a
-        float every notch of the wheel.
+        of sliding away from it. There is no zoom limit: any positive zoom is
+        kept (``ZOOM_FLOOR`` / ``ZOOM_CEIL`` are only the numerical safety net
+        against a zoom that is not a positive number at all). The value is kept
+        to six significant figures: the view is a number the save carries (see
+        remember_home_view), so it must not drift by the last bit of a float
+        every notch of the wheel.
         """
-        zoom = round(max(ZOOM_MIN, min(ZOOM_MAX, float(zoom))), 4)
+        zoom = float(zoom)
+        if not math.isfinite(zoom) or zoom <= 0.0:
+            return
+        zoom = float(f"{max(ZOOM_FLOOR, min(ZOOM_CEIL, zoom)):.6g}")
         if anchor is None:
             anchor = (MARBLE_BOX_COORDS[0] + SCREEN_WIDTH / 2,
                       MARBLE_BOX_COORDS[1] + SCREEN_HEIGHT / 2)
@@ -1664,13 +1700,15 @@ class CoreMixin:
                        round(world_y - (anchor[1] - MARBLE_BOX_COORDS[1]) / zoom))
 
     def render_size(self):
-        """The pixel size of the surface the board is drawn into this frame.
+        """The board's own (world-pixel) size across the window at this zoom.
 
-        One render pixel is one WORLD pixel, so a zoomed board is drawn at its
-        own size and scaled up to the window (see ui._draw_world): at 2x the
-        board is drawn into a window-sized surface halved, at 0.5x into one
-        doubled. Without zoom it is the window itself. Inside the render pass
-        the surface being drawn into IS that size (see world_pass).
+        One window pixel shows 1/zoom world pixels, so a zoomed-out window
+        spans more of the board than it holds squares and a zoomed-in one less:
+        this is the world-pixel extent of the view (see render_rect), which is
+        what the board's drawing measures the view by. At zoom 1 it is the
+        window itself. The board is drawn straight onto the window at whatever
+        zoom this is (see ui._draw_world) — nothing is rendered at another size
+        and resized.
         """
         size = getattr(self, "_render_size", None)
         if size is not None:
@@ -1679,24 +1717,27 @@ class CoreMixin:
                 max(1, round(SCREEN_HEIGHT / self.zoom)))
 
     def render_rect(self):
-        """The rect of the surface the board is drawn into this frame."""
+        """The board's world-pixel rect of the view (see render_size)."""
         width, height = self.render_size()
         return pygame.Rect(MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1],
                            width, height)
 
     @contextlib.contextmanager
     def world_pass(self, surface):
-        """Draw the board into ``surface`` at one render pixel per world pixel.
+        """Draw the board through ``surface`` at one world pixel per world pixel.
 
-        Everything the board holds is drawn through the camera at 1:1 (see
-        ui._draw_world, which then scales the surface up to the window); for the
-        length of the pass the game's screen IS that surface and the zoom is 1.0,
-        so every offset the drawing code works in is a world pixel.
+        The board's drawing code places everything in WORLD pixels, so for the
+        length of the pass the game's screen is ``surface`` (a ui.ScaledCanvas
+        over the window, see ui._draw_world) and the zoom is 1.0: every offset
+        the drawing works in is a world pixel, and the canvas multiplies it to
+        the window's pixels as it draws. ``render_size`` is the real zoom's
+        view, so the drawing covers the whole window at any zoom.
         """
         display = self.screen
         zoom = self.zoom
         previous = getattr(self, "_render_size", None)
-        self._render_size = surface.get_size()
+        self._render_size = (max(1, round(SCREEN_WIDTH / zoom)),
+                             max(1, round(SCREEN_HEIGHT / zoom)))
         self.screen = surface
         self.zoom = 1.0
         try:
@@ -1851,20 +1892,25 @@ class CoreMixin:
             sounds.play_coin()
         return count
 
-    def _blast_bomb(self, x, y):
-        """One Bomb goes off at (x, y): unlock the ring around it, then destroy it.
+    def _blast_bomb(self, x, y, radius=None):
+        """One Bomb goes off at (x, y): unlock its blast radius, then destroy it.
 
         The blast and the bomb's own destruction are the same wherever a bomb
         fires from, so both doors share this: the BOMB SCORER, which goes off the
         instant the marble touches it (see _apply_block_score_effect), and the
         run's end, which fires the cells a BOMB CARD primed (see _detonate_bombs).
-        The ring is Chebyshev — diagonals count — and the board is infinite, so a
-        blast opens its neighbours wherever they are. Returns how many board
-        units were newly unlocked.
+        The blast radius is the bomb's MAGNITUDE (Scorer.blast_radius), in
+        Chebyshev cells — diagonals count — and the board is infinite, so a blast
+        opens every cell within that radius wherever it is. Returns how many
+        board units were newly unlocked.
         """
+        bomb = self.grid.get((x, y))
+        if radius is None and getattr(bomb, "scorer", None) == Scorer.BOMB:
+            radius = getattr(bomb, "scorer_amount", None)
+        reach = Scorer.blast_radius(radius)
         unlocked = 0
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
+        for dx in range(-reach, reach + 1):
+            for dy in range(-reach, reach + 1):
                 if self._unlock_cell(x + dx, y + dy):
                     unlocked += 1
         # A bomb destroys itself, and the item it was built from with it (see
@@ -1874,7 +1920,6 @@ class CoreMixin:
         # with, and an enemy is not the player's to destroy (user request:
         # "they cannot be destroyed by cards that can destroy the player's own
         # items").
-        bomb = self.grid.get((x, y))
         if bomb is not None and not getattr(bomb, "is_enemy", False):
             self.grid.pop((x, y), None)
             self._forget_item(bomb)
@@ -1904,10 +1949,15 @@ class CoreMixin:
         if not self.bomb_cells:
             return 0
         cells = list(self.bomb_cells)
+        radii = getattr(self, "bomb_radii", None) or {}
+        blast_radii = {cell: radii.get(cell) for cell in cells}
         self.bomb_cells.clear()
+        if hasattr(self, "bomb_radii"):
+            self.bomb_radii.clear()
         unlocked = 0
-        for x, y in cells:
-            unlocked += self._blast_bomb(x, y)
+        for cell in cells:
+            x, y = cell
+            unlocked += self._blast_bomb(x, y, radius=blast_radii[cell])
         if unlocked:
             if announce:
                 plural = "s" if unlocked != 1 else ""
@@ -1919,8 +1969,8 @@ class CoreMixin:
     def _announce_board_expansion(self, blasted, drilled, conquered):
         """Report what the finished run's board expansion gave, and from where.
 
-        The three sources are Bombs (a fixed 1-cell blast around each primed
-        bomb, which still opens squares itself), the Drill scorer and the
+        The three sources are Bombs (each primed bomb's own blast radius, which
+        still opens squares itself), the Drill scorer and the
         Conquistador card (which hand over Board Units — user request: "make all
         items that unlock random board squares give board squares instead"). They
         are granted as one step and reported as one message naming each that

@@ -785,6 +785,7 @@ class OneShotToolTests(ToolCase):
         match = self._tool_item(main.Tool.MATCH)
         deck = self._deck()
         energy = self.game.energy
+        discarded = self.game.discarded_items_run
 
         self._use_tool(main.Verb.REVEAL, shed, match)
 
@@ -797,20 +798,22 @@ class OneShotToolTests(ToolCase):
         # deck, where the draw can deal it again (user request: "when tools are
         # used, they should be DISCARDED, not destroyed").
         self.assert_discarded(match)
+        self.assertEqual(self.game.discarded_items_run, discarded + 1)
         self.assertEqual(len(self.game.deck_items()), deck)   # drew 1, took 1 back
         self.assertIn("drew", self.game.shop_message)
         self.assertIn("goes back in the deck", self.game.shop_message)
 
-    def test_a_consume_tool_is_a_trash_can_discard(self):
-        # The brick carries the consume keyword, so using it throws it away:
-        # the run's discard count (what the Trash Can card pays for) moves.
+    def test_a_consumed_tool_is_destroyed_not_discarded(self):
+        # The brick carries the consume keyword, so using it destroys it: the
+        # run's discard count (what the Trash Can card pays for) does not move.
         mirror = self._structure(main.Structure.MIRROR)
         brick = self._tool_item(main.Tool.BRICK)
-        self.assertEqual(self.game.discarded_items_run, 0)
+        discarded = self.game.discarded_items_run
 
         self._use_tool(main.Verb.BREAK, mirror, brick)
 
-        self.assertEqual(self.game.discarded_items_run, 1)
+        self.assertFalse(self.game.owns_item(brick))
+        self.assertEqual(self.game.discarded_items_run, discarded)
 
     def test_a_match_still_opens_with_nothing_to_draw(self):
         shed = self._structure(main.Structure.SHED)
@@ -1683,12 +1686,13 @@ class StructureOwnershipTests(ToolCase):
         door = self._level_door(main.Structure.MIRROR)
         action = main.ActionItem(main.Action.TOAD_JUICE, 24)
         self.game.actions.append(action)
+        discarded = self.game.discarded_items_run
 
         self.assertTrue(self.game._action_toad_juice(action, door))
 
         self.assertFalse(self.game.owns_item(door))
         self.assertIn("destroyed Mirror", self.game.shop_message)
-        self.assertGreaterEqual(self.game.discarded_items_run, 1)
+        self.assertEqual(self.game.discarded_items_run, discarded)
 
     def test_wasteful_throws_a_door_away(self):
         # A Wasteful block takes one other item with it, and a door is one of the
@@ -1712,7 +1716,7 @@ class StructureOwnershipTests(ToolCase):
         self.assertTrue(self.game._use_wasteful())
 
         self.assertFalse(self.game.owns_item(door))
-        self.assertGreaterEqual(self.game.discarded_items_run, before + 2)
+        self.assertEqual(self.game.discarded_items_run, before)
 
     def test_a_discarded_door_does_not_come_back(self):
         door = self._level_door()

@@ -184,7 +184,7 @@ class FloorPlansUseTests(FloorPlansCase):
         # (user request: "items that are not reusable should be discarded after
         # use").
         self.assertFalse(self.game.owns_item(action), "the used card was kept")
-        self.assertEqual(self.game.discarded_items_run, discarded + 1)
+        self.assertEqual(self.game.discarded_items_run, discarded)
 
     def test_a_folded_one_draws_ten(self):
         blocks = [self._block(name=f"Block {index}") for index in range(12)]

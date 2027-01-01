@@ -106,6 +106,7 @@ class PhysicsEngine:
         # Which cells are solid this frame, for the corner-normal test (see
         # _unbury_normal). Set before anything can ask for a collision normal.
         self.solid_cells = self._solid_cells(blocks)
+        sign = getattr(marble, "magnitude_sign", 1.0)
         # A marble caught by a sticky block is pinned in place until its stick
         # expires, then thrown back the way it came at the block's own fraction
         # of the speed it entered with (see resolve_collision).
@@ -159,7 +160,8 @@ class PhysicsEngine:
         for block in blocks:
             if block.has_effect(Effect.GRAVITY) and self._accelerating(marble, block):
                 marble.gravity_dir_override = block.get_gravity_direction
-                marble.gravity_timer = GRAVITY_CHANGE_SECONDS
+                marble.gravity_timer = block.effective_effect_magnitude(
+                    Effect.GRAVITY, sign=sign)
                 break
         override = getattr(marble, "gravity_dir_override", None)
         self.gravity_dir = (override if override is not None
@@ -208,7 +210,12 @@ class PhysicsEngine:
             if block.has_effect(Effect.ACCELERATOR) and self._accelerating(marble, block):
                 # A light marble (ping-pong) is pushed much harder (1 / mass),
                 # and the marble-weight trial scales the drive (see _drive_boost).
-                marble.velocity += block.get_acceleration * self._drive_boost(marble) * dt
+                marble.velocity += (block.get_acceleration * sign
+                                    * self._drive_boost(marble) * dt)
+        mimic_acceleration = getattr(marble, "mimic_acceleration", None)
+        if mimic_acceleration is not None:
+            marble.velocity += (np.array(mimic_acceleration, dtype=float) * sign
+                                * self._drive_boost(marble) * dt)
 
         # Black-hole blocks pull the marble toward their center with a
         # gravity-like attraction that strengthens as the marble gets closer.
@@ -224,7 +231,8 @@ class PhysicsEngine:
                     direction = to_block / dist
                     # The pull is the block's OWN strength (rolled when it was
                     # built), strongest at the edge of the range.
-                    force = block.effective_effect_magnitude(Effect.BLACK_HOLE)
+                    force = block.effective_effect_magnitude(
+                        Effect.BLACK_HOLE, sign=sign)
                     pull = force * (BLACK_HOLE_RANGE / max(dist, BLACK_HOLE_MIN_DIST))
                     # A light marble (ping-pong) is pulled much harder (1/mass),
                     # and the marble-weight trial scales the pull.
@@ -239,7 +247,8 @@ class PhysicsEngine:
                 dist = np.linalg.norm(away)
                 if 0 < dist <= BLACK_HOLE_RANGE:
                     direction = away / dist
-                    force = block.effective_effect_magnitude(Effect.REPULSOR)
+                    force = block.effective_effect_magnitude(
+                        Effect.REPULSOR, sign=sign)
                     push = force * (BLACK_HOLE_RANGE / max(dist, BLACK_HOLE_MIN_DIST))
                     # The marble-weight trial scales the shove like every other
                     # drive (see _drive_boost).
@@ -257,10 +266,19 @@ class PhysicsEngine:
             if block.has_effect(Effect.CONVEYOR) and self._accelerating(marble, block):
                 belt = block.get_belt_direction
                 along = float(np.dot(marble.velocity, belt))
-                belt_speed = (block.effective_effect_magnitude(Effect.CONVEYOR)
-                              / max(1e-6, getattr(marble, "effect_mass_mult", 1.0)))
+                belt_speed = (block.effective_effect_magnitude(
+                    Effect.CONVEYOR, sign=sign)
+                    / max(1e-6, getattr(marble, "effect_mass_mult", 1.0)))
                 if along < belt_speed:
                     marble.velocity = marble.velocity + belt * (belt_speed - along)
+        mimic_belt = getattr(marble, "mimic_belt", None)
+        if mimic_belt is not None:
+            belt, belt_speed = mimic_belt
+            along = float(np.dot(marble.velocity, belt))
+            speed = belt_speed / max(
+                1e-6, getattr(marble, "effect_mass_mult", 1.0))
+            if along < speed:
+                marble.velocity = marble.velocity + belt * (speed - along)
 
         # Rotating-effect blocks spin continuously; their geometry drives both
         # the drawn shape and the fling (see resolve_collision).
@@ -348,10 +366,16 @@ class PhysicsEngine:
             if block.has_effect(Effect.GROWING):
                 if marble.grow_triggers < GROW_MAX_TRIGGERS:
                     marble.grow_triggers += 1
-                    marble.radius *= GROW_RADIUS_FACTOR
+                    factor = block.effective_effect_magnitude(
+                        Effect.GROWING, sign=sign)
+                    marble.size *= factor
             elif block.has_effect(Effect.SHRINKING):
-                marble.radius = max(marble.radius * SHRINK_RADIUS_FACTOR,
-                                    MIN_MARBLE_RADIUS)
+                factor = block.effective_effect_magnitude(
+                    Effect.SHRINKING, sign=sign)
+                size = marble.size * factor
+                if abs(size) < MIN_MARBLE_RADIUS:
+                    size = math.copysign(MIN_MARBLE_RADIUS, size)
+                marble.size = size
             elif (block.has_effect(Effect.PHASE)
                     and getattr(marble, "phase_block", None) is not block):
                 # Touching a phase block lets the marble pass through every
@@ -359,8 +383,27 @@ class PhysicsEngine:
                 # remembered and may not grant another phase until the marble is
                 # clear of it, so a marble resting on a phase block can't re-arm
                 # a phase the moment each one runs out.
-                marble.phase_timer = block.effective_effect_magnitude(Effect.PHASE)
+                marble.phase_timer = block.effective_effect_magnitude(
+                    Effect.PHASE, sign=sign)
                 marble.phase_block = block
+            mimic_effects = getattr(marble, "mimic_effects", ())
+            if (not block.has_effect(Effect.GROWING)
+                    and Effect.GROWING in mimic_effects):
+                if marble.grow_triggers < GROW_MAX_TRIGGERS:
+                    marble.grow_triggers += 1
+                    factor = float(marble.mimic_magnitudes.get(
+                        Effect.GROWING,
+                        Effect.MAGNITUDE.get(Effect.GROWING, 1.0)))
+                    marble.size *= factor
+            if (not block.has_effect(Effect.SHRINKING)
+                    and Effect.SHRINKING in mimic_effects):
+                factor = float(marble.mimic_magnitudes.get(
+                    Effect.SHRINKING,
+                    Effect.MAGNITUDE.get(Effect.SHRINKING, 1.0)))
+                size = marble.size * factor
+                if abs(size) < MIN_MARBLE_RADIUS:
+                    size = math.copysign(MIN_MARBLE_RADIUS, size)
+                marble.size = size
             if (block.has_effect(Effect.YEETUS)
                     and getattr(block, "yeetus_timer", 0.0) <= 0.0):
                 # A fresh touch arms a Yeetus block (user request: "add an
@@ -371,7 +414,9 @@ class PhysicsEngine:
                 # marble once a frame (see Game._update_yeetus). A block already
                 # chasing is not re-armed — the touch that started the chase is
                 # the one it answers.
-                block.yeetus_timer = block.effective_effect_time(Effect.YEETUS)
+                block.yeetus_timer = block.effective_effect_time(
+                    Effect.YEETUS, sign=sign)
+                block.yeetus_sign = sign
                 block.yeetus_target = marble
         marble.distance += np.linalg.norm(marble.position - before_move)
 
@@ -579,7 +624,8 @@ class PhysicsEngine:
             cell = (rect.left, rect.top, rect.right, rect.bottom)
             if marble.last_portal_cells is not None and cell in marble.last_portal_cells:
                 continue  # just used this pair; wait until leaving both its cells
-            paired = self._paired_portal(blocks, block)
+            paired = self._paired_portal(
+                blocks, block, getattr(marble, "magnitude_sign", 1.0))
             if paired is None:
                 continue  # no partner of its group can take the marble
             # A pair only reaches as far as its own magnitude allows (see
@@ -620,7 +666,7 @@ class PhysicsEngine:
             return True
         return False
 
-    def _paired_portal(self, blocks, block):
+    def _paired_portal(self, blocks, block, sign=1.0):
         """The portal ``block`` sends a marble to: the NEAREST one that can take it.
 
         Portals that share a pairing number are one group, and Recognition can
@@ -649,7 +695,7 @@ class PhysicsEngine:
             if getattr(other, "portal_uses_left", PORTAL_MAX_ACTIVATIONS) <= 0:
                 continue
             rows_apart = abs(int(getattr(block, "y", 0)) - int(getattr(other, "y", 0)))
-            if rows_apart > self._portal_range(block, other):
+            if rows_apart > self._portal_range(block, other, sign):
                 continue
             key = (abs(int(block.x) - int(other.x)) + abs(int(block.y) - int(other.y)),
                    rows_apart, int(other.y), int(other.x))
@@ -657,7 +703,7 @@ class PhysicsEngine:
                 best, best_key = other, key
         return best
 
-    def _portal_range(self, block, paired):
+    def _portal_range(self, block, paired, sign=1.0):
         """The ROWS apart a portal pair still works at (see _portal_teleport).
 
         User request: "add a restriction to portals: they don't work if they are
@@ -670,8 +716,8 @@ class PhysicsEngine:
         two differ, and the TIGHTER of them governs — a pair can only reach as
         far as its weaker end.
         """
-        return min(block.effective_effect_magnitude(Effect.PORTAL),
-                   paired.effective_effect_magnitude(Effect.PORTAL))
+        return min(block.effective_effect_magnitude(Effect.PORTAL, sign=sign),
+                   paired.effective_effect_magnitude(Effect.PORTAL, sign=sign))
 
     def _accelerating(self, marble, block):
         """True if an accelerator block should currently push this marble.
@@ -709,7 +755,7 @@ class PhysicsEngine:
         for _ in range(num_steps):
             marble._pre_move_position = marble.position.copy()
             marble.position += increment
-            self._resolve_block_overlaps(marble, blocks)
+            self._resolve_block_overlaps(marble, blocks, dt)
             # Pass-through fields (Shape.NONE), portals and the pipe/drain
             # cavities are registered by sampling the marble's path after every
             # sub-step (each moves at most MAX_STEP_DISTANCE px), so a fast
@@ -730,7 +776,7 @@ class PhysicsEngine:
                 overlaps.append((block, result[0], result[1]))
         return overlaps
 
-    def _resolve_block_overlaps(self, marble, blocks):
+    def _resolve_block_overlaps(self, marble, blocks, dt=DT):
         """Resolve overlaps: apply velocity response once, then separate positionally."""
         overlaps = self._collect_overlaps(marble, blocks)
         if not overlaps:
@@ -758,7 +804,7 @@ class PhysicsEngine:
                    for seen in answered):
                 continue
             answered.append(normal)
-            self.resolve_collision(marble, block, normal)
+            self.resolve_collision(marble, block, normal, dt)
 
         for _ in range(MAX_MARBLE_RECURSION + 1):
             overlaps = self._collect_overlaps(marble, blocks)
@@ -1761,16 +1807,25 @@ class PhysicsEngine:
         mass = getattr(marble, "mass", 1.0) * getattr(marble, "effect_mass_mult", 1.0)
         return 1.0 / mass if mass > 0 else 1.0
 
-    def resolve_collision(self, marble, block, normal):
+    def resolve_collision(self, marble, block, normal, dt=DT):
         """Resolve a collision with a wall or slope (only when moving into the surface)."""
         is_wall = block.shape == Shape.RECT
+        sign = getattr(marble, "magnitude_sign", 1.0)
         vel_normal_component = np.dot(marble.velocity, normal)
         if vel_normal_component < 0:
             vel_normal = vel_normal_component * normal
             vel_tangent = marble.velocity - vel_normal
             mass_boost = self._mass_boost(marble)
             drive = self._drive_boost(marble)
-            if block.has_effect(Effect.STICKY):
+            mimic_effects = getattr(marble, "mimic_effects", ())
+            sticky_hold = (block.effective_effect_magnitude(Effect.STICKY, sign=sign)
+                           if block.has_effect(Effect.STICKY) else 0.0)
+            mimic_sticky = False
+            if sticky_hold <= 0 and Effect.STICKY in mimic_effects:
+                sticky_hold = float(getattr(marble, "mimic_magnitudes", {}).get(
+                    Effect.STICKY, 0.0))
+                mimic_sticky = sticky_hold > 0
+            if sticky_hold > 0:
                 # A Sticky block CATCHES the marble: it pins it in place for the
                 # block's own rolled hold time and then THROWS IT BACK the way
                 # it came, at the block's own fraction of the speed it entered
@@ -1785,10 +1840,14 @@ class PhysicsEngine:
                 # A negative fraction cannot throw a marble back at all — it
                 # would drive it into the block to be caught again for ever — so
                 # the throw is floored at nothing: the marble drops off instead.
-                fraction = max(0.0, block.effective_effect_eject_fraction(
-                    Effect.STICKY))
+                if mimic_sticky:
+                    fraction = max(0.0, float(getattr(
+                        marble, "mimic_sticky_eject", 0.0)))
+                else:
+                    fraction = max(0.0, block.effective_effect_eject_fraction(
+                        Effect.STICKY, sign=sign))
                 marble.sticky_velocity = -marble.velocity * fraction
-                marble.sticky_timer = block.effective_effect_magnitude(Effect.STICKY)
+                marble.sticky_timer = sticky_hold
                 marble.velocity *= 0.0
             else:
                 # Bouncy reflection is the marble's own behaviour (a light
@@ -1801,42 +1860,65 @@ class PhysicsEngine:
                         or getattr(marble, "bouncy_castle", False)):
                     # The bouncy block's own bounce strength (its rolled % of the
                     # impact speed); the trials/marbles use the average.
-                    bouncy = (block.effective_effect_magnitude(Effect.BOUNCY) / 100.0
-                              if block.has_effect(Effect.BOUNCY) else BOUNCY_RESTITUTION)
+                    if block.has_effect(Effect.BOUNCY):
+                        bouncy = (block.effective_effect_magnitude(
+                            Effect.BOUNCY, sign=sign) / 100.0)
+                    elif (Effect.BOUNCY in mimic_effects
+                          and getattr(marble, "mimic_bouncy", None) is not None):
+                        bouncy = float(marble.mimic_bouncy)
+                    else:
+                        bouncy = BOUNCY_RESTITUTION
                     restitution = bouncy * mass_boost
                 else:
                     restitution = getattr(marble, "restitution", RESTITUTION)
+                piston_launch = None
                 if block.has_effect(Effect.PISTON):
+                    piston_launch = block.effective_effect_magnitude(
+                        Effect.PISTON, sign=sign)
+                elif Effect.PISTON in mimic_effects:
+                    piston_launch = float(marble.mimic_magnitudes.get(
+                        Effect.PISTON, 0.0))
+                if piston_launch is not None:
                     # A piston launches the marble at a fixed speed along the
                     # surface normal, regardless of how fast it arrived (the
                     # block's own rolled launch speed). A light marble
                     # (ping-pong) is launched much harder (1 / mass), and the
                     # marble-weight trial scales the launch.
                     marble.velocity = (vel_tangent
-                                       + block.effective_effect_magnitude(Effect.PISTON) * drive * normal)
+                                       + piston_launch * drive * normal)
                 elif block.has_effect(Effect.ROTATE):
                     # A rotating shape flings the marble along its spin: keep
                     # the normal response and add a strong tangential launch in
                     # the direction the shape is rotating (harder for a light
                     # marble, harder for a faster-spinning block, and scaled by
                     # the marble-weight trial like every other drive).
-                    spin = block.effective_effect_magnitude(Effect.ROTATE)
+                    spin = block.effective_effect_magnitude(
+                        Effect.ROTATE, sign=sign)
                     fling = ROTATE_FLING * (spin / ROTATE_SPEED) if ROTATE_SPEED else ROTATE_FLING
                     marble.velocity = (vel_tangent - vel_normal * restitution
                                        + fling * drive * self._rotate_tangent(marble, block, normal))
+                elif Effect.ROTATE in mimic_effects:
+                    spin = float(marble.mimic_magnitudes.get(
+                        Effect.ROTATE, ROTATE_SPEED))
+                    fling = (ROTATE_FLING * (spin / ROTATE_SPEED)
+                             if ROTATE_SPEED else ROTATE_FLING)
+                    tangent = np.array([-normal[1], normal[0]], dtype=float)
+                    marble.velocity = (vel_tangent - vel_normal * restitution
+                                       + fling * drive * tangent)
                 else:
                     # Bouncy blocks (and rubber-ball marbles) reflect the normal
                     # component; other surfaces reflect it with the marble's own
                     # slight bounciness (ping-pong) or remove it (vanilla).
                     marble.velocity = vel_tangent - vel_normal * restitution
             friction = FRICTION_COEFFICIENT if is_wall else ROLLING_FRICTION
-            if block.has_effect(Effect.SLIPPERY):
+            if (block.has_effect(Effect.SLIPPERY)
+                    or Effect.SLIPPERY in mimic_effects):
                 # Slippery blocks apply no friction, so the marble keeps all of
                 # its tangential speed as it slides/rolls over them.
                 friction = 0.0
             if np.linalg.norm(vel_tangent) > 0 and not block.has_effect(Effect.STICKY):
                 friction_force = -vel_tangent * friction
-                marble.velocity += friction_force * DT
+                marble.velocity += friction_force * dt
         marble.grounded = True
         marble.on_slope = not is_wall
 

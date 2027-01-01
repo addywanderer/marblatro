@@ -94,36 +94,52 @@ class MarbleRarityTests(unittest.TestCase):
 class BallPackTests(unittest.TestCase):
     """The packs themselves: what a ball pack and a marble pack deal."""
 
-    def test_a_ball_pack_offers_one_marble_pack_per_rarity_it_deals(self):
-        # User request: "the higher the ball pack size, the more options it has,
-        # from 3-5": a ball pack's SIZE is how many rarity options it shows, so a
-        # fresh one (size 3) deals the three commonest tiers and the top of the
-        # ladder deals all five.
+    def test_a_ball_pack_offers_marbles_of_any_rarity_directly(self):
+        # User request: "make ball packs give marbles of any marble rarity as
+        # options, with marble rarities not affecting their frequency, instead
+        # of having marble packs as options. the ball pack should have a pack
+        # size of 4, keep 1."
         pack = main.roll_ball_pack()
         self.assertEqual(pack.pack_type, "ball")
-        self.assertEqual(pack.keep, 1)          # ONE rarity per ball pack
+        self.assertEqual(pack.keep, 1)
+        self.assertEqual(pack.size, 4)
         self.assertEqual(pack.size, main.BALL_PACK_BASE_SIZE)
-        self.assertEqual([option.rarity for option in pack.options],
-                         list(main.Rarity.ORDER)[:main.BALL_PACK_BASE_SIZE])
-        self.assertTrue(all(option.pack_type == "marble"
+        self.assertEqual(len(pack.options), 4)
+        self.assertTrue(all(option.kind == "marble"
                             for option in pack.options))
-        top = main.roll_ball_pack(main.BALL_PACK_MAX_SIZE)
-        self.assertEqual([option.rarity for option in top.options],
-                         list(main.Rarity.ORDER))
+        self.assertEqual(len({option.value for option in pack.options}), 4)
+        for option in pack.options:
+            self.assertEqual(option.amount,
+                             main.marble_pack_copies(
+                                 main.marble_rarity(option.value)))
 
-    def test_a_marble_pack_deals_the_options_its_ball_pack_was_dealt_at(self):
-        # User request: "make all marble packs the player can get from a ball
-        # pack have the same number of options", and "upgrading a ball pack with
-        # 5 options allows the player to choose 2 marble types instead of 1".
+    def test_rarity_does_not_weight_the_ball_pack_options(self):
+        # Every marble TYPE is in the pool once, so a rare marble comes up
+        # exactly as often as a common one.
+        with mock.patch("main.random.sample",
+                        return_value=list(main.MarbleType.ORDER[:4])) as sample:
+            main.roll_ball_pack()
+        pool, count = sample.call_args.args
+        self.assertEqual(list(pool), list(main.MarbleType.ORDER))
+        self.assertEqual(len(set(pool)), len(main.MarbleType.ORDER))
+        self.assertEqual(count, main.BALL_PACK_BASE_SIZE)
+
+    def test_every_marble_type_can_appear_in_a_ball_pack(self):
+        seen = set()
+        for _ in range(300):
+            seen |= {option.value
+                     for option in main.roll_ball_pack().options}
+        self.assertEqual(seen, set(main.MarbleType.ORDER))
+
+    def test_a_ball_pack_at_every_size_still_keeps_one(self):
         for size in range(main.BALL_PACK_MIN_SIZE, main.BALL_PACK_MAX_SIZE + 1):
-            pack = main.roll_ball_pack(size)
-            for marble_pack in pack.options:
-                self.assertEqual(len(marble_pack.options), size)
-                self.assertEqual(marble_pack.size, size)
-                self.assertEqual(
-                    marble_pack.keep,
-                    main.BALL_PACK_TOP_KEEP if size == main.BALL_PACK_MAX_SIZE
-                    else main.BALL_PACK_KEEP)
+            with self.subTest(size=size):
+                pack = main.roll_ball_pack(size)
+                self.assertEqual(pack.size, size)
+                self.assertEqual(len(pack.options), size)
+                self.assertEqual(pack.keep, 1)
+                self.assertTrue(all(option.kind == "marble"
+                                    for option in pack.options))
 
     def test_a_marble_pack_deals_only_its_own_tiers_marbles(self):
         for rarity in main.Rarity.ORDER:
@@ -408,6 +424,32 @@ class NewMarbleTests(GameTestCase):
             # ...and its small icon (tray, packs, codex) draws too.
             main.ui.draw_marble_icon(surf, marble_type, pygame.Rect(30, 30, 20, 20))
 
+    def test_every_painted_design_is_on_both_opposite_sides(self):
+        # User request: "make marble designs be on both sides of a marble
+        # instead of just 1 side (ex. instead of 8-ball having an 8 on only one
+        # side, make the 8 be on both opposite sides of the ball.)" A half turn
+        # (spin_angle pi) therefore paints the same design as the front face.
+        for marble_type in main.MarbleType.ORDER:
+            _style, feature = main.ui.MARBLE_ART[marble_type]
+            if feature is None:
+                continue  # a two-tone base already paints both halves
+            pictures = []
+            for angle in (0.0, math.pi):
+                surf = pygame.Surface((80, 80))
+                surf.fill((18, 20, 26))
+                marble = main.Marble(40, 40)
+                main._configure_marble_type(
+                    marble, marble_type,
+                    colors=main.marble_display_colors(marble_type))
+                marble.radius = 26.0
+                marble.position = np.array([40.0, 40.0])
+                marble.velocity = np.array([60.0, 0.0])
+                marble.spin_angle = angle
+                marble.draw(surf)
+                pictures.append(pygame.image.tostring(surf, "RGB"))
+            with self.subTest(marble=main.MarbleType.name(marble_type)):
+                self.assertEqual(pictures[0], pictures[1])
+
 
 class DisplayedMarbleTests(GameTestCase):
     """A marble on show keeps ONE colour, and turns slowly instead of flickering.
@@ -520,44 +562,29 @@ class BallPackOnTheBoardTests(GameTestCase):
         self.assertIsNotNone(self.game.item_cell(pack))
         self.assertFalse(self.game.is_cell_locked(*self.game.item_cell(pack)))
 
-    def _keep_rarity(self, rarity):
+    def test_keeping_a_marble_adds_its_copies_directly_to_the_tray(self):
         pack = self._ball_pack()
-        # A fresh ball pack only shows the three commonest rarities (its base
-        # size, 3), so a test that wants a rarer one upgrades it first — which is
-        # exactly what the paid size upgrade is for (see _upgrade_pack_size).
-        while rarity not in [option.rarity for option in pack.options]:
-            self.game.selected_toolbox_item = pack
-            self.game.cash += self.game.pack_upgrade_cost(pack)
-            self.assertTrue(self.game._upgrade_pack_size())
+        self.assertEqual(pack.size, 4)
+        self.assertEqual(len(pack.options), 4)
+        self.assertTrue(all(option.kind == "marble"
+                            for option in pack.options))
         self.game.set_item_cell(pack, (5, 5))
         self.assertTrue(self.game._open_owned_pack(pack))
-        index = [option.rarity for option in self.game.open_pack.options].index(
-            rarity)
-        self.game._keep_pack_option(index)
-        marble_packs = [item for item in self.game.owned_items()
-                        if getattr(item, "pack_type", None) == "marble"]
-        self.assertEqual(len(marble_packs), 1)
-        return marble_packs[0]
-
-    def test_keeping_a_rarity_puts_that_marble_pack_on_the_board(self):
-        marble_pack = self._keep_rarity(main.Rarity.LEGENDARY)
-        self.assertEqual(marble_pack.name, "Legendary marble pack")
-        self.assertIsNotNone(self.game.item_cell(marble_pack))
-        # The ball pack is spent: its one pick was made.
-        self.assertFalse(any(getattr(item, "pack_type", None) == "ball"
-                             for item in self.game.owned_items()))
-
-    def test_keeping_a_marble_adds_its_copies_to_the_tray(self):
-        marble_pack = self._keep_rarity(main.Rarity.EPIC)
-        before = list(self.game.marbles_owned)
-        self.game.set_item_cell(marble_pack, (6, 6))
-        self.assertTrue(self.game._open_owned_pack(marble_pack))
         option = self.game.open_pack.options[0]
+        before = list(self.game.marbles_owned)
+
         self.game._keep_pack_option(0)
 
         added = self.game.marbles_owned[len(before):]
-        self.assertEqual(added, [option.value] * main.MARBLE_PACK_COPIES[
-            main.Rarity.EPIC])
+        self.assertEqual(added, [option.value] * option.amount)
+        self.assertEqual(option.amount,
+                         main.marble_pack_copies(
+                             main.marble_rarity(option.value)))
+        # The ball pack is spent and no marble pack was handed over.
+        self.assertFalse(any(getattr(item, "pack_type", None) == "ball"
+                             for item in self.game.owned_items()))
+        self.assertFalse(any(getattr(item, "pack_type", None) == "marble"
+                             for item in self.game.owned_items()))
 
     def test_the_tray_starts_with_plain_marbles(self):
         # The column holds every starting marble: the bottom one is loaded for
@@ -667,13 +694,17 @@ class EndlessMarblePackTests(GameTestCase):
 
     def test_the_packs_picks_are_not_halved(self):
         # What halves is the copies a pick is worth, not how many picks a pack
-        # holds: the top ball pack still keeps two marbles.
+        # holds: the ball pack keeps one marble.
         self._become_endless()
         top = main.roll_ball_pack(main.BALL_PACK_MAX_SIZE)
         self.assertEqual(self.game.pack_keep(top), main.BALL_PACK_KEEP)
-        marble = next(option for option in top.options
-                      if option.pack_type == "marble")
-        self.assertEqual(self.game.pack_keep(marble), main.BALL_PACK_TOP_KEEP)
+        self.assertEqual(self.game.pack_keep(top), 1)
+        self.assertTrue(all(option.kind == "marble"
+                            for option in top.options))
+        for option in top.options:
+            self.assertEqual(
+                dict(self.game._describe_item(option))["Copies"],
+                f"{self.game.marble_pack_grant(option.amount)} per pick")
 
 
 class RollLifecycleTests(GameTestCase):
@@ -1934,7 +1965,11 @@ class MarbleUiTests(GameTestCase):
 
     def test_a_pack_says_its_own_rule(self):
         ball = main.roll_ball_pack()
-        self.assertIn("marble pack", main.ui.pack_rule_text(self.game, ball))
+        text = main.ui.pack_rule_text(self.game, ball)
+        self.assertIn("4 options", text)
+        self.assertIn("keep 1", text)
+        self.assertIn("any marble type", text)
+        self.assertNotIn("marble pack", text)
         pack = main.roll_marble_pack(main.Rarity.EPIC)
         self.assertIn("2 marbles", main.ui.pack_rule_text(self.game, pack))
 

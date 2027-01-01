@@ -572,6 +572,8 @@ class BarButtonFxTests(GameTestCase):
              lambda: main.ui.draw_unlock_button(game)),
             ("HOME", main.HOME_BUTTON_RECT,
              lambda: main.ui.draw_home_button(game)),
+            ("SPEED", main.ROLL_SPEED_BUTTON_RECT,
+             lambda: main.ui.draw_roll_speed_button(game)),
         )
         for name, rect, draw in buttons:
             with self.subTest(button=name):
@@ -905,13 +907,14 @@ class ParallaxTests(GameTestCase):
     def test_a_redraw_does_not_move_the_parallax(self):
         game = self.game
         game.parallax = (4.0, -3.0)
-        game.draw()
-        self.assertEqual(game.parallax, (4.0, -3.0))
-        # ...and the frame really is the shifted one: drawing it twice draws the
-        # same pixels both times.
-        first = pygame.image.tostring(game.screen, "RGB")
-        game.draw()
-        self.assertEqual(first, pygame.image.tostring(game.screen, "RGB"))
+        with mock.patch.object(main.pygame.time, "get_ticks", return_value=0):
+            game.draw()
+            self.assertEqual(game.parallax, (4.0, -3.0))
+            # ...and the frame really is the shifted one: drawing it twice draws
+            # the same pixels both times.
+            first = pygame.image.tostring(game.screen, "RGB")
+            game.draw()
+            self.assertEqual(first, pygame.image.tostring(game.screen, "RGB"))
 
     def test_the_background_scrolls_with_the_world(self):
         game = self.game

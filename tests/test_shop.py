@@ -1128,7 +1128,7 @@ class ShopTests(GameTestCase):
         self.assertIn(main.Scorer.BOMB, main.Scorer.ORDER)
         self.assertIn(main.Scorer.BOMB, main.Scorer.SHOP_ORDER)
         self.assertEqual(main.Scorer.name(main.Scorer.BOMB), "Bomb")
-        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.BOMB], 0)
+        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.BOMB], 1)
         self.assertGreater(main.COMPONENT_PRICES[(main.Component.SCORER, main.Scorer.BOMB)], 0)
         desc = main.scorer_description(main.Scorer.BOMB)
         # It goes off on contact (user request: "make the 'bomb' scorer detonate

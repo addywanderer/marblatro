@@ -809,7 +809,8 @@ class CollectionNegativeViewTests(GameTestCase):
         self.game.collection_scroll = max(0, cell.top - 200)
         self.game.collection_open = True
         self.game.collection_negative = negative_view
-        main.ui.draw_collection(self.game)
+        with mock.patch.object(main.pygame.time, "get_ticks", return_value=0):
+            main.ui.draw_collection(self.game)
         cell = cell.move(0, -self.game.collection_scroll)
         return [[tuple(self.game.screen.get_at((x, y)))[:3]
                  for x in range(cell.left, cell.right)]

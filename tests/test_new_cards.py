@@ -147,10 +147,11 @@ class ProspectorTests(GameTestCase):
 
         self.assertEqual(pack.size, before)
         self.assertEqual(len(pack.options), before)
-        # Every marble pack it deals offers as many options as the ball pack has
-        # (see items.roll_ball_pack).
+        self.assertEqual(pack.keep, main.BALL_PACK_KEEP)
+        # A ball pack's options are the marbles themselves, of any rarity.
         for option in pack.options:
-            self.assertEqual(len(option.options), before)
+            self.assertEqual(option.kind, "marble")
+            self.assertIn(option.value, main.MarbleType.ORDER)
 
     def test_without_it_the_pack_is_dealt_at_the_base_size(self):
         pack = self.game._place_ball_pack()

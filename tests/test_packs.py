@@ -761,29 +761,24 @@ class PackSizeUpgradeTests(GameTestCase):
         self.assertIn("top size", self.game.shop_message)
 
     def test_a_ball_pack_walks_its_own_ladder_to_its_max_level(self):
-        # User request: "the higher the ball pack size, the more options it has,
-        # from 3-5. upgrading a ball pack with 5 options allows the player to
-        # choose 2 marble types instead of 1, and this is a ball pack's max
-        # level."
+        # The ball pack base is 4 options, keep 1; a paid step adds one more
+        # option and it still keeps 1.
         pack = self._own(main.roll_ball_pack())
         self.game.cash = 100000
         self.assertEqual(pack.size, main.BALL_PACK_BASE_SIZE)
         self.assertEqual(len(pack.options), main.BALL_PACK_BASE_SIZE)
-        for step, size in enumerate(range(main.BALL_PACK_BASE_SIZE + 1,
-                                          main.BALL_PACK_MAX_SIZE + 1)):
+        self.assertEqual(pack.keep, 1)
+        for size in range(main.BALL_PACK_BASE_SIZE + 1,
+                          main.BALL_PACK_MAX_SIZE + 1):
             cost = self.game.pack_upgrade_cost(pack)
             self.assertEqual(
                 cost, main.BALL_PACK_UPGRADE_COSTS[pack.size])
             self.assertTrue(self.game._upgrade_pack_size())
             self.assertEqual(pack.size, size)
-            self.assertEqual(len(pack.options), size)          # one more rarity
-            self.assertTrue(all(len(option.options) == size
+            self.assertEqual(len(pack.options), size)
+            self.assertTrue(all(option.kind == "marble"
                                 for option in pack.options))
-            self.assertTrue(all(option.keep == (main.BALL_PACK_TOP_KEEP
-                                               if size == main.BALL_PACK_MAX_SIZE
-                                               else main.BALL_PACK_KEEP)
-                                for option in pack.options))
-            self.assertEqual(pack.keep, 1)                     # still one rarity
+            self.assertEqual(pack.keep, 1)
         # The max level: no more steps, whatever the player is holding.
         self.assertIsNone(self.game.pack_next_size(pack))
         self.assertIsNone(self.game.pack_upgrade_cost(pack))
@@ -1138,8 +1133,8 @@ class PackRerollTests(GameTestCase):
         self.assertIs(self.game.open_pack, pack)
 
     def test_a_ball_pack_is_rerolled_at_its_own_size(self):
-        # A ball pack's options are marble packs, one per rarity up to its size
-        # (see roll_ball_pack): a reroll re-deals exactly that, never a wider set.
+        # A ball pack's options are marbles of any rarity (see roll_ball_pack):
+        # a reroll re-deals exactly that many, never a wider set.
         pack = main.roll_ball_pack(main.BALL_PACK_BASE_SIZE)
         self.game._adopt_pack(pack)
         self.game.selected_toolbox_item = pack
@@ -1152,13 +1147,10 @@ class PackRerollTests(GameTestCase):
         self.assertEqual(self.game.cash, 0)
         self.assertNotEqual(pack.options, first)
         self.assertEqual(len(pack.options), main.BALL_PACK_BASE_SIZE)
+        self.assertEqual(pack.keep, 1)
         for option in pack.options:
-            # A ball pack's options are the marble packs themselves (see
-            # roll_ball_pack), so each one still keeps its marbles.
-            self.assertEqual(option.kind, "pack")
-            self.assertTrue(option.options)
-            for marble in option.options:
-                self.assertEqual(marble.kind, "marble")
+            self.assertEqual(option.kind, "marble")
+            self.assertIn(option.value, main.MarbleType.ORDER)
 
     def test_a_marble_pack_is_rerolled_from_its_own_tier(self):
         # A marble pack kept from a ball pack is opened the same way (see

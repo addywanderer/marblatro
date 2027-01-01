@@ -117,7 +117,7 @@ class ReusableKeywordTests(GameTestCase):
         self.assertIn(main.Keyword.CONSUME, main.Keyword.of(brick))
         self.assertTrue(brick.consumes)
         self.assertEqual(self.game._use_up_tool(brick),
-                         " (the brick is thrown away)")
+                         " (the brick is destroyed)")
         self.assertFalse(self.game.owns_item(brick))
         self.assertNotIn(brick, self.game.deck_items())
 
@@ -204,8 +204,8 @@ class UsedCardTests(GameTestCase):
         self.assertFalse(self.game.owns_item(action), "the used card is still owned")
         self.assertNotIn(action, self.game.actions)
         self.assertEqual(block.scorer_amount, 45)     # the effect still happened
-        self.assertEqual(self.game.discarded_items_run, discarded + 1,
-                         "the used card was not counted as discarded")
+        self.assertEqual(self.game.discarded_items_run, discarded,
+                         "a destroyed card was counted as discarded")
 
     def test_a_reusable_card_is_not_discarded(self):
         # A card that CHARGES energy is the one that can be made reusable: a free
@@ -235,7 +235,7 @@ class UsedCardTests(GameTestCase):
 
         self.assertFalse(self.game.owns_item(action),
                          "a free card survived its use")
-        self.assertEqual(self.game.discarded_items_run, discarded + 1)
+        self.assertEqual(self.game.discarded_items_run, discarded)
         self.assertEqual(block.scorer_amount, 45)     # the effect still happened
 
     def test_a_reusable_card_can_be_used_again(self):
@@ -284,7 +284,8 @@ class UsedCardTests(GameTestCase):
 
         self.assertTrue(self._use(action))
 
-        self.assertNotIn(action, self.game.actions)
+        self.assertIn(action, self.game.actions)
+        self.assert_discarded(action)
         self.assertEqual(self.game.discarded_items_run, discarded + 1)
 
     def test_the_reroll_card_is_spent_when_it_is_free(self):
@@ -303,7 +304,7 @@ class UsedCardTests(GameTestCase):
         self.assertNotEqual(structure.value, was, "the structure was not rerolled")
         self.assertNotIn(action, self.game.actions,
                          "a free card survived its use")
-        self.assertEqual(self.game.discarded_items_run, discarded + 1)
+        self.assertEqual(self.game.discarded_items_run, discarded)
 
     def test_a_reusable_tool_is_not_used_up(self):
         # The rule is the same for a tool: a one-shot tool marked reusable opens
@@ -347,8 +348,8 @@ class UsedCardTests(GameTestCase):
         self.assertTrue(self.game._apply_action())
 
         self.assertNotIn(action, self.game.actions)
-        self.assertEqual(self.game.discarded_items_run, discarded + 1,
-                         "the action was not counted as discarded")
+        self.assertEqual(self.game.discarded_items_run, discarded,
+                         "a destroyed action was counted as discarded")
 
     def test_an_action_from_a_pack_that_survives_stays_in_hand(self):
         # A REUSABLE card is the one that stays, wherever it came from — and only

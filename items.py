@@ -27,6 +27,7 @@ from components import (
     Shape,
     Structure,
     Tool,
+    Trial,
     card_price_for,
     card_scorer,
     item_energy_cost,
@@ -34,6 +35,7 @@ from components import (
     marble_pack_name,
     marble_pack_option_count,
     marble_pool,
+    marble_rarity,
     points_text,
 )
 from config import *
@@ -201,9 +203,10 @@ class ActionItem(Modifiable):
             if self.version >= 2:
                 amount = Action.upgraded_amount(value, amount)
         self.amount = amount
-        # A card with the EXHAUST keyword starts with all the uses its catalogue
-        # row gives it (see Action.EXHAUST): each use spends one and the last
-        # destroys the card (see Keyword.exhaust_left / Game._spend_exhaust_use).
+        # A card with the EXHAUST keyword starts with all the protected uses its
+        # catalogue row gives it (see Action.EXHAUST): each use spends one, and
+        # the next use after they run out discards the card back into the deck
+        # (see Keyword.exhaust_left / Game._spend_exhaust_use).
         uses = Action.EXHAUST.get(value, 0)
         if uses:
             self.set_modifier_stacks(Modifier.EXHAUST, uses)
@@ -444,14 +447,14 @@ def _s(amount):
 
 
 class MarbleItem(Modifiable):
-    """One marble of a given TYPE, as a marble pack's option.
+    """One marble of a given TYPE, as a ball or marble pack's option.
 
-    User request: "each option in that pack is a marble type that matches the
-    rarity of the pack's label ... legendary marble packs give 1 copy of the
-    selected marble, epic marble packs give 2 copies, rare packs give 3 copies,
-    and so on." So the option carries its TYPE and how many COPIES keeping it
-    hands over (``amount`` = the pack's own tier's copies), and its name states
-    the tier it belongs to ("Rare Rubber Ball").
+    The option carries its TYPE and how many COPIES keeping it hands over
+    (``amount`` = the copies its rarity is worth, see marble_pack_copies): a
+    ball pack offers marbles of ANY rarity directly (user request: "make ball
+    packs give marbles of any marble rarity as options, with marble rarities not
+    affecting their frequency, instead of having marble packs as options"), and
+    a marble pack of a tier offers that tier's pool with that tier's copies.
     """
     kind = "marble"
 
@@ -467,6 +470,26 @@ class MarbleItem(Modifiable):
         # tier was made one pack earlier, and the hover names the tier it
         # belongs to (see components.marble_name).
         self.name = MarbleType.name(value)
+
+
+class TrialItem(Modifiable):
+    """A collection entry for a TRIAL: how the run modifier is described.
+
+    A trial is not an item the player owns, but the codex shows its info box
+    through the same path every other entry uses (see
+    Game._collection_entry_item / ui.draw_item_info), so its value is wrapped
+    here. It carries no magnitude and no price.
+    """
+    kind = "trial"
+
+    def __init__(self, value, col=0, row=0):
+        self.value = value
+        self.price = 0
+        self.col = col
+        self.row = row
+        self.board_cell = None
+        self.name = Trial.name(value)
+        self.amount = 0
 
 
 class ModifierItem(Modifiable):
@@ -504,25 +527,19 @@ class ModifierItem(Modifiable):
 class OfferPack(Modifiable):
     """A pack whose options are not the shop's goods: a BALL or a MARBLE pack.
 
-    User request: "each run, a 'ball pack' appears on the board, but it does not
-    work the same as other packs. ball packs give 1 of 5 options, where each
-    option is a pack that contains marbles of a different rarity ... choosing one
-    option in a marble pack creates a new pack on the board."
+    A pack of options, one of which is kept. A BALL pack's options are
+    `MarbleItem`s of ANY rarity, chosen at random without rarity affecting their
+    frequency (user request: "make ball packs give marbles of any marble rarity
+    as options, with marble rarities not affecting their frequency, instead of
+    having marble packs as options. the ball pack should have a pack size of 4,
+    keep 1"), and a marble pack's options are `MarbleItem`s of its own tier.
+    They are deliberately not in components.Pack: that table is the shelf's own
+    catalogue (sizes, prices, the codex), and a ball pack is never sold — it is
+    dealt onto the board at the start of every run (see Game._place_ball_pack).
 
-    The same machinery twice over: a pack of options, one of which is kept. A
-    BALL pack's options are marble PACKS (one per rarity), and a marble pack's
-    options are `MarbleItem`s of its own tier. They are deliberately not in
-    components.Pack: that table is the shelf's own catalogue (sizes, prices, the
-    codex), and a ball pack is never sold — it is dealt onto the board at the
-    start of every run (see Game._place_ball_pack).
-
-    A ball pack's SIZE is its own ladder (user request: "the higher the ball
-    pack size, the more options it has, from 3-5. upgrading a ball pack with 5
-    options allows the player to choose 2 marble types instead of 1, and this is
-    a ball pack's max level"): the size is how many rarity options the ball pack
-    shows AND how many options every marble pack it can deal offers, and at the
-    top of the ladder the marble pack keeps two marbles instead of one. A paid
-    upgrade walks it up a step (see Game._upgrade_pack_size).
+    A ball pack's SIZE is its own ladder: the base pack is 4 options, keep 1,
+    and a paid upgrade can widen it to 5 options (see Game._upgrade_pack_size);
+    it still keeps one.
     """
     kind = "pack"
 
@@ -535,17 +552,16 @@ class OfferPack(Modifiable):
         self.rarity = rarity
         self.options = list(options)
         self.price = price
-        # How many picks the pack gives: a ball pack is a choice of RARITY and a
-        # marble pack a choice of MARBLE, and the two keep BALL_PACK_KEEP (or
-        # BALL_PACK_TOP_KEEP at the top of the ball pack's ladder).
+        # How many picks the pack gives: a ball pack keeps one marble and a
+        # marble pack keeps one marble.
         self.keep = len(self.options) if keep is None else keep
         self.kept = kept
         self.col = 0
         self.row = 0
         self.board_cell = None
         self.name = name
-        # The pack's size: the option count for a ball pack (its own ladder,
-        # 3..5) and the number of options it dealt for a marble pack.
+        # The pack's size: the option count for a ball pack (4, or 5 at its top
+        # rung) and the number of options it dealt for a marble pack.
         self.size = len(self.options) if size is None else size
         self.amount = 0
 
@@ -574,12 +590,11 @@ def roll_marble_pack(rarity, options=None, keep=None):
     left the fourth out of every pack for good (user report: "I cannot obtain
     the antigravity ball through common marble packs").
 
-    ``options``/``keep`` are what a BALL PACK's size says the pack deals (user
-    request: "make all marble packs the player can get from a ball pack have the
-    same number of options"): a size-4 ball pack deals marble packs of four
-    options, and a size-5 one deals five and keeps TWO marbles (its max level).
-    With neither given, the pack falls back to its own tier's option count and
-    one pick, which is what a marble pack handed out any other way deals.
+    A marble pack is no longer what a ball pack hands over (a ball pack gives
+    marbles directly now, see roll_ball_pack), but the type stays for old saves,
+    a Spring-less reward path and the tests. ``options``/``keep`` let a stored
+    pack be re-dealt at the option count it was dealt with; with neither given
+    the pack falls back to its own tier's option count and one pick.
     """
     pool = list(marble_pool(rarity))
     count = marble_pack_option_count(rarity) if options is None else int(options)
@@ -599,28 +614,30 @@ def roll_marble_pack(rarity, options=None, keep=None):
 
 
 def roll_ball_pack(size=None):
-    """The ball pack a run deals: one marble pack per rarity, commonest first.
+    """The ball pack a run deals: a choice of marbles of any rarity.
 
-    User request: "ball packs give 1 of 5 options, where each option is a pack
-    that contains marbles of a different rarity". The options are marble packs,
-    NOT opened: keeping one puts it on the board (see Game._receive_pack_item),
-    and the player opens that one with S.
+    User request: "make ball packs give marbles of any marble rarity as options,
+    with marble rarities not affecting their frequency, instead of having marble
+    packs as options. the ball pack should have a pack size of 4, keep 1." Every
+    marble TYPE is in one pool, each once, so the options are a uniform draw
+    across all types whatever their tier: rarity never weights the draw. Each
+    option still hands over the copies its own rarity is worth when kept (see
+    marble_pack_copies).
 
-    ``size`` is the ball pack's own ladder (3..5, see config.BALL_PACK_*): it
-    shows the first `size` rarities (so every step up adds a rarer one) and every
-    marble pack it deals offers `size` options, keeping 2 marbles at the top.
+    ``size`` is the ball pack's own ladder (4..5, see config.BALL_PACK_*): the
+    base pack shows 4 options and keeps 1; a paid upgrade adds one more option
+    and it still keeps one.
     """
     size = int(BALL_PACK_BASE_SIZE if size is None else size)
     size = max(BALL_PACK_MIN_SIZE, min(BALL_PACK_MAX_SIZE, size))
-    picks = (BALL_PACK_TOP_KEEP if size >= BALL_PACK_MAX_SIZE
-             else BALL_PACK_KEEP)
-    rarities = list(Rarity.ORDER)[:size]
-    options = [roll_marble_pack(rarity, options=size, keep=picks)
-               for rarity in rarities]
-    # The ball pack itself is still ONE pick — a choice of RARITY (user request:
-    # "ball packs give 1 of 5 options, where each option is a pack that contains
-    # marbles of a different rarity"). The SECOND marble is a pick from the
-    # marble pack, which is what the top of the ladder gives (see picks above).
+    pool = list(MarbleType.ORDER)
+    if size <= len(pool):
+        chosen = random.sample(pool, size)
+    else:
+        chosen = pool + [random.choice(pool) for _ in range(size - len(pool))]
+        random.shuffle(chosen)
+    options = [MarbleItem(value, marble_pack_copies(marble_rarity(value)))
+               for value in chosen]
     pack = OfferPack("ball", options, "Ball pack", keep=BALL_PACK_KEEP, size=size)
     rolling.roll_pack_structure_modifiers(pack)
     return pack

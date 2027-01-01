@@ -196,10 +196,20 @@ class InputMixin:
             elif self.marble_selecting:
                 # The new-save screen accepts a mode button, a difficulty
                 # button, the START button (which begins the game with the
-                # chosen mode and difficulty), the upgrade toggle, or the BACK
-                # button (or QUIT). There is no marble to pick any more: a save
-                # is dealt a TRAY of marbles and a ball pack every run (see
-                # Game.marbles_owned / _place_ball_pack).
+                # chosen mode and difficulty), the upgrade toggle, the optional
+                # seed field, or the BACK button (or QUIT). There is no marble
+                # to pick any more: a save is dealt a TRAY of marbles and a ball
+                # pack every run (see Game.marbles_owned / _place_ball_pack).
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_BACKSPACE:
+                        self.seed_text = self.seed_text[:-1]
+                    else:
+                        typed = getattr(event, "unicode", "")
+                        if (isinstance(typed, str) and typed
+                                and typed.isprintable()
+                                and len(self.seed_text) < SEED_MAX_LENGTH):
+                            self.seed_text += typed
+                    continue
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     if MARBLE_UPGRADES_TOGGLE_RECT.collidepoint(mouse_pos):
                         self.upgrades_enabled = not self.upgrades_enabled
@@ -462,6 +472,9 @@ class InputMixin:
                             # button that sets the position and zoom to what it
                             # was when the save was created").
                             self.go_home()
+                            continue
+                        if ROLL_SPEED_BUTTON_RECT.collidepoint(mouse_pos):
+                            self.toggle_roll_speed()
                             continue
                         if self.open_pack is not None:
                             # An OPEN PACK owns the click: its overlay is what

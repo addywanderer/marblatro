@@ -521,8 +521,8 @@ class SmellySocksTests(GameTestCase):
 
         self.game.draw_deck_hand()
 
-        self.assertEqual(self.game.discarded_items_run, discarded,
-                         "the card was destroyed, not put back")
+        self.assertEqual(self.game.discarded_items_run, discarded + 1,
+                         "the discarded card was not counted")
         if self.game.item_cell(mate) is None:
             # It went back to the deck, so a later draw can deal it again.
             self.assertTrue(self.game._draw_deck_card(mate),

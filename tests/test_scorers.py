@@ -1258,6 +1258,51 @@ class ScorersTests(GameTestCase):
         self.assertEqual(self.game.bomb_cells, set())   # nothing was primed
         self.assertEqual(block.triggers_left, 0)
 
+    def test_a_bomb_scorers_magnitude_is_its_blast_radius(self):
+        self.assertEqual(main.Scorer.DEFAULT_AMOUNT[main.Scorer.BOMB], 1)
+        self.assertEqual(main.Scorer.blast_radius(1), 1)
+        self.assertEqual(main.Scorer.blast_radius(2), 2)
+        self.assertEqual(main.Scorer.blast_radius(0.2), 1)
+        self.assertIn("within 2 cells",
+                      main.scorer_description(main.Scorer.BOMB, 2))
+        self.game._reset_board_to_start()
+        cell = self.game._locked_adjacent_cells()[0]
+        block = main.Block(cell[0], cell[1], scorer=main.Scorer.BOMB,
+                           scorer_amount=2)
+        self.game.grid[cell] = block
+        before = set(self.game.unlocked_cells)
+        marble = self._add_marble()
+        marble.collisions_this_tick = [block]
+        self.game.run_active = True
+
+        self.game._handle_block_contacts([block])
+
+        gained = self.game.unlocked_cells - before
+        self.assertTrue(gained)
+        self.assertTrue(any(
+            max(abs(x - cell[0]), abs(y - cell[1])) == 2 for x, y in gained),
+            "the magnitude-2 bomb should open squares two cells away")
+        self.assertNotIn(cell, self.game.grid)
+
+    def test_a_bomb_card_keeps_its_magnitude_as_the_primed_radius(self):
+        self.game._reset_board_to_start()
+        cell = self.game._locked_adjacent_cells()[0]
+        block = main.Block(cell[0], cell[1], scorer=main.Scorer.CHIPS_ADD,
+                           scorer_amount=10)
+        self.game.grid[cell] = block
+        before = set(self.game.unlocked_cells)
+
+        main.cards._fire_block_payoff(
+            self.game, None, main.Scorer.BOMB, 2, block, fx=0, fy=0)
+        self.assertEqual(self.game.bomb_radii[cell], 2)
+
+        self.game._detonate_bombs(announce=False)
+
+        gained = self.game.unlocked_cells - before
+        self.assertTrue(any(
+            max(abs(x - cell[0]), abs(y - cell[1])) == 2 for x, y in gained))
+        self.assertEqual(self.game.bomb_radii, {})
+
     def test_a_primed_bomb_still_waits_for_the_run_to_end(self):
         # The BOMB CARD's bomb is a different door: it primes a cell and still
         # blasts once the run finishes (see Game._detonate_bombs), so the scorer

@@ -26,13 +26,18 @@ import math
 import numpy as np
 import pygame
 
+import scaled_canvas
 from config import FIRE_BODY_COLOR, FIRE_CORE_COLOR, FIRE_MAX_INTENSITY
 
 
 # The simulation grid is deliberately coarser than the screen: 3 world pixels
 # per heat cell gives a 400-column, 64-row simulation at normal zoom, which
-# runs comfortably at 60fps in numpy.
+# runs comfortably at 60fps in numpy. The zoom has no limit, so a zoomed-out
+# view spans more world pixels than the simulation could ever use: past
+# MAX_COLS columns the heat cells simply stand for more than CELL world pixels
+# each (the flame is drawn across the whole view width either way).
 CELL = 3
+MAX_COLS = 600
 ROWS = 64
 FIXED_STEP = 1.0 / 60.0
 MAX_STEPS_PER_FRAME = 40
@@ -227,12 +232,16 @@ class FireSimulation:
                 [x, y, vx, vy, max_life, max_life, size, heat])
 
 
+def _fire_columns(game):
+    """How many heat columns the simulation runs at this view width."""
+    view = game.render_rect()
+    return max(16, min(MAX_COLS, int(round(view.width / CELL))))
+
+
 def _sim_for(game):
     sim = getattr(game, "_fire_sim", None)
     if sim is None:
-        view = game.render_rect()
-        cols = max(16, int(round(view.width / CELL)))
-        sim = FireSimulation(cols)
+        sim = FireSimulation(_fire_columns(game))
         game._fire_sim = sim
     return sim
 
@@ -245,8 +254,7 @@ def update(game, dt):
         if intensity <= 0.01:
             return
         sim = _sim_for(game)
-    view = game.render_rect()
-    sim.resize(max(16, int(round(view.width / CELL))))
+    sim.resize(_fire_columns(game))
     if intensity <= 0.0 and not sim.is_active():
         sim.accumulator = 0.0
         return
@@ -295,8 +303,7 @@ def draw(game):
     view = game.render_rect()
     if view.width <= 0 or view.height <= 0:
         return
-    cols = max(16, int(round(view.width / CELL)))
-    sim.resize(cols)
+    sim.resize(_fire_columns(game))
     dest_h = min(sim.rows * CELL, view.height)
     if dest_h <= 0:
         return
@@ -307,8 +314,21 @@ def draw(game):
     flame = pygame.image.frombytes(
         rgba.tobytes(), (sim.cols, sim.rows), "RGBA")
     # Nearest-neighbour scaling keeps every flame pixel a solid palette colour
-    # instead of blending a gradient between the body and core.
-    flame = pygame.transform.scale(flame, (view.width, dest_h))
-    game.screen.blit(flame, dest)
+    # instead of blending a gradient between the body and core. A zoomed board
+    # (see scaled_canvas) draws the flame at the window's own pixel size, so the
+    # solid fire colours never get resampled into gradients.
+    screen = game.screen
+    if isinstance(screen, scaled_canvas.ScaledCanvas):
+        # The zoom has no limit, so the view's rounded width can stand for far
+        # more window pixels than the window has: the flame is never drawn
+        # bigger than the window itself.
+        window_w, window_h = screen.target.get_size()
+        pixels_w = max(1, min(window_w, round(view.width * screen.scale)))
+        pixels_h = max(1, min(window_h, round(dest_h * screen.scale)))
+        flame = pygame.transform.scale(flame, (pixels_w, pixels_h))
+        screen.blit_pixels(flame, dest)
+    else:
+        flame = pygame.transform.scale(flame, (view.width, dest_h))
+        screen.blit(flame, dest)
 
     _draw_embers(game, sim, view, dest_h)

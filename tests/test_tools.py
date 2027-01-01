@@ -529,7 +529,8 @@ class SheerLuckTests(GameTestCase):
         self.assertIn(tool, main.Tool.QUIET_FATE)
         self.assertEqual(main.Keyword.line(main.ToolItem(tool)),
                          "break, fix, unsized")
-        self.assertIn("goes back in the deck", main.Tool.description(tool))
+        self.assertIn("discarded back into the deck",
+                      main.Tool.description(tool))
         # ...and being free, nothing can make it reusable either (user request:
         # "make all current items not able to make 0-energy items reusable").
         item = main.ToolItem(tool)

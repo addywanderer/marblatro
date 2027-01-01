@@ -399,6 +399,29 @@ class CollectionPopupTests(GameTestCase):
         self._press(main.pygame.K_ESCAPE)
         self.assertIsNone(self.game.collection_popup_entry)
 
+    def test_a_trial_entry_opens_its_own_info_popup(self):
+        value = main.Trial.DEAD_ZONE
+        index = self._index_of("trial", value)
+        self.game.collection_scroll = max(
+            0, main.ui.collection_entry_rect(index).top - 300)
+        cell = self._cell(index)
+
+        self._click(cell.center)
+
+        entry = self.game.collection_popup_entry
+        self.assertEqual(entry[:2], ("trial", value))
+        item = self.game._collection_entry_item(entry)
+        self.assertEqual(getattr(item, "kind", None), "trial")
+        rows = dict(self.game._describe_item(item))
+        self.assertEqual(rows[f"Trial - {main.Trial.name(value)}"],
+                         main.Trial.description(value))
+        with mock.patch.object(main.ui, "draw_item_info") as draw:
+            main.ui.draw_collection(self.game)
+        self.assertEqual(draw.call_count, 1)
+        _game, drawn_item, source = draw.call_args[0][:3]
+        self.assertEqual(source, "collection")
+        self.assertEqual(drawn_item.value, value)
+
     def test_a_locked_entry_opens_no_popup(self):
         entry = self._entries()[self._index_of("card", main.Card.JOKER)]
         locked = [tuple(entry[:5]) + (False,)]

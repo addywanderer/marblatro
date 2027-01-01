@@ -24,6 +24,7 @@ from components import (
     Shape,
     Structure,
     Tool,
+    Trial,
     Verb,
     _without_version_clause,
     card_description,
@@ -35,7 +36,6 @@ from components import (
     magnitude_base,
     magnitude_calculation,
     marble_pack_copies,
-    marble_pack_name,
     marble_rarity,
     paired_shape,
     points_text,
@@ -485,10 +485,9 @@ class DescribeMixin:
             if isinstance(pack_type, str):
                 # A BALL or MARBLE pack is not one of the shelf's packs (see
                 # items.OfferPack), so it says what its own options are: a choice
-                # of rarities, or the marbles of one tier. Both carry the ball
-                # pack ladder's size (user request: "the higher the ball pack
-                # size, the more options it has, from 3-5"), so the row says what
-                # the size buys and what one paid step up costs.
+                # of marbles of any rarity (a ball pack), or the marbles of one
+                # tier. Both carry the ball pack ladder's size, so the row says
+                # what the size buys and what one paid step up costs.
                 count = len(item.options)
                 keep = self.pack_keep(item)
                 keeps = "keep 1" if keep == 1 else f"keep {keep}"
@@ -500,9 +499,11 @@ class DescribeMixin:
                 if pack_type == "ball":
                     rows = [
                         ("Pack - Ball pack",
-                         ("A choice of one marble pack per rarity, from Common up "
-                         "to Legendary. Press S to open it and keep one.")),
-                        ("Deals", f"{count} options, keep 1"),
+                         ("A choice of marbles of any rarity. Press S to open it "
+                          "and keep one.")),
+                        ("Deals", f"{count} options, {keeps}"),
+                        ("Note", ("Every marble type is equally likely, whatever "
+                                  "its rarity")),
                     ]
                 else:
                     copies = (marble_pack_copies(item.rarity)
@@ -525,10 +526,6 @@ class DescribeMixin:
                               + (f"${upgrade} to make it bigger (select it and "
                                  "click the bar's UPGRADE tile)"
                                  if upgrade else "its top size"))))
-                if pack_type == "ball":
-                    rows.append(
-                        ("Note", ("The marble pack it hands over goes onto the "
-                                 "board — open that one to pick a marble")))
                 rows += self._keyword_rows(item)
                 return rows
             # A pack describes itself by what it holds and by its size's rule:
@@ -543,18 +540,25 @@ class DescribeMixin:
             ]
             return rows + self._keyword_rows(item)
         if getattr(item, "kind", None) == "marble":
-            # A marble is what a marble pack hands over: what it rolls like, the
-            # tier whose pack deals it, and what a roll costs the player.
+            # A marble is what a ball or marble pack hands over: what it rolls
+            # like, its rarity (which sets the copies, not the frequency), and
+            # what a roll costs the player.
             rarity = marble_rarity(item.value)
             return [
                 (f"Marble - {MarbleType.name(item.value)}",
                  MarbleType.description(item.value)),
-                ("Tier", (f"{Rarity.name(rarity)} — from a "
-                         f"{marble_pack_name(rarity)}")),
+                ("Tier", Rarity.name(rarity)),
                 # What one PICK hands over, which is half the tier's figure in an
                 # endless save (see Game.marble_pack_grant).
                 ("Copies", f"{self.marble_pack_grant(item.amount)} per pick"),
                 ("Roll", "Keep it and it joins the column: press T rolls the bottom marble, spending it"),
+            ]
+        if getattr(item, "kind", None) == "trial":
+            rarity = Trial.rarity(item.value)
+            return [
+                (f"Trial - {Trial.name(item.value)}",
+                 Trial.description(item.value)),
+                ("Tier", Rarity.name(rarity)),
             ]
         if getattr(item, "kind", None) == "resource":
             # A resource option is POINTS rather than a component, so it says
@@ -773,7 +777,8 @@ class DescribeMixin:
             # pair) — so nothing it does is left to the word "card" to imply.
             rows = [(f"Card - {Card.name(item.value)}",
                      card_description(item.value, getattr(item, "amount", 0),
-                                      magnitudes=item_magnitude_values(item)))]
+                                      magnitudes=item_magnitude_values(item),
+                                      item=item))]
             rows += self._magnitude_rows(item)
             rows += self._keyword_rows(item)
             if live:
@@ -1229,17 +1234,17 @@ class DescribeMixin:
                     return ("Press S to pick a card in your deck to draw "
                             f"({Action.energy(Action.EYEBALL)} energy)")
                 if getattr(item, "value", None) == Action.HORSESHOE:
-                    return ("Press S to put every item you own on the board back "
-                            "in the deck and draw a bigger hand "
+                    return ("Press S to discard every item you own on the board "
+                            "back into the deck and draw a bigger hand "
                             f"({Action.energy(Action.HORSESHOE)} energy)")
                 if getattr(item, "value", None) == Action.RECYCLING:
-                    return ("Click the item to recycle, then press S: it goes back "
-                            f"in the deck and you draw "
+                    return ("Click the item to recycle, then press S: it is "
+                            f"discarded back into the deck and you draw "
                             f"{Action.MAGNITUDE[Action.RECYCLING]:g} "
                             f"({Action.energy(Action.RECYCLING)} energy)")
                 if getattr(item, "value", None) == Action.STORMCLOUD:
                     return ("Click the structure to open, then press S: break, "
-                            "fix, dig or reveal works, and the storm tears down "
+                            "fix, dig or reveal works, and the storm destroys "
                             f"a random other one "
                             f"({Action.energy(Action.STORMCLOUD)} energy)")
                 if getattr(item, "value", None) == Action.FLOOR_PLANS:
@@ -1253,7 +1258,7 @@ class DescribeMixin:
                             f"({Action.energy(Action.TOAD_JUICE)} energy)")
                 if getattr(item, "value", None) == Action.LACQUER:
                     return ("Click an action or a tool, then press S: it becomes "
-                            "reusable and is never discarded "
+                            "reusable and is never discarded or destroyed "
                             f"({Action.energy(Action.LACQUER)} energy)")
                 if getattr(item, "value", None) == Action.REROLL:
                     return ("Click a structure then press S to reroll it, or "
@@ -1270,7 +1275,7 @@ class DescribeMixin:
             if self.is_wasteful(item):
                 # Wasteful is used rather than aimed: the block is the actor and
                 # the item selected behind it is what it takes with it.
-                hint = ("S with one other item selected: throw both away and draw "
+                hint = ("S with one other item selected: discard both and draw "
                         "a new item from the deck")
             elif self.is_mime(item):
                 # Mime is used with nothing selected (see _use_mime) and the use

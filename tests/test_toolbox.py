@@ -288,12 +288,12 @@ class ToolboxTests(GameTestCase):
             self.game.draw()
         rect = self.game._board_item_rect(*cell)
         self.assertEqual(self.game.screen.get_at((rect.x + 1, rect.y + 1))[:3],
-                         main.GREEN)
+                         main.YELLOW)
 
 
     def test_an_assigned_component_is_framed_on_its_square(self):
-        # Selecting a component draws the same green frame the panel used to,
-        # on the square the piece lies on (see Game._toggle_item_selection).
+        # Selecting a component draws its selection frame on the square the
+        # piece lies on (see Game._toggle_item_selection / Game.selection_color).
         comp = main.Component.effect_component(main.Effect.BOUNCY)
         self.game.toolbox.items.clear()
         self.game.toolbox.add(comp)
@@ -306,7 +306,7 @@ class ToolboxTests(GameTestCase):
             self.game.draw()
         rect = self.game._board_item_rect(*cell)
         self.assertEqual(self.game.screen.get_at((rect.x + 1, rect.y + 1))[:3],
-                         main.GREEN)
+                         main.YELLOW)
 
 
     def test_every_assigned_component_keeps_its_frame(self):
@@ -318,15 +318,15 @@ class ToolboxTests(GameTestCase):
         shape_cell = self._item_cell(shape_c)
         eff_cell = self._item_cell(eff_c)
         self._click(self._grid_pos(*shape_cell))
-        self._click(self._grid_pos(*eff_cell))  # selecting a new one keeps the old green
+        self._click(self._grid_pos(*eff_cell))  # the actor stays green, the target red
 
         self.game.screen.fill((0, 0, 0))
         with mock.patch("main.pygame.mouse.get_pos", return_value=(0, 0)):
             self.game.draw()
-        for cell in (shape_cell, eff_cell):
+        for cell, colour in ((shape_cell, main.GREEN), (eff_cell, main.RED)):
             rect = self.game._board_item_rect(*cell)
             self.assertEqual(self.game.screen.get_at((rect.x + 1, rect.y + 1))[:3],
-                             main.GREEN)
+                             colour)
 
 
     def test_selected_toolbox_index_cleared_on_deselect(self):

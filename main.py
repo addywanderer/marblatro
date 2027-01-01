@@ -132,6 +132,7 @@ from items import (
     ScorerToken,
     StructureItem,
     ToolItem,
+    TrialItem,
     CashBreakdown,
     _s,
     make_card_item,

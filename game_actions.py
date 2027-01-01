@@ -38,6 +38,7 @@ from items import (
     ToolItem,
     make_card_item,
     owned_copy,
+    roll_ball_pack,
     roll_marble_pack,
 )
 from rolling import *
@@ -197,9 +198,9 @@ class ActionsMixin:
         """Deselect the current action and its subject.
 
         The action leaves the SELECTION too: it was selected like any other item
-        (see _toggle_item_selection), so cancelling it drops the green frame with
-        it and leaves the first remaining item as the actor. A used-up action is
-        dropped quietly — it is gone, so there is nothing to announce.
+        (see _toggle_item_selection), so cancelling it drops its selection frame
+        with it and leaves the first remaining item as the actor. A used-up
+        action is dropped quietly — it is gone, so there is nothing to announce.
         """
         action = self.selected_action
         self.selected_action = None
@@ -444,43 +445,47 @@ class ActionsMixin:
         return applied
 
     def _discard_used_card(self, card):
-        """Throw a card away BECAUSE IT WAS USED — unless it survives its use.
+        """Spend a card BECAUSE IT WAS USED — unless it survives its use.
 
-        The one rule behind every "and discard this card" in the game: a spent
-        action (see _consume_action), a Lantern burning out (see _action_lantern)
-        and a Reroll turning a structure over (see _action_reroll). User request:
-        "when a card is used, discard it unless it has the keyword reusable", so
-        the card leaves through the ordinary discard door — the run counts it
-        (the Trash Can card pays for those) — and a card that SURVIVES simply
-        stays where it is: it has been used, not used up.
+        The one rule behind every spent action: a used action (see
+        _consume_action) and a Reroll turning a structure over (see
+        _action_reroll). A card that survives its use (see Keyword.survives:
+        REUSABLE, or an exhausting card with protected uses left) simply stays
+        where it is.
 
-        What survives is asked of the card's own state (see Keyword.survives):
-        only an item carrying the Reusable modifier is kept — the tile's word
-        reports that same fact.
+        The fate of the rest follows the item's own kind and rules:
 
-        Returns True when the card left the game.
+        * a LANTERN and an EXHAUSTING card are DISCARDED back into the deck (user
+          request: "make mime, lantern, trashcan, discard instead of
+          destroying"), where a later draw can deal them again;
+        * any other used action is destroyed for good (see _discard_item).
+
+        Returns True when the card left its square.
         """
         if Keyword.survives(card):
             return False
+        if (getattr(card, "value", None) == Action.LANTERN
+                or Keyword.exhaust_left(card) is not None):
+            return self._discard_to_deck(card)
         return self._discard_item(card)
 
     def _consume_action(self, action, keep=False):
         """Use a card up: it is DISCARDED, unless it survives the use.
 
         User request: "when a card is used, discard it unless it has the keyword
-        reusable." A used action goes through the ordinary discard door (see
-        _discard_used_card) — it leaves the action area and the run counts it as
-        an item it threw away — while an action carrying the REUSABLE modifier
-        stays exactly where it was and can simply be used again. Either way its
-        energy has already been spent (see _apply_action).
+        reusable." A used action goes through the ordinary fate door (see
+        _discard_used_card) — a Lantern and an exhausting card are discarded back
+        into the deck, any other spent action is destroyed — while an action
+        carrying the REUSABLE modifier stays exactly where it was and can simply
+        be used again. Either way its energy has already been spent (see
+        _apply_action).
 
-        The rule is the KEYWORD and nothing else (user request: "items that are
-        not reusable should be discarded after use. this is what the 'reusable'
-        keyword does: items with this keyword are not discarded after use"), so
-        the energy a card charged does not keep it: see Keyword.survives. An
-        EXHAUSTING card spends one of its uses here, BEFORE that question is
-        asked, so the use that spends its last one is the use that throws it away
-        (see _spend_exhaust_use).
+        An EXHAUSTING card spends one of its protected uses here (see
+        _spend_exhaust_use): while it has protected uses left it stays in hand,
+        and the next use after those run out discards it back into the deck (user
+        request: "exhaust 1 means that that item can be used once and not
+        discarded, but if it is used again after that, then it will be
+        discarded").
 
         ``keep`` is a free use of a golden/negative/diamond special action: the
         card stays without spending an exhaust use, and its energy was already
@@ -491,41 +496,40 @@ class ActionsMixin:
         and what its panel shows is a random draw from it.
         """
         if not keep:
-            spent = self._spend_exhaust_use(action)
-            kept = Keyword.survives(action)
-            if not kept:
-                self._discard_used_card(action)
-                if spent:
-                    # The card just used its last one: say so, after whatever the
-                    # use itself had to report (see _spend_exhaust_use).
+            has_exhaust = Keyword.exhaust_left(action) is not None
+            exhausted = self._spend_exhaust_use(action)
+            if has_exhaust:
+                if exhausted and self._discard_to_deck(action):
+                    note = (f"{self._item_name(action)} is exhausted — "
+                            f"discarded back into the deck")
                     self._set_shop_message(
-                        f"{self.shop_message} — exhausted, gone for good"
-                        if self.shop_message else
-                        f"{self._item_name(action)} is exhausted, gone for good")
+                        f"{self.shop_message} — {note}"
+                        if self.shop_message else note)
+            else:
+                self._discard_used_card(action)
         self._clear_action_selection(announce=False)
         self._reshuffle_inventory()
 
     def _spend_exhaust_use(self, card):
-        """Spend one of an exhausting item's uses (see Keyword.exhaust_left).
+        """Spend one of an exhausting item's protected uses.
 
-        User request: "the keyword 'exhaust [number]' means that after it is used
-        [number] amount of times, this card cannot be redrawn or used again." The
-        count comes off the item here, before Keyword.survives is asked (see
-        _consume_action / _use_up_tool): the item that has just spent its last
-        use is the one that is thrown away, through the ordinary discard door,
-        which takes it out of the game — a destroyed item is in no deck, so it is
-        never drawn or used again — and the run counts it, exactly as any other
-        spent item. The discard's own note says the item is gone for good, so the
-        use that spent it still reports what it did.
+        "Exhaust N" means the card can be used N times WITHOUT being discarded;
+        the next use after those N discards it back into the deck. The count
+        comes off the item here, before its fate is decided (see _consume_action
+        / _use_up_tool): while it has protected uses left it survives, and the
+        use that finds NONE left discards it. An item with no exhaust row (see
+        Action.EXHAUST) and no EXHAUST modifier is untouched.
 
-        An item with no exhaust row (see Action.EXHAUST) and no EXHAUST modifier
-        is untouched. Returns True when this use spent the last use.
+        Returns True when the card has no protected uses left and so must be
+        discarded by this use.
         """
         left = Keyword.exhaust_left(card)
-        if not left:
+        if left is None:
             return False
+        if left <= 0:
+            return True
         Modifier.set_stacks(card, Modifier.EXHAUST, left - 1)
-        return left <= 1
+        return False
 
     def _action_cleansweep(self, action):
         """Cleansweep fills every empty unlocked board square with a random card.
@@ -742,29 +746,34 @@ class ActionsMixin:
         really does draw twice as many. The items come out of the deck through
         the same door Wasteful uses (see _draw_one_item) and the first takes the
         Lantern's own square, so the draw appears where the light was; the
-        Lantern itself is then thrown away through _discard_used_card, which is
-        what makes the run's discard count go up (the Trash Can card pays for
-        it) — unless it is REUSABLE, in which case it stays lit (see
-        Game._discard_used_card). With an empty deck nothing happens and nothing
-        is spent.
+        Lantern itself is then DISCARDED back into the deck by _consume_action
+        (the run counts that discard for the Trash Can card), where a later draw
+        can deal it again. With an empty deck nothing happens and nothing is
+        spent.
         """
         if not self.deck_items():
             self._set_shop_message("The Lantern needs an item in the deck to draw")
             return False
         draws = max(0, int(action.amount))
         origin = self.item_cell(action)
-        # "and discards this card": the action leaves for good, and the run
-        # counts it as one of the items it threw away — unless it is reusable,
-        # in which case it merely gave its light and stays.
-        thrown = self._discard_used_card(action)
+        left = Keyword.exhaust_left(action)
+        stays = left is not None and left > 0
+        if not stays:
+            # The Lantern is about to be discarded, so its own square is free
+            # for the first item it draws. It is left out of the draw pool while
+            # it has no square, so it cannot deal itself straight back.
+            self.set_item_cell(action, None)
         drawn = []
         for index in range(draws):
-            item = self._draw_one_item(origin if index == 0 else None)
+            pool = [item for item in self.drawable_deck_items()
+                    if item is not action]
+            item = self._draw_one_item(origin if index == 0 else None,
+                                       pool=pool)
             if item is None:
                 break
             drawn.append(item)
         names = ", ".join(self._item_name(item) for item in drawn) or "nothing"
-        ending = "and burned out" if thrown else "and stayed lit"
+        ending = "and stayed lit" if stays else "and was discarded"
         self._set_shop_message(f"Lantern drew {names} {ending}")
         sounds.play_mech()
         return True
@@ -1501,7 +1510,7 @@ class ActionsMixin:
                 f"{action.name} needs an item on the board or in the deck — "
                 f"kept")
             return False
-        returned = self._sweep_board_into_deck(keep=action)
+        returned = self._sweep_board_into_deck(keep=action, count=True)
         wanted = len(returned) + max(0, int(action.amount))
         drawn = []
         for _ in range(wanted):
@@ -1547,7 +1556,7 @@ class ActionsMixin:
                 f"{action.name} needs an item on the board or in the deck — "
                 f"kept")
             return False
-        returned = self._sweep_board_into_deck(keep=action)
+        returned = self._sweep_board_into_deck(keep=action, count=True)
         wanted = len(returned) * max(0, int(action.amount))
         drawn = []
         for _ in range(wanted):
@@ -1747,7 +1756,7 @@ class ActionsMixin:
         was = self._item_name(target)
         origin = self.item_cell(target)
         verbs = Verb.of(target)
-        self._to_deck(target)
+        self._discard_to_deck(target)
         drawn = self._draw_one_item(origin)
         self.energy += MAGNITUDES.MULTICARD_ENERGY
         learned = []
@@ -1977,7 +1986,7 @@ class ActionsMixin:
         if was_structure:
             self._consume_structure(target, discover=False)
         else:
-            self._to_deck(target)
+            self._discard_to_deck(target)
         drawn = []
         for index in range(max(0, int(action.amount))):
             item = self._draw_one_item(origin if index == 0 else None)
@@ -2223,7 +2232,8 @@ class ActionsMixin:
         name = self._item_name(subject)
         Modifier.add(subject, Modifier.REUSABLE, 1)
         self._set_shop_message(
-            f"{action.name} made {name} reusable — it is never discarded now")
+            f"{action.name} made {name} reusable — it is never discarded or "
+            f"destroyed now")
         sounds.play_mech()
         return True
 
@@ -2461,6 +2471,43 @@ class ActionsMixin:
             return not (getattr(item, "is_level_prop", False)
                         or getattr(item, "is_enemy", False))
         return self.owns_item(item)
+
+    def selected_verb_opener(self):
+        """The selected actor while it carries verbs that open structures.
+
+        A tool (the four starters and every other multi-verb tool), or any
+        item a BUFF taught a verb. A structure is never an opener here even
+        though Verb.of reads its own door's verbs: selecting a structure alone
+        is not selecting a tool.
+        """
+        actor = self.actor()
+        if (actor is not None
+                and getattr(actor, "kind", None) != "structure"
+                and self._tool_verbs(actor)):
+            return actor
+        tool = getattr(self, "selected_tool", None)
+        if tool is not None and self._tool_verbs(tool):
+            return tool
+        return None
+
+    def structure_reward_preview(self, structure):
+        """The opening the selected tool would use on ``structure``, or None.
+
+        Returns ``(verb, kind, value)`` for the first verb the selected opener
+        tries that this structure answers to — exactly the verb _apply_tool
+        would use — so the board can show the reward an openable structure
+        holds (see ui.draw_structure_reward_preview).
+        """
+        if getattr(structure, "kind", None) != "structure":
+            return None
+        opener = self.selected_verb_opener()
+        if opener is None:
+            return None
+        for verb in self._tool_verbs(opener):
+            result = Structure.result(structure.value, verb)
+            if result is not None:
+                return (verb, result[0], result[1])
+        return None
 
     def _select_tool(self, tool):
         """Arm a tool as the actor: it is used on a structure or item with S.
@@ -2980,28 +3027,27 @@ class ActionsMixin:
                 f"{', '.join(names)} {where})")
 
     def _use_up_tool(self, tool):
-        """Discard the tool that was just used, and deal what it draws.
+        """Spend the tool that was just used, and deal what it draws.
 
         Returns the note the opening's message ends with ("" for a tool that
         draws nothing).
 
-        A used tool is DISCARDED, not destroyed (user request: "when tools are
-        used, they should be DISCARDED, not destroyed. discarded means they go
-        back into the deck and can be used again from there"): it leaves the
-        square it opened from and returns to the deck (see Game._to_deck), so the
-        next hand — or anything that draws an item — can deal it again. Nothing
-        is thrown away, so the run's Trash Can count does not move (that card
-        pays for what is gone for good, see Game._discard_item). A tool carrying
-        the REUSABLE modifier is not even discarded: it stays where it is and can
-        be used again at once (see components.Keyword.survives).
+        A used tool is DISCARDED back into the deck, not destroyed (user request:
+        "when tools are used, they should be DISCARDED, not destroyed. discarded
+        means they go back into the deck and can be used again from there"): it
+        leaves the square it opened from and returns to the deck (see
+        Game._discard_to_deck), so the next hand — or anything that draws an item
+        — can deal it again, and the run counts the discard for the Trash Can
+        card. A tool carrying the REUSABLE modifier is not discarded: it stays
+        where it is and can be used again at once (see components.Keyword.survives).
 
         The two are SEPARATE rules, both read from the item's own state:
 
         * CONSUME spends it — the tile's word for it, printed only by the free
-          tools (see Tool.states_fate). Every tool is spent by its opening,
-          whatever energy it charged; the one thing that keeps one IN HAND is the
-          REUSABLE modifier (see components.Keyword.survives), the very word the
-          tool's tile then prints;
+          tools (see Tool.states_fate): a consume tool is DESTROYED, not
+          discarded. Every other tool is discarded to the deck; the REUSABLE
+          modifier keeps one IN HAND, and EXHAUST keeps it for its protected
+          uses and discards it on the next use after those;
         * DRAW (see Tool.DRAWS) deals its items on the way through, landing on
           the square the tool gave up. A reusable tool still draws, because
           "draw N" is about USING it, not about its fate — and then the drawn
@@ -3012,14 +3058,19 @@ class ActionsMixin:
             return ""
         notes = []
         home = self.item_cell(tool)
-        spent = self._spend_exhaust_use(tool)
-        if not Keyword.survives(tool) and not self.is_hoarded(tool):
-            name = self._item_name(tool)
-            if spent or Keyword.has(tool, Keyword.CONSUME):
-                self._discard_item(tool)
-                notes.append(f"the {name.lower()} is thrown away")
-            else:
-                self._to_deck(tool)
+        has_exhaust = Keyword.exhaust_left(tool) is not None
+        exhausted = self._spend_exhaust_use(tool)
+        name = self._item_name(tool)
+        if has_exhaust:
+            if exhausted and self._discard_to_deck(tool):
+                notes.append(
+                    f"the {name.lower()} is exhausted — discarded back into "
+                    f"the deck")
+        elif not self.is_hoarded(tool) and not Keyword.survives(tool):
+            if Keyword.has(tool, Keyword.CONSUME):
+                if self._discard_item(tool):
+                    notes.append(f"the {name.lower()} is destroyed")
+            elif self._discard_to_deck(tool):
                 notes.append(f"the {name.lower()} goes back in the deck")
         drawn = []
         if getattr(tool, "draws", 0):
@@ -3234,7 +3285,7 @@ class ActionsMixin:
 
         The ONE place a door's reward is built, whatever it is: an ITEM (a pack
         or an action, rolled and shaped by the tool that opened it), or one of
-        the payments that are not items at all — a marble pack out of a spring, a
+        the payments that are not items at all — a ball pack out of a spring, a
         fistful of Reroll cards out of a dice tower, cash out of a chest, Board
         Units out of a survey stone — or a result that works on something the
         player brought (a sinkhole's trade, an anvil's gild). ``subject`` is that
@@ -3268,15 +3319,16 @@ class ActionsMixin:
             if len(rewards) > 1:
                 made = f"{len(rewards)}x {made}"
             return made
-        if kind == "marble":
-            # A marble pack the player opens like any other: the run's fuel, and
-            # the one reward no pack door could reach (see Pack.RANDOM_SOURCES).
-            pack = roll_marble_pack(value)
+        if kind in ("ball", "marble"):
+            # A ball pack (the Spring's reward now) or a marble pack is opened
+            # like any other pack: the run's fuel, and the one reward no pack
+            # door could reach (see Pack.RANDOM_SOURCES).
+            pack = roll_ball_pack() if kind == "ball" else roll_marble_pack(value)
             self._apply_container_modifier(structure, pack)
             self._adopt_rewards([pack], origin)
             if verb is None:
                 self._note_roll_granted(pack)
-            return "a marble pack"
+            return "a ball pack" if kind == "ball" else "a marble pack"
         if kind == "rerolls":
             count = random.randint(MAGNITUDES.DICE_TOWER_REROLLS_MIN,
                                    MAGNITUDES.DICE_TOWER_REROLLS_MAX)
@@ -3853,12 +3905,12 @@ class ActionsMixin:
         in the deck, nothing happens and nothing is spent.
 
         The block is used UP by the draw (user request: "When a block with the
-        'mime' effect is used to draw a tool, discard that block"): it leaves the
-        game through the ordinary discard door (see _discard_item), so it comes
-        off the board with the item it was built from and the run counts the
-        discard (the Trash Can whole card pays for those). Its COLLISION half
-        keeps its own triggers while it stands there (see _mime_draw_block) —
-        only the S use spends it.
+        'mime' effect is used to draw a tool, discard that block"): it is
+        DISCARDED back into the deck (see _discard_to_deck), so it stays the
+        player's and can be drawn again, and the run counts the discard (the
+        Trash Can whole card pays for those). Its COLLISION half keeps its own
+        triggers while it stands there (see _mime_draw_block) — only the S use
+        spends it.
         """
         if actor is None:
             actor = self.selected_toolbox_item
@@ -3883,19 +3935,34 @@ class ActionsMixin:
         # _player_changed).
         self._player_changed("a Mime block was used")
         self.energy -= cost
-        # The block is spent by the use, and it goes through the same door every
-        # discard does (user request: "When a block with the 'mime' effect is used
-        # to draw a tool, discard that block"). It goes FIRST so the tool it drew
-        # takes the square it gave up, exactly as Wasteful's replacement does.
-        self._discard_item(actor)
+        # The block is discarded by the use, and it goes FIRST so the tool it
+        # drew takes the square it gave up, exactly as Wasteful's replacement
+        # does.
+        discarded = False
+        if not self.is_hoarded(actor):
+            if isinstance(actor, Block):
+                source = getattr(actor, "source_item", None)
+                self._unplace_block(actor)
+                self.grid.pop((actor.x, actor.y), None)
+                self._forget_item(actor)
+                if source is not None and self.toolbox.contains(source):
+                    discarded = self._discard_to_deck(source)
+                else:
+                    refunded = (self.item_at_cell(origin)
+                                if origin is not None else None)
+                    if refunded is not None and refunded is not actor:
+                        discarded = self._discard_to_deck(refunded)
+            else:
+                discarded = self._discard_to_deck(actor)
         drawn = self._draw_one_item(origin, pool=self.deck_tools())
         if drawn is None:
             self._set_shop_message(
                 "There is no tool left in the deck — the block was discarded")
             sounds.play_mech()
             return True
+        ending = "was discarded" if discarded or not self.is_hoarded(actor) else "stayed"
         self._set_shop_message(
-            f"Mime drew {self._item_name(drawn)} out of the deck and was discarded")
+            f"Mime drew {self._item_name(drawn)} out of the deck and {ending}")
         sounds.play_mech()
         return True
 
@@ -3917,11 +3984,11 @@ class ActionsMixin:
         targets = [item for item in self.selected_targets() if item is not actor]
         if len(targets) != 1:
             self._set_shop_message(
-                f"Wasteful throws away 1 other item — {len(targets)} selected")
+                f"Wasteful discards 1 other item — {len(targets)} selected")
             return False
         target = targets[0]
         if not self.owns_item(target) and not isinstance(target, Block):
-            self._set_shop_message("Wasteful needs one of your own items to throw away")
+            self._set_shop_message("Wasteful needs one of your own items to discard")
             return False
         if not self.deck_items():
             self._set_shop_message("Wasteful needs an item in the deck to draw")
@@ -3944,7 +4011,7 @@ class ActionsMixin:
         # block gave up, exactly as it always has.
         pack = self._pack_from_destruction()
         self._set_shop_message(
-            f"Wasteful threw away {actor_name} and {target_name} — drew "
+            f"Wasteful discarded {actor_name} and {target_name} — drew "
             f"{self._item_name(drawn) if drawn is not None else 'nothing'}, and "
             f"{pack.name} appeared")
         sounds.play_mech()

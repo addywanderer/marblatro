@@ -126,6 +126,21 @@ class DeckMixin:
             # without it.
             self._refresh_height_factors()
 
+    def _discard_to_deck(self, item):
+        """Discard ``item``: put it back in the deck and count it for Trash Can.
+
+        User request: "make mime, lantern, trashcan, discard instead of
+        destroying." A discard is not a destruction (see _discard_item): the item
+        stays the player's, loses its board square and can be drawn again. The
+        run counts the discard, which is what the Trash Can whole card pays for
+        (see _count_discard). Returns True when the item was actually discarded.
+        """
+        if item is None or self.is_hoarded(item):
+            return False
+        self._to_deck(item)
+        self._count_discard()
+        return True
+
     def _on_item_gained(self, item):
         """A new item joined the player's ownership: put it in the hand.
 
@@ -379,7 +394,7 @@ class DeckMixin:
                     f"{self._item_name(item)} had no other card to give up")
                 continue
             victim = rng.choice(victims)
-            self._to_deck(victim)
+            self._discard_to_deck(victim)
             self._set_shop_message(
                 f"{self._item_name(item)}: {self._item_name(victim)} went back "
                 f"into the deck")
@@ -538,16 +553,15 @@ class DeckMixin:
         """True for the items that are always on the board, never dealt.
 
         The START and FINISH role blocks (a run can always be built), Spirit
-        tokens (live for the run they were made in) and the MARBLE packs (user
-        request: "each run, a 'ball pack' appears on the board" — a marble pack
-        is the pick a ball pack was opened for, so it stands where it was kept
-        until the player opens it). The BALL pack is NOT one of these any more (user
-        request: "Currently, ball packs are never discarded. remove this
-        mechanic."): it is an ordinary item, so a roll or a level the player
-        leaves it through discards it into the deck like anything else, and the
-        next draw can deal it back — and a run that has just been dealt its own
-        ball pack (see Game._place_ball_pack) no longer piles the last one up
-        beside it. The four TOOLS are items like any other (user request:
+        tokens (live for the run they were made in) and legacy MARBLE packs (a
+        ball pack gives marbles directly now; a marble pack kept from an old save
+        still stands where it was kept until the player opens it). The BALL pack
+        is NOT one of these any more (user request: "Currently, ball packs are
+        never discarded. remove this mechanic."): it is an ordinary item, so a
+        roll or a level the player leaves it through discards it into the deck
+        like anything else, and the next draw can deal it back — and a run that
+        has just been dealt its own ball pack (see Game._place_ball_pack) no
+        longer piles the last one up beside it. The four TOOLS are items like any other (user request:
         "shovel, flashlight, screwdriver, hammer all count as items, meaning they
         are part of the condition that only 4 items can be drawn"), so the draw
         can deal them and the ones it did not deal wait in the deck.
@@ -573,7 +587,7 @@ class DeckMixin:
             return True
         return getattr(item, "scorer", None) in (Scorer.START, Scorer.FINISH)
 
-    def _return_hand_to_deck(self, keep=None):
+    def _return_hand_to_deck(self, keep=None, count=False):
         """Put the whole hand back in the deck: everything but the roles and tokens.
 
         The rule for "the board holds a HAND, not the collection" at its widest:
@@ -588,8 +602,11 @@ class DeckMixin:
         for its own run.
 
         ``keep`` names the one item that stays put whatever it is (the card being
-        USED: a Horseshoe throws the hand back, not itself). Returns the items
-        that were ON THE BOARD when it was called — the hand it emptied.
+        USED: a Horseshoe throws the hand back, not itself). ``count`` marks the
+        sweep as a DISCARD so the run counts each item it takes off the board for
+        the Trash Can (see _discard_to_deck); the setup and level-boundary sweeps
+        leave it False. Returns the items that were ON THE BOARD when it was
+        called — the hand it emptied.
         """
         moved = []
         for item in list(self.owned_items()):
@@ -602,10 +619,13 @@ class DeckMixin:
             # is not reported as one the caller took off the board.
             if self.item_cell(item) is not None:
                 moved.append(item)
+                if count:
+                    self._discard_to_deck(item)
+                    continue
             self._to_deck(item)
         return moved
 
-    def _sweep_board_into_deck(self, keep=None):
+    def _sweep_board_into_deck(self, keep=None, count=False):
         """Take everything the player owns off the board and into the deck.
 
         Placed blocks come off first, through the same door erasing uses, so
@@ -621,7 +641,8 @@ class DeckMixin:
         spelled once. A ROLL boundary does not use it: between two rolls only the
         hand's non-blocks go back, so the player's build survives from roll to
         roll (see _return_hand_cards_to_deck). ``keep`` is the item being
-        used, which stays on its square. Returns the items it took off the board
+        used, which stays on its square, and ``count`` marks the sweep as a
+        DISCARD for the Trash Can. Returns the items it took off the board
         (see _return_hand_to_deck).
         """
         for block in list(self.grid.values()):
@@ -645,9 +666,9 @@ class DeckMixin:
                 continue
             self._unplace_block(block)
             self.grid.pop((block.x, block.y), None)
-        return self._return_hand_to_deck(keep)
+        return self._return_hand_to_deck(keep, count=count)
 
-    def _return_hand_cards_to_deck(self):
+    def _return_hand_cards_to_deck(self, count=False):
         """Put the hand's NON-PERSISTENT items away: the ROLL boundary's discard.
 
         User request: "Between each roll, discard all items except for blocks and
@@ -673,8 +694,9 @@ class DeckMixin:
         _stays_out_of_the_deck). The BALL pack is not one of them: leaving a roll
         with it unopened discards it into the deck like any other item (user
         request: "Currently, ball packs are never discarded. remove this
-        mechanic."), where the next draw can deal it. Returns the items it took
-        OFF the board (the part of the hand it emptied).
+        mechanic."), where the next draw can deal it. ``count`` marks this
+        boundary as a DISCARD for the Trash Can (see _discard_to_deck). Returns
+        the items it took OFF the board (the part of the hand it emptied).
         """
         moved = []
         for item in list(self.owned_items()):
@@ -690,6 +712,9 @@ class DeckMixin:
                 continue
             if self.item_cell(item) is not None:
                 moved.append(item)
+                if count:
+                    self._discard_to_deck(item)
+                    continue
             self._to_deck(item)
         return moved
 
@@ -741,7 +766,7 @@ class DeckMixin:
         # — read after the sweep it would widen nothing at all.
         size = self.hand_size
         self._clear_toolbox_selection()
-        self._return_hand_cards_to_deck()
+        self._return_hand_cards_to_deck(count=True)
         self.ensure_board_cells()
         self.draw_deck_hand(size, rng=self._roll_hand_rng())
 
@@ -781,6 +806,8 @@ class DeckMixin:
         # the sweep that follows treats every item normally.
         if getattr(self, "shop", None) is not None:
             self.shop.locked = []
+        # Midas Ball's temporary golden blocks last only for this level.
+        self._end_midas_golden()
         self._sweep_board_into_deck()
         self._end_structures()
         self.ensure_board_cells()

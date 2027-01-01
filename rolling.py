@@ -254,7 +254,11 @@ def roll_price(average):
 
 def roll_effect_magnitude(effect):
     """A scalable effect's own strength (0 for an on/off effect)."""
-    return roll_magnitude(Effect.MAGNITUDE.get(effect, 0))
+    average = Effect.MAGNITUDE.get(effect, 0)
+    value = roll_magnitude(average)
+    if effect in Effect.POSITIVE_MAGNITUDES:
+        value = max(value, components.positive_magnitude_floor(average))
+    return value
 
 
 def roll_effect_amounts(effects):

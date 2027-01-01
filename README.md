@@ -102,9 +102,9 @@ still draws.
 
 Every item says what it does in one word apiece (`components.Keyword`): **dig**,
 **reveal**, **fix** and **break** are the verbs a tool offers a structure,
-**consume** means the item leaves your hand and is thrown away when it is used,
+**consume** means the item leaves your hand and is destroyed when it is used,
 whatever kind of item it is, **reusable** means using it
-does *not* discard it, **draw N** means it refills
+does *not* discard or destroy it, **draw N** means it refills
 the square it left behind, **persistent** means it is *not* discarded after each
 roll — a block stays where it is while the hand is re-dealt, and so does every
 card — **temporary** means
@@ -132,16 +132,20 @@ a card or a tool asks for buys the USE, never a second one: a shovel opens one
 pit, a match reveals one structure and draws its item on the way out, and the four
 the player starts with are four openings.
 
-**"Discarded" means something different for a tool than for an action.** A used
-TOOL is not destroyed — it goes back into the DECK, and a later hand (or anything
-that draws an item) can deal it onto the board again
-(`Game._use_up_tool` -> `_to_deck`; user request: "when tools are used, they
-should be DISCARDED, not destroyed. discarded means they go back into the deck
-and can be used again from there"). Nothing is thrown away, so the run's Trash Can
-count does not move, and a tool's own "draw N" leaves the tool out of the pool it
-deals from — otherwise the match would deal itself back onto the square it just
-gave up. A used ACTION is still thrown away for good (`_discard_used_card` ->
-`_discard_item`), which is what the Trash Can pays for.
+**DISCARD means back into the deck; destroy means delete.** A used
+TOOL is not destroyed — it is DISCARDED back into the DECK, and a later hand (or
+anything that draws an item) can deal it onto the board again
+(`Game._use_up_tool` -> `_discard_to_deck`; user request: "when tools are used,
+they should be DISCARDED, not destroyed. discarded means they go back into the
+deck and can be used again from there"). A CONSUME tool is the exception: it is
+destroyed. A Mime block and a Lantern are DISCARDED back into the deck too (user
+request: "make mime, lantern, trashcan, discard instead of destroying"), and the
+run's Trash Can counts every item actually discarded this run (`_discard_to_deck`
+-> `_count_discard`), while a destroyed item does not count. A tool's own "draw N"
+leaves the tool out of the pool it deals from — otherwise the match would deal
+itself back onto the square it just gave up. A used Reroll or other spent ACTION
+(except a Lantern or an exhausted card) is DESTROYED for good
+(`_discard_used_card` -> `_discard_item`).
 
 The tile prints **consume** on the cards a use simply spends for nothing
 (user request: "the ONLY cards that should have this keyword are cards that were
@@ -149,7 +153,7 @@ originally actions, and tools that cost 0 energy"): a **free action** and a
 **free tool** wear it, and a card that charges energy writes no fate word at all
 — its energy already says what a use costs it (`components.Action.states_fate` /
 `Tool.states_fate`). The word says what USING it costs — the item leaves your
-hand and is thrown away, whatever kind of item it is. Two
+hand and is destroyed, whatever kind of item it is. Two
 free tools stay quiet: the **Excavator**, whose own line says what a use costs it
 (a lump of Dirt in the deck), and **Sheer Luck**, which carries no fate word at all
 (user request: "remove the 'consume' keyword from the sheer luck card") — a tool
@@ -160,11 +164,11 @@ action pours it) and is the only thing that stays in hand — and only an item t
 charges energy can carry it (see below).
 
 **A used card is discarded unless it is reusable** (user request: "when a card
-is used, discard it unless it has the keyword reusable"). Every "and discard
-this card" in the game goes through one door, `Game._discard_used_card`: a spent
-action (`_consume_action`), a Lantern burning out and a Reroll turning a
-structure over. The card leaves through the ordinary discard, so the run counts
-it (the Trash Can card pays for those), and a card carrying the modifier simply
+is used, discard it unless it has the keyword reusable"). Every spent card goes
+through one fate door, `Game._discard_used_card`: a spent action
+(`_consume_action`) and a Reroll turning a structure over. A Lantern and an
+exhausted card are DISCARDED back into the deck (counted for the Trash Can); any
+other spent action is destroyed. A card carrying the reusable modifier simply
 stays in hand — used, not used up.
 
 **A free item can never be made reusable** (user request: "make all current items
@@ -192,15 +196,13 @@ area at that moment. An item that CHARGES energy can be made reusable with the
 alone (and takes the `consume` word off, since the two are opposites) — a free one
 cannot, see "a free item can never be made reusable" below.
 
-Two different discards wear the same word, so they are spelled out here. A used
-TOOL goes back into the **deck** (`_to_deck`: `Game._use_up_tool`, user request:
-"when tools are used, they should be DISCARDED, not destroyed. discarded means
-they go back into the deck and can be used again from there"), where any later
-draw can deal it onto the board again. A used ACTION is **destroyed**
-(`_discard_item`: gone from the game, counted for the Trash Can). Anything else
-that is thrown away — the card Smelly Socks takes as it is drawn, every item a
-**Horseshoe** throws back — goes into the **deck** as well (the user's answer on
-Smelly Socks: "the card goes back into the deck and is not destroyed").
+Two different fates are named apart here. A DISCARD puts an item back into the
+**deck** (`_discard_to_deck`): a used TOOL (unless it is a CONSUME tool, which is
+destroyed), a Mime block, a Lantern, an exhausted card on the use after its
+protected uses, and anything Smelly Socks or a **Horseshoe**/Jug sweep sends
+back. The run counts every such discard for the Trash Can. A DESTRUCTION deletes
+the item (`_discard_item`): Wasteful's pair, Toad juice, a CONSUME tool and a
+spent non-Lantern action. Destruction does not count as a discard.
 
 The tool catalogue is twenty-four (`components.Tool`), and the twenty beyond the
 starters are one per gap the starters leave plus the six former modifier items
@@ -311,7 +313,7 @@ run that does not cannot.
 
 | Input | What it does |
 |---|---|
-| Click an item on the board | Flip its switch — every item is selected by the same toggle: on turns it green, a second click turns it off, and no other item changes. Any number can be on at once. **The first item switched on is the actor** — the one that gets used up — and every item switched on after it is one of its targets. A second click on a BLOCK that has been turned since it was selected (see **A**) sets it down again where it stands instead of switching it off (see `Game._rotation_pending`) |
+| Click an item on the board | Flip its switch — every item is selected by the same toggle: on highlights it, a second click turns it off, and no other item changes. Any number can be on at once. **The first item switched on is the actor** — the one that gets used up — and every item switched on after it is one of its targets. Selected items are colour-coded: green for the actor about to be used, red for targets, and yellow for an independent use with no targets (`Game.selection_color`). A second click on a BLOCK that has been turned since it was selected (see **A**) sets it down again where it stands instead of switching it off (see `Game._rotation_pending`) |
 | Click anything that is not an item | Turn every switch off: the void around the board, a locked square (even with a Board Unit in hand — though with the bar's UNLOCK toggle **on** that click opens the square instead, see `Game._spend_board_unit_on`), the bar |
 | Left-click an empty unlocked square | Put the selected item down: a block is built on that square, anything else — a component, a card, an action, a structure, a tool — is moved there |
 | Drag from an empty square | Grab the board and drag it: the board (and the background pattern behind it) moves with the cursor, so you can travel anywhere on the infinite board. A press that never moves is still a click |
@@ -329,6 +331,7 @@ run that does not cannot.
 | Click the BOARD UNIT button in the bar | Buy one Board Unit ($7), then throw the UNLOCK toggle on and click a locked square to open it. The button shows the price and how many you have |
 | Click the DECK button in the bar | Open the deck overlay: every item you own, the ones drawn onto the board framed green. Any click (or Esc) closes it |
 | Click the HOME button under the board-square row | Put the board's view back where the save began — the camera and the zoom both (`Game.go_home`) |
+| Click the roll-speed toggle under HOME | Cycle the roll simulation speed through `0.25x / 0.5x / 1x / 2x / 3x` (`Game.toggle_roll_speed`, `ROLL_SPEED_VALUES`) |
 | Turn the mouse wheel over the board | Zoom the board in and out, `ZOOM_STEP` a notch, about the cursor (`Game.zoom_by`) |
 | **T** | Roll the marble at the BOTTOM of the **column** in the screen's bottom-right corner. The run's FIRST roll starts the run (it rolls the trial and releases the marble); every later roll in the same run just launches another marble, so the damage the earlier rolls did stands. A roll SPENDS its marble when it ends, and the marbles above it **drop into its place**, so T releases the next marble the moment the last one reaches the finish — the run keeps going while it has marbles (in BOTH modes: an adventure level rolls again for as long as it owes a foe, exactly as an endless wave does), and each marble's score is added to the ones before it (see `Game.start_roll` / `_end_roll` / `_compute_total_score`). With the run over, T says so instead of doing nothing — Y is what moves on |
 | Drag a marble along the **column** | Change the order the marbles fall: the marble follows the cursor and the ones it passes move back a slot, so dropping it in the front (left) slot makes it the next one T rolls. Letting go outside the column puts it back where it was picked up (see `Game.begin_marble_drag`) |
@@ -336,7 +339,7 @@ run that does not cannot.
 | **V** | Turn every placed block back into a loose block |
 | **SPACE** | Pause |
 | **Y** | Move on to the next level, and nothing else: after a level it banks the cash and advances the round; **during** a level it gives up on it — which counts the level as lost, unless the level's score has already cleared it, which it records as CLEARED instead (see `Game._give_up_level`) — and lays the next one out **in the same press**. It answers at any point of the level, between a run's rolls too, so a player who wants to move on never has to roll another marble first (user request: "the only thing y should do is move on to the next level") |
-| Click the bar's UPGRADE tile with a pack selected | Buy one step up the pack's size ladder for cash: an item pack walks Normal → Giga, and a ball pack walks 3 → 5 options, where every marble pack it deals offers that many and the top keeps two marbles (see `Game.pack_upgrade_cost`) |
+| Click the bar's UPGRADE tile with a pack selected | Buy one step up the pack's size ladder for cash: an item pack walks Normal → Giga, and a ball pack walks 4 → 5 marble options, still keeping one (see `Game.pack_upgrade_cost`) |
 | Any other key after a level | Nothing: a finished run is committed the moment it settles, so no key and no click takes a level back (user request: "Currently the player has some ways to restart the level, for example by pressing y once and then r in endless mode. Remove these mechanics and only allow the player to restart the roll") |
 | **P** | Save to the active slot. The game also autosaves to it every 30 seconds — writing the run exactly as it stands, between its rolls: banked score, damaged foes and the marbles it has spent all survive, and the save is not a level start, so it deals no extra pack. A FINISHED run is moved on before the slot is written, so a save never holds one (see `Game._settle_finished_run` / `_tick_autosave`). Each save replaces the slot atomically and leaves the save before it as `saveN.bak`, which is what a slot reads when its own file is damaged or turns up older (see the save-integrity rules) |
 | **F2** | Toggle the CRT screen filter |
@@ -360,6 +363,7 @@ run that does not cannot.
 | `game.py` | `Game`, assembled from the feature mixins below — one object, but its ~300 methods live in the module that owns their subject. |
 | `game_*.py` | The mixins: `game_core` (setup, locked squares, profiles), `game_input` (the event loop), `game_build` (placing and assembling), `game_store` (purchases and packs), `game_slots` (cards, actions, slots), `game_actions` (the one-shot actions and `_use_ability`, the single dispatcher behind `S`), `game_inventory` (Spirit tokens, banking and selling), `game_economy` (money and resource points), `game_describe` (info-box text), `game_frame` (update, autosave, achievements), `game_runs` (runs, trials, score, gondolas), `game_contact` (what touching a block does), `game_payoffs` (xMult, Procrastination, block scoring), `game_ending` (cash out, continuing, the main loop). |
 | `ui.py` | **All drawing.** Screens (`draw`, `draw_title_screen`, `draw_collection`, …), the board and marble rendering, the sidebar and every info box, the icon art, and the shared font table. Functions take the object they draw as their first argument; `main.py` keeps thin delegating wrappers (`Game.draw`, `Block.draw`, …). |
+| `scaled_canvas.py` | `ScaledCanvas`: the stand-in for the window the zoomed board is drawn through, which turns the board's world-pixel drawing into window pixels at the zoom — scaling every patched `pygame.draw` primitive, blitting pictures at that resolution, and holding `CrispText` (glyphs rendered at window resolution but measured in world pixels). |
 | `physics.py` | The marble simulation: per-frame integration, every collision shape, effects like portals, magnets and black holes. |
 | `cards.py` | The card hooks that fire on collisions, run start/end and sales. |
 | `sounds.py` | Every sound effect, synthesized as waveforms at import time (no audio files). |
@@ -632,9 +636,14 @@ Conventions worth knowing before editing:
   the DEFAULT profile (`profile_1`) — whose saves are some other, older, run —
   and `main.py` then called `switch_to`, which WROTE that fallback down as if the
   player had chosen it. So `current_profile` retries the read and prefers the
-  last profile this session opened, and `profiles.activate_saved_profile` (`main`)
-  points the modules at it without writing the pointer — only `switch_to`, which
-  is the player's own choice, moves it. `migrate_legacy` now runs only while the
+  last profile this session opened, falling back to the most recently active
+  EXISTING profile rather than a nonexistent default, and
+  `profiles.activate_saved_profile` (`main`) gives the pointer extra patient
+  retries at launch and points the modules at it without writing the pointer —
+  only `switch_to`, which is the player's own choice, moves it. A launch never
+  creates a stray empty `profile_1` beside real profiles (user report: "when I
+  closed the window and then opened it again, profile_1 was created between the
+  closing and opening"). `migrate_legacy` now runs only while the
   player has NO profile at all: the legacy root `saves/` never goes away, so a
   later migration (after `profile_1` was renamed or deleted) would move
   months-old saves in as a brand-new profile and point the game at them.
@@ -850,27 +859,32 @@ Conventions worth knowing before editing:
   ladder.** `Game._place_ball_pack` deals one whenever a level is laid out (so a
   roll reset cannot reroll it and a load does not deal a second), and it is not a
   shelf pack — it is an `items.OfferPack`, whose `pack_type` is the marker string
-  `"ball"` or `"marble"`. A ball pack offers one marble pack per rarity; keeping
-  one puts that marble pack ON THE BOARD, and opening that one keeps
-  `MARBLE_PACK_COPIES[tier]` copies of the marble chosen. In an ENDLESS save a
-  pack hands over **half as many marbles, rounded up** (user request: "In endless
-  mode, make marble packs give half as many marbles, rounded up"): one door,
-  `Game.marble_pack_grant`, turns the tier's 5/4/3/2/1 into 3/2/2/1/1, and the
-  pick, the pack's rule line, the pack's and the marble's `Copies` rows and the
-  overlay's lost-marble warning all read it, so the figure shown is the figure
-  handed over (Satoru Gojo's doubling is applied to the halved figure, since the
-  card doubles what is OBTAINED). What halves is the copies a pick is worth, not
-  the picks: the top of the ball pack's ladder still keeps two. Anything that asks
-  "what kind of pack is this?" must test `isinstance(pack_type, str)` before
-  reading the `components.Pack` tables (see `ui.pack_rule_text`,
+  `"ball"` or `"marble"`. A ball pack gives **marbles directly**, of any rarity:
+  its options are `MarbleItem`s drawn uniformly from every `MarbleType` (rarity
+  does not weight the draw), its base pack size is **4, keep 1**, and each pick
+  hands over `MARBLE_PACK_COPIES[tier]` copies of that marble straight to the
+  tray (user request: "make ball packs give marbles of any marble rarity as
+  options, with marble rarities not affecting their frequency, instead of having
+  marble packs as options. the ball pack should have a pack size of 4, keep 1").
+  In an ENDLESS save a pick hands over **half as many marbles, rounded up** (user
+  request: "In endless mode, make marble packs give half as many marbles, rounded
+  up"): one door, `Game.marble_pack_grant`, turns the tier's 5/4/3/2/1 into
+  3/2/2/1/1, and the pick, the pack's rule line, the pack's and the marble's
+  `Copies` rows and the overlay's lost-marble warning all read it, so the figure
+  shown is the figure handed over (Satoru Gojo's doubling is applied to the
+  halved figure, since the card doubles what is OBTAINED). What halves is the
+  copies a pick is worth, not the picks: a ball pack always keeps one. Anything
+  that asks "what kind of pack is this?" must test `isinstance(pack_type, str)`
+  before reading the `components.Pack` tables (see `ui.pack_rule_text`,
   `Game._stays_out_of_the_deck`, and the save's pack branch).
 
   A BALL pack is an ordinary item once it is dealt (user request: "Currently,
   ball packs are never discarded. remove this mechanic."): one the player leaves
   a roll or a level without opening is discarded into the deck like any other
-  item, and a later draw can deal it back to be opened. Only the MARBLE pack —
-  the pick a ball pack was opened FOR — is still never dealt: it stands where it
-  was kept until the player opens it (see `Game._stays_out_of_the_deck`).
+  item, and a later draw can deal it back to be opened. A MARBLE pack is a legacy
+  item now (the ball pack no longer hands one over): one kept from an old save
+  still stands where it was kept until the player opens it (see
+  `Game._stays_out_of_the_deck`).
 
   A marble pack's options are a **DRAW from its tier's pool** (`items.roll_marble_pack`,
   without replacement while the pool is longer than the pack, and repeating a
@@ -889,19 +903,16 @@ Conventions worth knowing before editing:
     costs exactly what the bigger pack's own price costs extra
     (`Game.pack_upgrade_cost`, see `items.pack_price`), so the upgrade is priced
     like the goods it widens;
-  * a BALL pack walks its own ladder, `BALL_PACK_MIN_SIZE` (3) →
-    `BALL_PACK_MAX_SIZE` (5), priced by `BALL_PACK_UPGRADE_COSTS` ($45 then $80).
-    Its size is ALSO the option count every marble pack it can deal offers — so
-    all of them match — and each step adds one rarer tier to the ball pack's own
-    options (3 = Common/Unusual/Rare, 5 = all five). At the top the marble pack
-    keeps TWO marbles instead of one (its max level), and the upgrade tile stops
-    appearing.
+  * a BALL pack walks its own ladder, `BALL_PACK_MIN_SIZE` (4) →
+    `BALL_PACK_MAX_SIZE` (5), priced by `BALL_PACK_UPGRADE_COSTS` ($80 from the
+    base). Each step adds one more marble option to the ball pack, and it still
+    keeps one; at the top the upgrade tile stops appearing.
   The purchase is the bar's UPGRADE tile (`ACTION_UPGRADE_RECT`, shared with the
   action upgrade): it is drawn while a pack the player OWNS is selected and has a
   step left, and `Game._upgrade_pack_size` re-deals the pack's options at the new
   size in place, so an upgraded pack reads exactly like one dealt that size. The
   pack's sidebar row says its size and what the next step costs.
-* **Fifteen marbles, and a type is one ROW per table.** User request: "add
+* **Twenty marbles, and a type is one ROW per table.** User request: "add
   splitter ball (epic), gumball (rare), ghost ball (uncommon), steel ball
   (common), feather ball (epic), glass ball (rare), blunt ball (epic), loaded
   ball (rare), super ball (legendary), and boulder (common) ... antigravity
@@ -910,7 +921,12 @@ Conventions worth knowing before editing:
   today". A marble type is now three one-row tables and nothing else:
   `components.MARBLE_STATS` (the rules it plays by), `config.MARBLE_PALETTE` (its
   colours) and `ui.MARBLE_ART` (its look — a base body plus the feature painted
-  over it, both rolling with the marble). `marble._configure_marble_type` reads
+  over it, both rolling with the marble). Every painted feature is drawn on BOTH
+  opposite sides of the ball (user request: "make marble designs be on both sides
+  of a marble instead of just 1 side (ex. instead of 8-ball having an 8 on only
+  one side, make the 8 be on both opposite sides of the ball.)"): while one copy
+  rolls around the back, the antipodal copy rolls into view, so the 8 ball always
+  shows its 8. `marble._configure_marble_type` reads
   the row onto the marble (mass, restitution, `radius * scale`, and the flags
   below) and the hooks only ask the marble what it is — `_apply_marble_touch`
   for gum and the splitter, `_damage_enemy` for glass, blunt and ghost, the
@@ -939,6 +955,11 @@ Conventions worth knowing before editing:
     for its first second and again for a moment after every blow it lands — but
     the Finish and its enemies stay solid, so a phased roll can still fight and
     still come home.
+  * **Moneyball** (unusual): gains $1 any time it collides with a block (user
+    request: "add a marble, 'moneyball' (unusual): gain $1 any time this marble
+    collides with a block."). `MARBLE_STATS` "collision_cash" is the figure;
+    `_apply_marble_touch` pays it on each fresh block contact through the run's
+    cash ledger, so R takes the roll's dollars back with the rest of it.
   * **Gum Ball** (rare): sticks to the first block it scores off, once, then
     springs off slower than it arrived.
   * **Glass Ball** (rare): pays `GLASS_BALL_DAMAGE_FACTOR` (triple) on its first
@@ -946,6 +967,11 @@ Conventions worth knowing before editing:
   * **Loaded Ball** (rare): every third block it scores off pays twice — by
     COUNT, so a replay is exact (unlike the 8 Ball's coin flip, which draws from
     the run's own RNG).
+  * **Bbaallll** (rare): duplicates itself every 3 seconds. `MARBLE_STATS`
+    "duplicate_period" drives it; every copy carries the same clock and starts
+    its own 3-second cycle, and `Game._update_marble_duplication` spawns each
+    copy through `Game._spawn_marble_copy` (the Splitter's clone door) up to
+    `MAX_MARBLES`.
   * **Splitter Ball** (epic): half of itself comes off the first block it scores
     off, once.
   * **Feather Ball** (epic): light and floaty — hangs in the air, and effect
@@ -954,13 +980,40 @@ Conventions worth knowing before editing:
     multiplied by 0.9 after each enemy blow instead of being halved (user
     request: "Make the 'blunt' marble multiply the chips and mult by 0.9 instead
     of 1"; see `MARBLE_STATS` "keeps" and `Game._damage_enemy`).
+  * **Midas Ball** (epic): every 5th block it touches becomes temporarily golden
+    for the rest of the LEVEL (user request: "add an epic ball, 'midas ball':
+    every 5th block the marble touches becomes temporarily golden for that LEVEL
+    (if this marble touches a block that is about to be golden, the golden effect
+    is applied on that touch.)"). `MARBLE_STATS` "gild_period" counts fresh
+    touches on the marble; `Game._gild_block_for_level` doubles the block's
+    magnitudes and marks it golden before that touch's scoring, so the gilding
+    touch already pays golden. `Game._end_midas_golden` restores the block at the
+    level boundary (and `_refund_block` when it is lifted off the board), while
+    the roll snapshot and save keep the level-scoped state intact.
   * **Super Ball** (legendary): gains speed on every bounce (`restitution` above
     1, up to `MAX_MARBLE_SPEED`).
+  * **Mimic Ball** (legendary): copies ALL effects of the first block it touches
+    for the rest of the roll (user request: "add 1. **Mimic Ball** *(Legendary)*
+    — copies ALL effects of the first block it touches for the rest of the roll,
+    e.g. becoming bouncy after touching a Bouncy block or phasing after a Ghost
+    block."). `Game._mimic_block_effects` records every effect id in
+    `marble.mimic_effects` and its rolled value in `marble.mimic_magnitudes`;
+    Bouncy makes the marble bouncy, Phase keeps it phasing for the whole roll,
+    and the other marble-facing effects (Gravity, Sticky, Piston, Rotate,
+    Slippery, Accelerator, Conveyor, Growing, Shrinking and Splitter) ride the
+    copied values through `physics.py` and the contact hooks.
+  * **Hex Ball** (legendary): every second block it hits has every magnitude on
+    it (its scorer and all its effects) multiplied by -1.5 (user request: "add a
+    legendary marble, 'hex ball': every second hit block, the magnitudes of all
+    parts of that block (effects and scorer) are multiplied by -1.5."). Counted
+    by `MARBLE_STATS` "hex_period"; `Game._hex_block_magnitudes` makes the raw
+    multiply through every magnitude slot, and the roll snapshot restores the
+    block on R.
 
   A type dealt in two tiers belongs to the one it enters at (the Ping Pong is an
   EPIC marble that a legendary pack may also deal, which is what gives a
   legendary pack more than one option), and a pool shorter than its pack's
-  option count repeats. Each of the fifteen is a COLLECTION entry of its own,
+  option count repeats. Each of the twenty is a COLLECTION entry of its own,
   revealed the first time the player HOLDS one — see the collection section for
   the door. A roll that empties the board — the last marble eaten by
   a muncher, or a Glass Ball breaking — settles like a marble coming home, so a
@@ -1665,24 +1718,39 @@ Conventions worth knowing before editing:
   **The board ZOOMS** (user request: "allow the player to zoom in and out of the
   board"): the mouse wheel MULTIPLIES `Game.zoom` by `config.ZOOM_STEP` a notch —
   the zoom is CONTINUOUS (user request: "make zoom continuous instead of
-  discrete"): there is no ladder of levels to snap to, only `ZOOM_MIN` (0.5) and
-  `ZOOM_MAX` (2.0) to clamp against, and `Game.zoom_by` stops at both ends. The
-  zoom keeps the world point under the cursor still (`Game.set_zoom`, which
-  also holds the number to four decimal places so a save's view cannot drift).
-  The board is drawn the way it always was, one render pixel per world pixel,
-  into a surface of `Game.render_size()` — the window divided by the zoom —
-  inside `Game.world_pass`, and then SMOOTHLY scaled to the window
-  (`ui._draw_world`, whose `_draw_world_contents` is the old frame body; the
-  smooth scale is there because a nearest-neighbour enlargement printed every
-  world pixel as a block of screen pixels and the board came out grainy as soon
-  as it was zoomed in — user report: "When you zoom in, pixels become very
-  grainy, so fix this"). Every block, marble, shadow, particle, the fire and the
-  background therefore zoom TOGETHER, while the HUD (`ui._draw_hud`: the bar, the
-  marble column, the info box) keeps its own size and its own screen pixels; the
-  mouse is converted into the board's pixels for the ghost of the block in hand,
-  and `cell_to_screen` / `screen_to_cell` / `pan_board` all know the zoom, so a
-  click and a drag land where the zoomed board shows them. A new game (or a
-  reset) puts the zoom back with the camera (`Game.reset_camera`).
+  discrete") and has NO zoom-in or zoom-out limit (user request: "remove the
+  zoom in/out limits (infinite zoom in or out)"): there is no ladder of levels to
+  snap to and no end to stop at, and `Game.zoom_by` refuses only a value that is
+  no longer a positive number at all (`ZOOM_FLOOR`/`ZOOM_CEIL` are that
+  numerical safety net, not stops). The zoom keeps the world point under the
+  cursor still (`Game.set_zoom`, which also holds the number to six significant
+  figures so a save's view cannot drift). **The board is drawn at the size it is
+  shown at**, not rendered at 1:1 and resized afterwards (user request: "instead
+  of rendering the board at a normal size and then resizing it, render the board
+  at the intended size so that the board does not look grainy and made of pixels
+  when zoomed in, or blurry when zoomed out"): while the board is zoomed
+  `ui._draw_world` draws it through `scaled_canvas.ScaledCanvas`, a stand-in for
+  the window that converts the board's WORLD-pixel drawing to window pixels at
+  the zoom. Every `pygame.draw` primitive is rasterised at the window's own
+  resolution (lines stay lines, circles stay round — `scaled_canvas` patches
+  pygame.draw with scaling wrappers), the icons are rebuilt at the size they are
+  shown at (`ui._icon_art_at`, the art builders take a scale), the shared fonts
+  render at the zoom's pixel size (`ui._WorldFont` / `CrispText`, still measured
+  in world pixels for layout), the trial background is built from a tile the
+  zoom's size (`ui._draw_scaled_tiles`), the fire is drawn at window pixels
+  (`fire.draw`) and scratch layers — negative tiles, the ghost block, turned
+  cards, blocks' flashes, lock doors, pipe bends, marble features and the juice
+  rings — are painted at the zoom's resolution too. Every block, marble, shadow,
+  particle, the fire and the background therefore zoom TOGETHER, while the HUD
+  (`ui._draw_hud`: the bar, the marble column, the info box) keeps its own size
+  and its own screen pixels; the mouse is converted into the board's pixels for
+  the ghost of the block in hand, and `cell_to_screen` / `screen_to_cell` /
+  `pan_board` all know the zoom, so a click and a drag land where the zoomed
+  board shows them. `Game.render_size()` is the board's own (world-pixel) size
+  across the window, and `Game.visible_cells` lists the OPENED squares the view
+  shows — the opened region is finite, so it stays cheap however far out the
+  zoom is. A new game (or a reset) puts the zoom back with the camera
+  (`Game.reset_camera`).
   **HOME puts the board's view back where the save began** (user request: "add a
   home button below the board square button that sets the position and zoom to
   what it was when the save was created"): `save_system.start_new_game_in_slot`
@@ -1691,7 +1759,12 @@ Conventions worth knowing before editing:
   `ui.draw_home_button` draws the button under the board-square row
   (`HOME_BUTTON_RECT`, outside the bar's panel — the action-upgrade tile moved
   left out of its column). It reads gold while the view is away from home and
-  grey at it, and prints the zoom it goes back to (`HOME 1.25x`).
+  grey at it, and prints the zoom it goes back to (`HOME 1.25x`). Directly under
+  it is the **roll-speed toggle** (`ROLL_SPEED_BUTTON_RECT`), which cycles
+  `ROLL_SPEED_VALUES` (`0.25, 0.5, 1, 2, 3`) and scales the roll simulation step
+  (`Game._roll_dt`) for physics, roll timers and enemy movement during an active
+  roll; `ui.roll_speed_label` prints `SPEED 0.25x`, `SPEED 1x`, and so on, and
+  non-default speeds light the button gold.
   **A block's ART moves with it, not just its rect** (user report: "some blocks do
   not move to the position they are supposed to be in when the player moves the
   board around"): a block bakes the points it is drawn from when it is built
@@ -1858,7 +1931,7 @@ Conventions worth knowing before editing:
   sells one for half of what its opening would have paid (`Structure.worth`
   prices a door from the reward it hands over — a pack at the size it deals, an
   action at its catalogue price, a chest's cash, a survey stone's squares), a
-  Toad juice destroys one and Wasteful throws one away (both through
+  Toad juice destroys one and Wasteful discards one (both through
   `_discard_item`), Death sells one at 1.5x/6x, Recycling sends one back to the
   level, and a +buff card can be grafted onto one (`Action.ANY_TARGET` and
   `is_action_target` take any of the player's items, a door included). Every one
@@ -2006,6 +2079,20 @@ Conventions worth knowing before editing:
   which drew them before the pick was put back and so opened a difficulty-5
   save on one trial (and a difficulty-3 one on a trial where the clean opening
   run belongs).
+* **Seeded runs: the new-save screen takes an optional SEED.** User request:
+  "implement seeded runs. allow the player to input a seed in the 'new save'
+  screen, and leaving it blank gives a random seed." The field
+  (`MARBLE_SEED_INPUT_RECT`, drawn by `ui._draw_seed_input`, typed into through
+  `InputMixin.handle_events` while `marble_selecting`) stores `Game.seed_text`;
+  pressing START calls `save_system.start_new_game_in_slot`, which resolves the
+  typed text (trimmed, capped at `SEED_MAX_LENGTH`) or generates a random
+  numeric seed when blank (`_resolve_seed_text` / `_random_seed_text`), stores
+  it on `Game.seed`, and calls `random.seed(seed)` so the whole save's global
+  random stream — trials, packs, shops, discoveries — is reproducible. Each run
+  derives its `run_seed` deterministically from `seed` plus `run_number`
+  (`Game._choose_trial`), and a save carries `seed`, `run_seed`, and the exact
+  `rng_state` / `run_rng_state` snapshots so a load continues the same stream.
+  Older saves without a seed keep their original random-on-load behaviour.
 * **Four trials that act on the LEVEL and its prices.** User request: "Make the
   'dead zone' trial do the following: double gravity's strength for the rows of
   the board below the start block. make the 'all finishes' trial convert a random
@@ -2251,17 +2338,19 @@ Conventions worth knowing before editing:
     it is refused, keeping the card and its use, when the board and the deck are
     both empty. Its magnitude IS that draws-per-discard number, so its v2 draws
     four for each one.
-    Exhaust is a LIMIT, not a fate: `Action.EXHAUST` is the one table that gives
-    an item a number of uses, a fresh `ActionItem` starts with that many stacks
-    of `Modifier.EXHAUST`, `Keyword.exhaust_left` reads what is left from those
-    stacks, and `Keyword.tokens` prints it ("exhaust 2", then "exhaust 1"), so the
-    chip, the sidebar and the save all read one number. `Game._consume_action`
-    spends a use BEFORE anything else is decided (`Game._spend_exhaust_use`), and
-    `Keyword.survives` asks the keyword first: a card that has uses left is kept,
-    and the use that spends the last one destroys it whatever else it wears — so
-    a REUSABLE Jug still dies on its second use, which is the one thing the word
-    cannot buy back. An exhausted card is simply gone: not owned, not in the deck,
-    never redrawn.
+    Exhaust is a number of PROTECTED uses, not a destruction: `Action.EXHAUST`
+    is the one table that gives an item a number of uses, a fresh `ActionItem`
+    starts with that many stacks of `Modifier.EXHAUST`, `Keyword.exhaust_left`
+    reads what is left from those stacks, and `Keyword.tokens` prints it
+    ("exhaust 2", then "exhaust 1"), so the chip, the sidebar and the save all
+    read one number. `Game._spend_exhaust_use` spends one use per activation, and
+    `Keyword.survives` asks the keyword first: a card with protected uses left is
+    kept, while the NEXT use after those run out discards it back into the deck
+    (user request: "exhaust 1 means that that item can be used once and not
+    discarded, but if it is used again after that, then it will be discarded").
+    That discard counts for the Trash Can, and even a REUSABLE Jug is discarded
+    on the use after its protected uses. The exhausted card stays owned and in the
+    deck, so a later draw can deal it again.
   * **Multicard** (an action, 1 energy, 1 target — reusable out of the box) is the
     deck's own engine and the first card that EATS keywords (user request: "add a
     card, 'Multicard' (epic): 'discard selected card, draw 1 card, gain 1 energy.
@@ -2447,11 +2536,11 @@ Conventions worth knowing before editing:
   * **Toad juice** (an action, 1 energy) is the removal card (user request: "add
     a card, 'toad juice': destroy selected item. costs 1 energy"). Unlike
     Recycling it is a DESTRUCTION: the target — one of the level's structures included — leaves the game
-    for good through the ordinary discard door (`Game._discard_item`, the same one Wasteful and a
-    used card go through), so a placed block comes off the board and takes the
-    item it was built from with it, a Portal or Key/Lock block takes its partner
-    along, and the run counts the discard (the Trash Can whole card pays for
-    those). It is aimed at any of the player's items for the same reason
+    for good through the destruction door (`Game._discard_item`, the same one
+    Wasteful goes through), so a placed block comes off the board and takes the
+    item it was built from with it, and a Portal or Key/Lock block takes its
+    partner along. A destruction is not a discard and does not count for the
+    Trash Can. It is aimed at any of the player's items for the same reason
     Recycling is — `Action.ANY_TARGET` (`Game._action_toad_juice`) — so a tool, a
     passive, a part, a whole card or one of the level's STRUCTURES can all be
     destroyed, while an action still never can (user request: "treat structures
@@ -2724,6 +2813,24 @@ Conventions worth knowing before editing:
   the next game in the same save slot (user request: "add a card, 'time
   machine' (rare): keep another item for the next game"). Each copy adds one
   slot to `Game.gameover_keep_limit`, which starts at one.
+* **Director's Cut** ($42, Rare, unplayable) teleports every rolling marble to
+  the Finish block nearest to it one second after the roll starts (user request:
+  "add an unplayable card, 'Director's Cut' (rare): teleports all marbles to the
+  nearest finish 1 second after starting the roll, where 1 is its magnitude
+  (nonnegative, positive)"). The delay is the card's own `seconds` magnitude
+  (`MAGNITUDES.DIRECTORS_CUT_SECONDS`, 1, positive and nonnegative).
+  `Game._update_directors_cut` counts the roll's own `directors_cut_timer`
+  (reset at roll start, saved and restored with the roll), fires once per roll
+  (`directors_cut_fired`), and moves each unfinished marble onto its nearest
+  Finish block via `_teleport_marble_to_finish`, appending that block to
+  `marble.collisions_this_tick` so the ordinary finish handling ends the roll.
+* **|** ($50, Legendary, unplayable) rewrites the total score as `|x| ^ 1.11`
+  (user request: "add an unplayable card, '|' (legendary): '|x| ^ |.||'. The
+  total score is taken the absolute value of and then raised to the power of
+  1.11, where 1.11 is NOT a magnitude."). `Game._compute_total_score` takes the
+  absolute value of the finished total and raises it to the plain rule constant
+  `config.ABS_CARD_EXPONENT`; it has no `Card.MAGNITUDES` slot, so 1.11 is not a
+  magnitude and the card cannot be scaled, rolled or made negative/golden.
 * **Every card and every scorer carries a MAGNITUDE.** User request: "Give all
   cards and scorers a magnitude. All quantities of a card/scorer that can be
   changed without affecting the functionality of that item should be converted
@@ -2969,6 +3076,21 @@ Conventions worth knowing before editing:
   `Modifier.GLYPHS` / `TILE_COLORS`), so a board reads against the cards in hand;
   the chips shrink to fit a tile that has to hold all four (the Golem and the
   Rift) and are skipped entirely on a rect too small to hold a legible one.
+  **A selected verb tool previews the doors it can open** (user request: "when
+  a tool that can break, fix, dig, or reveal is selected, change the icon of all
+  structures that can be unlocked with that tool to the icon of the pack that
+  they give when that tool is used on them, and box them in a blue color. ex.
+  when 'flashlight' is selected and there is a 'pit' structure on the board,
+  then, while flashlight is selected, change the pit's icon to a normal-sized
+  tool pack and outline it in blue"): `Game.selected_verb_opener` reads the
+  verbs of the selected actor (`Verb.of`, so multi-verb tools like the brick
+  and any buff-taught item work too), `Game.structure_reward_preview` resolves
+  the first verb `_apply_tool` would use on a structure, and the board's draw
+  pass swaps that structure's face for the reward's normal icon
+  (`ui.draw_structure_reward_preview` — `draw_pack_bundle` for a pack, ball,
+  marble or trade opening, the action's card face for an action or rerolls,
+  the structure face for everything else) and draws a `BLUE` outline over the
+  ordinary role frame once the selection frames are painted.
 * **An opened structure stays opened for as long as its level is in play.** User
   report: "if the player unlocks a structure using a tool, and then moves the
   tool, the structure will revert itself back into a locked state" — and the same
@@ -3107,7 +3229,7 @@ Conventions worth knowing before editing:
 
   | Structure | Opens with | Hands over | Tier |
   |---|---|---|---|
-  | **Spring** | dig | a **marble pack** — the run's fuel, and the one reward `Pack.RANDOM_SOURCES` cannot reach | Unusual |
+  | **Spring** | dig | a **ball pack** — the run's fuel, and the one reward `Pack.RANDOM_SOURCES` cannot reach | Unusual |
   | **Dice Tower** | reveal | **3-4 Reroll cards** (`DICE_TOWER_REROLLS_MIN..MAX`) | Unusual |
   | **Chest** | break | **$20-30** (`CHEST_CASH_MIN..MAX`), the player's to keep — no reset hands it back | Common |
   | **Survey Stone** | reveal | **5-10 unlocked board squares** (`SURVEY_STONE_SQUARES_MIN..MAX`), random off the frontier and opened on the spot (user request: "Make the 'survey stone' structure unlock random board squares off the frontier, on the spot") | Unusual |
@@ -3521,8 +3643,8 @@ Conventions worth knowing before editing:
   `Game._unique_refusal` turns away a second one at the shop, in a pack and from a
   Recognition copy), TEMPORARY (it dies
   with its time — a structure when the level is left, see `Game._end_structures`)
-  and EXHAUST (it is used up after N uses — see `Action.EXHAUST` and
-  `Keyword.exhaust_left`)
+  and EXHAUST (it can be used N times without being discarded, then the next use
+  discards it — see `Action.EXHAUST` and `Keyword.exhaust_left`)
   — each with a one-line meaning the sidebar reprints (`Keyword.line`), so "can a
   brick break this?" is answered by the same table that decides what pressing `S`
   does.
@@ -3612,20 +3734,19 @@ Conventions worth knowing before editing:
   `Tool.energy`/`Action.energy`, with "0-1" for an optional target), the energy
   box wears the energy stat box's own colour and bolt, and an item with no card face
   gives the pair a row of its own above the name.
-  **A used item is discarded unless it is reusable** (user request: "items that
+  **A used item is spent unless it survives its use** (user request: "items that
   are not reusable should be discarded after use. this is what the 'reusable'
-  keyword does: items with this keyword are not discarded after use"). Every
-  "and discard this card" — a spent action, a used tool, a Lantern, a Reroll —
-  goes through `Game._discard_used_card`, which throws the item away through the
-  ordinary discard (so the run counts it) unless `Keyword.survives(item)`, in
-  which case it stays in hand, used but not used up. `Keyword.survives` asks
-  `Modifier.REUSABLE` and NOTHING else, so the rule is one fact with two
-  readings: the cards a use throws away for nothing print **consume** (a free
-  action, a free tool — see `Action.states_fate` / `Tool.states_fate`), and an
-  item carrying the modifier prints **reusable** instead and is kept — which is
-  what the Lacquer action is for. A card that charges energy writes no fate word:
-  the energy is what its use costs, and it is still discarded afterwards. Only an
-  item that CHARGES energy may carry the modifier at all
+  keyword does: items with this keyword are not discarded after use"). A used
+  tool with no CONSUME word, a Mime block and a Lantern are DISCARDED back into
+  the deck (counted for the Trash Can); a CONSUME tool, a Reroll and other spent
+  actions are destroyed. `Keyword.survives` keeps an item in hand when it is
+  REUSABLE (or an exhausting card still has protected uses left), so the rule is
+  one fact with two readings: the cards a use throws away for nothing print
+  **consume** (a free action, a free tool — see `Action.states_fate` /
+  `Tool.states_fate`), and an item carrying the reusable modifier prints
+  **reusable** instead and is kept — which is what the Lacquer action is for. A
+  card that charges energy writes no fate word: the energy is what its use costs.
+  Only an item that CHARGES energy may carry the reusable modifier at all
   (`components.can_be_reusable`), because a free item reused buys a whole second
   use for nothing.
 * **A MODIFIER is the state riding on an item, and one table holds them all.**
@@ -3699,7 +3820,10 @@ Conventions worth knowing before editing:
   while the name, rarity, group and description are read in the hover/click
   info pop-up (a click opens the pack-style pop-up). A match-group entry reads
   as Cards (it stands for the cards built on it); a trial is a way to play a
-  run, so it wears a family of its own (`Group.TRIAL`). A MARBLE is its own
+  run, so it wears a family of its own (`Group.TRIAL`) and its own info pop-up
+  too (`items.TrialItem`: its Trial row and description, tier tag and TRIAL
+  group badge, both on hover and in the clicked pop-up — user request: "create
+  info pop-ups for trials in the collection"). A MARBLE is its own
   family too (`Group.MARBLE`, user request: "In the collection, marbles are
   labelled as packs, so fix this"), so the Pack row keeps only the packs.
 * **An item's COMMENT is the line under its name.** User request: "in an item's
@@ -3734,7 +3858,7 @@ Conventions worth knowing before editing:
   26 match groups, the actions and the tools, one after another, because they are
   one group (user request: "move the combined group into the same area of the
   collection") — then the components a block is made of (shapes, effects,
-  scorers), then packs, trials, the fifteen MARBLES a run is rolled with and the
+  scorers), then packs, trials, the twenty MARBLES a run is rolled with and the
   remaining kinds that are items in their own right, PASSIVES and STRUCTURES.
   There is no Modifier section any more (user request: "convert golden,
   diamond, negative, version 2, reusable, token into tools and comment out all
@@ -3885,7 +4009,11 @@ Conventions worth knowing before editing:
   SCORER now goes off the instant the marble touches it — user request: "make the
   'bomb' scorer detonate immediately when the marble touches it", see
   `Game._blast_bomb` — while the cell a BOMB CARD primes still blasts when the
-  run finishes, `Game._detonate_bombs`), Expansion's
+  run finishes, `Game._detonate_bombs`; the scorer's magnitude 1 IS its Chebyshev
+  blast radius, user request: "make the 'bomb' scorer's magnitude 1, where 1 is
+  the bomb's blast radius", so rolls, modifiers, height/resonance and a Bomb
+  card's own magnitude scale the radius `Scorer.blast_radius` rounds to whole
+  cells), Expansion's
   v2 upgrade ("the whole board"), Dynamite, and the **Survey Stone** (user
   request: "Make the 'survey stone' structure unlock random board squares off the
   frontier, on the spot" — a door that used to hand over 5-10 units and now opens
@@ -3976,13 +4104,16 @@ Conventions worth knowing before editing:
 * **Every item is its own switch.** `Game._toggle_item_selection` is the only
   way an item is selected: a click turns that item's switch ON, another click
   turns it OFF, and no click ever changes any other item's switch — so the
-  player can have any number of items on at once. Everything switched on wears
-  the green frame (plus a white inner frame on the ACTOR, see `ui.draw`) —
-  blocks, components, cards, actions and tokens alike. The selection is a queue
-  (`Game.actor` / `Game.selected_targets`): the FIRST item switched on is the
-  actor — the one `B` sells, `D` upgrades, `G` banks and `S` uses — and every
-  item switched on after it is one of its targets. A click on a square acts with
-  the actor: a block is built there, anything else is moved there.
+  player can have any number of items on at once. Everything switched on wears a
+  selection frame in its role's colour (see `Game.selection_color` / `ui.draw`)
+  — blocks, components, cards, actions and tokens alike: green for the ACTOR
+  about to be used, red for the targets selected behind it, and yellow for an
+  independent use with no targets (a lone target-free action, pack, Mime block,
+  or other item that acts as itself). The selection is a queue (`Game.actor` /
+  `Game.selected_targets`): the FIRST item switched on is the actor — the one `B`
+  sells, `D` upgrades, `G` banks and `S` uses — and every item switched on after
+  it is one of its targets. A click on a square acts with the actor: a block is
+  built there, anything else is moved there.
   * An action is used with `S` on the items selected behind it
     (`Game._apply_action`). It needs exactly the number of targets it asks for
     (`Game.required_targets`: one for a targeted action, none for the rest), so
@@ -4015,8 +4146,8 @@ Conventions worth knowing before editing:
     shape — a Key or Lock still assembles its pair. A pack that is already open
     refuses a second one.
   * A block wearing the **Wasteful** effect is USED with `S` when one other item
-    is selected behind it: both are thrown away for good and one random item is
-    drawn from the deck onto the block's square (`Game._use_wasteful`). With no
+    is selected behind it: both are discarded and one random item is drawn from
+    the deck onto the block's square (`Game._use_wasteful`). With no
     target the block keeps its ordinary `S` meaning, and with two targets (or an
     empty deck) nothing happens at all. What it threw away leaves a **random
     pack** behind (see the destruction bullet below).
@@ -4125,7 +4256,9 @@ Conventions worth knowing before editing:
   `cash`, `chance_mult`, `chance_cash`), so a Strength aimed at a Lucky block
   raises the mult, the cash and both odds together. The block pays `score_mult`
   on a mult roll (a blue particle) and cash on the cash roll, reading its own
-  magnitudes, while a composed Lucky card pays the catalogue numbers. The
+  magnitudes. Every Random and Lucky match-group card declares those scorer
+  numbers as its own magnitude slots too, so its description and payoff read
+  the card's rolled channels rather than the catalogue defaults. The
   pre-rolled outcome's first key is `mult` now (see
   `Game._roll_random_output`).
   User request: "make sure that the 'lucky' scorer which has a 0.33 chance of
@@ -4211,8 +4344,8 @@ Conventions worth knowing before editing:
   scorer." `Scorer.MAGNITUDES[Scorer.RANDOM]` carries `chips` (35), `mult` (5)
   and `xmult` (0.3), so the reward a Random block pre-rolled pays what the BLOCK
   carries rather than a fixed number: a block doubled by Strength pays 70 chips,
-  +10 mult or x1.6. A composed Random card has no such slots and pays the
-  catalogue numbers.
+  +10 mult or x1.6. Every Random match-group card declares the same three slots
+  and pays its own rolled numbers.
 * **Cleansweep fills the board, not a five-slot card area.** User request: "make
   the 'cleansweep' tool, instead of creating 5 cards, fill every empty unlocked
   board square with a random card (item with the unplayable keyword)."
@@ -4437,6 +4570,7 @@ opened on the spot with no Board Units handed over); the bargains (the Wishing W
 | `test_modifier_packs.py` | Modifier packs and the grafts inside them (user request: "add 'modifier packs', which have modifiers in them. add a structure that gives a modifier pack. add all modifiers, the pack, and the structure to the collection"): the tables (a title, a mark, a colour and a price for every modifier KIND, the dealt set being the kit kinds alone while the four curses, the two tiers AND the nine states a +BUFF card pours are not in it — user request: "if there is no difference between the dig gift, reveal gift, fix gift, break gift, chips buff, +mult buff, xmult buff, reroll buff, cash buff (which are all modifiers), and the +dig, +reveal, +fix, +break, +chips, +mult, +xmult, +reroll, +cash (all tools), then remove the modifiers I mentioned because they are duplicates" — each graft's rarity being its price's band, the pack joining `ORDER`/`DEALABLE`/`RANDOM_SOURCES` at Rare with a real base price, and the Reliquary being the pack's door and being offered by a level); the draw (a pack dealing graft items only, a Jumbo pack showing five different grafts out of five and a Giga one repeating, the shares matching `Rarity.WEIGHTS` with the Reusable beating the Version 2, and a Random pack able to hold a graft); keeping one (it joins the inventory, it is revealed in the codex once, and the Reliquary really deals a modifier pack); the pour (a payoff written onto the item and the graft spent, a two-stack graft pouring two, a verb making a block aimable at doors, Reusable/Discount/v2 landing where they mean something, Retrigger adding a trigger, every no-op refused and KEPT, the two tiers climbing the ladder and doubling magnitudes, exactly one target needed, the level's own furniture refused, and the ability/pair/box all naming it); the codex (every modifier of `Modifier.CODEX` is an entry, hidden until kept, with the pack and the door listed, and every entry drawing); and a graft riding through a save. |
 | `test_structures.py` | Structures and the tools that open them (the pit, crystal pool, mirror and golem, plus the PACK structures: quarry, shrine, vault, workbench, library, mint, rift and shed — the cabinet and the action pack it dealt are gone, user request: "remove the cabinet structure and action pack", and so is the depot, user request: "remove the "depot" structure"; shovel, flashlight, screwdriver, hammer, brick, match), the wrong-verb refusals, one structure per pack handing over that pack's goods (so every item in the game is obtainable), the golem's combining and the tiers it leaves (golden, then diamond at 4x; two Lanterns make one that draws four and two Concretes one that pays 60 — every item carries an amount; two BLOCKS pair on their scorer alone and the survivor takes one parent's shape at random, both parents' effects and their two scorer magnitudes added up — "Block combination for golems works as long as the scorers are the same" — while a +Chips and a +Mult pair is refused with both blocks left standing), every tool discarded to the deck by its opening (and a reusable one opening structure after structure), the energy stat box (set to the player's max at every roll AND every level change — a spent bar comes back, one left ABOVE the max is set back down, the level's own change hands it over too, an item's bonus lands on top of the refill, a count over the max labels `4/3` and draws its bar in the bonus colour, and a save keeps a count past the budget) — and the Cleansing action. A level's structure is also one of the PLAYER'S items while the level lasts (user request: "make structures also a kind of item that the player owns as part of their deck, but with the keywords 'persistent', and 'temporary': destroyed after moving on to the next level"): it stands free on the level's own square, reads `persistent, temporary`, survives a roll where it is, and is destroyed by the LEVEL boundary (`Game._end_structures` — out of `owned_items`, out of the shop, out of the deck, nothing refunded). With no exceptions either (user request: "treat structures as if the player owns them, with no exceptions. The player should be able to discard structures, destroy structures, and sell structures"): what a door is WORTH is what its opening would have paid, priced as the shop prices that thing (`Structure.worth` — a pack at the size it deals, an action at its catalogue price, a chest's cash, a survey stone's squares at the Board Unit price, a golem or the shop's counter worth nothing, the anvil the graft it grants), so `B` sells one for half of it (three quarters with a Market), Toad juice destroys one, Wasteful throws one away, Death sells one at 1.5x, Recycling sends one back to the level, and each of those spends the door for the level visit so a re-lay cannot deal it back; the sidebar grows a `Sells for` row and the hover hint names `B`. The Library is dealt three times, the Shop twice and the Quarry half again as often as their tiers alone would give (`Structure.FREQUENCY`, user requests: "make the 'library' structure 3x more common. make the 'shop' structure 2x more common" and "make the "quarry" structure occur 50% more frequently"). The CRYSTAL POOL AND CLEANSING are gone (user request: "remove the "crystal pool" structure and the "cleansing" tool"): the numbers 1 and 13 are retired, no door but the Mirror hands an action over any more, the pool is out of the levels that authored it, and Strength is the one magnifier (it raises a block's scorer and every effect, works on a loose effect or scorer, refuses a piece with no magnitude, and magnifies a card that pays a number). |
 | `test_structure_tools.py` | The bugs the player reported, pinned down: a tool is never knocked into the deck by another item being placed on it (moving onto an occupied square swaps, building a block on a tool seats it, a load that re-places a structure under one seats it, a round of moves leaves the deck empty), an opened structure stays opened through a board edit, R, T, an unlock and a save round trip (and the next level or a new game gets its own four) — the record names the level's PLAN ENTRY, so a structure the player MOVED before opening it is not dealt again at the square the level authored and no second structure appears beside one still standing (user report: "when I opened a chest and then began a roll, the chest reappeared on the board") — an opened structure turns into its reward and is gone from the player's items, the deck's lists and the DECK overlay (user request: "when any structure is unlocked, it should turn into its reward (a pack, money, etc.) and should not remain in the deck or on the board as a structure"), pressing T leaves the level's props, structures, cast and the player's own squares exactly where they were, opening one hands the reward its square, marks it spent and cannot be opened twice, opening every one costs a tool apiece but destroys none (each comes back to the deck), and every structure draws its own icon inside its tile (14 distinct tiles, art never falling back to the glyph). Its setup starts the save with the trial system OFF, so the level's structure count is the level's own. |
+| `test_structure_previews.py` | The selected-tool structure preview (user request: "when a tool that can break, fix, dig, or reveal is selected, change the icon of all structures that can be unlocked with that tool to the icon of the pack that they give when that tool is used on them, and box them in a blue color..."): a selected flashlight previews a pit as a Tool Pack and paints its centre in the pack's colour with a blue outline, a structure the tool cannot open stays unboxed and unswapped, clearing the tool clears the preview, a selected target is still boxed blue over its red role frame, every starter verb tool previews exactly the structures it can open with the exact verb/result `_apply_tool` would use, multi-verb tools preview the first verb they try, non-pack openings (mirror → Recognition/Strength action) still preview and box blue, the marble-opened Bellows is never previewed, a lone selected structure is not an opener, and the pack-type helper covers packs, ball/marble marker packs and trades. |
 | `test_verb_badges.py` | The verb chips a door wears in its top-left corner (user request: "in the top left corner of any structure, put an icon that shows whether fixing, revealing, digging, or breaking will unlock it. if there are multiple varbs, put multiple icons"): that every structure gets exactly one chip per verb it answers to, in `Verb.ORDER` (a pit dig then reveal, a mirror fix then break, a one-verb door one chip, the Golem and the Rift all four); that they run left to right out of the corner, stay inside the tile and never sink past its top half; that a Bellows — opened by the marble, not a tool — wears none, and a rect too small for a legible chip draws none rather than squeezing one; that each chip is painted with the light plate and the verb's own colour, that its letter is the one the `+dig`/`+reveal`/`+fix`/`+break` card for that verb wears (`Modifier.VERB_MODIFIERS` -> `GLYPHS`), that drawing the badges changes a door with verbs and changes nothing at all on one without, and that nothing is drawn outside the tile. |
 | `test_info_comments.py` | An item's COMMENT, the flavour line under its name in the info box (user request: "in an item's info box, put its comment italicized in quotes directly under its name" — and "delete the instance of where it currently is"): that every catalogue with one answers with it (a card, an action, a tool, a structure) while a block and a block item have nothing to quote; that the `Comment` and `Note` rows are gone from the description AND the text is not among the rows; that the line is quoted and wrapped in the ITALIC face, measured with the font it is drawn with; that the italic role is genuinely slanted while the shared small face stays upright; that the comment is PAINTED in the band directly under the name (its own colour appears there with a comment and nowhere without one); that the group's box, the tier's tag and every row start below it; that the box is taller by exactly the comment and the last row still clears it; and that a comment longer than the box wraps inside it rather than running out of it. |
 | `test_info_box.py` | The info box's readings (user requests: keyword rules on hover, the energy/targets boxes in the corner, the tier as a tag, the group's meaning only on hover, and the `(trigger -> effect)` pair). The PAIR: the flashlight reads `(use -> reveal)` and the Concrete `(start -> +30 chips)` (and `+60` when a golem folded two), a block fires on collision with its scorer and effects in the second half (the START block on `start`), actions/tools/packs/structures on `use`, a marble on collision with its own one-clause rule, every item of every kind wearing a well-formed pair whose trigger is the one `components.Trigger.of` answers, the pair no longer shown in the box under a `Triggers` header, and no pair on a readout. The words: the chips and the one-line keyword list come from the same pairs (`Keyword.tokens`), a counted keyword carries its number, the box no longer spells a rule out as its own row (no `Consume`/`Passive` rows, and the rules are not in the text), every word is a chip inside the box with no two overlapping, the rows under them start below the chips, and the box is tall enough for them; a STRUCTURE's box lists its words exactly so — `persistent` and `temporary` among them (user request: "structures are persistent, so show that in their info pop-up") — while hovering a chip draws that word's rule box (its border and text come from `Keyword.description`) while the same box drawn with the pointer elsewhere draws none, and a rule box with no room below flips above its chip and stays on screen. The corner: a tool shows targets then energy, the targets box directly left of the energy box on the box's top row, right against its inner edge and never over the card face; the box is wide enough for them; a brick shows 0 energy, a whole card shows none, an action shows its own (a target-free one reads `0`) and the optional-target one reads `0-1`; an item with no face gives the pair a row of its own above the name; and they are really painted. The TIER: a tag in the tier's own colour beside the card face (never over the corner boxes), right under the name for an item with no face and clear of the group's box, measured into the box, and no longer a `Rarity` row. The COMMENT: drawn italic in quotes directly under the name rather than as the box's last row, and the group box, the tier tag and the rows all start below it. The GROUP: the box carries the family's name and is one line tall however long its meaning is, that meaning is not a row of the box, and it appears only while the box is hovered (`ui.hover_tooltip_layout` in `Group.color`). The PLACE: every box is anchored in the screen's bottom-left corner with a 10px margin (user request), whatever the pointer is doing and however tall its content is, a short item and a long one sharing that corner; and the PIN: the box stays at the very rect it was drawn at while the pointer is inside it (so a chip or the group box can be hovered), an ITEM standing under that corner still wins over the pinned box, a chip under the pointer wins over the item, and the box goes away when the pointer leaves both. The SELL VALUE (user request: "to the right of any item's rarity displayed in its info box, show its sell value"): a second pill one gap right of the tier tag, on its row and inside the box beside both a card's face and a face-less item's name, clear of the corner boxes and the group's box; reading what a plain sale pays (`Game._sell_price`, so Market raises it); worth what its opening would pay for a structure; absent for the four free starting tools, a marble option and the player's last role block, which the game refuses to sell; and drawn in the bar's money colour. A structure's family box never covers the first line of its rule (its badges sit on a row of their own above the name — user report: "In a structure's info pop-up, its group label overlaps with some text"). |
@@ -4464,7 +4598,7 @@ opened on the spot with no Board Units handed over); the bargains (the Wishing W
 | `test_blocks.py` | Blocks: shapes, effects, triggers, portals, keys and locks, borders, placing one with `_place_block_at`, and rotating a placed block IN PLACE (select it, press A, click it again: a move to the same square that keeps its parts and the triggers it has spent, leaves nothing to set down after a full turn, still needs A before a click switches the block off, and says how on the A key — user request: "the player should be able to select a block, rotate it, and then place it back down in the same place"), and the keys around a finished run (user request: "only allow the player to restart the roll. The only thing r should do is restart the roll, and the only thing y should do is move on to the next level"): no key and no click undoes a settled run — E is unbound, R says there is nothing to reset, and a click continues instead of placing — while Y gives the level up and lays the next one out in ONE press. A portal's reach is a magnitude in ROWS (10 at the average, rolled per pair, spoken by its description, and carried by a shelf offer) — user request: "add a restriction to portals: they don't work if they are more than 10 rows apart, where 10 is a magnitude". A run deals every block its triggers at `reset_run`, and so does a ROLL reset: `_refill_block_triggers` hands back the full count, earlier rolls' spending included (user request: "on restarting a roll by pressing r, refill all block triggers"). A portal pair's travels are the ROLL's, not the level's (user request: "portals should be able to teleport a marble 100 times per roll, not per level"), and there are 10 of them a roll now (user request: "make the "portal" effect have a max of 10 uses instead of 100"), which the effect's own line states too: `_refill_portal_uses` hands them back at the level's first roll, at every later marble of that level (with the level number unchanged, so no layout was re-dealt), and when a roll is restarted. And the SALE of a block standing on the board: `_assemble_block` with nothing assigned builds a random-shape wall worth $0 (S with nothing selected opens the shape pop-up instead — see `test_shop`), and `B` on it sells it where it stands — off the grid, its inventory copy gone with it, $0 paid for a wall built from nothing and half the item's price for one that cost money — while NO Start or Finish block, spare or not, may be sold (user report: "If i just press s to assemble a block with a random shape, no effect, and no scorer, I can't sell that block when I should be able to. I should be able to sell everything on the board except for the start and finish blocks, enemies, and props"). The random effect count averages `AVERAGE_BLOCK_EFFECTS` = 0.9 (a quarter plain walls, then 1/6 for each further effect — 60% of the 1.5 it was, user request: "make blocks from block packs have 60% as many effects on average"). A LOCK the marble's Key opened closes again on a roll reset (see `_take_roll_marble_state`). A portal's reach (in rows) and a shelf portal's rolled reach are checked as rolled magnitudes, negative included. |
 | `test_runs.py` | A run's life: scoring, cash, marbles, trails, the VISITED board-unit map (the Explorer card's per-roll ledger: a unit recorded once however long a marble sits in it, every unit the marble's BODY reaches into rather than the one its centre sits in, a clean map at every roll boundary — user request: "a board unit that no marble has been in for that roll"), the card itself (user request: "Make the 'explorer' card give +0.2 mult when any marble visits a board unit that no marble has been in for that roll, where 0.2 is a magnitude"): +`EXPLORER_MULT` a new unit with a popup, one payment per unit however often it is re-entered, shared across marbles so a second marble's old ground pays nothing, nothing without the card and nothing from a Card-cutter-disabled one — and the run cycle. The magnitude roll has no cap and no floor any more (user request: "remove the cap on magnitudes and allow them to be negative"): a roll may be negative (about 2.12% of them, matched against the Cauchy mass), a multiplier may roll under 1, and the old floor helpers are gone ? while a PRICE keeps its +/- 80% cap and its $1 floor. |
 | `test_run_start.py` | When a run starts and when its level is loaded: a marble exists only while the run it plays is in flight (T releases one, R / an edit takes it away), a brand-new game already has its level, and starting or restarting a run never moves the level's props, structures or cast (and puts a damaged enemy back at full health on its own square). Then where the START block stands (user requests: "In endless mode, make the board start with a 5x5 grid of unlocked board units, and make the start block start in the center of this square. In adventure, make the start block be fixed in a different part of the level map for each level"): an endless save opens exactly a 5x5 patch with its Start block on the patch's centre square, an adventure level fixes the Start inside its own map, eight levels running fix it in eight DIFFERENT places, the anchors cycle with the level number, and an R and a load re-lay the same level without moving it. A brand-new game is laid out TRIAL-FREE here (`trials_enabled` off before the save starts), because a trial that changes the level's furniture would make these counts depend on a draw. |
-| `test_marbles.py` | The marble COLUMN and the packs that fill it: the rarity ladder (a pool per tier, a marble named after the tier it enters at, more choice and fewer copies as the tier rises), a ball pack offering one marble pack per rarity and a marble pack dealing only its own tier's marbles at its own copy count — every kind in a tier's pool being dealable (user report: "I cannot obtain the antigravity ball through common marble packs": the options are a DRAW from the pool now, not its first few types in table order), a Common pack's three options being three different kinds, and a short pool repeating its types at random; the ball pack a run deals onto an unlocked square; keeping a rarity putting that marble pack on the board, and keeping a marble adding its copies to the column; the COLUMN — fifteen roomy slots standing the tray front-first in a COLUMN in the screen's bottom-right corner (a slot big enough to see the marble, the tube taller than it is wide, the front slot the bottom one), a marble loaded from any slot into the front one (the one it displaces handed back to the tray, so nothing is lost), a roll releasing the front marble, the column's slots described on hover, and the ORDER being the player's to set by dragging a marble along it (a drag along the row shuffling the ones it passes back, a marble dragged to the front slot becoming the next roll, a reorder creating and losing nothing, a release outside the column putting the marble back, nothing draggable while its marble is in flight, and the real mouse press/motion/release reordering the stack); the roll — T releasing the one at the bottom, a roll that comes home keeping the run alive with its damage standing while the marble above it drops into its place, running out of marbles ending the run as a loss, R resetting the last roll and keeping its marble in the hole while putting every foe back where the roll found it, and R bringing back the hand the roll was played with — a roll's end re-deals the hand, so the redraw's cards go back to the deck and the discarded ones return to the squares they were drawn to (user request: "when the player presses r, undo the items that were discarded and redrawn") — while ending that roll again draws the very same hand (user request: "make the items that the player draws after the end of a roll be fixed, so that if the player resets the roll and reaches the end of it again, the same items will be drawn, preventing the player from being able to draw any item they want"): the roll boundary deals on the roll's own dice (`_roll_hand_rng`, the run seed mixed with the roll's index), so a replay is the same hand and the run's next roll is a fresh one, and R handing the roll's marble back (keeping the hole's); the bottom slot and the score the rolls banked riding through a save, a ball and a marble pack round-tripping as themselves, and a save from before the tray being dealt `MARBLE_START_COUNT` of its chosen marble; the UI — both packs' rule lines, every new tile drawing, the column's fifteen slots floating in the bottom-right corner without touching another plate, a marker pack never claiming a shelf pack's size, and a DISPLAYED marble (a codex cell, a pack's option, the ladder's preview) wearing one fixed colour — the head of its type's palette — on every frame and turning slowly with the clock instead of flickering; and the ACCOUNTING: the tray, the front slot and the run's spent list always adding up (a roll spending exactly one marble, a roll that cannot start spending none, rolling and resetting over and over, R pressed twice, a board edit (which resets the roll in flight and nothing else, and leaves a roll that has already ended at the finish alone — user request: "When I press 't' and the marble reaches the finish, and then I move an item, do not reset the roll" — which now covers assembling a block, disassembling one, every kind of sale and the Death action's sale, while a refused sale resets nothing; user request: "when the player assembles or disassembles a block or sells anything, reset the roll") and a give-up all leaving the count untouched, and R through its key never throwing the run away, with no key restarting a level once its result has settled); and an ENDLESS save's marble packs being worth half as many marbles, rounded up (user request: "In endless mode, make marble packs give half as many marbles, rounded up"): the tiers' 5/4/3/2/1 reading 3/2/2/1/1 through `Game.marble_pack_grant` while an adventure's are untouched, an endless pick really growing the tray by one where an adventure pick grows it by two, Satoru Gojo doubling the halved figure rather than the tier's, the pack's rule line and both `Copies` rows and the overlay's lost-marble warning stating the halved number, and the ball pack's picks — the top one's two marbles — not being halved at all; and WHAT EACH MARBLE DOES (`components.MARBLE_STATS`): the steel ball heavy and dead, the feather ball light and blown about, the boulder half again a marble's size, the super ball gaining speed on a bounce, the antigravity ball hanging until its field runs out and being THROWN out of the Start block, the ghost ball re-phasing on a blow, the gum ball sticking once and springing off, the glass ball paying triple then shattering (and a roll left with no marble ending itself), the blunt ball shaving a tenth off its chips and mult (×0.9 each, which Blunt Instrument also applies) where a plain marble has both halved, the loaded ball paying twice every third block, the splitter ball halving itself once — and every one of the fifteen drawing a look no other marble has; and the REWIND LOCK (user request: "when anything that the marble cannot affect is changed (ex opening a pack, using a tool), then don't allow the player to reset the roll"): opening a pack, using a tool and using an action each closing R with a message naming the change, a purchase closing it too, a REFUSED use leaving it open, and the next roll opening it again; and while the marble is STILL ROLLING (user request: "the player should always be able to reset when the marble is still rolling. if the marble is rolling and the player does anything at all to modify the board, then reset the run"): the reset never being refused, and opening a pack, using a tool, using an action or buying something mid-roll each resetting the roll there and then (marble back at the front, the roll's marble un-spent) while the change itself stands, with a refused action leaving the roll rolling. |
+| `test_marbles.py` | The marble COLUMN and the packs that fill it: the rarity ladder (a pool per tier, a marble named after the tier it enters at, more choice and fewer copies as the tier rises), a ball pack offering one marble pack per rarity and a marble pack dealing only its own tier's marbles at its own copy count — every kind in a tier's pool being dealable (user report: "I cannot obtain the antigravity ball through common marble packs": the options are a DRAW from the pool now, not its first few types in table order), a Common pack's three options being three different kinds, and a short pool repeating its types at random; the ball pack a run deals onto an unlocked square; keeping a rarity putting that marble pack on the board, and keeping a marble adding its copies to the column; the COLUMN — fifteen roomy slots standing the tray front-first in a COLUMN in the screen's bottom-right corner (a slot big enough to see the marble, the tube taller than it is wide, the front slot the bottom one), a marble loaded from any slot into the front one (the one it displaces handed back to the tray, so nothing is lost), a roll releasing the front marble, the column's slots described on hover, and the ORDER being the player's to set by dragging a marble along it (a drag along the row shuffling the ones it passes back, a marble dragged to the front slot becoming the next roll, a reorder creating and losing nothing, a release outside the column putting the marble back, nothing draggable while its marble is in flight, and the real mouse press/motion/release reordering the stack); the roll — T releasing the one at the bottom, a roll that comes home keeping the run alive with its damage standing while the marble above it drops into its place, running out of marbles ending the run as a loss, R resetting the last roll and keeping its marble in the hole while putting every foe back where the roll found it, and R bringing back the hand the roll was played with — a roll's end re-deals the hand, so the redraw's cards go back to the deck and the discarded ones return to the squares they were drawn to (user request: "when the player presses r, undo the items that were discarded and redrawn") — while ending that roll again draws the very same hand (user request: "make the items that the player draws after the end of a roll be fixed, so that if the player resets the roll and reaches the end of it again, the same items will be drawn, preventing the player from being able to draw any item they want"): the roll boundary deals on the roll's own dice (`_roll_hand_rng`, the run seed mixed with the roll's index), so a replay is the same hand and the run's next roll is a fresh one, and R handing the roll's marble back (keeping the hole's); the bottom slot and the score the rolls banked riding through a save, a ball and a marble pack round-tripping as themselves, and a save from before the tray being dealt `MARBLE_START_COUNT` of its chosen marble; the UI — both packs' rule lines, every new tile drawing, the column's fifteen slots floating in the bottom-right corner without touching another plate, a marker pack never claiming a shelf pack's size, and a DISPLAYED marble (a codex cell, a pack's option, the ladder's preview) wearing one fixed colour — the head of its type's palette — on every frame and turning slowly with the clock instead of flickering; and the ACCOUNTING: the tray, the front slot and the run's spent list always adding up (a roll spending exactly one marble, a roll that cannot start spending none, rolling and resetting over and over, R pressed twice, a board edit (which resets the roll in flight and nothing else, and leaves a roll that has already ended at the finish alone — user request: "When I press 't' and the marble reaches the finish, and then I move an item, do not reset the roll" — which now covers assembling a block, disassembling one, every kind of sale and the Death action's sale, while a refused sale resets nothing; user request: "when the player assembles or disassembles a block or sells anything, reset the roll") and a give-up all leaving the count untouched, and R through its key never throwing the run away, with no key restarting a level once its result has settled); and an ENDLESS save's marble packs being worth half as many marbles, rounded up (user request: "In endless mode, make marble packs give half as many marbles, rounded up"): the tiers' 5/4/3/2/1 reading 3/2/2/1/1 through `Game.marble_pack_grant` while an adventure's are untouched, an endless pick really growing the tray by one where an adventure pick grows it by two, Satoru Gojo doubling the halved figure rather than the tier's, the pack's rule line and both `Copies` rows and the overlay's lost-marble warning stating the halved number, and the ball pack's picks — the top one's two marbles — not being halved at all; and WHAT EACH MARBLE DOES (`components.MARBLE_STATS`): the steel ball heavy and dead, the feather ball light and blown about, the boulder half again a marble's size, the super ball gaining speed on a bounce, the antigravity ball hanging until its field runs out and being THROWN out of the Start block, the ghost ball re-phasing on a blow, the gum ball sticking once and springing off, the glass ball paying triple then shattering (and a roll left with no marble ending itself), the blunt ball shaving a tenth off its chips and mult (×0.9 each, which Blunt Instrument also applies) where a plain marble has both halved, the loaded ball paying twice every third block, the splitter ball halving itself once — and every one of the twenty drawing a look no other marble has; and the REWIND LOCK (user request: "when anything that the marble cannot affect is changed (ex opening a pack, using a tool), then don't allow the player to reset the roll"): opening a pack, using a tool and using an action each closing R with a message naming the change, a purchase closing it too, a REFUSED use leaving it open, and the next roll opening it again; and while the marble is STILL ROLLING (user request: "the player should always be able to reset when the marble is still rolling. if the marble is rolling and the player does anything at all to modify the board, then reset the run"): the reset never being refused, and opening a pack, using a tool, using an action or buying something mid-roll each resetting the roll there and then (marble back at the front, the roll's marble un-spent) while the change itself stands, with a refused action leaving the roll rolling. |
 | `test_modes.py` | The two modes a save can play. The data (two modes, adventure as the default, and only an endless wave being endless); adventure still playing its authored level; an endless save having no level (no props), its `cells` being exactly the unlocked board, the board conserved across runs (and a Board Unit still growing it), four random structures on unlocked free squares and no foes at all, a new run rolling a new wave, a roll reset keeping the one it was dealt, the wave surviving a save and a load, a save from before the modes reading as adventure, a foe whose square is taken moving instead of vanishing, Picky's structures being any kind, the readout drawing, and the endings staying the ones adventure plays; and the RUN being rolled marble by marble — it passing on its score (exactly on the target passing, a miss failing), settling only once the column holds no marble, a roll that comes home leaving the run running so T releases the next marble at once, and each marble's payoff adding to the ones before it (100 then 200 reads 300) — plus the new-save screen's picker (both buttons, the chosen mode reaching the new save). |
 | `test_fight_cards.py` | The five cards that reach the fight, the energy budget and the packs: their catalogue rows and the numbers generated from MAGNITUDES, and the Lacquer's one-version action row; Bounty paying per kill (per copy, nothing without the card, and rolled back by a restart); Blunt Instrument costing the marble 0.1x of its chips and mult on a blow (and gaining less when strengthened) while the plain rule still halves them; Battery raising `max_energy` per copy, a run starting with the whole budget, the bar reading it, and a save keeping energy above the old ceiling; Bulk Order widening `pack_keep` per copy, the pack closing only after the extra pick, and the sidebar's `Kept` row; and the Lacquer making an ACTION reusable (a PRICED one, used twice and never discarded — see `test_free_items_not_reusable.py` for the free ones) and a TOOL reusable (never used up), refusing a whole card, a block, a free action (the "costs no energy" refusal, the Lacquer kept and the energy unspent) and an already-reusable item (keeping the card and the energy each time), being the only action an action or tool can be a target for, and its hint. |
 | `test_new_cards.py` | The ten cards that reach the marbles, the structures, the pack ladder, the Shop counter and the hand: their catalogue rows and the lines generated from MAGNITUDES (and the two measured ratios being their magnitudes); every one drawing its own icon art; Prospector dealing the ball pack a size bigger (and never past the top); Dealer widening `hand_size` and the real draw, and stacking with Foresight; Contractor laying out one more structure from the level's own plan, keeping it through a later layout pass and adding nothing without the card; Marble Bag handing over the rarest type owned (vanilla on an empty tray), withholding the whole bag when the column is full, and never dealing again on a board edit or an R; Attrition paying per marble the run burned, nothing for a run that spent none, and reading `roll_marbles_spent` so a reset roll is not counted; Tinkerer's first use costing nothing while the second costs, a board edit not re-arming it, a new run arming it again, a free brick not spending it, and the flag riding through a save; Wholesaler's discount on a ball pack step, an item pack step and nothing at the top of a ladder; Shopkeeper's extra counter offers, its free reroll (costing cash without the card) and the panel growing to hold twelve; Connoisseur's half an xMult a rarity tier (a run-end card now: user request: "make all unplayable cards that give xmult apply their xmult at the end of the run"), the front slot counting as owned, an empty tray paying nothing, and all five tiers; and Anchor pinning a Drifter and a Coward where they stand while the plain rules move both. |
@@ -4474,6 +4608,7 @@ opened on the spot with no Board Units handed over); the bargains (the Wishing W
 | `test_tokens.py` | Spirit tokens kept from sacrificed blocks. |
 | `test_collision_behaviors.py` | The physics: what the marble actually does against every shape and effect, portals included — a pair works at its own range, a pair further apart than that is inert (the marble passes straight through and no travel is charged), a wider roll reaches further, the tighter half of a disagreeing pair governs, and a portal with no roll (an old save) reads the average 10 rows (user request: "add a restriction to portals: they don't work if they are more than 10 rows apart, where 10 is a magnitude"). A GROUP of copies of one number is a working set of doors: the marble exits at the NEAREST one that can take it and the door it used is the only one charged a travel, while a portal with no number at all stays inert and the marble falls straight through (user report: "I duplicated a portal twice. When the marble passes through one of them, the marble is not teleported, and the other two duplicates are triggered even though the marble didn't touch them"). The dead-zone trial doubles gravity only in the rows below the start block's row (and leaves a marble above it alone), and the old border-finish flag is gone: a marble that runs into the box's edge no longer finishes. The GRAVITY block's redirect now lasts `GRAVITY_CHANGE_SECONDS` (one second) and then gravity falls straight down again (user request: "make the gravity effect and vertigo trial only their changes to gravity for 1 second"). A fragile block the marble shattered is solid again after a roll reset (user request: "fragile blocks broken by the marble should revert to their unbroken state"), and the break the rewind undid no longer counts towards the run's destroyed blocks (see `Game._note_roll_undone_count`). A ROTATE block the roll spun goes back to the angle the roll found it on when the roll is reset (user request: "on resetting a roll, reset all blocks' angles after they have been rotated by the 'rotate' effect"): its spin is zero again, its effective angle — and so its hitbox — matches the angle it started on, while a fresh run already reset it the same way. |
 | `test_save_profiles.py` | Saving/loading and the profile + player-data-path rules: every kind of item (block, card, action, structure, tool, passive, resource, pack) round-trips as itself, a passive in the hand survives a save, and the action area holds any number of actions (five round-tripping together — user request: "make the player able to have infinitely many actions"), the permanent gifts (the Inaction energy and the Foresight drawn items) come back with the save so the loaded game keeps its bigger budget and wider hand, the energy Packed banked for the next roll rides with a roll in flight (and a load owes nothing as already paid), and the slot, autosave and profile flows — including that the legacy root data moves into profile_1 ONCE (user report: "every so often some of my save files are replaced with older save files": a second migration would resurrect months-old saves as a new profile), and that a brand-new save can roll STRAIGHT AWAY (user report: "when I first create a new save and try to press t to start a roll, nothing happens": the START and FINISH blocks are stood at opposite corners of the level as it is laid out, T releases a marble from the first frame, and a save keeps the role blocks exactly where the player left them), save and autosave writing the run as it stands between its rolls while a FINISHED run is moved on before the slot is written (`_settle_finished_run`, so a save never holds one), and the bar's two records (the most cash a save has ever held and the most a run has ever earned) round-tripping — with a save from before them reading them as what it holds now. A new save's role blocks are counted without the finish blocks the All finishes trial stands on the frontier, which are the level's. A loaded board keeps a deliberately duplicated half's pair number, and a save whose PORTALS have no pairing number at all is repaired on the way in: the whole set is given one fresh number, so the group teleports again instead of letting the marble fall through every copy (user report: "I duplicated a portal twice. When the marble passes through one of them, the marble is not teleported..."). |
+| `test_seeds.py` | Seeded runs (user request: "implement seeded runs. allow the player to input a seed in the 'new save' screen, and leaving it blank gives a random seed"): the seed field sits non-overlapping on the new-save screen, typing and backspacing edit `Game.seed_text`, the typed text becomes `Game.seed` on START, a blank field generates a different random numeric seed each time, the seed, `run_seed`, and the global/run RNG states ride through a save and load, the same seed replays the same opening trial/run/random state, different seeds change it, the field truncates at `SEED_MAX_LENGTH`, and an unseeded game keeps its original behaviour. |
 | `test_save_integrity.py` | A save that cannot lose a run (user report: "every so often some of my save files are replaced with older save files"): the write is atomic (all of the new save, no `.tmp` left behind, a stamp saying when it was written) and cannot be truncated by a value that will not serialize; the save before it is kept as `.bak`, and a locked file is retried then written — and a write that fails says so while the save that was there survives; the read takes the NEWEST of the two copies, so a reverted, half-written or vanished `saveN.txt` is answered by the backup (and a save from before the stamp never beats one); a damaged file is damage, not emptiness — the slot stays occupied, clicking it does not delete it, and loading it refuses instead of starting a fresh game over it; a wipe removes the backup too, so a wiped slot stays wiped; the slot cache never serves a file that changed behind the game; the profile pointer survives a failed read (it does not become another profile) and a launch never moves it, while a player's own switch does; and the two paths that save on the way out (the QUIT autosave and the 30-second one) leave the newest state in the chain. |
 | `test_height.py` | The HEIGHT rule (user request: "If a block is located 'n' units above the start block, where n can be negative, multiply all of its magnitudes (this includes its effect and scorer magnitudes, along with its modifiers' magnitudes) by (1 + n/HEIGHT_MAGNITUDE_MULTIPLIER), where HEIGHT_MAGNITUDE_MULTIPLIER starts at 0.04 at the beginning of the game"): the rate starts at 0.04, a block level with the Start pays exactly what its parts say, one row up is x1.04 and one row down x0.96, the factor is floored rather than going negative, a board with no Start block has no height rule at all and the LOWEST Start is the yardstick; the factor reaches all three magnitudes — a 100-chip scorer two rows up pays 108 and one row down pays 96, a piston's effect pulls at x1.08 while `effect_magnitude` still reads the rolled 100, and a `+mult` graft pays at its block's height; placing a block records the factor, a refresh re-derives it, the sidebar states it ("x1.04 — 2 rows above the Start" and no row for a block level with the Start), and the RATE rides through a save while the per-block factors are re-derived. The Joker whole card raises that rate by its own magnitude (user request: "make the 'joker' card have the 'legendary' rarity and make it increase the buff per row above the start block that blocks get (which starts at 0.04) by 0.02"): one copy makes a row above the Start x1.06 and two make x1.08, the request's own example pays 4.16 mult with no Joker and 4.24 with one, a Joker still in the deck changes nothing, and gaining or losing one re-derives the factors of the blocks already standing. |
 | `test_board_units.py` | Board units, locked squares and the locked-board rules — including what `draw_board` paints of them: a locked square wearing the backdrop's own pattern (every trial), the playable region in the panel's tint, the thick boundary band lying entirely in the void, and the thin GRID, which is drawn on every edge with board on one side of it and nowhere inside the void (user request: "remove grid lines that are between locked board squares") in the board's own fill barely darkened (user request: "make the grid lines more faint"). The start patch is a 4x4 (user request: "make the size of the starting unlocked board squares just 4x4 units"), the open board is that patch plus the level's own shape (`Game._open_level_region`) — every square of it playable and every square beside it locked — and a unit costs `BOARD_UNIT_PRICE` (16, user request: "double the price of board units") or the Mineshaft price with that card. The board-square row is two buttons (user request: "split the board square button into 2 buttons: one that buys a board square, and the other that unlocks board squares when toggled"): BUY costs the price and adds a unit, the UNLOCK toggle is free and flips `Game.board_unlock_mode` (its label reading "OFF", or "x2" for the stock in hand), and with it on a click on any locked square opens it — for a unit in HAND and never for the price of one, so a click with an empty hand opens nothing however much cash the player has (user request: "Make the player only able to unlock board units when they own board units") — even while a card is selected, though never for a BLOCK in hand, which stays the build gesture; a new game starts with it off, and OFF means OFF: a click with a unit in hand opens nothing at all and says to throw the switch, and throwing it on makes that very click open that very square (user request: "If the player tries to unlock a board unit and unlock is off, then do not unlock that board unit. The toggle for unlocking being on/off turns the player's ability to unlock board units on and off"). A square opened that way stays open when R puts a roll back: the blast's squares are the roll's, a purchase is the player's (`Game._keep_open_cell`). The BUY button's price is pinned at `$7` (user request: "make board squares cost $7"). |
@@ -4504,7 +4639,7 @@ wreckage, and with no Magnitude row to read), and the real keys working; and its
 | `test_levels.py` | The levels: their shapes, props, buried enemies, per-marble score and outcome — and the health budget, where a level's enemies add up to exactly the score its run used to require (split by SCORER, doubled by Sky High, zeroed by Grace v2) and every run puts out four structures — on the rings NEAREST its START block, never one on the Start's own square, with no free square closer than the ones they take (user request: "Make structures that spawn in also centered around the start block"), and every level's cast gives up one foe to `LEVEL_ENEMY_CUT` (never the one it buries, never its only one); plus the fight itself, where a hit deals the marble's whole `chips x mult` and then halves both chips and mult instead of wiping them (and an enemy that dies leaves the board) — and the OUTCOME, where a level is cleared by its enemies OR by its score reaching the target (user request: "when the big number that shows the score the player has achieved on a level is greater than the required score, the level should be treated as cleared, and the run dot ui should show a green dot"): a level its score has cleared keeps ROLLING while it owes a foe — T releases the next marble, the damage the last one did stands, and the score is the level's result rather than its length (user report: "In endless mode, the player can repeatedly press t to release marbles. In adventure mode, there is no way to release multiple marbles and have multiple rolls in one level") — prints a WIN (the dot that used to read it is gone with the run/round display, so the record itself is what the tests read), while a target set out of reach leaves a run with a foe standing lost, and Y cannot give up a level its score has already cleared (a marble in flight keeps it waiting, and between rolls — the state an endless wave reaches — Y moves on with the WIN, its cash award and its trial) — and Y, which gives up on a level and counts it lost at any point of it (between a run's rolls and before the first one included) and lays the next one out in the same press. The run dots are gone with the bar's run/round display, so a level its score cleared is checked where the game keeps it: `run_results` says passed and the FAILED box reads 0 (user request: "remove the current run (aka current level) display, the energy bar, and the run dots display, as they are redundant"). Every required score is ten times the old schedule (`REQUIRED_SCORE_START` = 1,000, user request: "multiply all required scores by 10"), so the health budget follows it. |
 | `test_enemy_scorers.py` | "Make enemies a scorer": the enemy scorers are scorers (named, coloured, and kept out of the player's catalogue, shop and collection); `Block.is_enemy` is derived from the scorer, so swapping the scorer un-enemies a block; every type is a combination of parts, with the user's own example proved in data (Drifter = rect + gondola + the plain foe scorer, sharing that scorer with the Slime); the behaviours a player must not strip live in the scorer (armour, munch, flight) and no enemy carries one in an effect; the health split is by scorer; and the IMMUNITY — an enemy cannot be sold, Death'd, discarded by Wasteful, sacrificed by Spirit, copied by Recognition (a loose `BlockItem` with an enemy scorer included) or blown up by a Bomb, while the marble can still defeat one, and its info box names its scorer and rule. Then the HANDLING: an enemy is selected like a block, moves AS ITSELF (type, health and plan entry intact) and stays where the player put it through a layout pass, cannot be taken up, and comes apart into every part including its scorer — which leaves the level still OWING the kill and deals no second foe. Its parts rebuild it as a player's `Enemy` at the level's health, killing THAT one pays the debt, taking it apart does not clear the level, and the debt, the settled entries and a rebuilt enemy all ride through a save. Then the RESET: a foe a marble killed stands again at full health with the debt whole when the run is reset, a foe taken apart does not (its parts are already in the player's hands), a foe the player REBUILT is healed back to its own square by the same reset but a rebuilt foe's kill is not undone, a foe whose square was built over is not owed again, and the killed/stripped distinction survives a save. Then DRAWING: selecting an enemy and hovering a square previews the block without crashing (a preview stays a ghost, whatever scorer it wears), and a loose block wearing an enemy scorer draws in its scorer's colour. Then the KEY: pressing **F** takes the selected enemy apart (the message-driven key that was never bound), F with nothing selected only asks for a block, and the board hints name F — not the D that raises a trigger limit. |
 | `test_difficulty_five.py` | Difficulty 5, the level that plays TWO trials at once (user request: "add a difficulty, difficulty 5, which has 2 trials per level. For their backgrounds, combine the background of each one such that the tile's background color is the average of the two trials, and each trial's shapes are included in the new background so that the player can see each of the individual shapes and be able to tell which trials the new background tile originated from"): a difficulty-5 run draws two DIFFERENT trials and every lower level draws one (or none, on a clean run), `active_trials` / `_has_trial` answer for either of them, BOTH are applied to the run (Hands tied's cells and Crumbling's fragile cells at once, the second trial's Card cutter disabling the card, Marble weight's factor set), the second trial's picks ride under the decision's `second` key, buying a change deals a whole new pair and buying the trial away clears both, the merged tile's field is the average of the two colours with both trials' shapes on it (neither single tile, and both diagonals of the checkerboard differ), the screen is tiled with it, the trial box names both trials in their own tier colours, the run-scoped rules see both (Long run and Speedrun cancel out, the second trial's Repeats only counts repeats) and both trials and their picks survive a save (a single-trial save writes no `second`). Then the OPENING LEVEL (user request: "the first level on difficulty 5 has 1 trial, not 2 so fix that"): a brand-new difficulty-5 save opens on the two trials its first level plays, a difficulty-3 save opens on the clean run a round starts with, and every opening draw happens at the difficulty the save was created with (start_new_game_in_slot hands it to reset_game). |
-| `test_board_zoom.py` | The board's zoom and the HOME button (user requests: "allow the player to zoom in and out of the board", "add a home button below the board square button that sets the position and zoom to what it was when the save was created" and "make zoom continuous instead of discrete. When you zoom in, pixels become very grainy, so fix this"): a new game opens at the default zoom with the board drawn into the window itself, the mouse wheel multiplies the zoom by `ZOOM_STEP` a notch either way and clamps at `ZOOM_MIN` / `ZOOM_MAX`, the zoom is continuous (set_zoom keeps any value and a run of notches gives a run of different zooms), the render surface is the window divided by whatever zoom the wheel stopped at, zooming keeps the world point under the cursor still, screen<->square conversions agree at every zoom (and a click lands on the item the zoomed board draws), a drag moves a zoomed board by the screen delta, `visible_cells` covers a zoomed-out view; a zoomed-in block is smoothly scaled rather than enlarged pixel by pixel (blended shades, never the nearest-neighbour copy — the grainy-board report) and a zoomed-out one is `smoothscale`d exactly, the block stands on its zoomed square, the HUD keeps its own size, and the whole window is painted at every zoom; HOME puts the camera and the zoom back on a click, the home view is what `start_new_game_in_slot` records, it rides through a save (an older save reads as the default view), the button sits under the board-square row clear of the action-upgrade tile, prints the zoom it returns to, is drawn, and a fresh game resets the zoom. |
+| `test_board_zoom.py` | The board's zoom and the HOME button (user requests: "allow the player to zoom in and out of the board", "add a home button below the board square button that sets the position and zoom to what it was when the save was created", "make zoom continuous instead of discrete. When you zoom in, pixels become very grainy, so fix this" and "instead of rendering the board at a normal size and then resizing it, render the board at the intended size so that the board does not look grainy and made of pixels when zoomed in, or blurry when zoomed out. then, remove the zoom in/out limits (infinite zoom in or out)"): a new game opens at the default zoom with the board drawn straight onto the window, the mouse wheel multiplies the zoom by `ZOOM_STEP` a notch either way and NEVER stops (40 notches past the old 2.0 stop and 80 past the old 0.5 one, still zooming), the zoom is continuous (set_zoom keeps any positive value however extreme and refuses only a non-positive/non-finite one, a run of notches gives a run of different zooms, six significant figures), the view's world-pixel size follows any zoom, zooming keeps the world point under the cursor still, screen<->square conversions agree at every zoom (and a click lands on the item the zoomed board draws), a drag moves a zoomed board by the screen delta, `visible_cells` is the OPENED squares the view shows (bounded even at 0.01x); a block drawn at 0.25x..4x is ONE flat colour in its zoomed square — drawn at that size, not resampled, so no blended edge shades — with the square beside it the board's fill, the trial background at 0.25x/0.6x holds the trial's palette colours only, the block stands on its zoomed square, the HUD keeps its own size, the whole window is painted at every zoom, and the board still draws at extreme zooms (0.01x, 60x); a `ScaledCanvas` scales pygame.draw primitives, fills and clips to the window's pixels, a zoomed icon is rebuilt from its own drawing at the shown size (never enlarged from the 40px art), and the shared fonts render at the zoom's pixel size while still measured in world pixels; HOME puts the camera and the zoom back on a click, the home view is what `start_new_game_in_slot` records, it rides through a save (an older save reads as the default view), the button sits under the board-square row clear of the action-upgrade tile, prints the zoom it returns to (including tiny zooms at the far end of the unlimited range), is drawn, and a fresh game resets the zoom. |
 
 A split module only needs:
 

@@ -216,17 +216,23 @@ class Effect:
     # 10% of the average — so a piston is usually 1500 px/s of launch, often
     # 1350 or 1650, and once in a while a wild 900 or 2100.
     #
-    # On/off effects have no magnitude: Fragile, Slippery, Zipper,
-    # Growing, Shrinking and Splitter either do their thing or don't, and
-    # Gravity's strength is the world's gravity, not its own. (A Portal's
-    # magnitude is the rows apart its pair still reaches — see below.)
+    # On/off effects have no magnitude: Fragile, Slippery, Zipper and
+    # Splitter either do their thing or don't. Gravity's magnitude is how many
+    # seconds it redirects gravity, Growing's and Shrinking's are the factor
+    # the marble's size is multiplied by, and Portal's is the rows apart its
+    # pair still reaches.
     # The unit each magnitude is spoken in (used by the descriptions).
     MAGNITUDE_UNIT: ClassVar[dict[int, str]] = {
         PISTON: "px/s", ACCELERATOR: "px/s^2", BLACK_HOLE: "px/s^2",
         REPULSOR: "px/s^2", CONVEYOR: "px/s", ROTATE: "deg/s",
         BOUNCY: "%", STICKY: "s", PHASE: "s", GONDOLA: "px/s",
-        PORTAL: "rows", YEETUS: "px/s",
+        PORTAL: "rows", YEETUS: "px/s", GRAVITY: "s",
+        GROWING: "factor", SHRINKING: "factor",
     }
+    # Growing's factor must stay positive. Shrinking's may be negative: a
+    # negative factor makes the marble's size negative (see physics.update).
+    POSITIVE_MAGNITUDES: ClassVar[frozenset] = frozenset({GROWING})
+    SIGNED_MAGNITUDES: ClassVar[frozenset] = frozenset({SHRINKING})
 
     @classmethod
     def magnitude(cls, effect):
@@ -281,7 +287,7 @@ class Scorer:
     POWERLINE = 27  # +25 chips (scorer_amount) per block in its row (incl itself)
     FRONTIER = 28  # +3 mult per locked unit / board border orthogonally adjacent
     GILDED = 29  # +0.2 (scorer_amount) of current chips as mult
-    BOMB = 30  # touched: immediately unlocks units within 1 cell, then destroyed
+    BOMB = 30  # touched: immediately unlocks units within its blast radius, then destroyed
     CLUSTER = 31  # +3 mult per block orthogonally adjacent to it (no diagonals)
     COLOSSUS = 32  # +0.04 xMult per px of marble radius above the base size
     UNDERTAKER = 33  # +30 mult per block destroyed this run
@@ -504,6 +510,18 @@ class Scorer:
     def is_coward(cls, scorer):
         """True when the enemy backs away from the nearest marble."""
         return scorer == cls.COWARD
+
+    @classmethod
+    def blast_radius(cls, amount=None):
+        """The Chebyshev radius, in cells, a Bomb with this magnitude blasts.
+
+        The Bomb scorer's magnitude IS its blast radius (1 at the catalogue
+        average). Rolls and modifiers can make it fractional, so the radius is
+        rounded to whole cells and never falls below 1.
+        """
+        if not amount:
+            amount = cls.DEFAULT_AMOUNT.get(cls.BOMB, 1)
+        return max(1, int(round(float(amount))))
 
     @classmethod
     def name(cls, scorer):
@@ -1013,6 +1031,11 @@ class MarbleType:
     SUPER_BALL = 12
     BOULDER = 13
     ANTIGRAVITY_BALL = 14
+    BBAALLLL = 15
+    MIDAS_BALL = 16
+    MIMIC_BALL = 17
+    MONEYBALL = 18
+    HEX_BALL = 19
 
     NAMES: ClassVar[dict[int, str]] = {
         VANILLA: "Vanilla",
@@ -1030,6 +1053,11 @@ class MarbleType:
         SUPER_BALL: "Super Ball",
         BOULDER: "Boulder",
         ANTIGRAVITY_BALL: "Antigravity Ball",
+        BBAALLLL: "Bbaallll",
+        MIDAS_BALL: "Midas Ball",
+        MIMIC_BALL: "Mimic Ball",
+        MONEYBALL: "Moneyball",
+        HEX_BALL: "Hex Ball",
     }
     DESCRIPTIONS: ClassVar[dict[int, str]] = {
         VANILLA: "A plain marble with no special effects.",
@@ -1055,6 +1083,14 @@ class MarbleType:
                   "board and cannot fit a one-cell gap."),
         ANTIGRAVITY_BALL: ("Gravity does not affect it: it is thrown from the Start "
                            "block and flies until the field wears off."),
+        BBAALLLL: "Duplicates itself every 3 seconds.",
+        MIDAS_BALL: ("Every 5th block it touches becomes golden for the rest of the "
+                     "level; the touch that gilds it already pays the golden effect."),
+        MIMIC_BALL: ("Copies all the effects of the first block it touches for the "
+                     "rest of the roll."),
+        MONEYBALL: "Gains $1 any time it collides with a block.",
+        HEX_BALL: ("Every second block it hits has the magnitudes of all its parts "
+                   "(effects and scorer) multiplied by -1.5."),
     }
     # The ONE-LINE rule each type plays by, for the (trigger -> effect) line the
     # info box leads with (see Trigger): a marble's behaviour happens on
@@ -1077,12 +1113,18 @@ class MarbleType:
         SUPER_BALL: "gains speed on every bounce",
         BOULDER: "big and heavy",
         ANTIGRAVITY_BALL: "gravity does not affect it",
+        BBAALLLL: "duplicates itself every 3 seconds",
+        MIDAS_BALL: "every 5th block it touches becomes golden for the level",
+        MIMIC_BALL: "copies all effects of the first block it touches for the roll",
+        MONEYBALL: "gains $1 any time it collides with a block",
+        HEX_BALL: "every 2nd block hit is scaled by -1.5",
     }
     ORDER: ClassVar[list[int]] = [
         VANILLA, EIGHT_BALL, RUBBER_BALL, PING_PONG,
         STEEL_BALL, BOULDER, ANTIGRAVITY_BALL,
         GHOST_BALL, GUM_BALL, GLASS_BALL, LOADED_BALL,
         SPLITTER_BALL, FEATHER_BALL, BLUNT_BALL, SUPER_BALL,
+        BBAALLLL, MIDAS_BALL, MIMIC_BALL, MONEYBALL, HEX_BALL,
     ]
 
     @classmethod
@@ -1151,6 +1193,11 @@ MARBLE_STATS: dict[int, dict] = {
     MarbleType.BOULDER: {"mass": 1.8, "scale": 1.5, "push": 1.6},
     MarbleType.ANTIGRAVITY_BALL: {"gravity": False, "float": 6.0,
                                   "launch": 620.0, "restitution": 1.0},
+    MarbleType.BBAALLLL: {"duplicate_period": 3.0},
+    MarbleType.MIDAS_BALL: {"gild_period": 5},
+    MarbleType.MIMIC_BALL: {"mimic": True},
+    MarbleType.MONEYBALL: {"collision_cash": 1},
+    MarbleType.HEX_BALL: {"hex_period": 2},
 }
 # What a marble's row says when it says nothing: a plain, dead, normal marble.
 MARBLE_STAT_DEFAULTS: dict = {
@@ -1158,6 +1205,8 @@ MARBLE_STAT_DEFAULTS: dict = {
     "push": 1.0, "retrigger": 0.0, "period": 0, "phase": 0.0,
     "splits": False, "keeps": False, "shatters": False, "gravity": True,
     "float": 0.0, "launch": 0.0, "gum": False, "ghost": False,
+    "duplicate_period": 0.0, "gild_period": 0, "mimic": False,
+    "collision_cash": 0, "hex_period": 0,
 }
 
 
@@ -1454,12 +1503,16 @@ TRIAL_RARITIES: dict[int, int] = {
 MARBLE_POOLS: dict[int, tuple[int, ...]] = {
     Rarity.COMMON: (MarbleType.VANILLA, MarbleType.STEEL_BALL,
                     MarbleType.BOULDER, MarbleType.ANTIGRAVITY_BALL),
-    Rarity.UNUSUAL: (MarbleType.EIGHT_BALL, MarbleType.GHOST_BALL),
+    Rarity.UNUSUAL: (MarbleType.EIGHT_BALL, MarbleType.GHOST_BALL,
+                     MarbleType.MONEYBALL),
     Rarity.RARE: (MarbleType.RUBBER_BALL, MarbleType.GUM_BALL,
-                  MarbleType.GLASS_BALL, MarbleType.LOADED_BALL),
+                  MarbleType.GLASS_BALL, MarbleType.LOADED_BALL,
+                  MarbleType.BBAALLLL),
     Rarity.EPIC: (MarbleType.PING_PONG, MarbleType.SPLITTER_BALL,
-                  MarbleType.FEATHER_BALL, MarbleType.BLUNT_BALL),
-    Rarity.LEGENDARY: (MarbleType.SUPER_BALL, MarbleType.PING_PONG),
+                  MarbleType.FEATHER_BALL, MarbleType.BLUNT_BALL,
+                  MarbleType.MIDAS_BALL),
+    Rarity.LEGENDARY: (MarbleType.SUPER_BALL, MarbleType.PING_PONG,
+                       MarbleType.MIMIC_BALL, MarbleType.HEX_BALL),
 }
 # How many options a marble pack of each tier deals (3..6).
 MARBLE_PACK_OPTIONS: dict[int, int] = {
@@ -1645,9 +1698,9 @@ class Card:
     MATRIX = 23  # +45 chips an unphased second inside a locked board unit
     GATE = 24    # +30 chips each time a marble carries its key through the lock
     # Trash Can is the newest measured card, and an end-phase one: it counts the
-    # items the run threw away (Wasteful throwing a pair, a Lantern spending
-    # itself — see Game._discard_item) and pays MAGNITUDES.TRASH_CAN_CHIPS a
-    # unit for them. It takes the next free id in the 12..77 band.
+    # items discarded back into the deck this run (see Game._discard_to_deck)
+    # and pays MAGNITUDES.TRASH_CAN_CHIPS a unit for them. It takes the next
+    # free id in the 12..77 band.
     TRASH_CAN = 25  # +20 chips per item discarded this run
     # Smelly Socks pays in TWO currencies at once (+30 chips and +4 mult at the
     # start of a run), which no measured row can express — Card.NAMED pays one
@@ -1723,6 +1776,16 @@ class Card:
     # game in the same save slot (user request: "add a card, 'time machine'
     # (rare): keep another item for the next game").
     TIME_MACHINE = 44
+    # Director's Cut teleports every marble to the nearest finish after its
+    # delay (user request: "add an unplayable card, 'Director's Cut' (rare):
+    # teleports all marbles to the nearest finish 1 second after starting the
+    # roll, where 1 is its magnitude (nonnegative, positive)").
+    DIRECTORS_CUT = 45
+    # The bar card: the total score becomes |x| ^ 1.11 (user request: "add an
+    # unplayable card, '|' (legendary): '|x| ^ |.||'. The total score is taken
+    # the absolute value of and then raised to the power of 1.11, where 1.11 is
+    # NOT a magnitude.").
+    ABS_CARD = 46
 
     NAMES: ClassVar[dict[int, str]] = {
         # The named cards (the classic cards).
@@ -1793,6 +1856,8 @@ class Card:
         COMPULSIVE_GAMBLER: "Compulsive Gambler",
         THE_ONE_DIE: "The One Die",
         TIME_MACHINE: "Time Machine",
+        DIRECTORS_CUT: "Director's Cut",
+        ABS_CARD: "|",
     }
     # Short flavor lines, one per whole card. The named cards' lines are the
     # ones their named conditions carried, which are in turn the comments the
@@ -1865,6 +1930,8 @@ class Card:
         COMPULSIVE_GAMBLER: "AGAIN! AGAIN! AGAIN!",
         THE_ONE_DIE: "rerolling dice since 13,800,000,000 BCE.",
         TIME_MACHINE: "A second chance, carried forward.",
+        DIRECTORS_CUT: "Cut to the chase.",
+        ABS_CARD: "Absolute power.",
     }
     # What each whole card does. A named card's line states the payoff it pays
     # at its own magnitude (the card has no scorer half to roll, so the number
@@ -1923,6 +1990,7 @@ class Card:
         # number at all reads here.
         ANCHOR: "Enemies cannot move at all: no drifting along their lanes and no fleeing from your marble",
         TIME_MACHINE: "Keep another item for the next game",
+        ABS_CARD: "|x| ^ |.||",
     }
     # All whole-card prices are 20% lower (rounded down): 24->19, 42->33,
     # 60->48, 46->36, 48->38, 56->44. The nine utility cards are priced by how
@@ -2068,7 +2136,8 @@ class Card:
                                         # while they hold ten or fewer), so it is
                                         # the top of the Epic band.
                                         THE_ONE_DIE: 47,
-                                        TIME_MACHINE: 42}
+                                        TIME_MACHINE: 42,
+                                        DIRECTORS_CUT: 42, ABS_CARD: 50}
     # Face colors and center glyphs for the mini-card look (one per card).
     COLORS: ClassVar[dict[int, tuple]] = {
         # The named cards: one identity colour each (the jester's violet, the
@@ -2142,6 +2211,8 @@ class Card:
         COMPULSIVE_GAMBLER: (66, 118, 92),  # a baize table's green
         THE_ONE_DIE: (206, 192, 162),  # a die's bone
         TIME_MACHINE: (72, 124, 156),  # an hourglass's blue glass
+        DIRECTORS_CUT: (82, 74, 96),   # a clapperboard's slate
+        ABS_CARD: (78, 86, 82),        # a chalkboard of bars
     }
     # How far a card's face has to sit from its rarity border to be worth the
     # name, and the shades that move a face which is too close (smallest first,
@@ -2183,6 +2254,8 @@ class Card:
         COMPULSIVE_GAMBLER: "?",
         THE_ONE_DIE: "1",
         TIME_MACHINE: "T",
+        DIRECTORS_CUT: "D",
+        ABS_CARD: "|",
     }
     # Every whole card, in id order, so the shop pool and the codex list the
     # named cards first and then the utility cards. The match-group cards are
@@ -2209,7 +2282,7 @@ class Card:
                                   ATTRITION, TINKERER, WHOLESALER, SHOPKEEPER,
                                   CONNOISSEUR, ANCHOR, SATORU_GOJO,
                                   COMPULSIVE_GAMBLER, THE_ONE_DIE,
-                                  TIME_MACHINE]
+                                  TIME_MACHINE, DIRECTORS_CUT, ABS_CARD]
     # How rare each whole card is. A whole card's tier follows its price, the
     # codebase's usual rarity rule (see component_weight): up to $28 Common,
     # $29-$38 Unusual, $39-$44 Rare, $45-$47 Epic, $48 and up Legendary — the
@@ -2299,6 +2372,8 @@ class Card:
         # moment the player owns a reroll or two.
         THE_ONE_DIE: Rarity.EPIC,
         TIME_MACHINE: Rarity.RARE,
+        DIRECTORS_CUT: Rarity.RARE,
+        ABS_CARD: Rarity.LEGENDARY,
     }
     # The whole cards that pay when they are DRAWN rather than when they are
     # used or collided with (see Trigger.DRAWN): their pair reads "(drawn ->
@@ -2406,9 +2481,10 @@ class MAGNITUDES:
     # --- Effect magnitudes ---------------------------------------------------
     # The average each block rolls its own strength around (see
     # main.roll_effect_magnitude). On/off effects have no entry: Fragile,
-    # Slippery, Zipper, Growing, Shrinking and Splitter either do their
-    # thing or don't, and Gravity's strength is the world's gravity, not its
-    # own. PORTAL's entry is the distance its pair still reaches, in rows.
+    # Slippery, Zipper and Splitter either do their thing or don't. PORTAL's
+    # entry is the distance its pair still reaches, in rows; GRAVITY's is the
+    # seconds it redirects gravity; GROWING's and SHRINKING's are the factors
+    # they multiply the marble's size by.
     EFFECTS: ClassVar[dict[int, float]] = {
         Effect.PISTON: 1500,        # px/s launch speed
         Effect.ACCELERATOR: 20000,  # px/s^2 of push along its arrow
@@ -2420,6 +2496,11 @@ class MAGNITUDES:
         # Seconds the marble is held against it (its FIRST magnitude: how fast
         # it is thrown back afterwards is STICKY_EJECT_FRACTION, below).
         Effect.STICKY: 0.4,
+        # Seconds a GRAVITY block redirects the marble's gravity.
+        Effect.GRAVITY: 1,
+        # The factor a Growing/Shrinking block multiplies the marble's size by.
+        Effect.GROWING: 2,
+        Effect.SHRINKING: 0.5,
         # Rows apart a portal pair still reaches (user request: "add a
         # restriction to portals: they don't work if they are more than 10 rows
         # apart, where 10 is a magnitude"): a pair further apart than this is
@@ -2511,7 +2592,7 @@ class MAGNITUDES:
         Scorer.POWERLINE: 25,  # +25 chips per block in its row
         Scorer.FRONTIER: 3,  # +3 mult per locked unit / border orthogonally adjacent
         Scorer.GILDED: 0.2,  # 0.2 of the current chips as mult (a rolled rate)
-        Scorer.BOMB: 0,  # detonates on touch (unlock radius, then destroyed)
+        Scorer.BOMB: 1,  # blast radius in cells; detonates on touch, then destroyed
         Scorer.CLUSTER: 3,  # +3 mult per block orthogonally adjacent to it
         Scorer.COLOSSUS: 0.04,  # +0.04 xMult per px of radius above the base
         Scorer.UNDERTAKER: 30,  # +30 mult per block destroyed this run
@@ -2656,6 +2737,9 @@ class MAGNITUDES:
     BLUNT_INSTRUMENT_LOSS = 0.1
     # Procrastination: the seconds it rewinds each time it fires.
     PROCRASTINATION_REWIND_SECONDS = 1.0
+    # Director's Cut: the seconds after a roll starts before it teleports every
+    # marble to the nearest finish.
+    DIRECTORS_CUT_SECONDS = 1.0
     # Compulsive Gambler: the Reroll cards it deals per point of energy.
     COMPULSIVE_GAMBLER_REROLLS = 1
 
@@ -2903,11 +2987,11 @@ class MAGNITUDES:
     # keeps the two in step). What a SURVEY STONE's squares are worth (see
     # Structure.worth) is this many Board Units.
     BOARD_UNIT_WORTH = 7
-    # What a MARBLE PACK is worth, in cash. Marbles are dealt by a ball pack the
-    # run hands over for free (see Game._place_ball_pack) and carry no price of
-    # their own, so this is the one number that prices them — used by the Spring
-    # (a marble pack is its whole reward) and so by what a SPRING is worth when
-    # the player sells one (see Structure.worth).
+    # What a BALL or MARBLE PACK is worth, in cash. Marbles are dealt by a ball
+    # pack the run hands over for free (see Game._place_ball_pack) and carry no
+    # price of their own, so this is the one number that prices them — used by
+    # the Spring (a ball pack is its whole reward) and so by what a SPRING is
+    # worth when the player sells one (see Structure.worth).
     MARBLE_PACK_WORTH = 22
 
 
@@ -2990,8 +3074,8 @@ Card.NAMED = {
     # seconds the marble was NOT phasing (see Game._count_locked_no_phase_time).
     Card.MATRIX: ("end", Scorer.CHIPS_ADD,
                   MAGNITUDES.CARD_RATIOS[Card.MATRIX], "inside_locked_no_phase"),
-    # Trash Can pays its own magnitude a unit for what the run threw away, read
-    # at the end because discards happen all run long (see Game._discard_item).
+    # Trash Can pays its own magnitude a unit for what the run discarded, read
+    # at the end because discards happen all run long (see Game._discard_to_deck).
     Card.TRASH_CAN: ("end", Scorer.CHIPS_ADD,
                      MAGNITUDES.CARD_RATIOS[Card.TRASH_CAN], "items_discarded"),
     # Attrition pays mult for the marbles the run has BURNED (see
@@ -3068,6 +3152,12 @@ Card.DESCRIPTIONS[Card.PROCRASTINATION] = (
     f"Rewinds the roll {MAGNITUDES.PROCRASTINATION_REWIND_SECONDS:g} second "
     f"each time it finishes, refilling every trigger — one rewind per copy")
 
+# Director's Cut states its delay from its own magnitude too: the seconds a
+# roll runs before every marble is teleported to the nearest finish.
+Card.DESCRIPTIONS[Card.DIRECTORS_CUT] = (
+    f"Teleports all marbles to the nearest finish "
+    f"{MAGNITUDES.DIRECTORS_CUT_SECONDS:g} second after starting the roll")
+
 # Trash Can's catalogue line is generated from its magnitude, exactly as the
 # Lantern's is from its own: the per-item chip count is typed once, in
 # MAGNITUDES.TRASH_CAN_CHIPS, and this reads it back (the same arithmetic
@@ -3081,7 +3171,7 @@ Card.DESCRIPTIONS[Card.TRASH_CAN] = (
 Card.DESCRIPTIONS[Card.SMELLY_SOCKS] = (
     f"Adds {MAGNITUDES.SMELLY_SOCKS_CHIPS:g} chips and "
     f"{MAGNITUDES.SMELLY_SOCKS_MULT:g} mult at the start of the level, but a "
-    f"random card drawn with it goes back into the deck (unplayable)")
+    f"random card drawn with it is discarded back into the deck (unplayable)")
 
 # The four newest whole cards state their own numbers from the one place they
 # live, exactly as Trash Can and Smelly Socks do: how much a foe is worth, how
@@ -3526,9 +3616,10 @@ class Action:
     # (user request: "add a card, 'Jug of Infinite Liquids' (legendary):
     # 'Discard all items on the board, including blocks. Draw items equal to
     # twice the number of items discarded.' (Exhaust 2, 0 targets, 1 energy)"):
-    # its own row in Action.EXHAUST is how many times it can be used before it
-    # is gone for good (see Keyword.exhaust_left / Game._spend_exhaust_use), and
-    # its magnitude is the items it draws for each one it discarded.
+    # its own row in Action.EXHAUST is how many times it can be used without
+    # being discarded; the next use after those discards it (see
+    # Keyword.exhaust_left / Game._spend_exhaust_use), and its magnitude is the
+    # items it draws for each one it discarded.
     JUG_OF_INFINITE_LIQUIDS = 26
     # The Multicard is the deck's own card and the game's first REUSABLE action
     # out of the box (user request: "add a card, 'Multicard' (epic): 'discard
@@ -4031,13 +4122,11 @@ class Action:
         LIGHTNING_IN_A_BOTTLE: 3,     # user request: "3 energy"
         DEEPSEEK: 0,                  # user request: "0 energy"
     }
-    # The actions that can be used only a LIMITED number of times: "exhaust N"
-    # (user request: "the keyword 'exhaust [number]' means that after it is used
-    # [number] amount of times, this card cannot be redrawn or used again"). The
-    # number is the USES the card has; an ActionItem starts holding it as the
+    # The actions that can be used a LIMITED number of times WITHOUT being
+    # discarded: "exhaust N". An ActionItem starts holding N as the
     # Modifier.EXHAUST stacks (see items.ActionItem), each use spends one (see
-    # Game._spend_exhaust_use) and the card that spends its last is destroyed by
-    # that use — so an exhausted card can never be drawn or used again.
+    # Game._spend_exhaust_use), and the next use after all N are spent discards
+    # the card back into the deck.
     EXHAUST: ClassVar[dict[int, int]] = {JUG_OF_INFINITE_LIQUIDS: 2}
     # The cards that are REUSABLE out of the box: their use does not throw them
     # away, so they start holding the Modifier.REUSABLE (see items.ActionItem)
@@ -4076,13 +4165,13 @@ class Action:
         NASTY_COCKTAIL: ("Gains {amount} energy for each modifier on this "
                          "card ({energy} energy)."),
         REROLL: ("Rerolls a structure (draw {amount} card{s}), or the open shop "
-                 "or pack for free; discards this card ({energy} energy)."),
+                 "or pack for free; destroys this card ({energy} energy)."),
         DYNAMITE: ("With nothing selected, opens {amount} random board squares. "
                    "Or digs or reveals a structure ({energy} energy)."),
         HORSESHOE: ("Discards every item you own on the board back into the "
                     "deck, then draws that many plus {amount} "
                     "({energy} energy)."),
-        RECYCLING: ("Puts the selected item back into the deck, then draws "
+        RECYCLING: ("Discards the selected item back into the deck, then draws "
                     "{amount} item{s} ({energy} energy)."),
         STORMCLOUD: ("Breaks, fixes, digs or reveals the selected structure, and "
                      "destroys {amount} other random structure{s} "
@@ -5067,10 +5156,11 @@ class ItemMagnitude:
     (see components.item_magnitude), which is what makes one copy of the One Die
     stronger than another.
     """
-    __slots__ = ("base", "inverse", "positive", "key", "label", "unit")
+    __slots__ = ("base", "inverse", "positive", "signed", "key", "label",
+                 "unit")
 
     def __init__(self, key, label, base, unit="count", inverse=False,
-                 positive=False):
+                 positive=False, signed=False):
         self.key = key
         self.label = label
         self.base = base
@@ -5080,6 +5170,9 @@ class ItemMagnitude:
         # a slot may be positive without being inverse (Mineshaft's price
         # factor). Either way the value can never be zero or negative.
         self.positive = bool(positive or inverse)
+        # A signed slot flips under NEGATIVE even when its unit would normally
+        # double; Shrinking's size factor is one (it may be negative).
+        self.signed = bool(signed)
 
     def text(self, value=None):
         """The value written the way its unit is written: "4", "x1.5", "0.5".
@@ -5115,10 +5208,18 @@ class ItemMagnitude:
         return f"ItemMagnitude({self.key!r}, base={self.base!r})"
 
 
-def _slot(key, label, base, unit="count", inverse=False, positive=False):
+def _slot(key, label, base, unit="count", inverse=False, positive=False,
+          signed=False):
     """Shorthand for the catalogue tables below (see ItemMagnitude)."""
     return ItemMagnitude(key, label, base, unit, inverse=inverse,
-                         positive=positive)
+                         positive=positive, signed=signed)
+
+
+def _effect_slot(key, label, effect, base, unit="count"):
+    """The magnitude slot for one effect (its keyword flags included)."""
+    return _slot(key, label, base, unit,
+                 positive=effect in Effect.POSITIVE_MAGNITUDES,
+                 signed=effect in Effect.SIGNED_MAGNITUDES)
 
 
 def effect_time_key(effect):
@@ -5173,6 +5274,8 @@ def item_magnitude_slots(item):
             if base:
                 return (_slot("amount", "Magnitude", base,
                               match_group_magnitude_unit(scorer)),)
+            if scorer in (Scorer.RANDOM, Scorer.LUCKY):
+                return tuple(Scorer.MAGNITUDES.get(scorer, ()))
         return ()
     if kind == "action":
         return tuple(Action.MAGNITUDES.get(getattr(item, "value", None), ()))
@@ -5189,8 +5292,9 @@ def item_magnitude_slots(item):
         for effect in (getattr(item, "effects", ()) or ()):
             if Effect.MAGNITUDE.get(effect, 0):
                 unit = Effect.MAGNITUDE_UNIT.get(effect, "count")
-                slots.append(_slot(f"effect:{effect}", Effect.name(effect),
-                                   Effect.MAGNITUDE.get(effect, 0), unit))
+                slots.append(_effect_slot(
+                    f"effect:{effect}", Effect.name(effect), effect,
+                    Effect.MAGNITUDE.get(effect, 0), unit))
             # ...and the second magnitude an effect declares for itself: a
             # Yeetus block's chase clock (see Effect.MAGNITUDES, effect_time_key).
             slots.extend(Effect.MAGNITUDES.get(effect, ()))
@@ -5215,10 +5319,14 @@ def item_magnitude_slots(item):
             # its Magnitude slot beside any numbers of its own; one with none —
             # Lucky's and Random's are 0 — declares only the numbers it really
             # pays, so a piece is never described by a meaningless 0.
-            unit = (Effect.MAGNITUDE_UNIT.get(getattr(item, "value", None),
-                                              "count")
-                    if kind == Component.EFFECT else "count")
-            slots.insert(0, _slot("amount", "Magnitude", amount, unit))
+            if kind == Component.EFFECT:
+                effect = getattr(item, "value", None)
+                unit = Effect.MAGNITUDE_UNIT.get(effect, "count")
+                slots.insert(0, _effect_slot(
+                    "amount", "Magnitude", effect, amount, unit))
+            else:
+                slots.insert(0, _slot("amount", "Magnitude", amount,
+                                      "count"))
         return tuple(slots)
     return ()
 
@@ -5732,6 +5840,8 @@ def magnitude_is_signed(item, slot):
     * everything else answers to its UNIT: chips, mult, xMult, cash and the
       "ratio" rates flip; counts, percentages, energy and seconds double.
     """
+    if getattr(slot, "signed", False):
+        return True
     key = slot.key
     if key.startswith("effect:"):
         return False
@@ -5915,8 +6025,7 @@ def effect_description(effect, magnitude=None, item=None):
         Effect.ACCELERATOR: f"Pushes marbles in the direction of its arrow at {magnitude:g} px/s^2",
         Effect.PISTON: f"Launches marbles at {magnitude:g} px/s along its surface",
         Effect.GRAVITY: (f"Redirects gravity to the direction of its arrow for "
-                         f"{GRAVITY_CHANGE_SECONDS:g} second"
-                         f"{_plural(GRAVITY_CHANGE_SECONDS)}."),
+                         f"{magnitude:g} second{_plural(magnitude)}."),
         Effect.BLACK_HOLE: f"Pulls marbles toward it with {magnitude:g} px/s^2 of gravity"
                            ", stronger up close",
         Effect.PORTAL: f"Teleports marbles to its matching numbered portal within "
@@ -5925,8 +6034,10 @@ def effect_description(effect, magnitude=None, item=None):
         Effect.ROTATE: f"Rotates at {magnitude:g} deg/s and flings marbles along its spin",
         Effect.SLIPPERY: "Marbles slide over it and keep all their speed.",
         Effect.FRAGILE: "Shatters into a no-hitbox field after a marble touches it and leaves.",
-        Effect.GROWING: "Doubles the marble's radius when touched.",
-        Effect.SHRINKING: "Halves the marble's radius when touched.",
+        Effect.GROWING: f"Multiplies the marble's size by {magnitude:g} when touched.",
+        Effect.SHRINKING: (f"Multiplies the marble's size by {magnitude:g} when touched; "
+                           "a negative size inverts its colors and the magnitudes "
+                           "of blocks it touches"),
         Effect.STICKY: (f"Holds marbles for {magnitude:g} s, then throws them back "
                         f"the way they came at {eject:g} of their entering "
                         f"speed"),
@@ -5948,8 +6059,8 @@ def effect_description(effect, magnitude=None, item=None):
                         f"solid"),
         # Wasteful is the one effect that does nothing to the marble: it is an
         # ability the PLAYER uses while building (see Game._use_wasteful).
-        Effect.WASTEFUL: "Select it and one other item, then press S to throw both "
-                         "away and draw a new item from the deck",
+        Effect.WASTEFUL: "Select it and one other item, then press S to discard "
+                         "both and draw a new item from the deck",
         # Mime copies a block on the collision and a tool on the use: the marble
         # hitting it deals a block, and S deals a tool for one energy and is
         # DISCARDED (user request: "When a block with the 'mime' effect is used to
@@ -5974,7 +6085,7 @@ def signed_amount(amount):
     return f"{amount:+g}"
 
 
-def scorer_number(item, scorer, key, default):
+def scorer_number(item, scorer, key, default, magnitudes=None):
     """One of a scorer's own numbers (see Scorer.MAGNITUDES) as ITEM holds it.
 
     User request: "for negative items, show the final magnitude of the item in
@@ -5983,8 +6094,11 @@ def scorer_number(item, scorer, key, default):
     chances, a Random's three rewards, a Sharp's break chance — states the ones
     the ITEM has, so a negative or strengthened block reads its real numbers
     instead of the catalogue's. With no item (a codex entry, a test asking about
-    the scorer itself) the catalogue's stands.
+    the scorer itself) the catalogue's stands; ``magnitudes`` can supply the
+    item's values directly when the item itself is not at hand.
     """
+    if magnitudes is not None and key in magnitudes:
+        return magnitudes[key]
     if item is None:
         return default
     for slot in Scorer.MAGNITUDES.get(scorer, ()):
@@ -6015,6 +6129,7 @@ def scorer_description(scorer, amount=None, item=None):
     average = Scorer.DEFAULT_AMOUNT.get(scorer, 0)
     if not amount:
         amount = average
+    bomb_radius = Scorer.blast_radius(amount)
     sharp_chance = scorer_number(item, Scorer.SHARP, "chance",
                                  MAGNITUDES.SHARP_BREAK_CHANCE)
     lucky_mult = scorer_number(item, Scorer.LUCKY, "mult",
@@ -6081,7 +6196,7 @@ def scorer_description(scorer, amount=None, item=None):
         Scorer.POWERLINE: f"Gives {signed_amount(amount)} chips for each block in its row (including itself)",
         Scorer.FRONTIER: f"Gives {signed_amount(amount)} mult for each locked unit or board border adjacent to it (not diagonal)",
         Scorer.GILDED: f"Gives {amount:g} of your current chips as mult when touched.",
-        Scorer.BOMB: "When touched, immediately unlocks every board unit within 1 cell, diagonals included, then destroys itself.",
+        Scorer.BOMB: f"When touched, immediately unlocks every board unit within {bomb_radius:g} cell{_plural(bomb_radius)}, diagonals included, then destroys itself.",
         Scorer.CLUSTER: f"Gives {signed_amount(amount)} mult for each block adjacent to it (up/down/left/right, not diagonally)",
         Scorer.COLOSSUS: f"Gives {signed_amount(amount)} xMult for each pixel the marble's radius is above its "
                          "base size (8 px) when touched",
@@ -6100,7 +6215,7 @@ def scorer_description(scorer, amount=None, item=None):
     return description
 
 
-def card_description(card, amount=None, magnitudes=None):
+def card_description(card, amount=None, magnitudes=None, item=None):
     """A one-line description of a card's score effect.
 
     A match-group card whose scorer carries a rolled magnitude describes THAT
@@ -6111,17 +6226,21 @@ def card_description(card, amount=None, magnitudes=None):
     see item_magnitude_values): a whole card then states ITS own numbers, so a
     NEGATIVE one reads the numbers it really pays (user request: "for negative
     items, show the final magnitude of the item in its info pop-up after the
-    negative modifier's effects are applied"; see card_text).
+    negative modifier's effects are applied"; see card_text). A Random/Lucky
+    match-group card's rewards and chances are its own slots, so they too read
+    the numbers the item carries.
     """
     if magnitudes and card in Card.TEXT_TEMPLATES:
         return card_text(card, magnitudes)
-    if not amount:
-        return Card.DESCRIPTIONS.get(card, "Unknown card.")
     meta = match_group_card_meta(card)
     if meta is None:
         return Card.DESCRIPTIONS.get(card, "Unknown card.")
     group, scorer = meta
-    return f"{_match_group_description(group, scorer, amount)}."
+    if not amount and scorer not in (Scorer.RANDOM, Scorer.LUCKY):
+        return Card.DESCRIPTIONS.get(card, "Unknown card.")
+    text = _match_group_description(group, scorer, amount, item=item,
+                                    magnitudes=magnitudes)
+    return f"{text}."
 
 
 class Verb:
@@ -6229,10 +6348,10 @@ class Modifier:
     # anything that can carry a modifier can be made reusable (see
     # Game._discard_used_card).
     REUSABLE = 9
-    # How many uses an EXHAUSTING card has LEFT (see Action.EXHAUST and
-    # Keyword.exhaust_left). A card that spends its last use is destroyed by that
-    # use, so 0 never lingers on a card in play; the count rides through a save
-    # with the rest of the modifiers.
+    # How many protected uses an EXHAUSTING card has LEFT (see Action.EXHAUST
+    # and Keyword.exhaust_left). Once it reaches zero, the next use discards the
+    # item back into the deck; the count rides through a save with the rest of
+    # the modifiers.
     EXHAUST = 10
     # The verbs a card has LEARNED from another one (see Action.MULTICARD): one
     # kind per verb rather than a list on the item, because a learned verb IS
@@ -6298,10 +6417,10 @@ class Modifier:
         V2: "The upgraded version of a tool.",
         FLIPPED: "Face down: its text and its payoffs are turned over for the level.",
         DISABLED: "Silenced for the level: its score effect does nothing.",
-        REUSABLE: "Using it does not discard it: it stays in your hand, ready "
+        REUSABLE: "Using it does not discard or destroy it: it stays in your hand, ready "
                   "to be used again.",
-        EXHAUST: ("It has this many uses left. An item that spends its last use "
-                  "is gone for good: it cannot be drawn or used again."),
+        EXHAUST: ("It can be used this many times without being discarded; "
+                  "using it again after that discards it back into the deck."),
         VERB_DIG: "This card can DIG: use it on a pit and something comes out.",
         VERB_REVEAL: ("This card can REVEAL: use it on a buried structure and "
                       "it shows itself."),
@@ -6571,8 +6690,8 @@ class Modifier:
         if (modifier == cls.EXHAUST and item is not None
                 and getattr(item, "kind", None) in ("action", "tool")):
             value = getattr(item, "value", None)
-            if (value not in Action.EXHAUST
-                    and not cls.has(item, cls.EXHAUST)):
+            modifiers = getattr(item, "_modifiers", None) or {}
+            if value not in Action.EXHAUST and cls.EXHAUST not in modifiers:
                 stacks += 1
         return cls.set_stacks(item, modifier, cls.stacks(item, modifier) + stacks)
 
@@ -6731,7 +6850,7 @@ class Modifier:
         if verb is not None:
             return f"it can {Verb.name(verb)}"
         return {
-            cls.REUSABLE: "using it does not discard it",
+            cls.REUSABLE: "using it does not discard or destroy it",
             cls.RETRIGGERABLE: ("it triggers once more per level, per stack"),
             cls.V2: "it becomes the v2 version",
             cls.EXHAUST: "it has one more use",
@@ -6769,7 +6888,11 @@ class Modifiable:
             other = (Modifier.DIAMOND if modifier == Modifier.GOLDEN
                      else Modifier.GOLDEN)
             self._modifiers.pop(other, None)
-        if stacks:
+        if stacks or modifier == Modifier.EXHAUST:
+            # An exhausted item keeps a zero EXHAUST stack so the game still
+            # knows its next use must discard it back into the deck (an item
+            # with no exhaust row, like a tool given Extra Use, has no other
+            # record that it is exhausting).
             self._modifiers[modifier] = stacks
         else:
             self._modifiers.pop(modifier, None)
@@ -7006,7 +7129,7 @@ class Ability:
         OPEN: "Use it on a structure with S",
         APPLY: "Use it on its target with S",
         OPEN_PACK: "Open it with S",
-        DISCARD: "Throw it away along with another item, with S",
+        DISCARD: "Discard it along with another item, with S",
         MODIFY: "Pour it onto a card with S",
         DRAW_TOOL: "Use it to draw a tool out of the deck with S, which discards "
                    "the block",
@@ -7192,8 +7315,8 @@ class Structure:
     # a reward with no door: a MARBLE (no pack a structure can yield holds one),
     # a REROLL card, cash, board squares — and because no door had ever asked the
     # player for anything, or cared WHICH tool opened it, or needed the marble.
-    # A SPRING bubbles up a marble pack: the run's fuel, and the one reward the
-    # ten pack doors could not reach (Pack.RANDOM_SOURCES holds no marbles).
+    # A SPRING bubbles up a ball pack: the run's supply of marbles (user request:
+    # "make 'spring' give a ball pack").
     SPRING = 15
     # A DICE TOWER pays Reroll cards — the currency the shop and The One Die
     # run on, which only an action (Brainstorm) used to hand over.
@@ -7292,9 +7415,9 @@ class Structure:
         # counter (see Game.open_shop), which is not a pack at all.
         SHOP: {Verb.REVEAL: ("shop", 0)},
         # --- The doors that pay in something other than an item --------------
-        # A spring is dug open and a marble pack comes up: the one reward none of
-        # the ten pack doors can reach (see Pack.RANDOM_SOURCES).
-        SPRING: {Verb.DIG: ("marble", Rarity.UNUSUAL)},
+        # A spring is dug open and a ball pack comes up (user request: "make
+        # 'spring' give a ball pack").
+        SPRING: {Verb.DIG: ("ball", 0)},
         # A dice tower is lit up and its dice rattle out as Reroll cards
         # (MAGNITUDES.DICE_TOWER_REROLLS_MIN..MAX of them).
         DICE_TOWER: {Verb.REVEAL: ("rerolls", 0)},
@@ -7359,7 +7482,7 @@ class Structure:
                 "item, then a diamond."),
         WISHING_WELL: (f"Dig it for a Giga Random pack — it asks for "
                        f"${MAGNITUDES.WISHING_WELL_COST} first."),
-        SINKHOLE: ("Dig it with 1 of your own items selected: it is discarded "
+        SINKHOLE: ("Dig it with 1 of your own items selected: it is destroyed "
                    "and a Random pack comes out. The item must be worth "
                    "selling."),
         ORACLE: ("Reveal it: a Card pack. Break it: 2 Scorer packs and one of "
@@ -7590,7 +7713,7 @@ class Structure:
             return pack_price(value, size) * max(1, count)
         if kind == "action":
             return Action.PRICES.get(value, 24)
-        if kind == "marble":
+        if kind in ("ball", "marble"):
             return MAGNITUDES.MARBLE_PACK_WORTH
         if kind == "rerolls":
             count = (MAGNITUDES.DICE_TOWER_REROLLS_MIN
@@ -7662,6 +7785,8 @@ class Structure:
             return Pack.name(value)
         if kind == "action":
             return Action.name(value)
+        if kind == "ball":
+            return "a ball pack"
         if kind == "marble":
             return "a marble pack"
         if kind == "rerolls":
@@ -7671,7 +7796,8 @@ class Structure:
         if kind == "squares":
             return "board squares"
         if kind == "trade":
-            return f"a {Pack.name(value)} for one of your items (worth selling)"
+            return (f"a {Pack.name(value)} for destroying one of your items "
+                    "(worth selling)")
         if kind == "gild":
             return "a quality tier"
         if kind == "shop":
@@ -7986,10 +8112,10 @@ class Tool:
         FLASHLIGHT: "Reveals: use it on a structure to show what it holds.",
         SCREWDRIVER: "Fixes: use it on a structure to put it in order.",
         HAMMER: "Breaks: use it on a structure to smash it open.",
-        BRICK: "Breaks or digs a structure for no energy, then it is thrown away.",
-        MATCH: "Reveals a structure and draws an item. It costs 1 energy, then it goes back in the deck.",
-        GLOWSTICK: "Reveals a structure for no energy, then it is thrown away.",
-        PRY_BAR: "Digs or breaks a structure. It costs 2 energy, then it goes back in the deck.",
+        BRICK: "Breaks or digs a structure for no energy, then it is destroyed.",
+        MATCH: "Reveals a structure and draws an item. It costs 1 energy, then it is discarded back into the deck.",
+        GLOWSTICK: "Reveals a structure for no energy, then it is destroyed.",
+        PRY_BAR: "Digs or breaks a structure. It costs 2 energy, then it is discarded back into the deck.",
         CHISEL: "Fixes a structure and grows its reward: a bigger pack, or an extra copy.",
         GILDING_CLOTH: "Fixes or reveals a structure; the reward arrives a quality tier higher.",
         WRECKING_BAR: "Breaks a structure and every structure next to it.",
@@ -7997,10 +8123,10 @@ class Tool:
         DIRT: "Does nothing at all: a lump of dirt taking up room in your deck.",
         DRILL: "Opens any structure for no energy, but packs a lump of Dirt into your deck.",
         PICKAXE: "Digs a structure open and strikes a Spark onto your board.",
-        SPARK: "Reveals a structure for no energy, then it is thrown away. It is Temporary: gone after this level.",
+        SPARK: "Reveals a structure for no energy, then it is destroyed. It is Temporary: destroyed after this level.",
         VODKA: "Pours 3 stacks of forgotten into a card. It costs 1 energy. "
                "Each forgotten stack pays a random item a level.",
-        SHEER_LUCK: "Breaks or fixes a structure for no energy, then it goes back in the deck.",
+        SHEER_LUCK: "Breaks or fixes a structure for no energy, then it is discarded back into the deck.",
         GOLDEN: "Pours golden onto one of your own items: its magnitudes double "
                 "and it becomes golden.",
         DIAMOND: "Pours diamond onto one of your own golden items: its "
@@ -8620,7 +8746,7 @@ class Keyword:
         REVEAL: "Opens a structure by showing what is inside it",
         FIX: "Opens a structure by putting it in order",
         BREAK: "Opens a structure by smashing it open",
-        CONSUME: ("Leaves your hand when it is used — it is thrown away, no "
+        CONSUME: ("Leaves your hand when it is used — it is destroyed, no "
                   "matter what kind of item it is"),
         DRAW: "Using it draws this many items",
         UNPLAYABLE: ("Cannot be used: it acts on its own, without being played "
@@ -8628,9 +8754,9 @@ class Keyword:
         TEMPORARY: ("Destroyed when its time is up: an item is destroyed at the "
                     "end of the level it was made for, and a structure when the "
                     "level is left"),
-        REUSABLE: "Using it does not discard it: it stays in your hand",
-        EXHAUST: ("It can be used this many times, and then it is gone for "
-                  "good: it cannot be drawn or used again"),
+        REUSABLE: "Using it does not discard or destroy it: it stays in your hand",
+        EXHAUST: ("It can be used this many times without being discarded; "
+                  "the next use after that discards it back into the deck"),
         PERSISTENT: ("Not discarded after each roll: it stays where it is while "
                      "the hand is re-dealt"),
         IMMOBILE: ("Cannot be moved by the player: it stands where it was put, "
@@ -8744,6 +8870,8 @@ class Keyword:
         action and tool obeys.
         """
         kind = getattr(item, "kind", None)
+        if kind == "trial":
+            return ()
         if kind == "tool":
             # Catalogue energy, not the discounted cost: a DeepSeek discount
             # does not add the "consume" keyword.
@@ -8812,10 +8940,10 @@ class Keyword:
         if (Modifier.has(item, Modifier.REUSABLE) and can_be_reusable(item)
                 and cls.REUSABLE not in words):
             words.append(cls.REUSABLE)
-        # ...and an EXHAUSTING card says how many uses it has left, wherever it
-        # is shown (see exhaust_left). It is a word only while the card HAS one:
-        # the use that spends the last one destroys the card (see survives), so
-        # "exhaust 0" is never printed.
+        # ...and an EXHAUSTING card says how many protected uses it has left,
+        # wherever it is shown (see exhaust_left). It is a word only while the
+        # card HAS one: once they are spent its next use discards it, so
+        # "exhaust 0" is not printed.
         left = cls.exhaust_left(item)
         if left and cls.EXHAUST not in words:
             words.append(cls.EXHAUST)
@@ -9043,18 +9171,19 @@ class Keyword:
     def exhaust_left(cls, item):
         """The uses an EXHAUSTING card has left, or None when it cannot exhaust.
 
-        "Exhaust N" means the card can be used N times and is then gone for good
-        (user request: "after it is used [number] amount of times, this card
-        cannot be redrawn or used again"). The LIMIT is the card's own catalogue
-        row (see Action.EXHAUST) and what is left is the Modifier.EXHAUST stacks,
-        which every use spends (see Game._spend_exhaust_use). An item whose card
-        has no row answers None — the modifier alone never makes a card exhaust,
-        so nothing can carry a stray count and be treated as one.
+        "Exhaust N" means the card can be used N times WITHOUT being discarded;
+        using it again after those N uses discards it back into the deck. The
+        LIMIT is the card's own catalogue row (see Action.EXHAUST) and what is
+        left is the Modifier.EXHAUST stacks, which every use spends (see
+        Game._spend_exhaust_use). An item whose card has no row answers None —
+        the modifier alone never makes a card exhaust, so nothing can carry a
+        stray count and be treated as one.
         """
         if getattr(item, "kind", None) not in ("action", "tool"):
             return None
+        modifiers = getattr(item, "_modifiers", None) or {}
         if (getattr(item, "value", None) not in Action.EXHAUST
-                and not Modifier.has(item, Modifier.EXHAUST)):
+                and Modifier.EXHAUST not in modifiers):
             return None
         return max(0, Modifier.stacks(item, Modifier.EXHAUST))
 
@@ -9076,11 +9205,10 @@ class Keyword:
         asks too, so the tile never claims a word the rule refuses).
 
         An EXHAUSTING card is the second thing that keeps one: it stays in hand
-        while it has uses LEFT (see exhaust_left), and is thrown away by the use
-        that spends the last of them — whatever else it carries, so the Lacquer's
-        "reusable" cannot make an exhausted card live for ever. This is the
-        question Game._discard_used_card, _consume_action and _use_up_tool all
-        ask.
+        while it has protected uses LEFT (see exhaust_left), and the next use
+        after those discards it back into the deck — whatever else it carries.
+        This is the question Game._discard_used_card, _consume_action and
+        _use_up_tool all ask.
         """
         left = cls.exhaust_left(item)
         if left is not None:
@@ -10198,7 +10326,7 @@ def _reference_block_phrase(condition):
 
 
 def _generic_effect_phrase(scorer, amount=None, dev="", block_phrase=None,
-                           item=None):
+                           item=None, magnitudes=None):
     """A flat scorer card's short payoff phrase, at its own magnitude.
 
     The phrases are the average-magnitude text; a card carrying a rolled
@@ -10311,15 +10439,17 @@ def _generic_effect_phrase(scorer, amount=None, dev="", block_phrase=None,
     # if scorer == Scorer.QUICK and condition_phase(condition) == "end":
     #     return f"chips from the speed of the last block hit{dev}"
     if scorer == Scorer.BOMB:
-        return (f"a bomb on {block}, unlocking the units around it after a level")
+        radius = Scorer.blast_radius(amount)
+        return (f"a bomb on {block}, unlocking every unit within "
+                f"{radius:g} cell{_plural(radius)}{dev} after a level")
     if scorer == Scorer.RANDOM:
-        return _random_effect_text(item)
+        return _random_effect_text(item, magnitudes)
     if scorer == Scorer.LUCKY:
-        return _lucky_effect_text(item)
+        return _lucky_effect_text(item, magnitudes)
     return _GENERIC_SCORER_EFFECT.get(scorer, "")
 
 
-def _random_effect_text(item=None):
+def _random_effect_text(item=None, magnitudes=None):
     """A Random scorer's three rewards, at the numbers the ITEM holds.
 
     User request: "for negative items, show the final magnitude of the item in
@@ -10328,15 +10458,17 @@ def _random_effect_text(item=None):
     Scorer.MAGNITUDES), so its text names the numbers it really pays; with no
     item the catalogue's stand.
     """
-    chips = scorer_number(item, Scorer.RANDOM, "chips", MAGNITUDES.RANDOM_CHIPS)
-    mult = scorer_number(item, Scorer.RANDOM, "mult", MAGNITUDES.RANDOM_MULT)
+    chips = scorer_number(item, Scorer.RANDOM, "chips",
+                          MAGNITUDES.RANDOM_CHIPS, magnitudes)
+    mult = scorer_number(item, Scorer.RANDOM, "mult",
+                         MAGNITUDES.RANDOM_MULT, magnitudes)
     xmult = scorer_number(item, Scorer.RANDOM, "xmult",
-                          MAGNITUDES.RANDOM_XMULT)
+                          MAGNITUDES.RANDOM_XMULT, magnitudes)
     return (f"{signed_amount(chips)} chips, {signed_amount(mult)} mult, or "
             f"{signed_amount(xmult)} xMult at random")
 
 
-def _lucky_effect_text(item=None):
+def _lucky_effect_text(item=None, magnitudes=None):
     """A Lucky scorer's two rolls, at the chances and payoffs the ITEM holds.
 
     A negative Lucky block rolls its two CHANCES higher and pays both its
@@ -10346,11 +10478,13 @@ def _lucky_effect_text(item=None):
     scorer_number).
     """
     mult_chance = scorer_number(item, Scorer.LUCKY, "chance_mult",
-                                MAGNITUDES.LUCKY_MULT_CHANCE)
-    mult = scorer_number(item, Scorer.LUCKY, "mult", MAGNITUDES.LUCKY_MULT)
+                                MAGNITUDES.LUCKY_MULT_CHANCE, magnitudes)
+    mult = scorer_number(item, Scorer.LUCKY, "mult",
+                         MAGNITUDES.LUCKY_MULT, magnitudes)
     cash_chance = scorer_number(item, Scorer.LUCKY, "chance_cash",
-                                MAGNITUDES.LUCKY_CASH_CHANCE)
-    cash = scorer_number(item, Scorer.LUCKY, "cash", MAGNITUDES.LUCKY_CASH)
+                                MAGNITUDES.LUCKY_CASH_CHANCE, magnitudes)
+    cash = scorer_number(item, Scorer.LUCKY, "cash",
+                         MAGNITUDES.LUCKY_CASH, magnitudes)
     return (f"a {mult_chance:g} chance of {signed_amount(mult)} mult and a "
             f"{cash_chance:g} chance of ${cash:g}")
 
@@ -10432,12 +10566,11 @@ for _cond in CONDITION_ORDER:
 # _GENERIC_CARD_CARDS = {}   # (condition, scorer) -> card id
 # _GENERIC_CARD_META = {}    # card id -> (condition, scorer)
 # A short phrase for each flat scorer's payoff, used in card descriptions for
-# the scorers whose payoff is fixed (no magnitude): Random, Bomb, Lucky.
-# Everything with an amount builds its phrase in _generic_effect_phrase instead
-# — Quick included, now that the mult it pays per px/s is its magnitude.
+# The scorers whose payoff is fixed (no magnitude): Random and Lucky. Bomb and
+# every score with an amount build their phrase in _generic_effect_phrase
+# instead — Bomb's magnitude is its blast radius.
 _GENERIC_SCORER_EFFECT = {
     Scorer.RANDOM: _random_effect_text(),
-    Scorer.BOMB: "a bomb on that block, unlocking the units around it after a level",
     Scorer.LUCKY: _lucky_effect_text(),
 }
 
@@ -10773,7 +10906,8 @@ def match_group_price(group):
     return _condition_price_for(component_price)
 
 
-def _match_group_description(group, scorer, amount=None):
+def _match_group_description(group, scorer, amount=None, item=None,
+                             magnitudes=None):
     """The description text for one (match group x scorer) card.
 
     Built from the same phrase helpers every other card uses, so a Cash card
@@ -10797,14 +10931,14 @@ def _match_group_description(group, scorer, amount=None):
         return (f"Gives {gain:g} mult for each row {COLLISION_REFERENCE} "
                 f"sits above the lowest Start block, {trigger}")
     if scorer == Scorer.SATANIC:
-        return (f"Gives {_generic_effect_phrase(scorer, amount)}"
+        return (f"Gives {_generic_effect_phrase(scorer, amount, item=item, magnitudes=magnitudes)}"
                 f"{_trigger_suffix(trigger)}, then is permanently destroyed "
                 "after one level")
     if scorer == Scorer.BOMB:
-        return (f"Gives {_generic_effect_phrase(scorer, amount, block_phrase=COLLISION_REFERENCE)}"
+        return (f"Gives {_generic_effect_phrase(scorer, amount, block_phrase=COLLISION_REFERENCE, item=item, magnitudes=magnitudes)}"
                 f"{_trigger_suffix(trigger)}, then is permanently destroyed "
                 "after one level")
-    text = (f"Gives {_generic_effect_phrase(scorer, amount, block_phrase=COLLISION_REFERENCE)}"
+    text = (f"Gives {_generic_effect_phrase(scorer, amount, block_phrase=COLLISION_REFERENCE, item=item, magnitudes=magnitudes)}"
             f"{_trigger_suffix(trigger)}")
     note = resource_bank_note(scorer)
     if note:
@@ -12134,7 +12268,8 @@ def _card_effect(item):
     """
     value = getattr(item, "value", None)
     text = card_description(value, getattr(item, "amount", 0),
-                            magnitudes=item_magnitude_values(item))
+                            magnitudes=item_magnitude_values(item),
+                            item=item)
     meta = match_group_card_meta(value)
     if meta is not None:
         trigger = match_group_trigger(meta[0])
@@ -12283,6 +12418,8 @@ Card.MAGNITUDES.update({
                          MAGNITUDES.SHOWMAN_CHANCE),),
     Card.PROCRASTINATION: (_slot("seconds", "Rewind",
                                  MAGNITUDES.PROCRASTINATION_REWIND_SECONDS),),
+    Card.DIRECTORS_CUT: (_slot("seconds", "Teleport delay",
+                               MAGNITUDES.DIRECTORS_CUT_SECONDS, positive=True),),
     Card.COMPULSIVE_GAMBLER: (_slot("rerolls", "Rerolls per energy",
                                     MAGNITUDES.COMPULSIVE_GAMBLER_REROLLS),),
     Card.BLUNT_INSTRUMENT: (_slot("loss", "Value lost",
@@ -12343,7 +12480,7 @@ Card.TEXT_TEMPLATES = {
     Card.CONNOISSEUR: "Adds {ratio} xMult at the end of the level for each different marble rarity you own ({ratio} per copy)",
     # ...and the cards whose own sentence states each of its numbers.
     Card.JOKER: "Blocks get {bonus} more per row above the Start block",
-    Card.SMELLY_SOCKS: "Adds {chips} chips and {mult} mult at the start of the level, but a random card drawn with it goes back into the deck (unplayable)",
+    Card.SMELLY_SOCKS: "Adds {chips} chips and {mult} mult at the start of the level, but a random card drawn with it is discarded back into the deck (unplayable)",
     Card.BOUNTY: "Gives ${cash} for every foe your marble destroys",
     Card.BATTERY: "Gives {energy_signed} energy each level ({energy} per copy)",
     Card.BULK_ORDER: "Packs you open keep {keep} more option{keep_s} ({keep} per copy)",
@@ -12379,6 +12516,7 @@ Card.TEXT_TEMPLATES = {
     Card.WATCH: "The level's time penalties are multiplied by {penalty}",
     Card.INFINITY: "Distance and uniqueness rise in straight lines instead of levelling off, meeting the usual curve at {anchor}",
     Card.PROCRASTINATION: "Rewinds the roll {seconds} second{seconds_s} each time it finishes, refilling every trigger — one rewind per copy",
+    Card.DIRECTORS_CUT: "Teleports all marbles to the nearest finish {seconds} second{seconds_s} after starting the roll",
     Card.COMPULSIVE_GAMBLER: "Creates {rerolls} Reroll card{rerolls_s} for each point of energy you have when this card is drawn",
     Card.BLUNT_INSTRUMENT: "A marble's blow on a foe makes it lose {loss}x of its chips and mult instead of being halved",
     Card.FACTORY: "Resource conversions need {factor} as many points (rounded up)",
@@ -12513,8 +12651,9 @@ Effect.MAGNITUDES = {
 # Sharp block breaks at 0.25 and a Lucky block rolls 0.33 and 0.11. A BLOCK
 # carries them (see item_magnitude_slots) beside its "amount", so a Strength
 # aimed at the block moves the odds it rolls with the rest of its numbers.
-# A composed card whose scorer half is one of these carries no such slot: it
-# reads the catalogue chance.
+# A Random or Lucky match-group card carries these slots too (unlike a Sharp
+# match-group card, whose single amount is its whole magnitude); see
+# item_magnitude_slots.
 Scorer.MAGNITUDES = {
     Scorer.SHARP: (_slot("chance", "Break chance",
                          MAGNITUDES.SHARP_BREAK_CHANCE),),

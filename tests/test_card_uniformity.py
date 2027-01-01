@@ -54,7 +54,9 @@ class CardKeywordTests(GameTestCase):
                 if not components.has_magnitude(item):
                     expected += (main.Keyword.UNSIZED,)
                 if main.Keyword.inverted(item):
-                    expected += (main.Keyword.INVERTED, main.Keyword.POSITIVE)
+                    expected += (main.Keyword.INVERTED,)
+                if main.Keyword.positive(item):
+                    expected += (main.Keyword.POSITIVE,)
                 if main.Keyword.nonnegative(item):
                     expected += (main.Keyword.NONNEGATIVE,)
                 if main.Keyword.adventurous(item):
@@ -377,19 +379,16 @@ class CodexHoverTests(GameTestCase):
                     (main.SCREEN_WIDTH // 2, y)))
 
     def test_every_entry_that_is_an_item_builds_one(self):
-        # A card, an action, a tool, a part, a passive, a structure and a pack
-        # are all items; a match group stands for its cards; a trial is a way to
-        # play a run rather than an item, so it has no box.
+        # A card, an action, a tool, a part, a passive, a structure, a pack, a
+        # marble and a trial all get the one info box; a match group stands for
+        # its cards.
         kinds = {entry[0] for entry in self._entries()}
         for kind in sorted(kinds):
             with self.subTest(kind=kind):
                 entry = next(e for e in self._entries() if e[0] == kind)
                 item = self.game._collection_entry_item(entry)
-                if kind == "trial":
-                    self.assertIsNone(item)
-                else:
-                    self.assertIsNotNone(item, f"a {kind} entry has no item")
-                    self.assertTrue(self.game._describe_item(item))
+                self.assertIsNotNone(item, f"a {kind} entry has no item")
+                self.assertTrue(self.game._describe_item(item))
 
     def test_the_box_is_the_same_one_the_game_shows(self):
         # The same item, read the way the board reads it: the codex turns each

@@ -275,7 +275,7 @@ class DynamiteTests(GameTestCase):
         # action (user request: "items that are not reusable should be discarded
         # after use"), so the run counts it.
         self.assertFalse(self.game.owns_item(action), "the used card was kept")
-        self.assertEqual(self.game.discarded_items_run, discarded + 1)
+        self.assertEqual(self.game.discarded_items_run, discarded)
         self.assertIn("blew open 10 board squares", self.game.shop_message)
 
     def test_a_folded_dynamite_opens_its_own_magnitude(self):

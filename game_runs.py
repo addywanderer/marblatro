@@ -27,6 +27,7 @@ from components import (
     MarbleType,
     Mode,
     Modifier,
+    Quality,
     Rarity,
     Scorer,
     Shape,
@@ -69,6 +70,7 @@ from ui import ScoreParticle
 # — which is what let a reset mint marbles.
 ROLL_STATE_FIELDS = (
     "run_cash_gained", "score_total", "score_banked", "run_time",
+    "directors_cut_timer", "directors_cut_fired",
     "astronaut_timer", "astronaut_pulled",
     "inside_block_time", "inside_locked_time",
     "inside_locked_no_phase_time", "pipe_streak_run_units", "run_fresh_touches",
@@ -76,6 +78,7 @@ ROLL_STATE_FIELDS = (
     "option_run_gain", "free_rerolls", "free_rerolls_run_gain",
     "next_roll_energy", "roll_energy_paid", "drill_run_units",
     "wrecking_run_gain", "spent_enemies", "enemies_defeated", "bomb_cells",
+    "bomb_radii",
     "fire_intensity", "run_xmult_bonus", "run_xmult_pending", "visited_cells",
     # The board itself: a square a BOMB opened mid-roll is not the player's to
     # keep once the roll is undone (user request: "when a bomb has gone off and
@@ -273,6 +276,9 @@ class RunsMixin:
         # (see Game._apply_item_buffs): "+chips" and "+mult" pay here too.
         self._apply_item_buffs()
         self.run_time = 0.0
+        # Fresh roll: Director's Cut starts its delay clock over.
+        self.directors_cut_timer = 0.0
+        self.directors_cut_fired = False
         # Fresh run: astronaut's 0.1s check window has not started yet, and no
         # marble has been pulled by a black hole in it.
         self.astronaut_timer = 0.0
@@ -316,8 +322,8 @@ class RunsMixin:
         # cancelled the run's interest yet.
         self.run_blocks_destroyed = 0
         self.debt_run_triggered = False
-        # Fresh run: nothing has been thrown away yet, so the Trash Can card
-        # starts the run paying nothing (see _discard_item).
+        # Fresh run: nothing has been discarded yet, so the Trash Can card
+        # starts the run paying nothing (see _discard_to_deck).
         self.discarded_items_run = 0
         # Fresh run: the Procrastination rewinds have not been spent yet. The
         # marbles below are newly built, so their motion-history deques start
@@ -330,6 +336,7 @@ class RunsMixin:
         self.run_first_blocks = []
         self._prev_contact_block = None
         self.bomb_cells = set()
+        self.bomb_radii = {}
         # Fresh run: no pipe streak in progress and no completed streaks yet.
         # A streak is the run of FRESH contacts that are PIPE-GROUP blocks (see
         # _count_pipe_streak): its completed groups of three are what the
@@ -563,6 +570,10 @@ class RunsMixin:
             # this run takes starts from it. Set before the snapshot below, so a
             # rewind hands the same bank back.
             self.run_xmult_pending = 1.0 + self.run_xmult_bonus
+            # A new roll starts Director's Cut's delay clock over. Set before
+            # the snapshot below, so R hands the replayed roll a full delay.
+            self.directors_cut_timer = 0.0
+            self.directors_cut_fired = False
             self._spend_roll_marble(marble)
             self._roll_undo = self._roll_snapshot()
             self._roll_undo_done = False
@@ -1116,8 +1127,7 @@ class RunsMixin:
         place that STATES the number — the pack's rule line, its Copies row, the
         marble's own Copies row and the overlay's lost-marble warning — so the
         figure the player is shown is the figure the pick hands over. What it
-        halves is the copies a pick is worth, not the picks: the top of the ball
-        pack's ladder still keeps two of them.
+        halves is the copies a pick is worth, not how many picks a pack keeps.
         """
         copies = max(0, int(copies))
         if not self.is_endless():
@@ -1153,6 +1163,16 @@ class RunsMixin:
             entry = {
                 "triggers_left": getattr(block, "triggers_left", None),
                 "scorer_amount": getattr(block, "scorer_amount", None),
+                "effect_amounts": _copy.deepcopy(
+                    getattr(block, "effect_amounts", None) or {}),
+                "_magnitudes": _copy.deepcopy(
+                    getattr(block, "_magnitudes", None)),
+                "_magnitude_steps": _copy.deepcopy(
+                    getattr(block, "_magnitude_steps", None)),
+                "quality": Quality.of(block),
+                "midas_golden": bool(getattr(block, "midas_golden", False)),
+                "_midas_golden_state": _copy.deepcopy(
+                    getattr(block, "_midas_golden_state", None)),
                 "x": getattr(block, "x", None),
                 "y": getattr(block, "y", None),
                 "hp": getattr(block, "hp", None),
@@ -1743,6 +1763,9 @@ class RunsMixin:
         # nothing about it can move.
         same_level = getattr(self, "level_number", None) == level.number
         if not same_level:
+            # Midas Ball's temporary golden blocks last only for the level they
+            # were gilded in.
+            self._end_midas_golden()
             # A level that is only now being laid out owes its full cast of
             # structures: the ones the last level spent were the last level's,
             # and so were the ones it rerolled into something else.
@@ -1802,22 +1825,22 @@ class RunsMixin:
     def _place_ball_pack(self):
         """Put this run's BALL PACK on the board (see items.roll_ball_pack).
 
-        User request: "each run, a 'ball pack' appears on the board, but it does
-        not work the same as other packs. ball packs give 1 of 5 options, where
-        each option is a pack that contains marbles of a different rarity." It is
-        the player's item, not the level's: it takes a free square the way any
-        gained pack does, is opened with S like any pack, and its pick puts a
-        MARBLE pack on the board (see Game._receive_pack_item). From there on it
-        is an ORDINARY item — one the player leaves a roll or a level without
-        opening is discarded into the deck like anything else, rather than
-        staying on the board beside the pack the next run is dealt (user request:
-        "Currently, ball packs are never discarded. remove this mechanic."; see
-        _stays_out_of_the_deck).
+        User request: "make ball packs give marbles of any marble rarity as
+        options, with marble rarities not affecting their frequency, instead of
+        having marble packs as options. the ball pack should have a pack size of
+        4, keep 1." It is the player's item, not the level's: it takes a free
+        square the way any gained pack does, is opened with S like any pack, and
+        its pick hands marble copies straight to the tray (see
+        Game._receive_pack_item). From there on it is an ORDINARY item — one the
+        player leaves a roll or a level without opening is discarded into the
+        deck like anything else, rather than staying on the board beside the pack
+        the next run is dealt (user request: "Currently, ball packs are never
+        discarded. remove this mechanic."; see _stays_out_of_the_deck).
 
         The PROSPECTOR card deals it one rung up its ladder (user request:
         "prospector: the run's ball pack is dealt one size bigger"), so a
-        Prospector run starts with a 4-option ball pack — or the top 5, which is
-        the one that keeps two marbles — without paying for the upgrade.
+        Prospector run starts with a 5-option ball pack without paying for the
+        upgrade, still keeping one marble.
         """
         size = None
         if self._has_card(Card.PROSPECTOR):
@@ -3054,7 +3077,11 @@ class RunsMixin:
             # trials_per_run / _roll_second_trial).
             self.second_trial = (self._roll_second_trial()
                                  if self.trials_per_run > 1 else None)
-        self.run_seed = random.randrange(1 << 31)
+        if getattr(self, "seed", None) is not None:
+            self.run_seed = random.Random(
+                f"{self.seed}:run:{next_run}").randrange(1 << 31)
+        else:
+            self.run_seed = random.randrange(1 << 31)
         self.run_rng = random.Random(self.run_seed)
         # The trials' own random picks belong to the trials that were just
         # chosen.
@@ -3735,8 +3762,12 @@ class RunsMixin:
         # numpy ``worth ** exponent`` would leak a numpy float64 into
         # score_total, whose comparisons return numpy bools that later break
         # JSON saves (``run_results`` is persisted).
-        return (float(raised)
-                + float(getattr(self, "score_banked", 0.0) or 0.0))
+        total = float(raised) + float(getattr(self, "score_banked", 0.0) or 0.0)
+        # The "|" whole card rewrites the finished total as |x| ^ 1.11. The
+        # exponent is a rule constant, NOT a magnitude (see ABS_CARD_EXPONENT).
+        if self._has_card(Card.ABS_CARD):
+            total = float(abs(total) ** ABS_CARD_EXPONENT)
+        return float(total)
 
     def score_beats_target(self):
         """True when the run's score has REACHED the level's required score.
@@ -4080,7 +4111,8 @@ class RunsMixin:
         distance = float(np.linalg.norm(offset))
         if distance <= 1e-6:
             return
-        speed = block.effective_effect_magnitude(Effect.YEETUS)
+        speed = block.effective_effect_magnitude(
+            Effect.YEETUS, sign=getattr(block, "yeetus_sign", 1.0))
         # Never fly PAST the marble it is after: the chase ends on its doorstep.
         travel = min(speed * step, distance)
         dx = block.yeetus_dx + offset[0] / distance * travel

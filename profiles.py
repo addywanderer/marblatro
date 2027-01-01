@@ -141,12 +141,17 @@ def activate_saved_profile():
 
     This is what a LAUNCH does (see main). It is deliberately not ``switch_to``:
     a launch opens the profile the player left off in, so a read that failed and
-    fell back to the default profile must not then WRITE that fallback down as
-    if the player had chosen it — that is how a player's newer saves come back as
-    another profile's older ones.
+    fell back to another profile must not then WRITE that fallback down as if
+    the player had chosen it — that is how a player's newer saves come back as
+    another profile's older ones. A launch also gives the pointer more patient
+    retries than a frame draw can afford, and never invents a new profile when
+    an existing one can be opened: a transient read failure must not create a
+    stray empty ``profile_1`` beside the player's real profiles.
     """
-    name = current_profile()
+    name = current_profile(pointer_attempts=10)
     ensure_profiles_dir()
+    if not os.path.isdir(profile_dir(name)) and list_profiles():
+        name = _choose_existing_profile()
     _activate(name)
     return name
 
@@ -195,18 +200,57 @@ def _pointer():
     return _read_pointer()
 
 
-def current_profile():
+def _profile_activity(name):
+    """The newest modification time anywhere in a profile's folder, or 0."""
+    folder = profile_dir(name)
+    latest = 0.0
+    try:
+        latest = os.path.getmtime(folder)
+    except OSError:
+        pass
+    for root, dirs, files in os.walk(folder):
+        for entry in dirs + files:
+            try:
+                latest = max(latest, os.path.getmtime(os.path.join(root, entry)))
+            except OSError:
+                pass
+    return latest
+
+
+def _choose_existing_profile():
+    """An existing profile to fall back on; the default only if none exist.
+
+    The pointer is the player's choice, so when it cannot be read the most
+    recently active existing profile is the best guess. What must never happen
+    is falling back to a profile that does not exist and then creating it: that
+    is how a stray empty ``profile_1`` appeared next to the real profiles.
+    """
+    global _last_profile
+    remaining = list_profiles()
+    if not remaining:
+        return DEFAULT_PROFILE
+    if len(remaining) == 1:
+        choice = remaining[0]
+    else:
+        choice = min(remaining,
+                     key=lambda name: (-_profile_activity(name), name))
+    _last_profile = choice
+    return choice
+
+
+def current_profile(pointer_attempts=3):
     """The active profile's folder name (defaults to profile_1).
 
     The name is only given up on when the pointer file is genuinely gone (a
     fresh install) or names a folder that is not there; the LAST profile this
-    session opened is the fallback before the default, so a transient failure
-    can never present another profile's (older) saves as the player's own.
+    session opened is the fallback before an existing profile, so a transient
+    failure can never present another profile's (older) saves as the player's
+    own or create a brand-new profile folder.
     """
     global _last_profile
     ensure_profiles_dir()
     for _attempt in range(2):
-        name = _read_pointer()
+        name = _read_pointer(pointer_attempts)
         if name and os.path.isdir(profile_dir(name)):
             _last_profile = name
             return name
@@ -215,13 +259,7 @@ def current_profile():
         time.sleep(0.01)
     if _last_profile and os.path.isdir(profile_dir(_last_profile)):
         return _last_profile
-    # Nothing to go on: a single profile folder is that player, rather than
-    # whichever one the default happens to name.
-    remaining = list_profiles()
-    if len(remaining) == 1:
-        _last_profile = remaining[0]
-        return remaining[0]
-    return DEFAULT_PROFILE
+    return _choose_existing_profile()
 
 
 def rename_profile(old_name, new_name):

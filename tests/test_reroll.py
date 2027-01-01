@@ -94,7 +94,7 @@ class RerollCardTests(GameTestCase):
         # Its line states its own number, from the one place the number lives.
         line = main.Action.description(main.Action.REROLL, 1)
         self.assertIn("structure", line)
-        self.assertIn("discards this card", line)
+        self.assertIn("destroys this card", line)
         self.assertIn("shop", line)
         self.assertIn("1 card", line)
         self.assertIn("0 energy", line)
@@ -151,9 +151,8 @@ class RerollCardTests(GameTestCase):
 
         self.assertTrue(self._use(action, structure))
 
-        self.assertNotIn(action, self.game.actions, "the card was not discarded")
-        self.assertEqual(self.game.discarded_items_run, discarded + 1,
-                         "the discard was not counted")
+        self.assertNotIn(action, self.game.actions, "the card was not destroyed")
+        self.assertEqual(self.game.discarded_items_run, discarded)
         self.assertEqual(self.game.item_cell(deck_card), shot,
                          "the draw did not take the square the card gave up")
 
@@ -228,7 +227,7 @@ class RerollCardTests(GameTestCase):
         self.assertIs(self.game.open_pack, pack, "the pack was closed")
         self.assertEqual(self.game.cash, cash, "the free refresh charged cash")
         self.assertNotIn(action, self.game.actions)
-        self.assertEqual(self.game.discarded_items_run, discarded + 1)
+        self.assertEqual(self.game.discarded_items_run, discarded)
         self.assertIn("for free", self.game.shop_message)
 
     def test_used_bare_it_refreshes_the_open_counter_for_free(self):

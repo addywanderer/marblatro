@@ -36,6 +36,8 @@ import random
 
 import pygame
 
+import scaled_canvas
+
 # --- tuning -----------------------------------------------------------------
 
 SPARK_LIFE = 0.32        # seconds a spark lives
@@ -193,12 +195,22 @@ class Ring:
         if radius < 1:
             return
         size = radius * 2 + 4
+        alpha = int(255 * (1.0 - t) ** 1.5)
+        centre = (round(self.x - camera[0]), round(self.y - camera[1]))
+        if isinstance(screen, scaled_canvas.ScaledCanvas):
+            # The ring is drawn at the zoom's resolution (see scaled_canvas),
+            # so its outline stays a circle instead of an enlarged staircase.
+            surf, layer = screen.layer((size, size))
+            pygame.draw.circle(layer, self.color, (size // 2, size // 2),
+                               radius, RING_WIDTH)
+            surf.set_alpha(alpha)
+            screen.blit_layer_centered(surf, (size, size), centre)
+            return
         surf = pygame.Surface((size, size), pygame.SRCALPHA)
         pygame.draw.circle(surf, self.color, (size // 2, size // 2),
                            radius, RING_WIDTH)
-        surf.set_alpha(int(255 * (1.0 - t) ** 1.5))
-        screen.blit(surf, surf.get_rect(center=(
-            round(self.x - camera[0]), round(self.y - camera[1]))))
+        surf.set_alpha(alpha)
+        screen.blit(surf, surf.get_rect(center=centre))
 
 
 class Shard:

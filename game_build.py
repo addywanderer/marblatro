@@ -463,6 +463,38 @@ class BuildMixin:
         """Every selected item except the actor: what the actor is aimed at."""
         return list(self.selection[1:])
 
+    def _actor_requires_target(self):
+        """True when the actor's use asks for a target even with none selected."""
+        actor = self.actor()
+        if actor is None:
+            return False
+        ability = components.Ability.of(actor)
+        if ability == components.Ability.APPLY:
+            value = getattr(actor, "value", None)
+            if components.Action.optional_target(value):
+                return False
+            return components.Action.needs_target(value)
+        return ability in (components.Ability.OPEN, components.Ability.MODIFY,
+                           components.Ability.DISCARD,
+                           components.Ability.ENCHANT)
+
+    def selection_color(self, item):
+        """The frame colour a selected item wears (see ui.draw).
+
+        Green marks the ACTOR — the item about to be used — whenever its use
+        needs (or has been given) targets. Red marks the targets selected
+        behind it. Yellow marks an independent use with no targets: a lone
+        target-free action, pack, Mime block, or other item that acts as itself.
+        """
+        actor = self.actor()
+        if actor is None:
+            return YELLOW
+        if item is not actor:
+            return RED
+        if self.selected_targets() or self._actor_requires_target():
+            return GREEN
+        return YELLOW
+
     def required_targets(self, item=None):
         """How many targets ``item`` (the actor by default) needs, None = any.
 
@@ -517,7 +549,7 @@ class BuildMixin:
         """Keep the armed action and its subject in step with the selection.
 
         The actor is the action being used (if it is an action at all), and its
-        subject is the FIRST target — which is what the gold outline marks.
+        subject is the FIRST target — the item the action will act on.
         """
         actor = self.actor()
         if getattr(actor, "kind", None) == "action":
@@ -537,9 +569,10 @@ class BuildMixin:
         item keeps its own state, clicking one never changes another, and the
         player can have any number of them on at once. This is the ONE way an
         item is selected — a loose block, a block standing on the board, a
-        component, a card, an action and a Spirit token all come through here,
-        land in ``Game.selection``, and wear the same green frame, with a white
-        inner frame on the one IN HAND (see ui.draw).
+        component, a card, an action and a Spirit token all come through here
+        and land in ``Game.selection``, colour-coded by their role (see
+        selection_color / ui.draw): green for the actor about to be used, red
+        for its targets, yellow for an independent use with no targets.
 
         The FIRST item switched on is the ACTOR — the one that is used up — and
         every item switched on after it is a target of that actor (user request:
@@ -572,8 +605,9 @@ class BuildMixin:
         """Arm ``item`` as the one IN HAND, doing what that kind of item does.
 
         The single counterpart to _refresh_actor: whatever the item is, this is
-        what makes it the item a click on the board acts with, so the green frame
-        and the next click always agree. It never switches anything else OFF.
+        what makes it the item a click on the board acts with, so the selection
+        highlight and the next click always agree. It never switches anything
+        else OFF.
         """
         kind = getattr(item, "kind", None)
         if (not self.owns_item(item) and not isinstance(item, Block)
@@ -1388,6 +1422,9 @@ class BuildMixin:
         (see _carry_trial_mark) ride along too, so putting the block down again
         is a move in those respects as well.
         """
+        # A temporarily golden block taken off the board becomes an ordinary
+        # item again — its golden state belonged to the level, not the block.
+        self._restore_midas_golden_block(block)
         # A fragile block that shattered is stored with its original shape, so
         # erasing/replacing it returns that shape instead of a Shape.NONE.
         shape = block._fragile_shape if getattr(block, "_fragile_shape", None) is not None else block.shape

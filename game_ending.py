@@ -55,6 +55,7 @@ from items import (
     PassiveItem,
     StructureItem,
     ToolItem,
+    TrialItem,
 )
 from marble import display_marble
 from rolling import *
@@ -909,18 +910,13 @@ class EndingMixin:
         The info box is the same one a game shows (see Game._describe_item), and
         it describes an ITEM rather than a table row, so a codex cell is turned
         into the item it lists: a card, an action, a tool, a passive, a
-        structure, a pack, a marble or a part, each built the way the codex's own
-        tables price it. Two entries are not items in their own right, and both
-        are turned into the closest thing that is:
+        structure, a pack, a marble, a trial or a part, each built the way the
+        codex's own tables price it. A MATCH GROUP stands for every card built on
+        it, so it reads as one of them (its first card scorer — every group has
+        one, see match_group_card), described at the average magnitude a fresh
+        one has.
 
-        * a MATCH GROUP stands for every card built on it, so it reads as one of
-          them (its first card scorer — every group has one, see
-          match_group_card), described at the average magnitude a fresh one has;
-        * a TRIAL is a way to play a run rather than an item, so it has no info
-          box: the cell's own name and text are the whole of it.
-
-        Returns None for a trial (and for an entry kind this build does not
-        know).
+        Returns None for an entry kind this build does not know.
         """
         kind, value = entry[0], entry[1]
         if kind == "card":
@@ -956,6 +952,8 @@ class EndingMixin:
             # box states under "Copies".
             rarity = marble_rarity(value)
             return MarbleItem(value, marble_pack_copies(rarity))
+        if kind == "trial":
+            return TrialItem(value)
         # COMMENTED OUT with the modifier items (user request): the six kept
         # modifiers are tool entries and build ToolItems in the "tool" branch
         # above.
@@ -1007,7 +1005,8 @@ class EndingMixin:
         amount = getattr(item, "amount", 0)
         if kind == "card":
             return card_description(value, amount,
-                                    magnitudes=item_magnitude_values(item))
+                                    magnitudes=item_magnitude_values(item),
+                                    item=item)
         if kind == "action":
             return Action.description(value, 1, amount)
         if kind == "passive":

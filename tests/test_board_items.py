@@ -149,7 +149,7 @@ class BoardItemTests(GameTestCase):
 
     def test_every_kind_of_item_is_selected_by_the_one_selection_rule(self):
         # One click on any item selects it — whatever it is — so every item lands
-        # in the same selection, which is what draws the green frame (user
+        # in the same selection, which is what draws its selection frame (user
         # request: "make all items able to be selected through the same function
         # that highlights selected items in green or yellow").
         self.game.cards.append(main.CardItem(main.Card.GARDEN, 36))
@@ -248,7 +248,7 @@ class BoardItemTests(GameTestCase):
         for item in (shape, card, action):
             self.assertTrue(self.game.is_item_selected(item), item)
 
-    def test_every_switched_on_item_is_framed_green(self):
+    def test_selected_items_are_colour_coded_by_role(self):
         # Row 4 is clear of the HUD's floating plates (see Game.hud_panel_at).
         shape = self._lay(self._component(main.Component.SHAPE, main.Shape.PIPE), 6, 4)
         card = main.CardItem(main.Card.GARDEN, 36)
@@ -260,10 +260,48 @@ class BoardItemTests(GameTestCase):
         with mock.patch("main.pygame.mouse.get_pos", return_value=(0, 0)):
             self.game.draw()
 
-        for item in (shape, card):
-            rect = self.game._board_item_rect(*self._item_cell(item))
-            self.assertEqual(self.game.screen.get_at((rect.x + 1, rect.y + 1))[:3],
-                             main.GREEN, item)
+        rect = self.game._board_item_rect(*self._item_cell(shape))
+        self.assertEqual(self.game.screen.get_at((rect.x + 1, rect.y + 1))[:3],
+                         main.GREEN)
+        rect = self.game._board_item_rect(*self._item_cell(card))
+        self.assertEqual(self.game.screen.get_at((rect.x + 1, rect.y + 1))[:3],
+                         main.RED)
+
+    def test_an_independent_use_is_framed_yellow(self):
+        action = main.ActionItem(main.Action.EXPANSION, 24)
+        self.game._adopt_action(action)
+        self.game.set_item_cell(action, (6, 4))
+        self._click(self._grid_pos(6, 4))
+
+        self.game.screen.fill((0, 0, 0))
+        with mock.patch("main.pygame.mouse.get_pos", return_value=(0, 0)):
+            self.game.draw()
+
+        rect = self.game._board_item_rect(*self._item_cell(action))
+        self.assertEqual(self.game.screen.get_at((rect.x + 1, rect.y + 1))[:3],
+                         main.YELLOW)
+
+    def test_a_targeted_action_is_green_and_its_target_red(self):
+        action = main.ActionItem(main.Action.DEATH, 60)
+        target = self._lay(self._component(main.Component.EFFECT,
+                                           main.Effect.BOUNCY), 7, 4)
+        self.game._adopt_action(action)
+        self.game.set_item_cell(action, (6, 4))
+        self._click(self._grid_pos(6, 4))
+        self._click(self._grid_pos(7, 4))
+
+        self.game.screen.fill((0, 0, 0))
+        with mock.patch("main.pygame.mouse.get_pos", return_value=(0, 0)):
+            self.game.draw()
+
+        actor_rect = self.game._board_item_rect(*self._item_cell(action))
+        target_rect = self.game._board_item_rect(*self._item_cell(target))
+        self.assertEqual(
+            self.game.screen.get_at((actor_rect.x + 1, actor_rect.y + 1))[:3],
+            main.GREEN)
+        self.assertEqual(
+            self.game.screen.get_at((target_rect.x + 1, target_rect.y + 1))[:3],
+            main.RED)
 
     def test_a_second_shape_stays_on_and_the_newest_is_the_one_built(self):
         # A block has ONE shape and ONE scorer, so the newest selected piece is

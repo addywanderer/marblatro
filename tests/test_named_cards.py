@@ -226,7 +226,7 @@ class TrashCanTests(GameTestCase):
     User request: "add a card, 'trash can': +20 chips for each item discarded
     this run", and "make sure ALL numbers are encoded as magnitudes": the card's
     chips a unit live in MAGNITUDES.TRASH_CAN_CHIPS, and the run's count is the
-    one Game._discard_item keeps.
+    one Game._discard_to_deck keeps.
     """
 
     def _finish(self, *values):
@@ -254,22 +254,29 @@ class TrashCanTests(GameTestCase):
 
         self.assertEqual(self.game.score_chips, 10)
 
-    def test_the_bin_counts_what_the_run_threw_away(self):
-        # Every discard goes through _discard_item, so a Wasteful pair is two
-        # items and a Lantern burning itself out is one more.
+    def test_the_bin_counts_what_the_run_discarded(self):
+        # A discard returns the item to the deck; a destruction does not count.
         lantern = main.ActionItem(main.Action.LANTERN,
                                   main.Action.PRICES[main.Action.LANTERN])
         self.game._adopt_action(lantern)
         first = main.Component.effect_component(main.Effect.BOUNCY)
-        second = main.Component.shape_component(main.Shape.SLOPE)
-        for item in (first, second):
-            self.game.toolbox.add(item)
+        self.game.toolbox.add(first)
+        card = main.CardItem(main.Card.JOKER,
+                             main.Card.PRICES[main.Card.JOKER])
+        self.game.cards.append(card)
+        self.game._to_deck(card)
         self.assertEqual(self.game.discarded_items_run, 0)
 
         self.assertTrue(self.game._discard_item(first))
-        self.assertTrue(self.game._discard_item(lantern))
+        self.assertEqual(self.game.discarded_items_run, 0,
+                         "a destroyed item was counted as discarded")
 
-        self.assertEqual(self.game.discarded_items_run, 2)
+        self.game.selection = [lantern]
+        self.game._refresh_actor()
+        self.assertTrue(self.game._apply_action())
+
+        self.assertIn(lantern, self.game.deck_items())
+        self.assertEqual(self.game.discarded_items_run, 1)
 
     def test_a_fresh_run_starts_with_an_empty_bin(self):
         self.game.grid[(0, 0)] = main.Block(0, 0, scorer=main.Scorer.START)

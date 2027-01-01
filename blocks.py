@@ -52,6 +52,12 @@ class Block(Modifiable):
         # The tier the player's item was at when this block was built (see
         # components.Quality): a golden block is drawn golden.
         self.quality = quality
+        # Midas Ball: this block was made temporarily golden for the current
+        # level (see Game._gild_block_for_level). The saved state is what
+        # _restore_midas_golden_block puts back when the level ends or the
+        # block is taken off the board.
+        self.midas_golden = False
+        self._midas_golden_state = None
         origin_x, origin_y = origin if origin is not None else (MARBLE_BOX_COORDS[0], MARBLE_BOX_COORDS[1])
         self.rect = pygame.Rect(
             x * GRID_SIZE + origin_x,
@@ -290,7 +296,7 @@ class Block(Modifiable):
         """
         return self.effect_amounts.get(effect) or Effect.MAGNITUDE.get(effect, 0)
 
-    def effective_effect_magnitude(self, effect):
+    def effective_effect_magnitude(self, effect, sign=1.0):
         """The strength an effect actually pulls with, height bonus included.
 
         User request: "If a block is located 'n' units above the start block,
@@ -301,8 +307,12 @@ class Block(Modifiable):
         which knows only the block — can simply read it here. ``height_factor``
         is 1.0 for a block with no bonus (and for one the game has not refreshed
         yet), so a plain board behaves exactly as before.
+
+        ``sign`` is -1 when the touching marble has negative size: every
+        magnitude of a block it touches is multiplied by -1.
         """
-        return self.effect_magnitude(effect) * getattr(self, "height_factor", 1.0)
+        return (self.effect_magnitude(effect)
+                * getattr(self, "height_factor", 1.0) * sign)
 
     def effect_time(self, effect):
         """How long one of this block's effects runs for (see Effect.MAGNITUDES).
@@ -318,14 +328,14 @@ class Block(Modifiable):
         return components.item_magnitude(
             self, components.effect_time_key(effect))
 
-    def effective_effect_time(self, effect):
+    def effective_effect_time(self, effect, sign=1.0):
         """How long an effect actually runs for, height bonus included.
 
         The same rule as effective_effect_magnitude: every magnitude a block
         carries — its effects' strengths AND their clocks — is multiplied by the
         height factor the game derived (see Game.height_factor).
         """
-        return self.effect_time(effect) * getattr(self, "height_factor", 1.0)
+        return self.effect_time(effect) * getattr(self, "height_factor", 1.0) * sign
 
     def effect_eject_fraction(self, effect):
         """The fraction of its entering speed a STICKY block throws the marble
@@ -345,14 +355,14 @@ class Block(Modifiable):
         return components.item_magnitude(
             self, components.effect_eject_key(effect))
 
-    def effective_effect_eject_fraction(self, effect):
+    def effective_effect_eject_fraction(self, effect, sign=1.0):
         """The fraction an effect really throws the marble back at, height bonus
         included — the same rule as effective_effect_magnitude and
         effective_effect_time: every magnitude a block carries is multiplied by
         the height factor the game derived (see Game.height_factor).
         """
         return (self.effect_eject_fraction(effect)
-                * getattr(self, "height_factor", 1.0))
+                * getattr(self, "height_factor", 1.0) * sign)
 
     @property
     def amount(self):

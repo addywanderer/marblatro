@@ -109,8 +109,11 @@ class JugExhaustKeywordTests(GameTestCase):
         self.assertEqual(main.Keyword.exhaust_left(tool), 1)
 
         self.game._use_up_tool(tool)
-        self.assertFalse(self.game.owns_item(tool))
-        self.assertNotIn(tool, self.game.deck_items())
+        self.assertTrue(self.game.owns_item(tool))
+        self.assertEqual(main.Keyword.exhaust_left(tool), 0)
+
+        self.game._use_up_tool(tool)
+        self.assert_discarded(tool)
 
     def test_the_rule_is_read_from_the_catalogue_not_the_stacks(self):
         # The catalogue row gives the Jug its base uses; Extra Use adds to them.
@@ -270,7 +273,7 @@ class JugExhaustLifecycleTests(GameTestCase):
         self.assertEqual(main.Keyword.exhaust_left(action), 1)
         self.assertEqual(main.Keyword.line(action), "exhaust 1, nonnegative")
 
-    def test_the_second_use_destroys_it_for_good(self):
+    def test_the_use_after_its_two_uses_discards_it(self):
         action = _jug()
         self.game._adopt_action(action)
         self.game.energy = 3
@@ -278,23 +281,25 @@ class JugExhaustLifecycleTests(GameTestCase):
         discarded = self.game.discarded_items_run
 
         self.assertTrue(self._use(action))
-        # The card it drew back gives the second use something to throw.
+        # The card it drew back gives the next use something to throw.
+        self.assertTrue(self._use(action))
+        self.assertIn(action, self.game.actions)
+        self.assertEqual(main.Keyword.exhaust_left(action), 0)
+
         self.assertTrue(self._use(action))
 
-        self.assertEqual(main.Keyword.exhaust_left(action), 0)
-        self.assertNotIn(action, self.game.actions)
-        self.assertFalse(self.game.owns_item(action),
-                         "the exhausted card is still the player's")
+        self.assertTrue(self.game.owns_item(action),
+                        "the exhausted card was destroyed")
+        self.assert_discarded(action)
         self.assertFalse(self.game.is_item_selected(action))
-        # A destroyed card is in no deck: it can never be drawn again.
-        self.assertNotIn(action, self.game.deck_items())
         self.assertIn("exhausted", self.game.shop_message)
-        # Both uses counted as items the run threw away (the Trash Can card pays
-        # for those): the first is found again up there, the last is not.
+        # The use that runs past its protected uses counts its discard (the
+        # Trash Can card pays for those).
         self.assertGreater(self.game.discarded_items_run, discarded)
 
-    def test_a_reusable_one_still_dies_on_its_last_use(self):
-        # "Reusable" cannot outvote "exhaust": the uses are the card's own rule.
+    def test_a_reusable_one_still_survives_only_its_protected_uses(self):
+        # "Reusable" cannot outvote "exhaust": the protected uses are the card's
+        # own rule, and the next use discards it back into the deck.
         action = _jug()
         main.Modifier.add(action, main.Modifier.REUSABLE, 1)
         self.game._adopt_action(action)
@@ -304,8 +309,10 @@ class JugExhaustLifecycleTests(GameTestCase):
         self.assertTrue(self._use(action))
         self.assertIn(action, self.game.actions)     # one use left
         self.assertTrue(self._use(action))
+        self.assertIn(action, self.game.actions)     # protected uses spent
+        self.assertTrue(self._use(action))
 
-        self.assertFalse(self.game.owns_item(action))
+        self.assert_discarded(action)
 
     def test_the_uses_it_has_left_ride_through_a_save(self):
         action = _jug()

@@ -61,6 +61,22 @@ class FrameMixin:
         """
         return not self.run_active and not self.awaiting_after_run
 
+    def _roll_dt(self):
+        """The simulation step for a roll at the selected roll speed."""
+        speed = max(0.0, float(getattr(self, "roll_speed", DEFAULT_ROLL_SPEED)))
+        return DT * speed
+
+    def toggle_roll_speed(self):
+        """Cycle the roll-speed toggle through ROLL_SPEED_VALUES."""
+        speeds = ROLL_SPEED_VALUES
+        try:
+            index = speeds.index(float(self.roll_speed))
+        except (AttributeError, ValueError):
+            index = speeds.index(DEFAULT_ROLL_SPEED)
+        self.roll_speed = speeds[(index + 1) % len(speeds)]
+        self._set_shop_message(f"Roll speed {self.roll_speed:g}x")
+        return self.roll_speed
+
     def update(self):
         if (self.title_screen or self.achievements_open or self.marble_selecting
                 or self.upgrades_open or self.collection_open):
@@ -79,7 +95,8 @@ class FrameMixin:
         # Enemy movement: patrols slide along their row, cowards back away from
         # the marble (see enemies.Enemy.step). It only means anything while a run
         # is in flight, but the tiles animate either way.
-        self._update_enemies(DT)
+        roll_active = self.run_active and not self.paused
+        self._update_enemies(self._roll_dt() if roll_active else DT)
         # Achievement unlock conditions are checked every frame while playing.
         self._check_achievements()
         # Bottom popups (achievement unlocks, collection discoveries) animate
@@ -126,15 +143,16 @@ class FrameMixin:
             if self.shop_message_timer <= 0:
                 self.shop_message = ""
                 self._sync_tutorial_message()
-        if not self.paused and self.run_active:
-            self.run_time += DT
+        if roll_active:
+            step = self._roll_dt()
+            self.run_time += step
             # The cable cars slide before the frame's block list is built, so
             # the marbles meet each gondola where it has just moved to.
-            self._update_gondolas(DT)
+            self._update_gondolas(step)
             # ...and a Yeetus block chases the marble that just touched it, by
             # the same rule and in the same place in the frame (see
             # _update_yeetus).
-            self._update_yeetus(DT)
+            self._update_yeetus(step)
             # Locked board squares act as solid walls this frame (they confine
             # the marbles to the unlocked region but never score or count as
             # block contacts) — for a marble still ON the board: a marble out
@@ -157,27 +175,27 @@ class FrameMixin:
                 # back onto the board (see _marble_sim_blocks).
                 marble.bounds = UNBOUNDED if adrift else bounds
                 marble.physics.update(
-                    marble, DT,
+                    marble, step,
                     self._marble_sim_blocks(marble, sim_blocks, adrift=adrift))
                 # The Singularity trial makes the marble gain mass, slowly and
                 # linearly, so it falls ever faster as the run drags on.
                 if self._has_trial(Trial.SINGULARITY):
-                    marble.mass += SINGULARITY_MASS_GROWTH * DT
+                    marble.mass += SINGULARITY_MASS_GROWTH * step
                 # The plane card grants chips for every second the marble is
                 # in the air, so accumulate air time (no block contact) per run.
                 # The airball scorer reads each marble's own airborne streak
                 # (seconds since it last touched any block, incl. Shape.None).
                 if not marble.collisions_this_tick:
-                    marble.air_streak += DT
-                    self.air_time += DT
+                    marble.air_streak += step
+                    self.air_time += step
                 # The intangible card pays mult for every second a marble
                 # spends inside a block, and much more for a second inside a
                 # locked board unit, so accumulate both as the run plays.
-                self._count_inside_time(marble)
+                self._count_inside_time(marble, step)
                 # The matrix card pays chips for every second a marble spends
                 # inside a locked board unit WITHOUT the phase effect, so that
                 # time is accumulated apart from the lock time above.
-                self._count_locked_no_phase_time(marble)
+                self._count_locked_no_phase_time(marble, step)
                 # Record the board units the marble's body is in: each unit the
                 # ROLL reaches for the first time pays the Explorer card's mult,
                 # and they are painted the title screen's colour while it is
@@ -202,7 +220,10 @@ class FrameMixin:
                         velocity=marble.velocity))
             # Astronaut: every 0.1s, pays its mult if any marble was pulled by
             # a black hole during that window.
-            self._check_astronaut(DT)
+            self._check_astronaut(step)
+            # bbaallll duplicates itself every 3 seconds (see
+            # Game._update_marble_duplication).
+            self._update_marble_duplication(step)
             # Split marbles share the board: separate any that overlap, so a
             # splitter's copy can collide with the marble it came from (a
             # phasing marble passes through the others too).
@@ -231,10 +252,11 @@ class FrameMixin:
                     # The item the block was built from is destroyed with it (see
                     # _release_block_item), so nothing is left to place twice.
                     self._release_block_item(block)
+            self._update_directors_cut(step)
             self._handle_block_contacts(self.board_blocks())
             # Structures the MARBLE opens (the bellows) are struck by it as it
             # rolls over their square — edge-triggered, so one pass is one blow.
-            self._update_marble_structures(DT)
+            self._update_marble_structures(step)
             # A marble that touched a block this frame is not airborne: its
             # air streak was read at the fresh contact above (block scorers /
             # Airball cards), so end it so the next air segment starts fresh.
@@ -252,6 +274,54 @@ class FrameMixin:
         if not self.paused:
             self._update_fire(DT)
             self._update_shake(DT)
+
+    def _update_directors_cut(self, dt):
+        """Director's Cut: after its delay, send every rolling marble to a finish.
+
+        User request: "add an unplayable card, 'Director's Cut' (rare):
+        teleports all marbles to the nearest finish 1 second after starting the
+        roll, where 1 is its magnitude (nonnegative, positive)." The delay is
+        the card's own ``seconds`` magnitude, counted from the moment the roll
+        started; when it elapses every marble still rolling is moved onto the
+        Finish block nearest to it and treated as touching it, so the ordinary
+        contact rules end that marble's roll. Fires once per roll.
+        """
+        self.directors_cut_timer += max(0.0, float(dt))
+        if self.directors_cut_fired or not self._has_card(Card.DIRECTORS_CUT):
+            return False
+        delay = self.card_magnitude(Card.DIRECTORS_CUT, "seconds")
+        if self.directors_cut_timer + 1e-9 < delay:
+            return False
+        finishes = [block for block in self.board_blocks()
+                    if getattr(block, "scorer", None) == Scorer.FINISH]
+        rolling = [marble for marble in self.marbles
+                   if not getattr(marble, "finished", False)]
+        if not finishes or not rolling:
+            return False
+        self.directors_cut_fired = True
+        for marble in rolling:
+            finish = min(
+                finishes, key=lambda block: self._finish_distance(marble, block))
+            self._teleport_marble_to_finish(marble, finish)
+        return True
+
+    @staticmethod
+    def _finish_distance(marble, finish):
+        """Squared distance from a marble to a Finish block's centre."""
+        dx = float(marble.position[0]) - finish.rect.centerx
+        dy = float(marble.position[1]) - finish.rect.centery
+        return dx * dx + dy * dy
+
+    @staticmethod
+    def _teleport_marble_to_finish(marble, finish):
+        """Move one marble onto a Finish block, as if it had just arrived."""
+        marble.position = np.array([finish.rect.centerx, finish.rect.centery],
+                                   dtype=float)
+        marble.velocity = np.array([0.0, 0.0])
+        marble.sticky_timer = 0.0
+        marble.sticky_velocity = None
+        if finish not in marble.collisions_this_tick:
+            marble.collisions_this_tick.append(finish)
 
     def _decay_block_flashes(self, dt):
         """Count down every block's "I just fired" outline flash.
@@ -421,8 +491,8 @@ class FrameMixin:
         # scorer) care about.
         marble.phase_timer = (PHANTOM_PHASE_SECONDS
                               if self._has_trial(Trial.PHANTOM) else 0.0)
-        marble.radius = (MARBLE_RADIUS * 2 if self._has_trial(Trial.ELEPHANT)
-                         else MARBLE_RADIUS)
+        marble.size = (MARBLE_RADIUS * 2 if self._has_trial(Trial.ELEPHANT)
+                       else MARBLE_RADIUS)
         # Growing starts over each run (see physics.update / GROW_MAX_TRIGGERS).
         marble.grow_triggers = 0
         # The vertigo trial pulls in the direction the run rolled (see

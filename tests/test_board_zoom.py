@@ -2,21 +2,30 @@
 
 User requests: "allow the player to zoom in and out of the board", "add a home
 button below the board square button that sets the position and zoom to what it
-was when the save was created" and "make zoom continuous instead of discrete.
-When you zoom in, pixels become very grainy, so fix this."
+was when the save was created", "make zoom continuous instead of discrete.
+When you zoom in, pixels become very grainy, so fix this.", and "instead of
+rendering the board at a normal size and then resizing it, render the board at
+the intended size so that the board does not look grainy and made of pixels when
+zoomed in, or blurry when zoomed out. then, remove the zoom in/out limits
+(infinite zoom in or out)."
 
 The zoom is the run's own view setting (Game.zoom): the mouse wheel multiplies it
-through the continuous range (see Game.zoom_by), the board is drawn at 1:1 into a
-surface of Game.render_size() and smoothly scaled to the window (see
-ui._draw_world), so the whole board zooms together while the HUD keeps its own
-size.
+with NO zoom-in or zoom-out limit (see Game.zoom_by), and the board is drawn at
+the zoom's own resolution straight onto the window through ui.ScaledCanvas (see
+ui._draw_world) — every shape rasterised at the zoom it is shown at, every icon
+and line of text rebuilt at that size — while the HUD drawn after it keeps its
+own size.
 """
 
 from tests.game_test_case import *
 
-# A spread of zooms to test the range with: the two ends and a few values that no
-# ladder would ever have offered (the zoom is continuous).
-SOME_ZOOMS = (main.ZOOM_MIN, 0.73, 1.0, 1.1, 1.37, main.ZOOM_MAX)
+# A spread of zooms to test the range with: values far past the old 0.5..2.0
+# stops either way, and ones no ladder would ever have offered (the zoom is
+# continuous and unlimited). The very small end is kept to a zoom at which a
+# square is still several pixels wide, so screen<->square round trips are exact.
+SOME_ZOOMS = (0.12, 0.37, 0.73, 1.0, 1.1, 1.37, 2.0, 6.5, 25.0)
+# Zooms at the extremes the wheel really can reach: the board is still drawn.
+EXTREME_ZOOMS = (0.01, 60.0)
 
 
 class ZoomTests(GameTestCase):
@@ -42,9 +51,7 @@ class ZoomTests(GameTestCase):
     def test_a_new_game_opens_at_the_default_zoom(self):
         self.assertEqual(self.game.zoom, main.ZOOM_DEFAULT)
         self.assertEqual(main.ZOOM_DEFAULT, 1.0)
-        self.assertGreater(main.ZOOM_DEFAULT, main.ZOOM_MIN)
-        self.assertLess(main.ZOOM_DEFAULT, main.ZOOM_MAX)
-        # ...and an unzoomed board is drawn into the window itself.
+        # ...and an unzoomed board is drawn straight onto the window itself.
         self.assertEqual(self.game.render_size(),
                          (main.SCREEN_WIDTH, main.SCREEN_HEIGHT))
         self.assertEqual(self.game.render_rect(), main.pygame.Rect(main.MARBLE_BOX_COORDS))
@@ -57,13 +64,28 @@ class ZoomTests(GameTestCase):
         # Zooming out is the same factor the other way...
         self._wheel(-1)
         self.assertAlmostEqual(self.game.zoom, 1.0 / main.ZOOM_STEP, places=4)
-        # ...and the range stops at both ends rather than wrapping or overrunning.
-        for _ in range(40):
-            self._wheel(-1)
-        self.assertEqual(self.game.zoom, main.ZOOM_MIN)
+
+    def test_the_wheel_has_no_zoom_limit_either_way(self):
+        # User request: "remove the zoom in/out limits (infinite zoom in or
+        # out)." Zooming in never stops: 40 notches go far past the old 2.0 stop
+        # and the board is still zooming.
         for _ in range(40):
             self._wheel(1)
-        self.assertEqual(self.game.zoom, main.ZOOM_MAX)
+        zoomed_in = self.game.zoom
+        self.assertGreater(zoomed_in, 2.0)
+        self.assertAlmostEqual(zoomed_in, main.ZOOM_STEP ** 40, places=2)
+        self._wheel(1)
+        self.assertGreater(self.game.zoom, zoomed_in)
+        # ...and zooming out never stops either, far below the old 0.5 stop.
+        for _ in range(80):
+            self._wheel(-1)
+        zoomed_out = self.game.zoom
+        self.assertLess(zoomed_out, 0.5)
+        self._wheel(-1)
+        self.assertLess(self.game.zoom, zoomed_out)
+        # Kept to a handful of significant figures rather than drifting by the
+        # last bits of a float every notch (the zoom is saved with the view).
+        self.assertEqual(zoomed_out, float(f"{zoomed_out:.6g}"))
 
     def test_the_zoom_is_continuous(self):
         # User request: "make zoom continuous instead of discrete." There is no
@@ -83,16 +105,20 @@ class ZoomTests(GameTestCase):
             seen.append(self.game.zoom)
         self.assertEqual(len(set(seen)), 4, seen)
         self.assertAlmostEqual(seen[-1], 1.0 * main.ZOOM_STEP ** 4, places=3)
-        # The range clamps whatever set_zoom is handed.
-        self.game.set_zoom(main.ZOOM_MIN - 1)
-        self.assertEqual(self.game.zoom, main.ZOOM_MIN)
-        self.game.set_zoom(main.ZOOM_MAX + 1)
-        self.assertEqual(self.game.zoom, main.ZOOM_MAX)
+        # Any positive zoom is kept, however far outside the old 0.5..2.0 range.
+        self.game.set_zoom(0.05)
+        self.assertEqual(self.game.zoom, 0.05)
+        self.game.set_zoom(42.0)
+        self.assertEqual(self.game.zoom, 42.0)
+        # A value that is not a positive number at all is refused rather than
+        # breaking the view.
+        for bad in (0, -1, float("nan"), float("inf")):
+            self.game.set_zoom(bad)
+            self.assertEqual(self.game.zoom, 42.0)
 
-    def test_the_render_surface_follows_any_zoom(self):
-        # The board is drawn at 1:1 and scaled to the window (see _draw_world),
-        # so the surface it is drawn into is the window divided by the zoom —
-        # whole pixels, whatever zoom the wheel stopped at.
+    def test_the_view_size_follows_any_zoom(self):
+        # The board is drawn at the zoom's own resolution, so what the view
+        # holds is the window divided by the zoom in world pixels.
         for zoom in SOME_ZOOMS:
             with self.subTest(zoom=zoom):
                 self.game.set_zoom(zoom)
@@ -153,17 +179,26 @@ class ZoomTests(GameTestCase):
                 self.assertEqual((now[0] - was[0], now[1] - was[1]), (120, 60))
 
     def test_visible_cells_cover_a_zoomed_out_board(self):
-        # A zoomed-out board shows more squares than the window holds, so the
-        # cells the board is drawn on come from the view's own size.
+        # A zoomed-out board shows more squares than the window holds; what the
+        # board is drawn on is the squares the player has OPENED and the window
+        # shows. The zoom has no limit, so the list is taken from the opened
+        # region rather than from the (unbounded) rectangle of squares in view.
         self.game.set_zoom(0.5, anchor=(0, 0))
         self.game.camera = (0, 0)
+        view = self.game.render_rect()
         cells = self.game.visible_cells()
-        width, height = self.game.render_size()
-        self.assertEqual(len(cells), (width // main.GRID_SIZE + 2)
-                         * (height // main.GRID_SIZE + 2))
-        self.assertIn((0, 0), cells)
-        self.assertIn((width // main.GRID_SIZE,
-                       height // main.GRID_SIZE), cells)
+        self.assertTrue(cells)
+        for cell in cells:
+            self.assertIn(cell, self.game.unlocked_cells)
+            x, y = self.game.cell_to_screen(*cell)
+            self.assertTrue(view.colliderect(
+                main.pygame.Rect(x, y, main.GRID_SIZE, main.GRID_SIZE)))
+        # Far past any old stop, the list is still the opened squares only.
+        self.game.set_zoom(0.01, anchor=(0, 0))
+        self.game.camera = (0, 0)
+        self.assertLessEqual(len(self.game.visible_cells()),
+                             len(self.game.unlocked_cells))
+        self.assertTrue(self.game.visible_cells())
 
     def test_the_home_view_is_the_default_view_of_a_new_game(self):
         self.assertEqual(self.game.home_camera, (0, 0))
@@ -175,67 +210,61 @@ class ZoomedDrawingTests(GameTestCase):
     """A zoomed board really is drawn at its zoom, and the HUD is not."""
 
     CELL = (6, 6)
+    PLAIN_CELL = (2, 2)
 
-    def _draw_at(self, zoom):
-        """Draw the frame at ``zoom`` with the camera at rest, and return it."""
+    def _draw_at(self, zoom, cell=None):
+        """Draw the frame at ``zoom`` and return it.
+
+        With no ``cell`` the camera rests at (0, 0); with one, the camera is
+        stood so that square sits in the middle of the window, clear of the HUD.
+        """
         self.game.set_zoom(zoom, anchor=(0, 0))
-        self.game.camera = (0, 0)
+        if cell is None:
+            self.game.camera = (0, 0)
+        else:
+            world_x = (cell[0] + 0.5) * main.GRID_SIZE
+            world_y = (cell[1] + 0.5) * main.GRID_SIZE
+            self.game.camera = (
+                round(world_x - (main.SCREEN_WIDTH / 2) / zoom),
+                round(world_y - (main.SCREEN_HEIGHT / 2) / zoom))
         self.game.screen.fill((0, 0, 0))
         with mock.patch("main.pygame.mouse.get_pos", return_value=(5, 5)):
             self.game.draw()
         return self.game.screen.copy()
 
-    def _own_block(self):
+    def _own_block(self, cell=None, shape=main.Shape.SLOPE):
         """One block of the player's own on a square clear of the HUD."""
+        cell = cell or self.CELL
         self.game.grid.clear()
-        block = main.Block(*self.CELL, shape=main.Shape.SLOPE,
+        block = main.Block(*cell, shape=shape,
                            scorer=main.Scorer.CHIPS_ADD, scorer_amount=10)
-        self.game.grid[self.CELL] = block
+        self.game.grid[cell] = block
         return block
 
-    def test_a_zoomed_in_board_is_scaled_smoothly_not_grainy(self):
-        # User report: "When you zoom in, pixels become very grainy, so fix
-        # this." The board is rendered at one pixel per world pixel and smoothly
-        # scaled to the window (see ui._draw_world), so a zoomed-in block is a
-        # blend of its colours rather than enlarged square pixels.
-        self._own_block()
-        one = self._draw_at(1.0)
-        x, y = self.game.cell_to_screen(*self.CELL)
-        art = one.subsurface(main.pygame.Rect(x, y, main.GRID_SIZE,
-                                              main.GRID_SIZE))
-        for zoom in (2.0, 1.37):
+    def test_a_zoomed_board_is_drawn_at_its_own_size_not_resampled(self):
+        # User request: "instead of rendering the board at a normal size and
+        # then resizing it, render the board at the intended size so that the
+        # board does not look grainy and made of pixels when zoomed in, or
+        # blurry when zoomed out." A plain tile is one flat fill, so drawn at
+        # the zoom's own size its zoomed square holds that colour and nothing
+        # else — where a board rendered at 1:1 and resized would carry the
+        # blended shades of the resample along every edge of the tile.
+        self._own_block(self.PLAIN_CELL, shape=main.Shape.RECT)
+        fill = tuple(main.Scorer.color(main.Scorer.CHIPS_ADD))
+        board = tuple(main.ui.panel_fill(self.game))
+        for zoom in (0.25, 0.5, 1.0, 2.0, 4.0):
             with self.subTest(zoom=zoom):
-                frame = self._draw_at(zoom)
-                px, py = self.game.cell_to_screen(*self.CELL)
+                frame = self._draw_at(zoom, cell=self.PLAIN_CELL)
+                px, py = self.game.cell_to_screen(*self.PLAIN_CELL)
                 size = round(main.GRID_SIZE * zoom)
-                drawn = frame.subsurface(main.pygame.Rect(px, py, size, size))
-                blocky = main.pygame.transform.scale(art, (size, size))
-                self.assertNotEqual(
-                    main.pygame.image.tostring(drawn, "RGB"),
-                    main.pygame.image.tostring(blocky, "RGB"),
-                    "the zoomed block was enlarged pixel by pixel")
-                self.assertGreater(self._colours(drawn), self._colours(art),
-                                   "no blended shades were drawn")
-
-    def test_a_zoomed_out_board_is_a_smooth_shrink(self):
-        self._own_block()
-        one = self._draw_at(1.0)
-        x, y = self.game.cell_to_screen(*self.CELL)
-        art = one.subsurface(main.pygame.Rect(x, y, main.GRID_SIZE,
-                                              main.GRID_SIZE))
-        frame = self._draw_at(0.5)
-        px, py = self.game.cell_to_screen(*self.CELL)
-        size = round(main.GRID_SIZE * 0.5)
-        drawn = frame.subsurface(main.pygame.Rect(px, py, size, size))
-        expect = main.pygame.transform.smoothscale(art, (size, size))
-        self.assertEqual(main.pygame.image.tostring(drawn, "RGB"),
-                         main.pygame.image.tostring(expect, "RGB"))
-
-    def _colours(self, surface):
-        """How many distinct colours a surface holds."""
-        width, height = surface.get_size()
-        return len({tuple(surface.get_at((x, y)))[:3]
-                    for x in range(width) for y in range(height)})
+                inside = {tuple(frame.get_at((px + dx, py + dy)))[:3]
+                          for dx in range(size) for dy in range(size)}
+                self.assertEqual(inside, {fill},
+                                 "the zoomed tile was resampled, not redrawn")
+                # ...and the square beside it is still the board's own fill.
+                self.assertEqual(
+                    tuple(frame.get_at((px - size // 2,
+                                        py + size // 2)))[:3], board)
 
     def test_the_blocks_own_square_is_where_the_zoom_puts_it(self):
         self._own_block()
@@ -252,6 +281,28 @@ class ZoomedDrawingTests(GameTestCase):
         self.assertEqual(tuple(self.game.screen.get_at((px - 2, py + 4)))[:3],
                          tuple(board))
 
+    def test_the_trial_background_is_drawn_at_the_zoom_s_tile_size(self):
+        # A zoomed board's patterned background is built from a tile the size
+        # the zoom shows it at (see ui._draw_scaled_tiles), so the locked region
+        # holds the trial's own palette colours only: a background that had been
+        # drawn as 80px tiles and resized would carry blended shades.
+        self.game.trials_enabled = True
+        self.game.current_trial = main.Trial.SPEEDRUN
+        self.game._reset_board_to_start()
+        source, value = self.game.tile_source
+        self.assertIsNotNone(source)
+        palette = {tuple(colour) for colour in source.palette(value).values()}
+        for zoom in (0.25, 0.6):
+            with self.subTest(zoom=zoom):
+                with mock.patch.object(main.ui, "DUST_MOTES", 0):
+                    frame = self._draw_at(zoom)
+                # A patch of the locked region: past the opened board (cells
+                # 0..29 x 0..19) and clear of the HUD.
+                patch = {tuple(frame.get_at((x, y)))[:3]
+                         for x in range(20, 90) for y in range(300, 340)}
+                self.assertTrue(patch)
+                self.assertLessEqual(patch, palette, patch - palette)
+
     def test_the_hud_keeps_its_own_size_at_any_zoom(self):
         # The bar is drawn over the board, not with it: the score panel's plate
         # is the same rect and colour however far the board is zoomed.
@@ -262,16 +313,34 @@ class ZoomedDrawingTests(GameTestCase):
                 self.assertEqual(tuple(self.game.screen.get_at(corner))[:3],
                                  main.BAR_COLOR)
 
+    def test_a_tile_bigger_than_the_window_is_painted_piece_by_piece(self):
+        # Zoomed in far enough that one background tile is bigger than the
+        # whole window, the tessellation is painted straight onto the window a
+        # visible piece of the tile at a time (see ui._paint_scaled_tiles) — and
+        # a merged (difficulty-5) tile still paints both trials' shapes.
+        source = main.Trial
+        for value in (main.Trial.SPEEDRUN,
+                      (main.Trial.SPEEDRUN, main.Trial.DEAD_ZONE)):
+            with self.subTest(value=value):
+                palette = {tuple(colour)
+                           for colour in source.palette(value).values()}
+                surface = main.pygame.Surface((200, 150))
+                main.ui._paint_scaled_tiles(surface, source, value, 320, 40, 25)
+                colours = {tuple(surface.get_at((x, y)))[:3]
+                           for x in range(0, 200, 5) for y in range(0, 150, 5)}
+                self.assertTrue(colours)
+                self.assertLessEqual(colours, palette, colours - palette)
+
     def test_a_zoomed_board_still_draws_a_frame(self):
         # Nothing about the zoomed pass raises, and it paints the whole window:
         # the screen is filled with a colour of its own first, and none of that
-        # colour is left showing around the scaled view. A locked board under a
-        # trial is the biggest thing the pass paints (its pattern covers the
-        # whole view), so it is the one that would show a gap.
+        # colour is left showing around the view. A locked board under a trial
+        # is the biggest thing the pass paints (its pattern covers the whole
+        # view), so it is the one that would show a gap.
         self.game.trials_enabled = True
         self.game.current_trial = main.Trial.SPEEDRUN
         self.game._reset_board_to_start()
-        for zoom in SOME_ZOOMS:
+        for zoom in SOME_ZOOMS + EXTREME_ZOOMS:
             with self.subTest(zoom=zoom):
                 self.game.set_zoom(zoom, anchor=(0, 0))
                 self.game.camera = (0, 0)
@@ -285,6 +354,86 @@ class ZoomedDrawingTests(GameTestCase):
                     for y in range(0, main.SCREEN_HEIGHT, 13)
                     if tuple(self.game.screen.get_at((x, y)))[:3] == (1, 2, 3)]
                 self.assertEqual(untouched, [])
+
+    def test_the_board_still_draws_at_zooms_past_any_limit(self):
+        # The zoom has no limit, so the board is drawn at whatever zoom the
+        # wheel reaches — far past the old 0.5 and 2.0 stops either way.
+        self._own_block()
+        for zoom in EXTREME_ZOOMS:
+            with self.subTest(zoom=zoom):
+                frame = self._draw_at(zoom)
+                # Nothing of the fill colour the frame was cleared with is left.
+                self.assertEqual(
+                    [point for point in
+                     ((x, y) for x in range(0, main.SCREEN_WIDTH, 53)
+                      for y in range(0, main.SCREEN_HEIGHT, 47))
+                     if tuple(frame.get_at(point))[:3] == (0, 0, 0)],
+                    [])
+
+
+class ScaledCanvasTests(GameTestCase):
+    """What a zoomed board draws through: the canvas, its icons and its text."""
+
+    def _canvas(self, size, scale):
+        target = main.pygame.Surface(size)
+        target.fill((0, 0, 0))
+        return target, main.ui.scaled_canvas.ScaledCanvas(target, scale)
+
+    def test_a_canvas_draws_shapes_at_the_window_s_own_resolution(self):
+        target, canvas = self._canvas((100, 80), 2.0)
+        main.pygame.draw.rect(canvas, (255, 0, 0), main.pygame.Rect(10, 10, 20, 20))
+        # The 20px square lands on (20, 20)-(60, 60) in whole window pixels:
+        # its edge is one sharp step, not a blend.
+        self.assertEqual(tuple(target.get_at((21, 21)))[:3], (255, 0, 0))
+        self.assertEqual(tuple(target.get_at((58, 58)))[:3], (255, 0, 0))
+        self.assertEqual(tuple(target.get_at((19, 40)))[:3], (0, 0, 0))
+        self.assertEqual(tuple(target.get_at((60, 40)))[:3], (0, 0, 0))
+
+    def test_a_canvas_scales_fills_and_clips_to_world_pixels(self):
+        target, canvas = self._canvas((100, 80), 2.0)
+        canvas.fill((10, 20, 30), main.pygame.Rect(5, 5, 10, 10))
+        self.assertEqual(tuple(target.get_at((11, 11)))[:3], (10, 20, 30))
+        self.assertEqual(tuple(target.get_at((9, 11)))[:3], (0, 0, 0))
+        previous = canvas.get_clip()
+        canvas.set_clip(main.pygame.Rect(0, 0, 10, 40))
+        canvas.fill((40, 50, 60))
+        canvas.set_clip(previous)
+        self.assertEqual(tuple(target.get_at((19, 5)))[:3], (40, 50, 60))
+        self.assertEqual(tuple(target.get_at((21, 5)))[:3], (0, 0, 0))
+
+    def test_a_zoomed_icon_is_rebuilt_at_the_size_it_is_shown(self):
+        # Icons are small drawings, so a zoomed board rebuilds them at the size
+        # the window shows them instead of enlarging the 40px art — which is
+        # what used to make a zoomed-in icon grainy.
+        art = main.ui._tool_art(main.Tool.SHOVEL)
+        pixels = main.ui._icon_art_at(art, 4 * main.GRID_SIZE)
+        self.assertEqual(pixels.get_size(),
+                         (4 * main.GRID_SIZE, 4 * main.GRID_SIZE))
+        rebuilt = main.ui._build_tool_art(main.Tool.SHOVEL, 4.0)
+        self.assertEqual(main.pygame.image.tostring(pixels, "RGBA"),
+                         main.pygame.image.tostring(rebuilt, "RGBA"))
+        enlarged = main.pygame.transform.smoothscale(
+            art, (4 * main.GRID_SIZE, 4 * main.GRID_SIZE))
+        self.assertNotEqual(main.pygame.image.tostring(pixels, "RGBA"),
+                            main.pygame.image.tostring(enlarged, "RGBA"),
+                            "the icon was enlarged from its 40px art")
+
+    def test_a_zoomed_board_s_font_renders_at_the_zoom_s_resolution(self):
+        base = main.ui.font("tiny")
+        target, canvas = self._canvas((100, 100), 3.0)
+        previous = main.ui.scaled_canvas.ACTIVE
+        main.ui.scaled_canvas.ACTIVE = canvas
+        try:
+            run = main.ui.font("tiny").render("A", True, main.WHITE)
+        finally:
+            main.ui.scaled_canvas.ACTIVE = previous
+        self.assertIsInstance(run, main.ui.scaled_canvas.CrispText)
+        plain = base.render("A", True, main.WHITE)
+        # Rendered at the zoom's pixel size...
+        self.assertGreater(run.surface.get_height(), 2 * plain.get_height())
+        # ...while still measured in world pixels, so tile layouts are unchanged.
+        self.assertAlmostEqual(run.get_height(), plain.get_height(), delta=2)
+        self.assertAlmostEqual(run.get_width(), plain.get_width(), delta=2)
 
 
 class HomeButtonTests(GameTestCase):
@@ -379,6 +528,16 @@ class HomeButtonTests(GameTestCase):
         # The zoom is continuous, so the button rounds what it prints.
         self.game.home_zoom = 1.331
         self.assertEqual(main.ui.home_button_label(self.game), "HOME 1.33x")
+
+    def test_the_button_prints_zooms_past_any_limit(self):
+        # The zoom has no zoom-in or zoom-out limit, so HOME has to print a view
+        # as far out or as far in as the wheel can leave it.
+        self.game.home_zoom = 0.004
+        self.assertEqual(main.ui.home_button_label(self.game), "HOME 0.004x")
+        self.game.home_zoom = 0.05
+        self.assertEqual(main.ui.home_button_label(self.game), "HOME 0.05x")
+        self.game.home_zoom = 64.0
+        self.assertEqual(main.ui.home_button_label(self.game), "HOME 64x")
 
     def test_the_button_is_drawn(self):
         self.game.title_screen = False

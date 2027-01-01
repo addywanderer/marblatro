@@ -45,6 +45,7 @@ CardItem = _save_source.CardItem
 Component = _save_source.Component
 DEFAULT_DIFFICULTY = _save_source.DEFAULT_DIFFICULTY
 DEFAULT_MODE = _save_source.DEFAULT_MODE
+SEED_MAX_LENGTH = _save_source.SEED_MAX_LENGTH
 Difficulty = _save_source.Difficulty
 Effect = _save_source.Effect
 Enemy = _save_source.Enemy
@@ -238,6 +239,61 @@ def _deserialize_effect_amounts(data):
     return {int(e): value for e, value in (data.get("effect_amounts") or {}).items()}
 
 
+def _serialize_midas_golden_state(state):
+    """Save a temporarily golden block's ORIGINAL numbers, or None.
+
+    Midas Ball's golden state belongs to one level, so a save taken in the middle
+    of that level has to keep both the effective golden numbers and the numbers
+    _restore_midas_golden_block must put back at the level boundary.
+    """
+    if not state:
+        return None
+    data = {
+        "scorer_amount": state.get("scorer_amount"),
+        "effect_amounts": {
+            str(int(e)): value
+            for e, value in (state.get("effect_amounts") or {}).items()},
+        "quality": int(state.get("quality", Quality.NORMAL)),
+    }
+    magnitudes = state.get("_magnitudes")
+    if magnitudes:
+        data["magnitudes"] = {str(key): value
+                              for key, value in magnitudes.items()}
+    steps = state.get("_magnitude_steps")
+    if steps:
+        data["magnitude_steps"] = {
+            str(key): [[op, value, label] for op, value, label in chain]
+            for key, chain in steps.items() if chain}
+    return data
+
+
+def _deserialize_midas_golden_state(data):
+    """Read a Midas Ball block's saved original state back (or None)."""
+    raw = data.get("midas_golden_state")
+    if not isinstance(raw, dict):
+        return None
+    state = {
+        "scorer_amount": raw.get("scorer_amount"),
+        "effect_amounts": {
+            int(e): value
+            for e, value in (raw.get("effect_amounts") or {}).items()},
+        "quality": raw.get("quality", Quality.NORMAL),
+        "_magnitudes": None,
+        "_magnitude_steps": None,
+    }
+    magnitudes = raw.get("magnitudes")
+    if magnitudes:
+        state["_magnitudes"] = {str(key): value
+                                for key, value in magnitudes.items()}
+    steps = raw.get("magnitude_steps")
+    if steps:
+        state["_magnitude_steps"] = {
+            str(key): [(str(op), value, str(label))
+                       for op, value, label in chain]
+            for key, chain in steps.items() if chain}
+    return state
+
+
 def _serialize_random_rolls(item):
     """An item's pre-rolled RANDOM/LUCKY outcome, or None (see main.py).
 
@@ -269,7 +325,15 @@ def _serialize_modifiers(item):
     that describe the same state (``quality``, ``version``, ``trigger_limit``,
     ``runs_left``) are still written, so an older build can still read the file.
     """
-    entries = Modifier.of(item) if hasattr(item, "modifier_stacks") else []
+    entries = list(Modifier.of(item)) if hasattr(item, "modifier_stacks") else []
+    # A spent EXHAUST count stays at zero so the item still remembers that its
+    # next use discards it (see Modifier.set_stacks / Keyword.exhaust_left), so
+    # the zero entry has to ride the save too.
+    modifiers = getattr(item, "_modifiers", None) or {}
+    if (Modifier.EXHAUST in modifiers
+            and not any(modifier == Modifier.EXHAUST
+                        for modifier, _stacks in entries)):
+        entries.append((Modifier.EXHAUST, 0))
     return [[int(modifier), int(stacks)] for modifier, stacks in entries]
 
 
@@ -405,6 +469,11 @@ def _serialize_item_fields(item):
             # The price the block was placed with: a loaded block is never
             # repriced from its parts (see main.block_resale_price).
             "resale_price": getattr(item, "resale_price", None),
+            # A Midas Ball temporary golden block keeps its original numbers so
+            # the level boundary can still undo the gilding after a load.
+            "midas_golden": bool(getattr(item, "midas_golden", False)),
+            "midas_golden_state": _serialize_midas_golden_state(
+                getattr(item, "_midas_golden_state", None)),
             # This run's RANDOM/LUCKY outcome, so loading cannot reroll it.
             "random_rolls": _serialize_random_rolls(item),
             # An enemy the PLAYER built (a disassembled one put back together) is
@@ -793,6 +862,8 @@ def _deserialize_item_kind(data):
             block.portal_uses_left = data.get("portal_uses_left",
                                               PORTAL_MAX_ACTIVATIONS)
             block._fragile_shape = data.get("fragile_shape")
+            block.midas_golden = bool(data.get("midas_golden", False))
+            block._midas_golden_state = _deserialize_midas_golden_state(data)
             # The price it was placed with; a save from before this was stored
             # leaves it unset, and the first read materializes one (see
             # main.block_resale_price).
@@ -1111,6 +1182,16 @@ def _save_data(game):
         # level, and every save written before the picker existed reads as
         # adventure.
         "mode": int(getattr(game, "mode", DEFAULT_MODE)),
+        # The save's typed/generated master seed and the exact random streams
+        # it is currently at, so a seeded run is reproducible and a load
+        # continues the same stream.
+        "seed": getattr(game, "seed", None),
+        "rng_state": (_serialize_rng_state(random)
+                      if getattr(game, "seed", None) is not None else None),
+        "run_seed": int(getattr(game, "run_seed", 0)),
+        "run_rng_state": (_serialize_rng_state(game.run_rng)
+                          if getattr(game, "seed", None) is not None
+                          and hasattr(game, "run_rng") else None),
         # The rate the HEIGHT rule pays at (see Game.height_factor): each row a
         # block stands above the START block is worth this much of its
         # magnitudes. A new game starts it at HEIGHT_MAGNITUDE_MULTIPLIER and
@@ -1307,6 +1388,9 @@ def load_slot(game, slot):
 
 def _load_save_data(game, data, slot):
     """Restore a saved game state (a slot's dict) into the given Game."""
+    seed = data.get("seed")
+    game.seed = seed
+    game.seed_text = ""
     game.reset_game()  # a clean base; every field below is overwritten
     game.save_slot = slot
     # The board's unlocked squares and Board Units in hand persist (a loaded
@@ -1521,14 +1605,13 @@ def _load_save_data(game, data, slot):
     # main.Game._roll_trial_decision) and then replays it, so dropping the
     # decision on load would be a free reroll. It is restored below, once the
     # save's cards are back (a Shuffled order is stored as card-area slots and
-    # has to be pointed at the rebuilt cards). The run SEED is drawn afresh
-    # instead: the run is being set up again from the save, so its IN-PLAY dice
-    # (the 8 ball's retriggers, a Glitch card's random mult) roll anew rather
-    # than staying tied to the choices the (unloaded) session had made. The
-    # rewards an item already rolled are not dropped either: a Random/Lucky
-    # block, card or Spirit token carries its own outcome through the save (see
-    # _serialize_random_rolls), so loading is never a reroll of a reward the
-    # player could already see.
+    # has to be pointed at the rebuilt cards). A SEEDED save restores its run
+    # seed and exact RNG state, so replaying and loading the seed keep the same
+    # stream; an older unseeded save keeps the original behaviour of drawing a
+    # fresh run seed. The rewards an item already rolled are not dropped either:
+    # a Random/Lucky block, card or Spirit token carries its own outcome through
+    # the save (see _serialize_random_rolls), so loading is never a reroll of a
+    # reward the player could already see.
     game.trial_debuffed_blocks = set()
     game.disabled_card = None
     game.trial_fragile_blocks = set()
@@ -1541,8 +1624,19 @@ def _load_save_data(game, data, slot):
     for card in game.cards:
         card.flipped = False
     game.trial_decision = None
-    game.run_seed = random.randrange(1 << 31)
-    game.run_rng = random.Random(game.run_seed)
+    if seed is None:
+        # Older saves have no master seed: keep their original behaviour of
+        # rolling a fresh in-play seed on load.
+        game.run_seed = random.randrange(1 << 31)
+        game.run_rng = random.Random(game.run_seed)
+    else:
+        saved_run_seed = data.get("run_seed")
+        if saved_run_seed is None:
+            saved_run_seed = random.Random(
+                f"{seed}:run:{game.run_number}").randrange(1 << 31)
+        game.run_seed = int(saved_run_seed)
+        game.run_rng = random.Random(game.run_seed)
+        _restore_rng_state(game.run_rng, data.get("run_rng_state"))
     game.touch_shape_counts = {}
     game.touch_effect_counts = {}
     game.touch_scorer_counts = {}
@@ -1653,6 +1747,8 @@ def _load_save_data(game, data, slot):
     game.run_cleared = False
     game.awaiting_after_run = False
     game.run_time = 0.0
+    game.directors_cut_timer = 0.0
+    game.directors_cut_fired = False
     game.assigned_toolbox_indexes = {}
     game._clear_toolbox_selection()
     # The level being played is laid out NOW, in the build phase (user request:
@@ -1688,6 +1784,8 @@ def _load_save_data(game, data, slot):
     game.home_camera = (int(home[0]), int(home[1]))
     game.home_zoom = float(data.get("home_zoom", ZOOM_DEFAULT))
     game.go_home()
+    if seed is not None and not _restore_rng_state(random, data.get("rng_state")):
+        random.seed(seed)
 
 
 def _delete_slot_files(slot):
@@ -1712,7 +1810,42 @@ def wipe_slot(game, slot):
     start_new_game_in_slot(game, slot)
 
 
-def start_new_game_in_slot(game, slot):
+def _normalize_seed_text(text):
+    """The typed seed, trimmed and capped; blank stays blank."""
+    value = "" if text is None else str(text).strip()
+    return value[:SEED_MAX_LENGTH]
+
+
+def _random_seed_text():
+    """A fresh random seed for a new save left blank."""
+    return str(random.randrange(1 << 31))
+
+
+def _resolve_seed_text(text):
+    return _normalize_seed_text(text) or _random_seed_text()
+
+
+def _serialize_rng_state(rng):
+    """A JSON-safe snapshot of a random.Random/module random state."""
+    version, internal, gauss = rng.getstate()
+    return {"version": int(version), "state": [int(v) for v in internal],
+            "gauss": gauss}
+
+
+def _restore_rng_state(rng, state):
+    """Restore a snapshot from _serialize_rng_state; False if unusable."""
+    if not isinstance(state, dict):
+        return False
+    try:
+        rng.setstate((int(state["version"]),
+                      tuple(int(v) for v in state["state"]),
+                      state.get("gauss")))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return True
+
+
+def start_new_game_in_slot(game, slot, seed=None):
     """Start a fresh game assigned to the given slot (no save written yet).
 
     The MODE the new-save screen picked is kept: ``reset_game`` clears it (a
@@ -1725,7 +1858,16 @@ def start_new_game_in_slot(game, slot):
     on the two trials its first level plays (user request: "the first level on
     difficulty 5 has 1 trial, not 2 so fix that"), and a difficulty-3 one on the
     clean run a round opens with (see Game._choose_trial / Game.trials_per_run).
+
+    The new-save screen's SEED text seeds the save's random stream; leaving it
+    blank generates a random seed. The chosen seed is stored on the game and in
+    the save so the run can be replayed or continued deterministically.
     """
+    raw_seed = seed if seed is not None else getattr(game, "seed_text", "")
+    seed_value = _resolve_seed_text(raw_seed)
+    game.seed = seed_value
+    game.seed_text = ""
+    random.seed(seed_value)
     kept = list(getattr(game, "kept_for_next_game", None) or [])
     if kept:
         game._prepare_kept_items(kept)
@@ -1774,6 +1916,7 @@ def begin_new_game_selection(game, slot):
     game.upgrades_enabled = True  # a fresh save defaults to upgrades on
     game.difficulty = DEFAULT_DIFFICULTY  # and to the picker's default level
     game.mode = DEFAULT_MODE  # ...and to the picker's default mode
+    game.seed_text = ""  # leave the seed field blank (random seed) by default
     tutorial.ensure_reached("setup")
     game._sync_tutorial_message()
 

@@ -271,7 +271,7 @@ class StormcloudUseTests(StormcloudCase):
         # (user request: "items that are not reusable should be discarded after
         # use").
         self.assertFalse(self.game.owns_item(action), "the used card was kept")
-        self.assertEqual(self.game.discarded_items_run, discarded + 1)
+        self.assertEqual(self.game.discarded_items_run, discarded)
 
     def test_it_works_through_the_keys(self):
         action = self._stormcloud()

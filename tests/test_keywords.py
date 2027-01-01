@@ -39,11 +39,12 @@ class KeywordTests(GameTestCase):
 
     def test_consume_and_unplayable_mean_what_the_request_says(self):
         self.assertEqual(main.Keyword.name(main.Keyword.CONSUME), "consume")
-        # The word says what USING it costs: any item carrying it is thrown
-        # away, whatever kind of item it is.
+        # The word says what USING it costs: any item carrying it is destroyed,
+        # whatever kind of item it is.
         description = main.Keyword.description(main.Keyword.CONSUME).lower()
         self.assertIn("leaves your hand", description)
-        self.assertIn("thrown away", description)
+        self.assertIn("destroyed", description)
+        self.assertNotIn("thrown away", description)
         self.assertEqual(main.Keyword.name(main.Keyword.UNPLAYABLE),
                          "unplayable")
         self.assertIn("cannot be used",

@@ -486,8 +486,7 @@ class StoreMixin:
         pack walks components.Pack.SIZE_ORDER (Normal -> Giga, see
         components.Pack.options/keep); a BALL pack walks its own ladder
         (config.BALL_PACK_MIN_SIZE .. BALL_PACK_MAX_SIZE), whose size IS the
-        option count its marble packs deal (user request: "the higher the ball
-        pack size, the more options it has, from 3-5").
+        number of marble options it shows (4 at base, 5 at the top).
         """
         if getattr(pack, "pack_type", None) == "ball":
             ladder = list(range(BALL_PACK_MIN_SIZE, BALL_PACK_MAX_SIZE + 1))
@@ -500,9 +499,8 @@ class StoreMixin:
     def pack_next_size(self, pack):
         """The size one paid step up from this pack is, or None at the top.
 
-        A ball pack's top is its max level — 5 options AND two marbles kept — so
-        nothing can be bought past it (user request: "this is a ball pack's max
-        level").
+        A ball pack's top is 5 marble options, still keeping one, so nothing can
+        be bought past it.
         """
         if getattr(pack, "pack_type", None) == "ball":
             size = getattr(pack, "size", BALL_PACK_BASE_SIZE)
@@ -546,10 +544,10 @@ class StoreMixin:
         price". The pack keeps everything that identifies it — its type, its
         rarity, its square — and re-deals its options at the bigger size, so an
         upgraded pack reads exactly like one that had been dealt that size in the
-        first place. A BALL pack walks its own ladder: each step shows one more
-        rarity, deals marble packs with one more option, and the top step (5)
-        keeps TWO marbles from them. A pack the player does not own (a shelf
-        offer) and a pack that is already open are refused, and nothing is spent.
+        first place. A BALL pack walks its own ladder: each step adds one more
+        marble option and it still keeps one. A pack the player does not own (a
+        shelf offer) and a pack that is already open are refused, and nothing is
+        spent.
         """
         pack = self.selected_toolbox_item
         if getattr(pack, "kind", None) != "pack":
@@ -575,8 +573,8 @@ class StoreMixin:
         self._player_changed("a pack was upgraded")
         self.cash -= cost
         if getattr(pack, "pack_type", None) == "ball":
-            # Every marble pack it can deal follows the new size, and the top of
-            # the ladder keeps two marbles (see items.roll_ball_pack).
+            # The ball pack re-deals its marble options at the new size; it still
+            # keeps one (see items.roll_ball_pack).
             bigger = roll_ball_pack(next_size)
             pack.options = bigger.options
             pack.keep = bigger.keep

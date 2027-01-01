@@ -336,9 +336,10 @@ def _named_card_units(game, measure):
     if measure == "plain_rects":
         return plain_rect_count(game)
     if measure == "items_discarded":
-        # Counted as the run throws items away (see Game._discard_item), so a
-        # Wasteful pair is 2 and a Lantern burning out is 1. Read at the end,
-        # when the run's discarding is done.
+        # Counted as the run discards items back into the deck (see
+        # Game._discard_to_deck), so a Lantern is 1 and a swept board counts
+        # every item sent back. Read at the end, when the run's discarding is
+        # done.
         return getattr(game, "discarded_items_run", 0)
     if measure == "inside_locked_no_phase":
         # Counted as the run plays, per marble, like every other second-based
@@ -671,6 +672,16 @@ def _apply_unit_card(game, card, value, scorer, fx, fy, units=None, amount=None)
         game._spawn_score_particle(fx, fy, text, color)
 
 
+def _card_slot_magnitude(card, key, fallback):
+    """One of a card's own magnitude slots, or ``fallback`` when it has none."""
+    if card is None:
+        return fallback
+    if not any(slot.key == key
+               for slot in components.item_magnitude_slots(card)):
+        return fallback
+    return components.item_magnitude(card, key)
+
+
 def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
     """Fire one trigger of a flat (non +Chips/+Mult/xMult) card scorer.
 
@@ -732,18 +743,21 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         # Random cards pick one of three rewards; the pick is chosen BEFORE
         # the run (see Game._roll_run_random_outputs) and kept on the card, so
         # every trigger of the card gives the same reward and a replay plays it
-        # again.
+        # again. Each reward is the card's own magnitude slot.
         reward = game._run_random_result(card, Scorer.RANDOM)["reward"]
         if reward == 0:
-            game.score_chips += MAGNITUDES.RANDOM_CHIPS
-            text, color = game._particle_amount_text(
-                MAGNITUDES.RANDOM_CHIPS), GREEN
+            chips = _card_slot_magnitude(card, "chips",
+                                         MAGNITUDES.RANDOM_CHIPS)
+            game.score_chips += chips
+            text, color = game._particle_amount_text(chips), GREEN
         elif reward == 1:
-            game.score_mult += MAGNITUDES.RANDOM_MULT
-            text, color = game._particle_amount_text(
-                MAGNITUDES.RANDOM_MULT), BLUE
+            mult = _card_slot_magnitude(card, "mult", MAGNITUDES.RANDOM_MULT)
+            game.score_mult += mult
+            text, color = game._particle_amount_text(mult), BLUE
         else:
-            factor = 1 + MAGNITUDES.RANDOM_XMULT
+            xmult = _card_slot_magnitude(card, "xmult",
+                                         MAGNITUDES.RANDOM_XMULT)
+            factor = 1 + xmult
             text, color = game._particle_amount_text(game._apply_xmult(factor)), RED
     elif scorer == Scorer.VOYAGER:
         # Voyager cards add their own rolled rate per pixel the run's marbles
@@ -826,21 +840,22 @@ def _fire_flat_scorer(game, card, scorer, fx=None, fy=None, amount=None):
         text, color = game._particle_amount_text(gained), GREEN
     elif scorer == Scorer.LUCKY:
         # Lucky: two independent pre-rolled outcomes (0.33 +20 mult, 0.11 $40),
-        # chosen before the run like a Lucky block's rolls. A composed card
-        # carries no Lucky magnitude slots of its own, so it pays the catalogue
-        # rewards (see Scorer.MAGNITUDES for the block version).
+        # chosen before the run like a Lucky block's rolls. Both payoffs and
+        # both chances are the card's own magnitude slots.
         result = game._run_random_result(card, Scorer.LUCKY)
         if result["mult"]:
-            game.score_mult += MAGNITUDES.LUCKY_MULT
-            text, color = game._particle_amount_text(
-                MAGNITUDES.LUCKY_MULT), BLUE
+            mult = _card_slot_magnitude(card, "mult", MAGNITUDES.LUCKY_MULT)
+            game.score_mult += mult
+            text, color = game._particle_amount_text(mult), BLUE
             if fx is None:
                 game._spawn_card_particle(card, text, color)
             else:
                 game._spawn_score_particle(fx, fy, text, color)
         if result["cash"]:
-            game.card_cash_run_gain += MAGNITUDES.LUCKY_CASH
-            cash_text = f"${MAGNITUDES.LUCKY_CASH}"
+            cash = round(_card_slot_magnitude(card, "cash",
+                                             MAGNITUDES.LUCKY_CASH))
+            game.card_cash_run_gain += cash
+            cash_text = f"${cash}"
             if fx is None:
                 game._spawn_card_particle(card, cash_text, YELLOW)
             else:
@@ -972,8 +987,13 @@ def _fire_block_payoff(game, card, scorer, amount, block, marble=None, air=None,
             game._apply_block_score_effect(target_marble(game, marble), block,
                                            magnitude=amount or 1)
         return
-    # Scorer.BOMB: prime the reference block's cell, exactly like a Bomb block.
-    game.bomb_cells.add((block.x, block.y))
+    # Scorer.BOMB: prime the reference block's cell with this card's blast
+    # radius, exactly like a Bomb block's magnitude (see Game._blast_bomb).
+    cell = (block.x, block.y)
+    game.bomb_cells.add(cell)
+    if not hasattr(game, "bomb_radii"):
+        game.bomb_radii = {}
+    game.bomb_radii[cell] = amount
     _pop(game, card, "Bomb", ORANGE, block, fx, fy)
 
 
